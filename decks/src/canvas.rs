@@ -1088,6 +1088,7 @@ fn draw_chart_object(
             label_texts: &chart.label_texts,
             legend_color: chart.legend_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
             legend_below: chart.legend_below,
+            pie_inset: Some(chart.pie_inset.unwrap_or(decks_core::engine::chart::ChartData::PIE_INSET)),
             plot: chart.plot,
             plot_outer: chart.plot_outer,
             unlabelled: &chart.unlabelled,
@@ -2990,5 +2991,69 @@ mod handle_tests {
         let path = path.to_str().unwrap();
         assert!(!within_pixel_limit(path));
         assert!(load_image(path).is_none());
+    }
+}
+
+#[cfg(test)]
+mod chart_tests {
+    use super::*;
+    use decks_core::engine::chart::{ChartData, ChartKind};
+    use decks_core::engine::Deck;
+
+    /// The extent `(left, top, right, bottom)` of what a thin ring with no
+    /// legend or title draws, read from a saved deck of slide size `page`
+    /// onto a 1280px-wide slide, in a frame of `w`×`h` model units.
+    fn ring_extent(page: Option<(f64, f64)>, w: f64, h: f64) -> (usize, usize, usize, usize) {
+        let mut chart = ChartData::one(ChartKind::Pie, "Response", vec![("Yes".into(), 65.0), ("No".into(), 35.0)]);
+        chart.hole = 87;
+        chart.no_legend = true;
+        chart.transparent = true;
+        let object = SlideObject::Chart { x: 0.0, y: 0.0, w, h, rotation: 0.0, chart };
+        let mut deck = Deck { page_size: page, ..Deck::new() };
+        deck.slides[0].objects = vec![object];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ring.pptx");
+        let path = path.to_str().unwrap();
+        decks_core::engine::write_pptx(path, &deck).unwrap();
+        let read = decks_core::engine::read_pptx(path).unwrap();
+        let (chart, frame) = read.slides[0]
+            .objects
+            .iter()
+            .find_map(|o| match o {
+                SlideObject::Chart { x, y, w, h, chart, .. } => Some((chart, (*x, *y, *w, *h))),
+                _ => None,
+            })
+            .expect("the chart");
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 720).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            cr.scale(1280.0 / 960.0, 1280.0 / 960.0);
+            draw_chart_object(&cr, chart, frame, 960.0);
+        }
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        let lit: Vec<(usize, usize)> = (0..720).flat_map(|y| (0..1280).map(move |x| (x, y))).filter(|&(x, y)| data[y * stride + x * 4 + 3] > 127).collect();
+        let xs = lit.iter().map(|p| p.0);
+        let ys = lit.iter().map(|p| p.1);
+        (xs.clone().min().unwrap(), ys.clone().min().unwrap(), xs.max().unwrap() + 1, ys.max().unwrap() + 1)
+    }
+
+    /// A pie or doughnut with nothing beside it stands centred in its frame,
+    /// 0.27in less across than the frame's shorter side, whatever the chart's
+    /// shape or the slide's size: LibreOffice 26.2's rings, measured at
+    /// 96 DPI as 26px less on square, wide and tall frames.
+    #[test]
+    fn a_bare_ring_fills_its_frame_less_a_quarter_inch() {
+        let near = |got: (usize, usize, usize, usize), want: (usize, usize, usize, usize)| {
+            let d = |a: usize, b: usize| a.abs_diff(b) <= 1;
+            assert!(d(got.0, want.0) && d(got.1, want.1) && d(got.2, want.2) && d(got.3, want.3), "got {got:?}, want {want:?}");
+        };
+        // Our own 10in slide: 1280px is 10in, so 0.27in is 34.7px.
+        near(ring_extent(None, 360.0, 360.0), (17, 17, 463, 463));
+        near(ring_extent(None, 600.0, 300.0), (217, 17, 583, 383));
+        near(ring_extent(None, 300.0, 500.0), (17, 150, 383, 516));
+        // A 13.33in slide is 96px to the inch here: 13px a side.
+        let wide = Some((12_192_000.0, 6_858_000.0));
+        near(ring_extent(wide, 360.0, 360.0), (13, 13, 467, 467));
     }
 }
