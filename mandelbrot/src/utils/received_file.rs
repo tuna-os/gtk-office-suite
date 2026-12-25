@@ -18,7 +18,7 @@ const SAFE_EXTENSIONS: &[&str] = &[
 /// How a program starts: a script, an ELF binary, a Windows executable.
 const PROGRAM_MAGIC: &[&[u8]] = &[b"#!", b"\x7fELF", b"MZ"];
 
-/// Names of the archive members that hold macros, in OOXML and ODF.
+/// Names of the archive members that hold macros, in OOXML and OpenDocument.
 const MACRO_MEMBERS: &[&[u8]] = &[b"vbaProject.bin", b"Basic/script-lc.xml"];
 
 /// Whether to warn before opening the file called `name` with content `data`.
