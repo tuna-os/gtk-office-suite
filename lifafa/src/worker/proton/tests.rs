@@ -25,7 +25,7 @@ use crate::worker::helper::send::{send_outcome, send_parameters, SendOutcome};
 use crate::worker::helper::{login, HelperClient, HelperError, HelperLogin, Object, Transport};
 use crate::worker::ids::hash_uid;
 use crate::worker::test_support::{queued, sample_account};
-use crate::worker::WorkerEvent;
+use crate::worker::{MailRequest, WorkerEvent};
 
 const EMAIL: &str = "me@proton.me";
 
@@ -1278,4 +1278,62 @@ fn live_proton_account() {
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
     }
+}
+
+// Upstream's sweep sends a big change in chunks and waits for each answer:
+// without it the next chunk never goes.
+#[tokio::test]
+async fn every_chunk_of_a_sweep_is_answered() {
+    let (transport, _) = fake(|_, _| fail("unsupported_operation"));
+    let events: std::rc::Rc<RefCell<Vec<WorkerEvent>>> = Default::default();
+    let log = events.clone();
+    let (_, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut w = super::ProtonWorker {
+        account_id: 1,
+        account: account(),
+        rx,
+        emit: move |e| log.borrow_mut().push(e),
+        cache: Some(Cache::in_memory().unwrap()),
+        state: state_with(transport),
+        kept: String::new(),
+        offline: Default::default(),
+    };
+    let path = || "Inbox".to_string();
+    let dest = || "Trash".to_string();
+    for request in [
+        MailRequest::MoveMessages {
+            path: path(),
+            uids: vec![1],
+            dest: dest(),
+        },
+        MailRequest::MarkHamMany {
+            path: path(),
+            uids: vec![1],
+            dest: dest(),
+        },
+        MailRequest::PurgeMessages {
+            path: path(),
+            uids: vec![1],
+        },
+    ] {
+        events.borrow_mut().clear();
+        w.handle(request).await;
+        assert!(matches!(
+            events.borrow().last(),
+            Some(WorkerEvent::BulkSettled { ok: false, .. })
+        ));
+    }
+    events.borrow_mut().clear();
+    w.handle(MailRequest::SetKeywordMany {
+        path: path(),
+        uids: vec![1],
+        message_ids: vec![String::new()],
+        keyword: "Work".into(),
+        add: true,
+    })
+    .await;
+    assert!(matches!(
+        events.borrow().last(),
+        Some(WorkerEvent::TagsSettled { ok: true, .. })
+    ));
 }

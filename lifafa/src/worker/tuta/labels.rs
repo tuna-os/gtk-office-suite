@@ -64,6 +64,30 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
     /// Put a tag on a message or take it off, as labels on the server. A
     /// tag Hylki kept on this computer before Tuta labels were reachable
     /// comes off here too.
+    /// [`on_set_keyword`](Self::on_set_keyword) for a chunk of a sweep,
+    /// answered once for all of it.
+    pub(super) async fn on_set_keyword_many(
+        &mut self,
+        path: String,
+        uids: Vec<u32>,
+        message_ids: Vec<String>,
+        keyword: String,
+        add: bool,
+    ) {
+        let mut ok = true;
+        for (&uid, message_id) in uids.iter().zip(message_ids) {
+            ok &= self
+                .on_set_keyword(path.clone(), uid, message_id, keyword.clone(), add)
+                .await;
+        }
+        (self.emit)(WorkerEvent::TagsSettled {
+            path,
+            uids,
+            keyword,
+            ok,
+        });
+    }
+
     pub(super) async fn on_set_keyword(
         &mut self,
         path: String,
@@ -71,10 +95,11 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
         message_id: String,
         keyword: String,
         add: bool,
-    ) {
+    ) -> bool {
         let account_id = self.account_id;
         let (name, color) = label_for(&keyword, &crate::config::load_tags());
         let labeled = self.label(&path, uid, &name, &keyword, &color, add).await;
+        let ok = labeled.is_ok();
         match labeled {
             Ok(names) => {
                 if let Some(c) = self.cache.as_ref() {
@@ -108,6 +133,7 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
             uid,
             keyword,
         });
+        ok
     }
 
     /// Put the label `name` on the message `uid` in `path`, made first in

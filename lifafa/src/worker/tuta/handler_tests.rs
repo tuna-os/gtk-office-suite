@@ -21,7 +21,7 @@ use crate::worker::helper::Transport;
 use crate::worker::ids::hash_uid;
 use crate::worker::offline::Offline;
 use crate::worker::test_support::sample_outgoing;
-use crate::worker::WorkerEvent;
+use crate::worker::{MailRequest, WorkerEvent};
 
 type Events = Rc<RefCell<Vec<WorkerEvent>>>;
 
@@ -232,7 +232,7 @@ async fn mail_is_erased_from_the_trash_and_by_way_of_it() {
     assert!(errors(&events).is_empty());
     assert!(matches!(
         events.borrow().last(),
-        Some(WorkerEvent::BulkComplete)
+        Some(WorkerEvent::BulkSettled { ok: true, .. })
     ));
 }
 
@@ -1074,4 +1074,53 @@ async fn one_failed_message_in_a_batch_leaves_the_others() {
     w.on_load_bodies(vec![(1, a), (2, b)], "Work".into()).await;
     assert_eq!(bodies(&events), vec![2]);
     assert_eq!(errors(&events).len(), 1, "{:?}", errors(&events));
+}
+
+// Upstream's sweep sends a big change in chunks and waits for each answer:
+// without it the next chunk never goes.
+#[tokio::test]
+async fn every_chunk_of_a_sweep_is_answered() {
+    let (transport, _) = fake(|_, _| Err("unsupported_operation"));
+    let (mut w, events) = worker(transport);
+    let uid = cache_row(&w, "Work", "w/1");
+    w.state.uids.insert(uid, "w/1".into());
+    let path = || "Work".to_string();
+    let uids = || vec![uid];
+    let dest = || "Inbox".to_string();
+    for request in [
+        MailRequest::MoveMessages {
+            path: path(),
+            uids: uids(),
+            dest: dest(),
+        },
+        MailRequest::MarkHamMany {
+            path: path(),
+            uids: uids(),
+            dest: dest(),
+        },
+        MailRequest::PurgeMessages {
+            path: path(),
+            uids: uids(),
+        },
+    ] {
+        events.borrow_mut().clear();
+        w.handle(request).await;
+        assert!(matches!(
+            events.borrow().last(),
+            Some(WorkerEvent::BulkSettled { ok: false, .. })
+        ));
+    }
+    events.borrow_mut().clear();
+    w.handle(MailRequest::SetKeywordMany {
+        path: path(),
+        uids: uids(),
+        message_ids: vec![String::new()],
+        keyword: "Work".into(),
+        add: true,
+    })
+    .await;
+    assert!(matches!(
+        events.borrow().last(),
+        Some(WorkerEvent::TagsSettled { ok: false, .. })
+    ));
 }
