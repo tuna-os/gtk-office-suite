@@ -10,7 +10,7 @@ use crate::{
     prelude::*,
     session::{LastActive, Presence, Room},
     spawn, spawn_tokio,
-    utils::BoundObjectWeakRef,
+    utils::{BoundObjectWeakRef, poll::poll_while_alive},
 };
 
 /// How often the presence of the other member of a direct chat is asked for.
@@ -147,31 +147,31 @@ mod imp {
             };
             let client = session.client();
 
-            let task =
-                spawn!(clone!(
-                    #[weak(rename_to = imp)]
-                    self,
-                    async move {
-                        loop {
-                            let client = client.clone();
-                            let request = get_presence::v3::Request::new(user_id.clone());
-                            let handle = spawn_tokio!(async move { client.send(request).await });
+            let request = async move || {
+                let client = client.clone();
+                let request = get_presence::v3::Request::new(user_id.clone());
+                let handle = spawn_tokio!(async move { client.send(request).await });
 
-                            // An error means that the server does not tell, so
-                            // nothing is shown.
-                            let presence =
-                                handle.await.expect("task was not aborted").ok().and_then(
-                                    |response| {
-                                        Presence::new(&response.presence, response.last_active_ago)
-                                    },
-                                );
-                            imp.presence.set(presence);
-                            imp.update_subtitle();
-
-                            glib::timeout_future(PRESENCE_REFRESH_INTERVAL).await;
-                        }
-                    }
-                ));
+                // An error means that the server does not tell, so nothing is
+                // shown.
+                handle
+                    .await
+                    .expect("task was not aborted")
+                    .ok()
+                    .and_then(|response| {
+                        Presence::new(&response.presence, response.last_active_ago)
+                    })
+            };
+            let task = spawn!(poll_while_alive(
+                self.obj().downgrade(),
+                PRESENCE_REFRESH_INTERVAL,
+                request,
+                |obj: &super::RoomHistoryTitle, presence| {
+                    let imp = obj.imp();
+                    imp.presence.set(presence);
+                    imp.update_subtitle();
+                },
+            ));
             self.presence_task.replace(Some(task));
         }
 
@@ -260,20 +260,33 @@ fn presence_label(presence: Presence) -> String {
 
 /// The text to show for the time since a user was last active.
 fn last_active_label(last_active: LastActive) -> String {
-    let (n, singular, plural) = match last_active {
-        LastActive::JustNow => return gettext("just now"),
-        // Translators: Do NOT translate the content between '{' and '}', this
-        // is a variable name.
-        LastActive::Minutes(n) => (n, "{n} minute ago", "{n} minutes ago"),
-        // Translators: Do NOT translate the content between '{' and '}', this
-        // is a variable name.
-        LastActive::Hours(n) => (n, "{n} hour ago", "{n} hours ago"),
-        // Translators: Do NOT translate the content between '{' and '}', this
-        // is a variable name.
-        LastActive::Days(n) => (n, "{n} day ago", "{n} days ago"),
-    };
-
-    ngettext_f(singular, plural, n, &[("n", &n.to_string())])
+    match last_active {
+        LastActive::JustNow => gettext("just now"),
+        LastActive::Minutes(n) => ngettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', this
+            // is a variable name.
+            "{n} minute ago",
+            "{n} minutes ago",
+            n,
+            &[("n", &n.to_string())],
+        ),
+        LastActive::Hours(n) => ngettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', this
+            // is a variable name.
+            "{n} hour ago",
+            "{n} hours ago",
+            n,
+            &[("n", &n.to_string())],
+        ),
+        LastActive::Days(n) => ngettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', this
+            // is a variable name.
+            "{n} day ago",
+            "{n} days ago",
+            n,
+            &[("n", &n.to_string())],
+        ),
+    }
 }
 
 glib::wrapper! {
