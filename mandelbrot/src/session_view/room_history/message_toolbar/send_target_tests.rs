@@ -347,7 +347,9 @@ async fn a_shared_file_goes_to_the_room_of_its_preview() {
     let (file, _stream) = text_file();
 
     let toolbar = fixture.toolbar.clone();
-    spawn!(async move { toolbar.send_file(file).await });
+    spawn!(async move {
+        toolbar.send_file(file).await;
+    });
     wait_until("the preview is open", || {
         fixture.preview_send_button().is_some()
     })

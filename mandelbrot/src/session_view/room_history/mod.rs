@@ -1747,8 +1747,10 @@ impl RoomHistory {
 
     /// Send the given file in this room, after the person confirms it in the
     /// composer's preview.
-    pub(crate) async fn send_file(&self, file: gio::File) {
-        self.imp().message_toolbar.send_file(file).await;
+    ///
+    /// Returns `false` if the composer cannot take the file.
+    pub(crate) async fn send_file(&self, file: gio::File) -> bool {
+        self.imp().message_toolbar.send_file(file).await
     }
 
     /// Focus the composer of the room, or of the thread with the given root.

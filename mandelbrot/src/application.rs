@@ -15,6 +15,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::{
     GETTEXT_PACKAGE, Window, config,
+    i18n::gettext_f,
     intent::SessionIntent,
     launcher_entry::LauncherEntry,
     prelude::*,
@@ -69,6 +70,8 @@ mod imp {
         /// The dialog that asks which room to share a file in, while it is
         /// open.
         share_room_dialog: glib::WeakRef<ShareRoomDialog>,
+        /// The files that the dialog asks a room for.
+        share_room_paths: RefCell<Vec<PathBuf>>,
     }
 
     impl Default for Application {
@@ -84,6 +87,7 @@ mod imp {
                 inline_replies: Default::default(),
                 pending_inline_replies: Default::default(),
                 share_room_dialog: Default::default(),
+                share_room_paths: Default::default(),
             }
         }
     }
@@ -212,12 +216,12 @@ mod imp {
 
             let (shared, links): (Vec<_>, Vec<_>) = files
                 .iter()
-                .partition(|file| crate::hand_off::is_file_uri(&file.uri()));
+                .partition(|file| !crate::hand_off::is_link_uri(&file.uri()));
 
             // Files, e.g. from the file manager: always ask which room.
             if !shared.is_empty() {
-                let paths = shared.iter().filter_map(|file| file.path()).collect();
-                self.share_files(window, paths);
+                let paths = crate::hand_off::shared_paths(shared.iter().map(|file| file.path()));
+                self.share_files(window, paths.unwrap_or_default());
                 return;
             }
 
@@ -792,7 +796,7 @@ mod imp {
             let file = gio::File::for_path(&request.path);
             spawn!(async move {
                 if !session_view.send_file(file).await {
-                    toast!(window, gettext("Open a room to share the file in"));
+                    toast!(window, gettext("Could not share this file"));
                 }
             });
         }
@@ -804,6 +808,11 @@ mod imp {
         /// This replaces the dialog of a previous request, if it is still open.
         fn ask_room_to_share(&self, window: &Window, paths: Vec<PathBuf>) {
             if let Some(dialog) = self.share_room_dialog.upgrade() {
+                let pending = self.share_room_paths.take();
+                let dropped = crate::hand_off::left_out(&pending, &paths);
+                if !dropped.is_empty() {
+                    toast_not_shared(window, &dropped);
+                }
                 dialog.force_close();
             }
 
@@ -813,14 +822,9 @@ mod imp {
                 return;
             };
 
-            let file_names = paths
-                .iter()
-                .filter_map(|path| path.file_name())
-                .map(|name| name.to_string_lossy())
-                .collect::<Vec<_>>()
-                .join(", ");
-            let dialog = ShareRoomDialog::new(&session, &file_names);
+            let dialog = ShareRoomDialog::new(&session, &crate::hand_off::file_names(&paths));
             self.share_room_dialog.set(Some(&dialog));
+            self.share_room_paths.replace(paths.clone());
 
             dialog.connect_closed(clone!(
                 #[weak(rename_to = imp)]
@@ -840,7 +844,7 @@ mod imp {
                         window.shown_session().as_ref(),
                     ) {
                         warn!("Cannot share a file: the chosen room's session is not shown");
-                        toast!(window, gettext("Could not share this file"));
+                        toast_not_shared(&window, &paths);
                         return;
                     }
 
@@ -850,15 +854,15 @@ mod imp {
                     let room = room.clone();
                     let paths = paths.clone();
                     spawn!(async move {
-                        for path in paths {
+                        for (index, path) in paths.iter().enumerate() {
                             // Checked here, right before the composer takes the room, so
                             // that nothing can show another one in between.
                             let is_shown = session_view.selected_room().as_ref() == Some(&room);
                             let file = gio::File::for_path(path);
 
                             if !is_shown || !session_view.send_file(file).await {
-                                warn!("Cannot share a file: the chosen room is not shown");
-                                toast!(window, gettext("Could not share this file"));
+                                warn!("Cannot share a file: the composer cannot take it");
+                                toast_not_shared(&window, &paths[index..]);
                                 return;
                             }
                         }
@@ -1268,6 +1272,17 @@ impl Default for Application {
             .and_downcast::<Application>()
             .expect("application should always be available")
     }
+}
+
+/// Tell the person which of the files they shared were not.
+fn toast_not_shared(window: &Window, paths: &[std::path::PathBuf]) {
+    let files = crate::hand_off::file_names(paths);
+    toast!(
+        window,
+        // Translators: Do NOT translate the content between '{' and '}', this is a
+        // variable name.
+        gettext_f("Not shared: {files}", &[("files", &files)])
+    );
 }
 
 /// The main window, of type `W`, whichever window is active.
