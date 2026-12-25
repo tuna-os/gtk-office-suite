@@ -17,6 +17,9 @@ Highlights:
 * Find rooms to discuss your favorite topics, or talk privately to people, securely thanks to
   end-to-end encryption
 * Send rich formatted messages, files, voice messages, polls, or your current location
+* Share files from GNOME Files with "Share in Mandelbrot", which always asks for the room (needs
+  nautilus-python; with the Flatpak, copy
+  [the extension](data/nautilus/mandelbrot-nautilus.py) by hand)
 * Reply to specific messages — in the room or in threads — react with emoji, edit or remove messages
 * View images, and play audio and video directly in the conversation
 * See who has read messages, and who is typing

@@ -107,6 +107,13 @@ impl StartCallView {
     }
 }
 
+/// Whether a URI that the application was asked to open is a file to share,
+/// rather than a Matrix link.
+pub(crate) fn is_file_uri(uri: &str) -> bool {
+    uri.split_once(':')
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("file"))
+}
+
 /// Why a `share-file` request was refused before anything was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ShareError {
@@ -337,6 +344,20 @@ mod tests {
             StartCallView::new(Some((RoomState::Joined, true))),
             StartCallView::Room
         );
+    }
+
+    #[test]
+    fn opened_files_are_told_apart_from_matrix_links() {
+        assert!(is_file_uri("file:///home/a/report.pdf"));
+        assert!(is_file_uri("FILE:///run/user/1000/doc/1f/a%20b.png"));
+        for link in [
+            "matrix:r/suite:example.org",
+            "https://matrix.to/#/#suite:example.org",
+            "file",
+            "",
+        ] {
+            assert!(!is_file_uri(link), "{link}");
+        }
     }
 
     #[test]

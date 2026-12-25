@@ -93,6 +93,12 @@ if glib_compile_schemas.found()
     )
 endif
 
+# "Share in Mandelbrot" in the context menu of Files.
+install_data(
+    'nautilus/mandelbrot-nautilus.py',
+    install_dir: datadir / 'nautilus-python/extensions',
+)
+
 # D-Bus service file
 service_conf = configuration_data()
 service_conf.set('application_id', application_id)
