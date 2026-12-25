@@ -554,6 +554,16 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
                 add,
             } => {
                 self.on_set_keyword(path, uid, message_id, keyword, add)
+                    .await;
+            }
+            MailRequest::SetKeywordMany {
+                path,
+                uids,
+                message_ids,
+                keyword,
+                add,
+            } => {
+                self.on_set_keyword_many(path, uids, message_ids, keyword, add)
                     .await
             }
             MailRequest::MarkAllRead { folder_id, path } => {
@@ -563,32 +573,34 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
                 self.move_to(path, vec![uid], dest, |e| {
                     i18n_f("Could not move message: {e}", &[("e", e)])
                 })
-                .await
+                .await;
             }
             MailRequest::MarkSpam { path, uid, dest } => self.on_mark_spam(path, uid, dest).await,
             MailRequest::MarkHam { path, uid, dest } => {
                 self.move_to(path, vec![uid], dest, |e| {
                     i18n_f("Could not mark as not spam: {e}", &[("e", e)])
                 })
-                .await
+                .await;
             }
             MailRequest::MarkHamMany { path, uids, dest } => {
                 let len = uids.len().to_string();
-                self.move_to(path, uids, dest, |e| {
+                let ok = self
+                    .move_to(path.clone(), uids.clone(), dest, |e| {
                     i18n_f(
                         "Could not mark {len} messages as not spam: {e}",
                         &[("len", &len), ("e", e)],
                     )
                 })
                 .await;
-                (self.emit)(WorkerEvent::BulkComplete);
+                (self.emit)(WorkerEvent::BulkSettled { path, uids, ok });
             }
             MailRequest::MoveMessages { path, uids, dest } => {
-                self.move_to(path, uids, dest, |e| {
+                let ok = self
+                    .move_to(path.clone(), uids.clone(), dest, |e| {
                     i18n_f("Could not move messages: {e}", &[("e", e)])
                 })
                 .await;
-                (self.emit)(WorkerEvent::BulkComplete);
+                (self.emit)(WorkerEvent::BulkSettled { path, uids, ok });
             }
             MailRequest::PurgeMessages { path, uids } => self.on_purge_messages(path, uids).await,
             MailRequest::EmptyFolder { folder_id, path } => {

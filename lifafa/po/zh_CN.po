@@ -1836,11 +1836,6 @@ msgid "Snooze until"
 msgstr "稍后处理至"
 
 #, fuzzy
-msgid "One message could not be changed on the server."
-msgid_plural "{n} messages could not be changed on the server."
-msgstr[0] "{n} 封邮件无法复制到 {account}：{error}"
-
-#, fuzzy
 msgid "Marking one message as read…"
 msgid_plural "Marking messages as read: {done} of {n}…"
 msgstr[0] "将 {n} 封邮件标记为已读"
@@ -1860,11 +1855,50 @@ msgid "Removing the star from one message…"
 msgid_plural "Removing the star from messages: {done} of {n}…"
 msgstr[0] "从邮件创建过滤规则…"
 
+#, fuzzy
+msgid "Moving one message to {folder}…"
+msgid_plural "Moving messages to {folder}: {done} of {n}…"
+msgstr[0] "正在将 {n} 封邮件移动到 {account}…"
+
+#, fuzzy
+msgid "Erasing one message…"
+msgid_plural "Erasing messages: {done} of {n}…"
+msgstr[0] "正在发送 {n} 封邮件…"
+
+#, fuzzy
+msgid "Adding the tag {tag} to one message…"
+msgid_plural "Adding the tag {tag} to messages: {done} of {n}…"
+msgstr[0] "从邮件创建过滤规则…"
+
+#, fuzzy
+msgid "Removing the tag {tag} from one message…"
+msgid_plural "Removing the tag {tag} from messages: {done} of {n}…"
+msgstr[0] "从邮件创建过滤规则…"
+
+#, fuzzy
+msgid "One message could not be changed on the server."
+msgid_plural "{n} messages could not be changed on the server."
+msgstr[0] "{n} 封邮件无法复制到 {account}：{error}"
+
+#, fuzzy
+msgid "One message could not be moved on the server."
+msgid_plural "{n} messages could not be moved on the server."
+msgstr[0] "{n} 封邮件无法复制到 {account}：{error}"
+
+#, fuzzy
+msgid "One message could not be erased on the server."
+msgid_plural "{n} messages could not be erased on the server."
+msgstr[0] "{n} 封邮件无法复制到 {account}：{error}"
+
 msgid "Could not add the event: {e}"
 msgstr "无法添加事件：{e}"
 
 msgid "Could not add the task: {e}"
 msgstr "无法添加任务：{e}"
+
+#, fuzzy
+msgid "the connection to the server was restarted"
+msgstr "与 {account} 的连接因内部错误而中断，现已重新启动。"
 
 msgid "One message could not be copied to {account}: {error}"
 msgid_plural "{n} messages could not be copied to {account}: {error}"
@@ -4526,6 +4560,13 @@ msgstr[0] "{n} 分钟前"
 
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
+
+msgid "Appearance"
+msgstr "外观"
+
+#, fuzzy
+msgid "Dim past events"
+msgstr "导入到"
 
 msgid "First day of the week"
 msgstr ""
@@ -7438,10 +7479,6 @@ msgstr "翻译"
 msgid "General"
 msgstr "常规"
 
-#. Rendered as Pango markup — a bare "&" breaks it.
-msgid "Appearance"
-msgstr "外观"
-
 #. The sidebar keeps the user's layout and settings; the mode only
 #. folds it, to the account rail's strip or the icon rail.
 msgid "Sidebar"
@@ -9075,6 +9112,15 @@ msgstr ""
 msgid "Message sent, but saving to Sent failed: {e}"
 msgstr "邮件已发送，但保存到已发送失败：{e}"
 
+#, fuzzy
+msgid ""
+"This server does not store tags, so they are kept on this computer only."
+msgstr "此服务器不存储标签，因此 Hylki 仅将其保存在本机"
+
+#, fuzzy
+msgid "Could not tag messages: {e}"
+msgstr "无法为邮件添加标签：{e}"
+
 msgid "Could not update message: {e}"
 msgstr "无法更新邮件：{e}"
 
@@ -9084,11 +9130,6 @@ msgstr "无法更新邮件：{e}"
 
 msgid "Could not change the star: {e}"
 msgstr "无法更改星标：{e}"
-
-#, fuzzy
-msgid ""
-"This server does not store tags, so they are kept on this computer only."
-msgstr "此服务器不存储标签，因此 Hylki 仅将其保存在本机"
 
 msgid "Could not tag message: {e}"
 msgstr "无法为邮件添加标签：{e}"

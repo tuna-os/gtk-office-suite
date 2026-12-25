@@ -93,6 +93,17 @@ prefixes to keep.
 - **Touchpoints it would remove:** `src/worker/compose/build.rs`, and the
   fork's shared prefix list in `src/worker/ids.rs`.
 
+### fix(worker): let a clicked message pass a queued chunk of tags
+
+`leaves_alone` in `src/worker/preempt.rs` lists `SetKeyword` but not
+`SetKeywordMany`, so a body load waits behind the tag chunks of a sweep, up to
+two chunks of 500, on the IMAP worker. A keyword change cannot alter what a
+body fetch returns. The fix is one line:
+`| MailRequest::SetKeywordMany { .. }` beside `SetKeyword`, with a test that
+`reorder_reader_loads` puts a `LoadBody` ahead of a queued chunk.
+
+- **Touchpoints it would remove:** `src/worker/preempt.rs`.
+
 ## Opened
 
 None yet.

@@ -21,7 +21,7 @@ use crate::worker::helper::Transport;
 use crate::worker::ids::hash_uid;
 use crate::worker::offline::Offline;
 use crate::worker::test_support::sample_outgoing;
-use crate::worker::WorkerEvent;
+use crate::worker::{MailRequest, WorkerEvent};
 
 type Events = Rc<RefCell<Vec<WorkerEvent>>>;
 
@@ -232,7 +232,7 @@ async fn mail_is_erased_from_the_trash_and_by_way_of_it() {
     assert!(errors(&events).is_empty());
     assert!(matches!(
         events.borrow().last(),
-        Some(WorkerEvent::BulkComplete)
+        Some(WorkerEvent::BulkSettled { ok: true, .. })
     ));
 }
 
@@ -430,6 +430,126 @@ async fn unsnoozing_mail_no_longer_there_is_done_and_a_failure_is_retried() {
         events.borrow().last(),
         Some(WorkerEvent::Unsnoozed { done: false, .. })
     ));
+}
+
+/// `n` rows cached and resolvable in the Inbox, and their uids.
+fn inbox_rows(w: &mut TutaWorker<impl Fn(WorkerEvent)>, n: usize) -> Vec<u32> {
+    (0..n)
+        .map(|i| {
+            let id = format!("l/{i}");
+            let uid = cache_row(w, "Inbox", &id);
+            w.state.uids.insert(uid, id);
+            uid
+        })
+        .collect()
+}
+
+fn labeled_rows(w: &TutaWorker<impl Fn(WorkerEvent)>) -> usize {
+    w.cache
+        .as_ref()
+        .unwrap()
+        .load_messages(1, "Inbox", folder_id(&w.state, "Inbox"))
+        .iter()
+        .filter(|m| !m.labels.is_empty())
+        .count()
+}
+
+#[tokio::test]
+async fn a_chunk_of_tags_goes_to_the_helper_in_batches() {
+    let (transport, asked) = fake(|op, request| match op {
+        "create_label" => Ok(json!({"id": "t/9"})),
+        "apply_labels" => {
+            let rows: Vec<Value> = request["ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|id| json!({"id": id, "code": null}))
+                .collect();
+            Ok(json!({"outcomes": rows}))
+        }
+        _ => Err("unsupported_operation"),
+    });
+    let (mut w, events) = worker(transport);
+    let uids = inbox_rows(&mut w, 60);
+    let none = vec![String::new(); uids.len()];
+    w.on_set_keyword_many(
+        "Inbox".into(),
+        uids.clone(),
+        none,
+        "hylki-test-many".into(),
+        true,
+    )
+    .await;
+    assert_eq!(
+        ops(&asked),
+        ["create_label", "apply_labels", "apply_labels"]
+    );
+    assert_eq!(labeled_rows(&w), 60);
+    assert!(errors(&events).is_empty());
+    assert!(matches!(
+        events.borrow().as_slice(),
+        [WorkerEvent::TagsSettled { ok: true, uids: settled, .. }] if *settled == uids
+    ));
+}
+
+#[tokio::test]
+async fn a_refused_chunk_of_tags_stops_and_is_said_once() {
+    // The first batch goes, the second is refused.
+    let batches = std::sync::atomic::AtomicUsize::new(0);
+    let (transport, asked) = fake(move |op, request| match op {
+        "create_label" => Ok(json!({"id": "t/9"})),
+        "apply_labels" => {
+            if batches.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+                return Err("helper_failed");
+            }
+            let rows: Vec<Value> = request["ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|id| json!({"id": id, "code": null}))
+                .collect();
+            Ok(json!({"outcomes": rows}))
+        }
+        _ => Err("unsupported_operation"),
+    });
+    let (mut w, events) = worker(transport);
+    let uids = inbox_rows(&mut w, 120);
+    let none = vec![String::new(); uids.len()];
+    w.on_set_keyword_many("Inbox".into(), uids, none, "hylki-test-many".into(), true)
+        .await;
+    assert_eq!(
+        ops(&asked),
+        ["create_label", "apply_labels", "apply_labels"]
+    );
+    // What the helper took is shown; the rest is not.
+    assert_eq!(labeled_rows(&w), 50);
+    assert_eq!(errors(&events).len(), 1, "{:?}", errors(&events));
+    assert!(matches!(
+        events.borrow().last(),
+        Some(WorkerEvent::TagsSettled { ok: false, .. })
+    ));
+}
+
+#[test]
+fn a_clicked_message_goes_ahead_of_a_queued_chunk_of_tags() {
+    let chunk = |from: u32| MailRequest::SetKeywordMany {
+        path: "Inbox".into(),
+        uids: (from..from + 500).collect(),
+        message_ids: vec![String::new(); 500],
+        keyword: "work".into(),
+        add: true,
+    };
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    tx.send(chunk(500)).unwrap();
+    tx.send(MailRequest::LoadBody {
+        message_id: 1,
+        path: "Inbox".into(),
+        uid: 42,
+    })
+    .unwrap();
+    let mut backlog = std::collections::VecDeque::new();
+    let first = crate::worker::preempt::reorder_reader_loads(chunk(0), &mut rx, &mut backlog);
+    assert!(matches!(first, MailRequest::LoadBody { uid: 42, .. }));
 }
 
 #[tokio::test]
@@ -1074,4 +1194,53 @@ async fn one_failed_message_in_a_batch_leaves_the_others() {
     w.on_load_bodies(vec![(1, a), (2, b)], "Work".into()).await;
     assert_eq!(bodies(&events), vec![2]);
     assert_eq!(errors(&events).len(), 1, "{:?}", errors(&events));
+}
+
+// Upstream's sweep sends a big change in chunks and waits for each answer:
+// without it the next chunk never goes.
+#[tokio::test]
+async fn every_chunk_of_a_sweep_is_answered() {
+    let (transport, _) = fake(|_, _| Err("unsupported_operation"));
+    let (mut w, events) = worker(transport);
+    let uid = cache_row(&w, "Work", "w/1");
+    w.state.uids.insert(uid, "w/1".into());
+    let path = || "Work".to_string();
+    let uids = || vec![uid];
+    let dest = || "Inbox".to_string();
+    for request in [
+        MailRequest::MoveMessages {
+            path: path(),
+            uids: uids(),
+            dest: dest(),
+        },
+        MailRequest::MarkHamMany {
+            path: path(),
+            uids: uids(),
+            dest: dest(),
+        },
+        MailRequest::PurgeMessages {
+            path: path(),
+            uids: uids(),
+        },
+    ] {
+        events.borrow_mut().clear();
+        w.handle(request).await;
+        assert!(matches!(
+            events.borrow().last(),
+            Some(WorkerEvent::BulkSettled { ok: false, .. })
+        ));
+    }
+    events.borrow_mut().clear();
+    w.handle(MailRequest::SetKeywordMany {
+        path: path(),
+        uids: uids(),
+        message_ids: vec![String::new()],
+        keyword: "Work".into(),
+        add: true,
+    })
+    .await;
+    assert!(matches!(
+        events.borrow().last(),
+        Some(WorkerEvent::TagsSettled { ok: false, .. })
+    ));
 }
