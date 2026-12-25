@@ -4,9 +4,9 @@
 //! The room lists are ordered by this timestamp.
 //!
 //! The SDK's [`LatestEventValue`] cannot be used as it is: it also picks
-//! notices, polls, call events, edits and local echoes, which do not move a
-//! room up. When the value does not count, the newest event that does is
-//! looked up in the event cache.
+//! events that do not move a room up, like notices, polls, call events, edits,
+//! thread replies and local echoes. When the value does not count, the newest
+//! event that does is looked up in the event cache.
 
 use matrix_sdk::{
     Room as MatrixRoom, deserialized_responses::TimelineEvent, latest_events::LatestEventValue,
@@ -26,19 +26,32 @@ use tracing::warn;
 
 /// The timestamp of the given event, if it counts as activity in a room.
 ///
-/// Messages other than notices and edits, stickers, and changes of our own
-/// membership towards joining the room count.
+/// Messages, stickers, and changes of our own membership towards joining the
+/// room count. Like in the live timeline, in-thread replies do not count, and
+/// neither do edits, notices and message types that the timeline hides.
 fn activity_timestamp(event: &TimelineEvent, own_user_id: &UserId) -> Option<u64> {
     let counts = match event.raw().deserialize().ok()? {
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
             SyncMessageLikeEvent::Original(message),
         )) => {
-            !matches!(message.content.msgtype, MessageType::Notice(_))
-                && !matches!(message.content.relates_to, Some(Relation::Replacement(_)))
+            matches!(
+                message.content.msgtype,
+                MessageType::Audio(_)
+                    | MessageType::Emote(_)
+                    | MessageType::File(_)
+                    | MessageType::Image(_)
+                    | MessageType::Location(_)
+                    | MessageType::ServerNotice(_)
+                    | MessageType::Text(_)
+                    | MessageType::Video(_)
+            ) && !matches!(
+                message.content.relates_to,
+                Some(Relation::Replacement(_) | Relation::Thread(_))
+            )
         }
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Sticker(
-            SyncMessageLikeEvent::Original(_),
-        )) => true,
+            SyncMessageLikeEvent::Original(sticker),
+        )) => !matches!(sticker.content.relates_to, Some(Relation::Thread(_))),
         AnySyncTimelineEvent::State(AnySyncStateEvent::RoomMember(member)) => {
             member.state_key() == own_user_id
                 && match member {
@@ -243,6 +256,73 @@ mod tests {
         }
         for event in [member(1, OWN, "ban"), member(1, OTHER, "invite")] {
             assert_eq!(activity_timestamp(&event, own_user_id), None);
+        }
+    }
+
+    fn threaded(event_type: &str, ts: u64, mut content: Value) -> TimelineEvent {
+        content["m.relates_to"] = json!({ "rel_type": "m.thread", "event_id": "$event1" });
+        event(ts, event_type, &content, None)
+    }
+
+    #[test]
+    fn thread_replies_do_not_count() {
+        // The live timeline hides in-thread replies.
+        let message_reply = threaded(
+            "m.room.message",
+            20,
+            json!({ "msgtype": "m.text", "body": "hello" }),
+        );
+        let sticker_reply = threaded(
+            "m.sticker",
+            30,
+            json!({ "body": "hi", "url": "mxc://example.org/a", "info": {} }),
+        );
+
+        assert_eq!(
+            activity(&[message(10, "m.text"), message_reply, sticker_reply]),
+            10
+        );
+    }
+
+    #[test]
+    fn only_message_types_shown_in_the_timeline_count() {
+        let own_user_id = user_id!("@me:example.org");
+        let message_with = |mut content: Value| {
+            content["body"] = "hello".into();
+            event(1, "m.room.message", &content, None)
+        };
+        let url = "mxc://example.org/a";
+
+        for content in [
+            json!({ "msgtype": "m.audio", "url": url }),
+            json!({ "msgtype": "m.emote" }),
+            json!({ "msgtype": "m.file", "url": url }),
+            json!({ "msgtype": "m.image", "url": url }),
+            json!({ "msgtype": "m.location", "geo_uri": "geo:0,0" }),
+            json!({ "msgtype": "m.server_notice", "server_notice_type": "m.custom" }),
+            json!({ "msgtype": "m.text" }),
+            json!({ "msgtype": "m.video", "url": url }),
+        ] {
+            let event = message_with(content.clone());
+            assert_eq!(
+                activity_timestamp(&event, own_user_id),
+                Some(1),
+                "{content}"
+            );
+        }
+
+        for content in [
+            json!({ "msgtype": "m.notice" }),
+            json!({
+                "msgtype": "m.key.verification.request",
+                "from_device": "DEVICE",
+                "methods": ["m.sas.v1"],
+                "to": OWN,
+            }),
+            json!({ "msgtype": "org.example.custom" }),
+        ] {
+            let event = message_with(content.clone());
+            assert_eq!(activity_timestamp(&event, own_user_id), None, "{content}");
         }
     }
 
