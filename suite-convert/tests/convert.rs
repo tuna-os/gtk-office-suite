@@ -121,6 +121,36 @@ fn csv_to_xlsx_and_back_keeps_the_values_and_formulas_evaluate() {
 }
 
 #[test]
+fn csv_output_quotes_embedded_quotes_newlines_and_carriage_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write(
+        dir.path(),
+        "a.csv",
+        "q,n\n\"say \"\"hi\"\"\",\"line1\nline2\"\nplain,\"a\rb\"\n",
+    );
+    let xlsx = dir.path().join("a.xlsx").to_string_lossy().into_owned();
+    let back = dir.path().join("b.csv").to_string_lossy().into_owned();
+    assert_eq!(code(&run(&[&csv, &xlsx])), 0);
+    assert_eq!(code(&run(&[&xlsx, &back])), 0);
+    let text = std::fs::read_to_string(&back).unwrap();
+    assert_eq!(
+        text,
+        "q,n\r\n\"say \"\"hi\"\"\",\"line1\nline2\"\r\nplain,\"a\rb\"\r\n"
+    );
+}
+
+#[test]
+fn csv_output_of_a_sheet_with_no_cells_is_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write(dir.path(), "empty.csv", "");
+    let xlsx = dir.path().join("e.xlsx").to_string_lossy().into_owned();
+    let back = dir.path().join("e2.csv").to_string_lossy().into_owned();
+    assert_eq!(code(&run(&[&csv, &xlsx])), 0);
+    assert_eq!(code(&run(&[&xlsx, &back])), 0);
+    assert_eq!(std::fs::read_to_string(&back).unwrap(), "");
+}
+
+#[test]
 fn report_loss_prints_json_and_the_budget_gates_the_exit() {
     let dir = tempfile::tempdir().unwrap();
     let md = write(dir.path(), "a.md", "plain\n");
