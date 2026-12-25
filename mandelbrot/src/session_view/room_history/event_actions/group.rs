@@ -434,6 +434,19 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                 }
             }
             MessageType::File(_) => {
+                // Open message's file in another app.
+                action_group.add_action_entries([gio::ActionEntry::builder("file-open")
+                    .activate(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_, _, _| {
+                            spawn!(async move {
+                                imp.open_file().await;
+                            });
+                        }
+                    ))
+                    .build()]);
+
                 // Save message's file.
                 action_group.add_action_entries([gio::ActionEntry::builder("file-save")
                     .activate(clone!(
@@ -714,6 +727,30 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         let client = session.client();
         media_message
             .save_to_file(&event.timestamp(), &client, &*self.obj())
+            .await;
+    }
+
+    /// Open the file of this row in another app.
+    async fn open_file(&self)
+    where
+        Self::Type: IsA<gtk::Widget>,
+    {
+        let Some(event) = self.event() else {
+            error!("Could not open file of timeline item that is not an event");
+            return;
+        };
+        let Some(session) = event.room().session() else {
+            // Should only happen if the process is being closed.
+            return;
+        };
+        let Some(media_message) = event.media_message() else {
+            error!("Could not open file for non-media event");
+            return;
+        };
+
+        let client = session.client();
+        media_message
+            .open(&event.timestamp(), &client, &*self.obj())
             .await;
     }
 

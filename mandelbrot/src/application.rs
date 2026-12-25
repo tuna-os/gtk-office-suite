@@ -25,7 +25,10 @@ use crate::{
     spawn,
     system_settings::SystemSettings,
     toast,
-    utils::{BoundObjectWeakRef, LoadingState, OneshotNotifier, matrix::MatrixIdUri},
+    utils::{
+        BoundObjectWeakRef, LoadingState, OneshotNotifier,
+        matrix::{MatrixIdUri, remove_opened_files},
+    },
 };
 
 /// The key for the current session setting.
@@ -164,6 +167,9 @@ mod imp {
         fn startup(&self) {
             self.parent_startup();
 
+            // Left over if the last run did not shut down cleanly.
+            remove_opened_files();
+
             // Hold the application in the background only after registration so
             // `g_application_hold()` does not fire before `is_registered`.
             self.sync_background_hold();
@@ -205,6 +211,9 @@ mod imp {
             for call_manager in self.session_list.call_managers() {
                 call_manager.close_inhibitor();
             }
+
+            // Decrypted copies must not outlive the app.
+            remove_opened_files();
 
             self.parent_shutdown();
         }
