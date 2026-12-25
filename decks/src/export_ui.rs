@@ -122,6 +122,7 @@ pub(crate) fn register(app: &adw::Application, window: &adw::ApplicationWindow, 
         act.connect_activate(share_to_chat(ctl, window));
         suite_common::chat_share::enable_while_running(&act);
         app.add_action(&act);
+        suite_common::actions::register_labels(&[("app.share-to-chat", &suite_common::i18n("Share to Chat…"))]);
     }
     {
         let (ctl, win) = (ctl.clone(), window.clone());

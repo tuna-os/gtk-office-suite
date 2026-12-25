@@ -844,7 +844,8 @@ fn accel_display(accel: &str) -> Option<String> {
     gtk::accelerator_parse(accel).map(|(key, mods)| gtk::accelerator_get_label(key, mods).to_string())
 }
 
-/// Collect every parameterless app action as a palette entry. Actions
+/// Collect every enabled parameterless app action as a palette entry; a
+/// disabled one would do nothing when chosen. Actions
 /// without a registered label surface as "unlabeled: app.x" — the palette
 /// coverage test asserts none exist, which forces new actions to be named.
 fn collect_palette_entries(app: &adw::Application) -> Vec<palette::PaletteEntry> {
@@ -858,6 +859,7 @@ fn collect_palette_entries(app: &adw::Application) -> Vec<palette::PaletteEntry>
         .list_actions()
         .into_iter()
         .filter(|name| app.action_parameter_type(name).is_none())
+        .filter(|name| app.is_action_enabled(name))
         .filter(|name| !FORWARDING_TARGETS.contains(&name.as_str()))
         .map(|name| {
             let full = format!("app.{name}");
@@ -1150,6 +1152,22 @@ mod tests {
         assert_eq!(saved_scheme("dark", false), Some(adw::ColorScheme::ForceDark));
         assert_eq!(saved_scheme("default", true), Some(adw::ColorScheme::ForceDark));
         assert_eq!(saved_scheme("default", false), None);
+    }
+
+    /// A disabled action (Share to Chat without Mandelbrot) is not offered.
+    #[test]
+    fn the_palette_lists_only_enabled_actions() {
+        crate::gtk_test::run(|| {
+            let app = adw::Application::builder().flags(gio::ApplicationFlags::NON_UNIQUE).build();
+            app.register(gio::Cancellable::NONE).expect("register");
+            let action = gio::SimpleAction::new("share-to-chat", None);
+            app.add_action(&action);
+            let names = || collect_palette_entries(&app).into_iter().map(|e| e.name).collect::<Vec<_>>();
+            action.set_enabled(false);
+            assert!(!names().contains(&"app.share-to-chat".to_string()));
+            action.set_enabled(true);
+            assert!(names().contains(&"app.share-to-chat".to_string()));
+        });
     }
 
     #[test]
