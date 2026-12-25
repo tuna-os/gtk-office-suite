@@ -73,6 +73,7 @@ fn the_pusher_sends_event_ids_only() {
 }
 
 const DISTRIBUTOR: &str = "org.unifiedpush.Distributor.test";
+const ACTIVATABLE_DISTRIBUTOR: &str = "org.unifiedpush.Distributor.activatable";
 
 const DISTRIBUTOR_XML: &str = r#"<node>
   <interface name="org.unifiedpush.Distributor1">
@@ -115,6 +116,15 @@ struct Fixture {
 
 impl Fixture {
     fn new(dir: &Path) -> Self {
+        // Distributors that the bus can start: one that does not run, and the
+        // one that does.
+        for name in [ACTIVATABLE_DISTRIBUTOR, DISTRIBUTOR] {
+            std::fs::write(
+                dir.join(format!("{name}.service")),
+                format!("[D-BUS Service]\nName={name}\nExec=/bin/false\n"),
+            )
+            .unwrap();
+        }
         let bus = SessionBus::start(dir);
         let app = connect(bus.address());
         let distributor = connect(bus.address());
@@ -143,9 +153,17 @@ impl Fixture {
                 &node.lookup_interface(DISTRIBUTOR_INTERFACE).unwrap(),
             )
             .method_call(move |_, _, _, _, method, parameters, invocation| {
+                let refused = parameters
+                    .get::<(String, String, String)>()
+                    .is_some_and(|(_, token, _)| token == "refused");
                 seen.borrow_mut().push((method.to_owned(), parameters));
-                let reply =
-                    (method == "Register").then(|| ("REGISTRATION_SUCCEEDED", "").to_variant());
+                let reply = (method == "Register").then(|| {
+                    if refused {
+                        ("REGISTRATION_FAILED", "Not allowed").to_variant()
+                    } else {
+                        ("REGISTRATION_SUCCEEDED", "").to_variant()
+                    }
+                });
                 invocation.return_value(reply.as_ref());
             })
             .build()
@@ -250,7 +268,10 @@ fn the_distributor_sets_the_endpoint_and_can_unregister() {
 #[test]
 fn a_distributor_is_found_by_name_and_gets_register_and_unregister() {
     run(async |f| {
-        assert_eq!(distributors(&f.app).await.unwrap(), [DISTRIBUTOR]);
+        assert_eq!(
+            distributors(&f.app).await.unwrap(),
+            [ACTIVATABLE_DISTRIBUTOR, DISTRIBUTOR]
+        );
 
         register(&f.app, DISTRIBUTOR, "org.example.App", "token", "Account")
             .await
@@ -272,4 +293,19 @@ fn a_distributor_is_found_by_name_and_gets_register_and_unregister() {
         assert_eq!(calls[1].0, "Unregister");
         assert_eq!(calls[1].1, ("token",).to_variant());
     });
+}
+
+#[test]
+fn a_refused_registration_gives_the_reason_of_the_distributor() {
+    run(async |f| {
+        let result = register(&f.app, DISTRIBUTOR, "org.example.App", "refused", "Account").await;
+        assert_eq!(result, Err("Not allowed".to_owned()));
+    });
+}
+
+#[test]
+fn the_registrations_do_not_show_their_secrets() {
+    let mut registrations = Registrations::default();
+    registrations.insert("secret-token".to_owned(), "session".to_owned());
+    assert_eq!(format!("{registrations:?}"), "Registrations { .. }");
 }

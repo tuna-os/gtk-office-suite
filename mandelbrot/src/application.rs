@@ -38,6 +38,13 @@ pub(crate) const SETTINGS_KEY_RUN_IN_BACKGROUND: &str = "run-in-background";
 /// The time to wait for a session, for a reply typed in a notification, for a
 /// push or for files to share.
 const SESSION_TIMEOUT: Duration = Duration::from_secs(60);
+/// The time a push waits for its session. Short in the tests, so that one can
+/// wait it out.
+const PUSH_SESSION_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_secs(2)
+} else {
+    SESSION_TIMEOUT
+};
 /// The name of the application.
 pub(crate) const APP_NAME: &str = "Mandelbrot";
 /// The URL of the homepage of the application.
@@ -65,7 +72,7 @@ mod imp {
         last_network_state: Cell<NetworkState>,
         /// The `UnifiedPush` registrations of the sessions. Always empty until
         /// push can be turned on.
-        push_registrations: Rc<RefCell<crate::unified_push::Registrations>>,
+        pub(super) push_registrations: Rc<RefCell<crate::unified_push::Registrations>>,
         /// Keeps the application alive with no window open when background
         /// running is enabled (INTEGRATION-PLAN B5).
         pub(super) background_hold: RefCell<Option<gio::ApplicationHoldGuard>>,
@@ -1125,7 +1132,7 @@ mod imp {
 
         /// Handle an incoming push notification `(session_id, room_id,
         /// event_id)` without opening a window.
-        async fn handle_push_notification(
+        pub(crate) async fn handle_push_notification(
             &self,
             session_id: String,
             room_id: OwnedRoomId,
@@ -1135,9 +1142,11 @@ mod imp {
             // application alive until the notification is drawn.
             let _hold = self.obj().hold();
 
-            let session =
-                glib::future_with_timeout(SESSION_TIMEOUT, self.resolve_ready_session(&session_id))
-                    .await;
+            let session = glib::future_with_timeout(
+                PUSH_SESSION_TIMEOUT,
+                self.resolve_ready_session(&session_id),
+            )
+            .await;
             let Ok(Some(session)) = session else {
                 warn!(
                     session = session_id,
@@ -1244,6 +1253,12 @@ impl Application {
             .property("flags", gio::ApplicationFlags::HANDLES_OPEN)
             .property("resource-base-path", Some("/org/tunaos/mandelbrot/"))
             .build()
+    }
+
+    /// The `UnifiedPush` registrations, for tests that cannot register.
+    #[cfg(test)]
+    pub(crate) fn push_registrations(&self) -> &RefCell<crate::unified_push::Registrations> {
+        &self.imp().push_registrations
     }
 
     /// The application settings.

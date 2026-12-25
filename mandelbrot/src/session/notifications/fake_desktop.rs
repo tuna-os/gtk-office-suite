@@ -64,7 +64,8 @@ impl SessionBus {
             format!(
                 r#"<busconfig>
   <type>session</type>
-  <listen>unix:dir={}</listen>
+  <listen>unix:dir={0}</listen>
+  <servicedir>{0}</servicedir>
   <policy context="default">
     <allow send_destination="*" eavesdrop="true"/>
     <allow eavesdrop="true"/>
