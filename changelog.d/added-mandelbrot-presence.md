@@ -1,0 +1,1 @@
+- Mandelbrot: the header of a direct chat shows whether the other person is online, away or offline, when the homeserver says so (#3272).
