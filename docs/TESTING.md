@@ -139,7 +139,7 @@ required contexts, and why each other job is optional, is in
 | `gui-tests.yml` → `smoke` | push/PR to main, daily 06:00 UTC, manual | yes | tier 2 under Xvfb: the affected apps on a PR, every app otherwise; a newer push to main cancels an older one |
 | `gui-tests.yml` → `vlm-audit` | Mondays 06:00 UTC, manual | no | tier 3 + screenshot artifacts |
 | `gui-container.yml` | container file changes, weekly, `gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=build-gui-test-image` | yes (for itself) | builds/verifies/publishes the GUI test image |
-| `feature-verification.yml` | `verify-video` label, manual | yes | records journeys in the container, posts the clips on the PR; without the label no job starts |
+| `feature-verification.yml` | `verify-video` label | yes | records journeys in the container, posts the clips on the PR; without the label no job starts |
 
 On a pull request, `ci.yml` (check, clippy, the Rust and Python tests, the
 interop corpus, the Flatpak builds) and `gui-tests.yml`'s `smoke` journeys run
@@ -161,7 +161,7 @@ three checks report on every PR and can be required. `render-parity.yml`
 asks once (`Render scope`) and starts lab jobs only for the apps reached; its
 two report jobs run on every PR and fail when the scope or a lab in scope did
 not succeed, so they are its verdict. A docs-only PR starts no lab; push to
-`main`, the nightly schedule and a dispatch render every app. A draft PR
+`main`, the nightly schedule and a requested run render every app. A draft PR
 renders nothing in either workflow unless it carries the `render-ci` label
 (#2921): the scope comes out empty, as for a docs-only PR, so the checks
 still report. The label takes effect on the next push, and marking the
