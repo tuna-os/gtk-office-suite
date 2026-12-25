@@ -5,6 +5,8 @@
 //! keyword's. Listings carry each message's labels by name (see
 //! `header_labels`), which is how a tag set in Tuta's own app shows here.
 
+use std::collections::HashMap;
+
 use super::TutaWorker;
 use crate::config::{Tag, TAG_COLORS};
 use crate::i18n::i18n_f;
@@ -64,8 +66,26 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
     /// Put a tag on a message or take it off, as labels on the server. A
     /// tag Hylki kept on this computer before Tuta labels were reachable
     /// comes off here too.
-    /// [`on_set_keyword`](Self::on_set_keyword) for a chunk of a sweep,
-    /// answered once for all of it.
+    pub(super) async fn on_set_keyword(
+        &mut self,
+        path: String,
+        uid: u32,
+        message_id: String,
+        keyword: String,
+        add: bool,
+    ) {
+        let messages = [(uid, message_id)];
+        if let Err(e) = self.tag(&path, &messages, &keyword, add).await {
+            (self.emit)(WorkerEvent::error(i18n_f(
+                "Could not tag message: {e}",
+                &[("e", &e.message())],
+            )));
+        }
+        (self.emit)(WorkerEvent::TagSettled { path, uid, keyword });
+    }
+
+    /// [`on_set_keyword`](Self::on_set_keyword) for a chunk of a sweep: the
+    /// helper takes it in batches, with one answer and at most one notice.
     pub(super) async fn on_set_keyword_many(
         &mut self,
         path: String,
@@ -74,11 +94,14 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
         keyword: String,
         add: bool,
     ) {
-        let mut ok = true;
-        for (&uid, message_id) in uids.iter().zip(message_ids) {
-            ok &= self
-                .on_set_keyword(path.clone(), uid, message_id, keyword.clone(), add)
-                .await;
+        let messages: Vec<(u32, String)> = uids.iter().copied().zip(message_ids).collect();
+        let tagged = self.tag(&path, &messages, &keyword, add).await;
+        let ok = tagged.is_ok();
+        if let Err(e) = tagged {
+            (self.emit)(WorkerEvent::error(i18n_f(
+                "Could not tag messages: {e}",
+                &[("e", &e.message())],
+            )));
         }
         (self.emit)(WorkerEvent::TagsSettled {
             path,
@@ -88,74 +111,82 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
         });
     }
 
-    pub(super) async fn on_set_keyword(
+    /// Put the tag on `messages` (uid, Message-ID) of `path`, or take it
+    /// off, and have the cache follow what the helper applied. The failure,
+    /// when not every message went.
+    async fn tag(
         &mut self,
-        path: String,
-        uid: u32,
-        message_id: String,
-        keyword: String,
+        path: &str,
+        messages: &[(u32, String)],
+        keyword: &str,
         add: bool,
-    ) -> bool {
+    ) -> Result<(), HelperError> {
         let account_id = self.account_id;
-        let (name, color) = label_for(&keyword, &crate::config::load_tags());
-        let labeled = self.label(&path, uid, &name, &keyword, &color, add).await;
-        let ok = labeled.is_ok();
-        match labeled {
-            Ok(names) => {
-                if let Some(c) = self.cache.as_ref() {
-                    let names: Vec<String> = names
-                        .iter()
-                        .map(|n| crate::mail::mutf7::encode(n))
-                        .collect();
-                    c.set_gmail_label(account_id, &path, uid, &names, add);
+        let (name, color) = label_for(keyword, &crate::config::load_tags());
+        let uids: Vec<u32> = messages.iter().map(|(uid, _)| *uid).collect();
+        let (applied, names, failed) =
+            match self.label(path, &uids, &name, keyword, &color, add).await {
+                Ok(labeled) => labeled,
+                Err(e) => (Vec::new(), Vec::new(), Some(e)),
+            };
+        if let Some(c) = self.cache.as_ref() {
+            let names: Vec<String> = names
+                .iter()
+                .map(|n| crate::mail::mutf7::encode(n))
+                .collect();
+            c.in_one_transaction(|c| {
+                for (uid, message_id) in messages.iter().filter(|(u, _)| applied.contains(u)) {
+                    c.set_gmail_label(account_id, path, *uid, &names, add);
                     if !add {
-                        c.set_keyword(account_id, &path, uid, &keyword, false);
+                        c.set_keyword(account_id, path, *uid, keyword, false);
                         if !message_id.is_empty() {
-                            c.set_local_tag(account_id, &message_id, &keyword, false);
+                            c.set_local_tag(account_id, message_id, keyword, false);
                         }
                     }
                 }
-            }
-            Err(e) => {
+            });
+        }
+        match failed {
+            Some(e) => {
                 tracing::warn!(
-                    "[account {account_id}] could not {} a tag in {path}: {}",
+                    "[account {account_id}] could not {} a tag on {} message(s) in {path}: {}",
                     if add { "put on" } else { "take off" },
+                    uids.len() - applied.len(),
                     e.code
                 );
-                (self.emit)(WorkerEvent::error(i18n_f(
-                    "Could not tag message: {e}",
-                    &[("e", &e.message())],
-                )));
+                Err(e)
             }
+            None => Ok(()),
         }
-        (self.emit)(WorkerEvent::TagSettled {
-            path,
-            uid,
-            keyword,
-        });
-        ok
     }
 
-    /// Put the label `name` on the message `uid` in `path`, made first in
+    /// Put the label `name` on the messages `uids` in `path`, made first in
     /// `color` if there is none, or take off every label standing for the
-    /// tag. The names put on or taken off.
+    /// tag. The uids it was done for, the names put on or taken off, and
+    /// the failure that stopped the rest, if one did.
     async fn label(
         &mut self,
         path: &str,
-        uid: u32,
+        uids: &[u32],
         name: &str,
         keyword: &str,
         color: &str,
         add: bool,
-    ) -> Result<Vec<String>, HelperError> {
+    ) -> Result<(Vec<u32>, Vec<String>, Option<HelperError>), HelperError> {
         let standing: Vec<LabelRow> = standing_for(self.state.labels.values(), name, keyword)
             .into_iter()
             .cloned()
             .collect();
         if !add && standing.is_empty() {
-            return Ok(Vec::new());
+            return Ok((uids.to_vec(), Vec::new(), None));
         }
-        let id = self.resolve(path, uid).await?;
+        let mut ids = Vec::with_capacity(uids.len());
+        let mut by_id = HashMap::new();
+        for &uid in uids {
+            let id = self.resolve(path, uid).await?;
+            by_id.insert(id.clone(), uid);
+            ids.push(id);
+        }
         let client = self.state.client(&self.account)?;
         let (put, taken) = if add {
             let label = match standing.first() {
@@ -176,15 +207,17 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
         } else {
             (Vec::new(), standing)
         };
-        let ids = |labels: &[LabelRow]| labels.iter().map(|l| l.id.clone()).collect::<Vec<_>>();
-        let (add_ids, remove_ids) = (ids(&put), ids(&taken));
-        let (_, failed) = run(move || Ok(apply_labels(&client, &[id], &add_ids, &remove_ids)))
+        let ids_of = |labels: &[LabelRow]| labels.iter().map(|l| l.id.clone()).collect::<Vec<_>>();
+        let (add_ids, remove_ids) = (ids_of(&put), ids_of(&taken));
+        let (applied, failed) = run(move || Ok(apply_labels(&client, &ids, &add_ids, &remove_ids)))
             .await
             .unwrap_or_else(|e| (Vec::new(), Some(e)));
-        if let Some(e) = failed {
-            return Err(e);
-        }
-        Ok(put.iter().chain(&taken).map(|l| l.name.clone()).collect())
+        let applied = applied
+            .iter()
+            .filter_map(|id| by_id.get(id).copied())
+            .collect();
+        let names = put.iter().chain(&taken).map(|l| l.name.clone()).collect();
+        Ok((applied, names, failed))
     }
 
     /// The account's labels, as the tags they stand for (#166). Counts are
