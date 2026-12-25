@@ -208,10 +208,7 @@ class FeatureVerificationCredentials(unittest.TestCase):
 # or a new job, that grants write there fails the test; so does an entry whose job
 # no longer needs it, so a fix has to delete its line here.
 DISPATCH_WRITE_KNOWN = {
-    ("autorelease.yml", "release"),
     ("feature-verification.yml", "publish"),
-    ("gui-container.yml", "publish"),
-    ("lifafa-upstream-sync.yml", "sync"),
     ("render-parity.yml", "report-post"),
     ("render-parity.yml", "export-report-post"),
     ("render-real.yml", "publish"),
@@ -333,6 +330,13 @@ REQUESTED = {
     "publish-mandelbrot.yml": "mandelbrot-v",
     "release-evidence.yml": "v",
 }
+# Workflows that only make sense on main, and the request a person sends by
+# hand to start each. No workflow sends these.
+MAIN_ONLY = {
+    "autorelease.yml": "cut-release",
+    "gui-container.yml": "build-gui-test-image",
+    "lifafa-upstream-sync.yml": "sync-lifafa-upstream",
+}
 # The API's commit for a tag, annotated or not. `commits/tags/$TAG` answered 422
 # for the annotated v2.1.65, which would stop every release at its guard.
 TAG_LOOKUP = '"repos/$GITHUB_REPOSITORY/commits/$TAG"'
@@ -358,7 +362,20 @@ class DefaultBranchPublishers(unittest.TestCase):
             name for name, wf in self.workflows.items()
             if "repository_dispatch" in triggers(wf)
         }
-        self.assertEqual(requested, set(REQUESTED))
+        self.assertEqual(requested, set(REQUESTED) | set(MAIN_ONLY))
+
+    def test_a_main_only_workflow_is_started_by_hand_only_on_main(self):
+        for name, kind in MAIN_ONLY.items():
+            wf = self.workflows[name]
+            with self.subTest(workflow=name):
+                self.assertNotIn("workflow_dispatch", triggers(wf))
+                self.assertFalse(runs_a_chosen_ref(wf))
+                on = wf.get(True, wf.get("on"))
+                self.assertEqual(on["repository_dispatch"], {"types": [kind]})
+        self.assertEqual(
+            self.workflows["gui-container.yml"]["jobs"]["publish"]["if"],
+            "github.event_name != 'pull_request'",
+        )
 
     def test_only_main_s_copy_ever_runs(self):
         for name in [*REQUESTED, "lifafa-release.yml"]:
@@ -478,8 +495,11 @@ class DefaultBranchPublishers(unittest.TestCase):
         sent = {
             kind for wf in self.workflows.values()
             for _, line in run_scripts(wf) for kind in DISPATCH_EVENT.findall(line)
+            # An error message naming the command sends nothing.
+            if not line.lstrip().startswith('echo "::error::')
         }
-        self.assertEqual(sent, set(received))
+        self.assertLessEqual(sent, set(received))
+        self.assertEqual(set(received) - sent, set(MAIN_ONLY.values()))
 
 
 class LifafaRelease(unittest.TestCase):

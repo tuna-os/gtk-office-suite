@@ -130,7 +130,7 @@ sweep.
 ## How upstream is followed
 
 The suite's `.github/workflows/lifafa-upstream-sync.yml` runs every Monday and
-on demand. It runs `fork/sync-upstream.sh`, which applies upstream's changes
+on demand (`gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=sync-lifafa-upstream`). It runs `fork/sync-upstream.sh`, which applies upstream's changes
 since the commit in `fork/UPSTREAM_BASE` to `lifafa/` with a three-way merge,
 and records the new base. It then opens a pull request with the result. When
 upstream's change conflicts with the fork's, the conflicting files keep their
