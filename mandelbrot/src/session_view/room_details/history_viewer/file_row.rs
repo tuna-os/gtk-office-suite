@@ -148,3 +148,6 @@ impl Default for FileRow {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests;
