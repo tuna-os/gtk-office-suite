@@ -77,6 +77,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
 webp = { version = "0.3", default-features = false }
 zeroize = "1"
+# Spell checking in the composer (#3268), the engine Letters uses.
+zspell = "0.5"
 # The thumbnail embedded in a document to send. The reads are bounded by
 # `suite_common_core::zip_guard`, which has the same dependency.
 zip = { version = "9", default-features = false }

@@ -18,6 +18,11 @@
       <summary>Enable markdown formatting</summary>
       <description>Whether messages should be processed as markdown when sending them</description>
     </key>
+    <key name="spell-checking-enabled" type="b">
+      <default>true</default>
+      <summary>Check spelling</summary>
+      <description>Whether misspelled words are underlined in the message composer</description>
+    </key>
     <key name="run-in-background" type="b">
       <default>false</default>
       <summary>Run in background</summary>

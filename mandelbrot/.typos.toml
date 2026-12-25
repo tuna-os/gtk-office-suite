@@ -1,6 +1,10 @@
 [default]
-# A JWK test key in bridges/src/message.rs: base64, not words.
-extend-ignore-re = ["qcHVMSgYg-71CauWBezXI5qkaRb0LuIy-Wx5kIaHMIA"]
+# A JWK test key in bridges/src/message.rs: base64, not words. And the blocks
+# of the spell-checking tests (#3268), which misspell words on purpose.
+extend-ignore-re = [
+  "qcHVMSgYg-71CauWBezXI5qkaRb0LuIy-Wx5kIaHMIA",
+  "(?s)// typos:off.*?// typos:on",
+]
 
 [default.extend-identifiers]
 ae7ede32 = "ae7ede32" # an Element Call git revision quoted in CONFORMANCE.md
