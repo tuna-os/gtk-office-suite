@@ -17,9 +17,10 @@ Steps:
               window and return through the call bar
   leave-call  press "Leave Call"
   wait-name   wait until an accessible with the given name is showing
+              (--contains: with the given text anywhere in its name)
   press       press the button with the given name
   choose-room  search a room in the Share to Chat dialog and choose it
-  close-window  press the window's own Close button (a dialog's is skipped)
+  close-window  press Close buttons until the main window is hidden
 """
 
 import argparse
@@ -94,7 +95,8 @@ def action_names(node):
         action = node.get_action_iface()
         if action is None:
             return []
-        # The iface is the node itself: its get_name() is the Accessible's own method.
+        # Not get_name(): the binding returns the accessible itself here, whose
+        # get_name() is the accessible's name and takes no index.
         return [action.get_action_name(i) for i in range(action.get_n_actions())]
     except GLib.Error:
         return []
@@ -171,7 +173,8 @@ class Driver:
             self.dump(f"no-action-{label}")
             raise SystemExit(f"{label}: {describe(node)} has no action")
         index = next(
-            (i for i, name in enumerate(names) if name in ("click", "activate", "press")), 0
+            (i for i, name in enumerate(names) if name in ("click", "activate", "press", "toggle")),
+            0,
         )
         log(f"pressing {label}: {describe(node)} via {names[index] if names else index!r}")
         node.get_action_iface().do_action(index)
@@ -202,7 +205,21 @@ def named(*names, roles=None):
     return predicate
 
 
+def name_contains(text):
+    wanted = text.lower()
+
+    def predicate(node):
+        try:
+            return wanted in (node.get_name() or "").lower()
+        except GLib.Error:
+            return False
+
+    return predicate
+
+
 BUTTON = ("push button", "toggle button", "button")
+CHECKABLE = ("switch", "toggle button", "check box")
+TOP_LEVEL = ("frame", "window", "application")
 
 
 def editable_in(driver, label_names):
@@ -236,28 +253,68 @@ def wait_editable(driver, label_names, timeout):
     raise SystemExit(f"timed out waiting for the {label_names[0]!r} entry")
 
 
+def becomes(condition, timeout=5):
+    """Whether `condition()` comes true within `timeout` seconds."""
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)  # pacing: poll interval
+    return True
+
+
+def nearest_button(node, name):
+    """The showing button called `name` of the dialog or page that holds `node`.
+
+    Other parts of the window can have a button of that name too, so look in
+    the nearest ancestor of `node` that contains one, and stop before the
+    top-level window.
+    """
+    is_wanted = named(name, roles=BUTTON)
+    try:
+        ancestor = node.get_parent()
+        while ancestor is not None and ancestor.get_role_name() not in TOP_LEVEL:
+            for candidate, _ in walk(ancestor):
+                if is_wanted(candidate) and is_showing(candidate) and action_names(candidate):
+                    return candidate
+            ancestor = ancestor.get_parent()
+    except GLib.Error:
+        pass
+    return None
+
+
+def turn_auto_discovery_off(driver):
+    """Turn Auto-Discovery off in the open Advanced dialog, and close it."""
+    # The row's label carries the same name, comes first in the tree and has
+    # actions of its own (clipboard.copy and so on), so go by the role too.
+    is_switch = named("Auto-Discovery", roles=CHECKABLE)
+    switch = driver.wait_for(
+        "auto-discovery", lambda node: is_switch(node) and bool(action_names(node)), 10
+    )
+    if is_checked(switch):
+        driver.press(switch, "Auto-Discovery")
+        if not becomes(lambda: not is_checked(switch)):
+            driver.dump("auto-discovery-still-on")
+            raise SystemExit("could not turn auto-discovery off")
+
+    # Not the main window's Close button: that one quits the app.
+    close = nearest_button(switch, "Close")
+    if close is None:
+        driver.dump("missing-dialog-close")
+        raise SystemExit("the Advanced dialog has no Close button")
+    driver.press(close, "Close (Advanced dialog)")
+    if not becomes(lambda: not is_showing(switch)):
+        driver.dump("dialog-still-open")
+        raise SystemExit("the Advanced dialog did not close")
+
+
 def step_login(driver, args):
     driver.press(driver.wait_for("log-in", named("Log In", roles=BUTTON), 60), "Log In")
 
     # A homeserver URL (rather than a server name) is only accepted with
     # auto-discovery off: Advanced… -> Auto-Discovery.
     driver.press(driver.wait_for("advanced", named("Advanced…", roles=BUTTON), 30), "Advanced…")
-    # The row and the switch inside it can both carry the name, and the row can
-    # list actions too. Only the GtkSwitch has the "toggle" action.
-    switch = driver.wait_for(
-        "auto-discovery",
-        lambda node: named("Auto-Discovery")(node) and "toggle" in action_names(node),
-        10,
-    )
-    if is_checked(switch):
-        driver.press(switch, "Auto-Discovery")
-        time.sleep(1)
-    if is_checked(switch):
-        driver.dump("auto-discovery-still-on")
-        raise SystemExit("could not turn auto-discovery off")
-    close = driver.find_all(named("Close", roles=BUTTON))
-    if close:
-        driver.press(close[0], "Close")
+    turn_auto_discovery_off(driver)
 
     entry = wait_editable(driver, ("Homeserver", "Homeserver URL"), 30)
     driver.fill(entry, args.homeserver, "homeserver")
@@ -267,30 +324,49 @@ def step_login(driver, args):
     driver.fill(user_entry, args.username, "username")
     password_entry = wait_editable(driver, ("Password",), 10)
     driver.fill(password_entry, args.password, "password", secret=True)
-    driver.press(driver.wait_for("next", named("Next", roles=BUTTON), 10), "Next")
+    # While the page transition runs, the homeserver page's Next is showing too
+    # and comes first in the tree.
+    submit = nearest_button(password_entry, "Next")
+    if submit is None:
+        driver.dump("missing-password-next")
+        raise SystemExit("the password page has no Next button")
+    driver.press(submit, "Next (password page)")
+    finish_session_setup(driver, args)
 
-    # Session setup for a brand-new account: create the crypto identity, then
-    # account recovery, then acknowledge the recovery key. Each page is
-    # optional (the app skips what is already done), and the "Login Complete"
-    # page waits for "Start Chatting", so loop until the main view shows up.
+
+def finish_session_setup(driver, args):
+    """Go through the pages between the password and the main view.
+
+    For a brand-new account: create the crypto identity, then account recovery,
+    then acknowledge the recovery key, then the "Login Complete" page, whose
+    "Start Chatting" button opens the main view. The app skips what is already
+    done, so loop until the main view shows up.
+    """
+    last_pressed = "next"
     deadline = time.monotonic() + args.timeout
     while time.monotonic() < deadline:
-        label, node = driver.wait_for_any(
-            [
-                ("main-view", named(*args.done_names)),
-                ("set-up", named("Set Up", roles=BUTTON)),
-                ("done", named("Done", roles=BUTTON)),
-                ("start-chatting", named("Start Chatting", roles=BUTTON)),
-            ],
-            max(1, deadline - time.monotonic()),
-        )
+        try:
+            label, node = driver.wait_for_any(
+                [
+                    ("main-view", named(*args.done_names)),
+                    ("set-up", named("Set Up", roles=BUTTON)),
+                    ("done", named("Done", roles=BUTTON)),
+                    ("start-chatting", named("Start Chatting", roles=BUTTON)),
+                ],
+                max(1, deadline - time.monotonic()),
+            )
+        except SystemExit as err:  # it has dumped the tree
+            raise SystemExit(
+                f"login did not reach the main view (last pressed: {last_pressed}): {err}"
+            ) from None
         if label == "main-view":
             log(f"logged in: found {describe(node)}")
             return
         driver.press(node, label)
+        last_pressed = label
         time.sleep(2)
     driver.dump("login-timeout")
-    raise SystemExit("login did not reach the main view")
+    raise SystemExit(f"login did not reach the main view (last pressed: {last_pressed})")
 
 
 def step_join_call(driver, args):
@@ -373,8 +449,19 @@ def step_leave_call(driver, args):
 
 
 def step_wait_name(driver, args):
-    node = driver.wait_for(args.name, named(args.name), args.timeout)
+    predicate = name_contains(args.name) if args.contains else named(args.name)
+    node = driver.wait_for(args.name, predicate, args.timeout)
     log(f"found {describe(node)}")
+
+
+def window_hidden(driver, timeout=3):
+    """Whether no top-level window is showing, giving it `timeout` to react."""
+    deadline = time.monotonic() + timeout
+    while any(is_showing(frame) for frame in children(driver.app)):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)  # pacing: poll interval
+    return True
 
 
 def step_press(driver, args):
@@ -392,45 +479,41 @@ def step_choose_room(driver, args):
 def step_close_window(driver, args):
     """Close the main window; with run-in-background on it only hides.
 
-    The "Close" button name is unverified against a real accessibility
-    tree, so Ctrl+W (bound to window.close in application.rs) is the
-    dependable path. It is tried when no showing Close button is found.
+    The window's own Close button sits more than 20 levels deep, in the header
+    bar of the content pane, and a banner or a dialog can have one too. So each
+    showing Close button is pressed in turn until the window is gone.
+
+    GTK 4 names the window control `Close` on a real accessibility tree.
+    Ctrl+W (bound to window.close in application.rs) is only the last resort:
+    AT-SPI synthesizes keys through X11, so a compositor without X11 may
+    ignore it.
     """
-    # Only the first showing top-level frame is searched, shallowly, so a
-    # dialog's Close button deep in the tree is not preferred.
-    close = named("Close", roles=BUTTON)
-    for frame in children(driver.app):
-        if not is_showing(frame):
-            continue
-        for node, depth in walk(frame):
-            if depth <= 16 and close(node) and is_showing(node) and action_names(node):
-                log("close-window: pressing the Close button")
-                driver.press(node, "window Close")
-                time.sleep(1)  # settling: let the window react before checking it hid
-                if not any(is_showing(f) for f in children(driver.app)):
-                    log("close-window: window hidden via the Close button")
-                    return
-                log("close-window: Close button did not hide the window, trying Ctrl+W")
-                break
-    for frame in children(driver.app):
-        if not is_showing(frame):
-            continue
+    is_close = named("Close", roles=BUTTON)
+    for node in driver.find_all(lambda node: is_close(node) and bool(action_names(node))):
+        if not is_showing(node):
+            continue  # it went away with whatever the previous one closed
+        driver.press(node, "Close")
+        if window_hidden(driver):
+            log("close-window: window hidden via the Close button")
+            return
+        log("close-window: that Close button did not hide the window")
+
+    frame = next((frame for frame in children(driver.app) if is_showing(frame)), None)
+    if frame is not None:
         try:
             frame.get_component_iface().grab_focus()
         except Exception as err:  # focus is best effort; the key may still land
             log(f"close-window: grab_focus failed: {err}")
-        log("close-window: no Close button, sending Ctrl+W")
+        log("close-window: no Close button worked, sending Ctrl+W")
         # Keycodes: 37 = Control_L, 25 = w (X11 layout).
         for code, pressed in ((37, True), (25, True), (25, False), (37, False)):
             kind = Atspi.KeySynthType.PRESS if pressed else Atspi.KeySynthType.RELEASE
             Atspi.generate_keyboard_event(code, None, kind)
-        time.sleep(1)  # settling: let the window react before the caller checks
-        if not any(is_showing(f) for f in children(driver.app)):
+        if window_hidden(driver):
             log("close-window: window hidden via Ctrl+W")
             return
-        break
     driver.dump("missing-window-close")
-    raise SystemExit("could not close the main window (no Close button, Ctrl+W had no effect)")
+    raise SystemExit("could not close the main window (no Close button or Ctrl+W hid it)")
 
 
 def main():
@@ -455,6 +538,11 @@ def main():
     sub.add_parser("leave-call")
     wait_name = sub.add_parser("wait-name")
     wait_name.add_argument("name")
+    wait_name.add_argument(
+        "--contains",
+        action="store_true",
+        help="match the text anywhere in the accessible name, not the whole name",
+    )
     press = sub.add_parser("press")
     press.add_argument("name")
     choose_room = sub.add_parser("choose-room")

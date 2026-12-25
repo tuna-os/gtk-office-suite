@@ -457,6 +457,45 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # Done-when check for #1966; non-gating until it has been stable.
+  gui-background-notification:
+    needs: flatpak
+    name: Mandelbrot background-notification e2e
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: Mandelbrot-CI
+      - name: Install Flatpak, headless GUI, and e2e dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak mutter dbus jq \
+            gnome-keyring libsecret-tools xdg-desktop-portal xdg-desktop-portal-gnome \
+            xdg-desktop-portal-gtk at-spi2-core python3-gi gir1.2-atspi-2.0 \
+            curl dbus-x11
+          # bubblewrap needs unprivileged user namespaces, which Ubuntu's
+          # AppArmor policy denies to unconfined programs by default.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Run background-notification e2e
+        env:
+          COMPOSE: docker compose
+          ENGINE: docker
+        run: mandelbrot/tests/e2e/run-gui-background-notification.sh "$GITHUB_WORKSPACE/Mandelbrot-CI.flatpak"
+      - name: Upload background-notification logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mandelbrot-background-notification-logs
+          path: mandelbrot/tests/e2e/logs/
+          if-no-files-found: warn
+          retention-days: 7
+
   gate:
     name: Mandelbrot gate
     if: always()

@@ -24,7 +24,12 @@
 # Host:  as for run-gui-handoff.sh.
 
 set -uo pipefail
-cd "$(dirname "$0")" || exit 2
+# Resolved before the cd: these paths may be relative to the caller's directory.
+SELF=$(realpath -e "$0") || exit 2
+if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
+    BUNDLE=$(realpath -e "${1:?usage: $0 bundle.flatpak}") || exit 2
+fi
+cd "$(dirname "$SELF")" || exit 2
 
 HARNESS_NAME=gui-background-notification
 # shellcheck source=harness-lib.sh
@@ -36,7 +41,6 @@ GROUP_NAME="background group room"
 NOTIFY_TIMEOUT=${NOTIFY_TIMEOUT:-60}
 
 if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
-    BUNDLE=$(realpath "${1:?usage: $0 bundle.flatpak}")
     LOG_DIR=$PWD/logs/gui-background-notification-$(date +%Y%m%d-%H%M%S)
     mkdir -p "$LOG_DIR"
 
@@ -72,12 +76,93 @@ if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
     export LOG_DIR GUI_USER GUI_MXID BOT_USER BOT_TOKEN GROUP_ROOM DM_ROOM COMPOSE
     trap - EXIT
 fi
-# The cd above broke a relative $0; this is the script's absolute path.
-in_dbus_session "$PWD/${0##*/}" "$@"
+in_dbus_session "$SELF" "$@"
 
 # --- inside the private D-Bus session --------------------------------------
 MONITOR_PID=""
+MONITOR_LOG=$LOG_DIR/dbus-monitor.log
+# The logs of the failed steps, for show_failure.
+FAILED_LOGS=()
+NOTIFICATION_FAILED=0
+
+redact() {
+    sed -E 's/\b(sy[tr]_|Bearer )[A-Za-z0-9_.+\/=-]+/\1[redacted]/g'
+}
+
+# One ::error:: annotation with the text on stdin, which arrives whole where
+# the job log may be cut. Kept to 3000 characters: the end of a log, where the
+# reason is, or the start of a tree. Redacted before the cut, which could
+# otherwise take the prefix off a token.
+annotate() { # title head|tail
+    local text
+    text=$(redact)
+    [ -n "$text" ] || return 0
+    if [ "${#text}" -gt 3000 ]; then
+        if [ "$2" = tail ]; then text=${text: -3000}; else text=${text:0:3000}; fi
+    fi
+    text="$1:"$'\n'"$text"
+    text=${text//'%'/%25}
+    text=${text//$'\r'/%0D}
+    text=${text//$'\n'/%0A}
+    printf '::error::%s\n' "$text"
+}
+
+# The named controls and texts of a tree dump, what is on screen first.
+tree_outline() { # file
+    local named
+    named=$(sed -nE "/^ *\[(((push|toggle) )?button|label|heading|switch|text)\] ('[^']|\"[^\"])/{
+        s/^ +//; s/ actions=\[.*//; p; }" "$1")
+    { grep -F '(showing)' <<<"$named"; grep -vF '(showing)' <<<"$named"; } | head -n 40
+}
+
+annotate_failure() { # newest tree dump, or nothing
+    local file lines
+    for file in "${FAILED_LOGS[@]}" "$LOG_DIR/app.log"; do
+        [ -f "$file" ] || continue
+        lines=""
+        # The app's own lines (its crate is `fractal`), which matrix_sdk's
+        # errors would otherwise push out.
+        if [ "$file" = "$LOG_DIR/app.log" ]; then lines=$(grep -aF fractal "$file" | tail -n 15); fi
+        [ -n "$lines" ] || lines=$(tail -n 15 "$file")
+        annotate "${file##*/} (last 15 lines)" tail <<<"$lines"
+    done
+    if [ -n "$1" ]; then
+        tree_outline "$1" | annotate "a11y/${1##*/} (named controls)" head
+    fi
+}
+
+# Print what a red run needs to be understood from the job log alone, without
+# the uploaded evidence bundle. Access tokens are cut out of the logs.
+show_failure() {
+    local file tree=""
+    for file in "$LOG_DIR"/a11y/*; do
+        if [ -f "$file" ] && { [ -z "$tree" ] || [ "$file" -nt "$tree" ]; }; then tree=$file; fi
+    done
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then annotate_failure "$tree"; fi
+    {
+        for file in "${FAILED_LOGS[@]}"; do
+            [ -f "$file" ] || continue
+            echo "===== ${file##*/} ====="
+            cat "$file"
+        done
+        if [ "$NOTIFICATION_FAILED" = 1 ]; then
+            echo "===== ${MONITOR_LOG##*/} (last 80 lines) ====="
+            tail -n 80 "$MONITOR_LOG"
+        fi
+        if [ -f "$LOG_DIR/app.log" ]; then
+            echo "===== app.log (last 60 lines) ====="
+            tail -n 60 "$LOG_DIR/app.log"
+        fi
+        if [ -n "$tree" ]; then
+            echo "===== a11y/${tree##*/} (first 200 lines) ====="
+            head -n 200 "$tree"
+        fi
+    } | redact
+}
+
 cleanup() {
+    local status=$?
+    [ "$status" = 0 ] || show_failure
     [ -n "$MONITOR_PID" ] && kill "$MONITOR_PID" 2>/dev/null
     python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 5 dump >/dev/null 2>&1
     stop_app
@@ -97,7 +182,7 @@ if python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 180 login \
     --done-names "Main Menu" "$GROUP_NAME" >"$LOG_DIR/drive-login.log" 2>&1; then
     result PASS gui-login "logged in and finished session setup through the UI"
 else
-    cat "$LOG_DIR/drive-login.log"
+    FAILED_LOGS+=("$LOG_DIR/drive-login.log")
     result FAIL gui-login "see drive-login.log and the a11y/ tree dumps"
     summary
     exit 1
@@ -111,14 +196,16 @@ if flatpak --user run --command=gsettings "$APP_ID" set "$APP_ID" run-in-backgro
     >"$LOG_DIR/gsettings.log" 2>&1; then
     result PASS set-run-in-background "run-in-background set to true"
 else
+    FAILED_LOGS+=("$LOG_DIR/gsettings.log")
     result FAIL set-run-in-background "see gsettings.log"
 fi
 
 python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 close-window \
     >"$LOG_DIR/drive-close.log" 2>&1 ||
     {
-        cat "$LOG_DIR/drive-close.log"
+        FAILED_LOGS+=("$LOG_DIR/drive-close.log")
         result FAIL close-window "could not close the main window; see drive-close.log"
+        summary
         exit 1
     }
 # settling: give the window time to hide before checking the app survived
@@ -131,13 +218,13 @@ bus_has_app() {
 if kill -0 "$APP_PID" 2>/dev/null && bus_has_app; then
     result PASS app-stays-alive "window closed, app still running and on the bus"
 else
+    FAILED_LOGS+=("$LOG_DIR/drive-close.log")
     result FAIL app-stays-alive "app exited or left the bus when its window was closed"
     summary
     exit 1
 fi
 
 # --- 2. send while "closed" --------------------------------------------------
-MONITOR_LOG=$LOG_DIR/dbus-monitor.log
 dbus-monitor --session \
     "type='method_call',interface='org.freedesktop.Notifications',member='Notify'" \
     "type='method_call',interface='org.freedesktop.portal.Notification',member='AddNotification'" \
@@ -194,6 +281,7 @@ check_notification() { # name room_id needle
     if [ "$count" = 1 ]; then
         result PASS "$name-notification" "exactly one notification with '$needle'"
     else
+        NOTIFICATION_FAILED=1
         result FAIL "$name-notification" "$count notifications with '$needle' (want 1); see dbus-monitor.log"
     fi
 }
@@ -217,14 +305,17 @@ action() {
 }
 open_and_check() { # name room_id room_name message_text
     # The sidebar already lists the room by name, so also wait for the
-    # message text, which only the opened room's timeline shows.
+    # message text, which only the opened room's timeline shows. By substring:
+    # the group message starts with a mention, which the timeline may draw as a
+    # pill, so its label is not exactly the text.
     if action open-room "'$2'" >"$LOG_DIR/open-$1.log" 2>&1 &&
         python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 wait-name "$3" \
             >"$LOG_DIR/drive-open-$1.log" 2>&1 &&
-        python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 wait-name "$4" \
+        python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 wait-name --contains "$4" \
             >>"$LOG_DIR/drive-open-$1.log" 2>&1; then
         result PASS "$1-opens-room" "the window now shows '$3'"
     else
+        FAILED_LOGS+=("$LOG_DIR/open-$1.log" "$LOG_DIR/drive-open-$1.log")
         result FAIL "$1-opens-room" "see open-$1.log and drive-open-$1.log"
     fi
 }
