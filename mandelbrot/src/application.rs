@@ -230,17 +230,7 @@ mod imp {
         ///
         /// Returns the main window.
         fn present_main_window(&self) -> Window {
-            let window = self
-                .obj()
-                .active_window()
-                .and_downcast()
-                .or_else(|| {
-                    self.obj()
-                        .windows()
-                        .into_iter()
-                        .find_map(|w| w.downcast::<Window>().ok())
-                })
-                .unwrap_or_else(|| Window::new(&self.obj()));
+            let window = main_window(&*self.obj()).unwrap_or_else(|| Window::new(&self.obj()));
 
             window.present();
             window
@@ -253,14 +243,9 @@ mod imp {
                 // Quit
                 gio::ActionEntry::builder("quit")
                     .activate(|obj: &super::Application, _, _| {
-                        if let Some(window) = obj
-                            .active_window()
-                            .or_else(|| obj.windows().into_iter().next())
-                        {
-                            // This is needed to trigger the close request and save the window
-                            // state.
-                            window.close();
-                        }
+                        // This is needed to trigger the close request and save the window
+                        // state.
+                        close_main_window::<Window>(obj);
 
                         obj.imp().background_hold.take();
                         obj.quit();
@@ -1197,6 +1182,23 @@ impl Default for Application {
     }
 }
 
+/// The main window, of type `W`, whichever window is active.
+///
+/// The active window may be the small window of a call, so it must not be
+/// taken for the main window.
+pub(crate) fn main_window<W: IsA<gtk::Window>>(app: &impl IsA<gtk::Application>) -> Option<W> {
+    app.windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<W>().ok())
+}
+
+/// Close the main window, of type `W`, whichever window is active.
+fn close_main_window<W: IsA<gtk::Window>>(app: &impl IsA<gtk::Application>) {
+    if let Some(window) = main_window::<W>(app) {
+        window.close();
+    }
+}
+
 /// The profile that was built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -1274,5 +1276,58 @@ impl NetworkState {
 impl Default for NetworkState {
     fn default() -> Self {
         Self::Available(gio::NetworkConnectivity::Full)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use super::*;
+
+    #[gtk::test]
+    fn quit_closes_the_main_window_while_another_one_is_active() {
+        let app = gtk::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
+        let other_was_active = Rc::new(Cell::new(false));
+        let main_closed = Rc::new(Cell::new(false));
+        let other_closed = Rc::new(Cell::new(false));
+
+        app.connect_activate(clone!(
+            #[strong]
+            other_was_active,
+            #[strong]
+            main_closed,
+            #[strong]
+            other_closed,
+            move |app| {
+                // The main window has its own type, and the small window of a
+                // call is added after it.
+                let main_window = gtk::ApplicationWindow::new(app);
+                let other_window = gtk::Window::new();
+                other_window.set_application(Some(app));
+
+                for (window, closed) in [
+                    (main_window.upcast_ref::<gtk::Window>(), main_closed.clone()),
+                    (&other_window, other_closed.clone()),
+                ] {
+                    // Closing does nothing to a window that was never realized.
+                    WidgetExt::realize(window);
+                    window.connect_close_request(move |_| {
+                        closed.set(true);
+                        glib::Propagation::Proceed
+                    });
+                }
+
+                other_was_active.set(app.active_window().as_ref() == Some(&other_window));
+                close_main_window::<gtk::ApplicationWindow>(app);
+                main_window.destroy();
+                other_window.destroy();
+            }
+        ));
+        app.run_with_args::<&str>(&[]);
+
+        assert!(other_was_active.get());
+        assert!(main_closed.get());
+        assert!(!other_closed.get());
     }
 }

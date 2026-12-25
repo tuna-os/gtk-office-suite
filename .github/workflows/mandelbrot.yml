@@ -44,6 +44,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       mandelbrot: ${{ steps.diff.outputs.mandelbrot }}
+      # What a call depends on, for the gui-call job.
+      calls: ${{ steps.diff.outputs.calls }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -57,13 +59,18 @@ jobs:
         run: |
           set -euo pipefail
           changed=true
+          calls=true
           if [ "$EVENT" = pull_request ]; then
-            if ! git diff --name-only "$BASE...$HEAD" |
-                grep -Eq '^(mandelbrot/|\.github/workflows/mandelbrot\.yml$)'; then
+            files=$(git diff --name-only "$BASE...$HEAD")
+            if ! grep -Eq '^(mandelbrot/|\.github/workflows/mandelbrot\.yml$)' <<<"$files"; then
               changed=false
+            fi
+            if ! grep -Eq '^(mandelbrot/(src/session/call/|src/session_view/call/|matrixrtc/|tests/e2e/|tests/gui/|Cargo\.toml$|Cargo\.lock$|org\.tunaos\.mandelbrot\.json$)|\.github/workflows/mandelbrot\.yml$)' <<<"$files"; then
+              calls=false
             fi
           fi
           echo "mandelbrot=$changed" >> "$GITHUB_OUTPUT"
+          echo "calls=$calls" >> "$GITHUB_OUTPUT"
 
   matrixrtc:
     needs: changes
@@ -323,7 +330,7 @@ jobs:
           cache: false
           upload-artifact: false
 
-      # For the smoke job below.
+      # For the smoke and gui-call jobs below.
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: Mandelbrot-CI
@@ -371,6 +378,82 @@ jobs:
         with:
           name: mandelbrot-flatpak-smoke-logs
           path: smoke-logs
+          if-no-files-found: warn
+          retention-days: 7
+
+  # The built bundle joins a real call, driven through its UI, against a local
+  # Synapse, lk-jwt-service and LiveKit (mandelbrot/tests/e2e/run-gui-call.sh).
+  # On ubuntu-26.04 for the reasons given at the smoke job. Not one of the
+  # gate's `needs`: like bridges-e2e it reports separately, until it has a
+  # record of stable runs.
+  gui-call:
+    needs: [changes, flatpak]
+    if: needs.changes.outputs.calls == 'true' && github.event_name != 'schedule'
+    name: Mandelbrot GUI call journey
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: Mandelbrot-CI
+      # The smoke job's packages, then what the call journey and the bot's
+      # build need. The libwebrtc headers need Clang 21 or newer
+      # (mandelbrot/docs/DEVELOPMENT.md).
+      - name: Install flatpak, a headless compositor and the build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak mutter dbus jq \
+            gnome-keyring libsecret-tools xdg-desktop-portal xdg-desktop-portal-gnome \
+            xdg-desktop-portal-gtk at-spi2-core \
+            python3-gi gir1.2-atspi-2.0 pulseaudio curl \
+            libglib2.0-dev pkg-config clang-21
+          # As in the smoke job.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Build the call bot
+        env:
+          CC: clang-21
+          CXX: clang++-21
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path mandelbrot/matrixrtc/Cargo.toml \
+            --features livekit --example join_call
+          # matrixrtc is a member of the mandelbrot/ workspace, so the binary
+          # is in that workspace's target directory.
+          target=$(cargo metadata --format-version 1 --no-deps \
+            --manifest-path mandelbrot/matrixrtc/Cargo.toml | jq -r .target_directory)
+          test -x "$target/debug/examples/join_call"
+          echo "JOIN_CALL_BIN=$target/debug/examples/join_call" >> "$GITHUB_ENV"
+      - name: Run the call journey
+        env:
+          # The runner also has podman; the stack belongs to Docker.
+          COMPOSE: docker compose
+        run: mandelbrot/tests/e2e/run-gui-call.sh "$GITHUB_WORKSPACE/Mandelbrot-CI.flatpak"
+      - name: Print the journey's logs
+        if: failure()
+        run: |
+          logs=mandelbrot/tests/e2e/logs
+          if [ ! -d "$logs" ]; then
+            echo "no logs: $logs does not exist"
+            exit 0
+          fi
+          find "$logs" -type f -print0 | sort -z | while IFS= read -r -d '' file; do
+            echo "::group::$file"
+            tail -n 80 "$file" || true
+            # A last line without a newline would swallow the endgroup command.
+            echo
+            echo "::endgroup::"
+          done
+      - name: Upload the journey's logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mandelbrot-gui-call-logs
+          path: mandelbrot/tests/e2e/logs
           if-no-files-found: warn
           retention-days: 7
 

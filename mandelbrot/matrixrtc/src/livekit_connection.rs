@@ -27,7 +27,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
-use crate::{encryption_manager::KeyRingEntry, key_transport::CallMembershipIdentity};
+use crate::{
+    encryption_manager::KeyRingEntry, key_transport::CallMembershipIdentity,
+    speakers::loudest_speakers,
+};
 
 /// An error from the LiveKit connection layer.
 #[derive(Debug, thiserror::Error)]
@@ -231,6 +234,22 @@ impl LivekitCallConnection {
     /// The underlying LiveKit room.
     pub fn room(&self) -> &Room {
         &self.room
+    }
+
+    /// The identities of the remote participants who speak, loudest first.
+    pub fn speakers(&self) -> Vec<String> {
+        loudest_speakers(
+            self.room
+                .remote_participants()
+                .into_values()
+                .map(|participant| {
+                    (
+                        participant.identity().to_string(),
+                        participant.is_speaking(),
+                        participant.audio_level(),
+                    )
+                }),
+        )
     }
 
     /// The LiveKit participant identity of the local participant.
