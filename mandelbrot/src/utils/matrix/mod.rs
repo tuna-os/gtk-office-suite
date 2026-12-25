@@ -29,6 +29,7 @@ use ruma::{
 use thiserror::Error;
 
 pub(crate) mod ext_traits;
+pub(crate) mod failed_message;
 mod media_message;
 pub(crate) mod utd;
 

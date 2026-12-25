@@ -8,7 +8,7 @@ use matrix_sdk_ui::timeline::{
 };
 use ruma::{
     events::{
-        AnySyncTimelineEvent,
+        AnySyncTimelineEvent, MessageLikeEventType,
         room::message::{FormattedBody, MessageType},
     },
     serde::Raw,
@@ -134,6 +134,9 @@ impl TimelineItemContentExt for TimelineItemContent {
                 | MsgLikeKind::UnableToDecrypt(_) => true,
                 _ => false,
             },
+            TimelineItemContent::FailedToParseMessageLike { event_type, .. } => {
+                *event_type == MessageLikeEventType::RoomMessage
+            }
             _ => false,
         }
     }
