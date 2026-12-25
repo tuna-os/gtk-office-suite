@@ -1,0 +1,320 @@
+# Pipelines-as-Code: gui-tests.yml's `smoke` job (the deterministic AT-SPI
+# journeys, the harness self-test, the capability-ledger check for the GUI
+# lane and the buffer-bridge tests), run on the tuna-os k3s cluster
+# (namespace pac-tuna-os) beside the GitHub-hosted runner. It reports as
+# the check "Pipelines as Code CI / gtk-office-suite-gui".
+#
+# Same environment as the hosted job: the GUI test image gui-container.yml
+# publishes from main (ghcr.io/tuna-os/gtk-office-suite/gui-test:main, with
+# the patched GTK, Xvfb, matchbox, AT-SPI, ffmpeg and dogtail), a 1 GiB
+# /dev/shm, and mss from the hashed requirements file. Same scope rules:
+# scripts/ci_scope.py decides, in a small pod first, whether the change
+# reaches the apps at all, and tests/gui/select_journeys.sh picks the apps'
+# journeys from the pull request's diff against its merge base.
+#
+# The app binaries are built with the image's pinned Rust, CARGO_HOME on the
+# PVC gtk-office-suite-cache and compiled crates from the shared sccache
+# (WebDAV, namespace build-cache), into a private target directory.
+#
+# A failed journey's video and the GTK diagnostics are written in the pod
+# and not kept (GitHub kept them as artifacts): dispatch gui-tests.yml on the
+# branch, or run tests/gui/run_gui_tests.sh locally, for the clips. Push to
+# main, the schedule and the weekly VLM audit run only on GitHub.
+#
+# PILOT (2026-12-19): this runs beside the GitHub workflow, which keeps
+# every trigger and stays the check that counts; the PaC check is not
+# required. It exists to measure CPU, time and cache on the cluster before
+# deciding where the lane lives.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: gtk-office-suite-gui
+  annotations:
+    pipelinesascode.tekton.dev/on-event: "[pull_request]"
+    pipelinesascode.tekton.dev/on-target-branch: "[main]"
+    pipelinesascode.tekton.dev/cancel-in-progress: "true"
+    pipelinesascode.tekton.dev/max-keep-runs: "5"
+spec:
+  params:
+    - {name: repo_url, value: "{{ repo_url }}"}
+    - {name: revision, value: "{{ revision }}"}
+    - {name: event_type, value: "{{ event_type }}"}
+    - {name: target_branch, value: "{{ target_branch }}"}
+  taskRunTemplate:
+    serviceAccountName: pac-runner
+  timeouts:
+    pipeline: 90m
+  workspaces:
+    - name: cache
+      persistentVolumeClaim: {claimName: gtk-office-suite-cache}
+  pipelineSpec:
+    params:
+      - {name: repo_url}
+      - {name: revision}
+      - {name: event_type}
+      - {name: target_branch}
+    workspaces:
+      - {name: cache}
+    tasks:
+      # Does the change reach the apps (scripts/ci_scope.py), and which
+      # apps' journeys does it need (tests/gui/select_journeys.sh)? A small
+      # pod of its own, so a pull request the journeys have nothing to judge
+      # for passes without waiting for the GUI pod's share of the quota.
+      - name: scope
+        params:
+          - {name: repo_url, value: $(params.repo_url)}
+          - {name: revision, value: $(params.revision)}
+          - {name: event_type, value: $(params.event_type)}
+          - {name: target_branch, value: $(params.target_branch)}
+        taskSpec:
+          params:
+            - {name: repo_url}
+            - {name: revision}
+            - {name: event_type}
+            - {name: target_branch}
+          results:
+            - {name: heavy, description: "true when the journeys have work"}
+            - {name: filter, description: "the journeys' pytest -k expression; empty is every app"}
+          steps:
+            - name: scope
+              image: mirror.gcr.io/library/buildpack-deps:noble
+              workingDir: /workspace/src
+              computeResources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {cpu: "1", memory: 1Gi}
+              env:
+                - {name: REPO, value: $(params.repo_url)}
+                - {name: REV, value: $(params.revision)}
+                - {name: EVENT, value: $(params.event_type)}
+                - {name: BASE, value: $(params.target_branch)}
+              script: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                git config --global --add safe.directory "$PWD"
+                git init -q .
+                git remote add origin "$REPO"
+                git fetch -q --depth 50 origin "$REV"
+                git checkout -q FETCH_HEAD
+                git log -1 --oneline
+                printf '' > "$(results.filter.path)"
+                if [ "$EVENT" != pull_request ]; then
+                  printf true > "$(results.heavy.path)"
+                  echo "Not a pull request: testing all apps."
+                  exit 0
+                fi
+                git fetch -q --depth 50 origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+                for deepen in 200 1000 5000; do
+                  git merge-base HEAD "origin/$BASE" >/dev/null 2>&1 && break
+                  git fetch -q --deepen "$deepen" origin "$REV" "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+                done
+                mb=$(git merge-base HEAD "origin/$BASE")
+                git diff --no-renames --name-only "$mb" HEAD > /tmp/changed.txt
+                echo "pull request changes $(wc -l < /tmp/changed.txt) file(s) since $mb"
+                scope=$(python3 scripts/ci_scope.py --changed /tmp/changed.txt)
+                echo "$scope"
+                if grep -qx 'heavy=false' <<<"$scope"; then
+                  echo "Nothing this pull request changes reaches the apps, so no journey ran: they would give main's result (scripts/ci_scope.py)."
+                  printf false > "$(results.heavy.path)"
+                  exit 0
+                fi
+                printf true > "$(results.heavy.path)"
+                # #108: only the journeys of the apps the change can affect;
+                # unsure means every app (tests/test_journey_selection.py).
+                filter=$(tests/gui/select_journeys.sh < /tmp/changed.txt)
+                echo "journey filter: ${filter:-<every app>}"
+                printf %s "$filter" > "$(results.filter.path)"
+
+      - name: smoke
+        when:
+          - {input: $(tasks.scope.results.heavy), operator: in, values: ["true"]}
+        workspaces:
+          - {name: cache, workspace: cache}
+        params:
+          - {name: repo_url, value: $(params.repo_url)}
+          - {name: revision, value: $(params.revision)}
+          - {name: filter, value: $(tasks.scope.results.filter)}
+        taskSpec:
+          params:
+            - {name: repo_url}
+            - {name: revision}
+            - {name: filter}
+          workspaces:
+            - {name: cache}
+          volumes:
+            # GTK and Xvfb share memory through /dev/shm; the container
+            # default of 64 MB makes rendering fail in ways that look like
+            # app bugs (gui-tests.yml's --shm-size=1g).
+            - name: shm
+              emptyDir: {medium: Memory, sizeLimit: 1Gi}
+            # /tmp in memory: the journeys save their documents there, and
+            # on the node's busy disk an fsync took seconds, long enough for
+            # a saving app to stop answering AT-SPI and fail the journey.
+            - name: tmp
+              emptyDir: {medium: Memory, sizeLimit: 2Gi}
+          stepTemplate:
+            image: ghcr.io/tuna-os/gtk-office-suite/gui-test:main
+            workingDir: /workspace/src
+            volumeMounts:
+              - {name: shm, mountPath: /dev/shm}
+              - {name: tmp, mountPath: /tmp}
+            computeResources:
+              requests: {cpu: 100m, memory: 256Mi}
+              limits: {cpu: "1", memory: 1Gi}
+            env:
+              - {name: REPO, value: $(params.repo_url)}
+              - {name: REV, value: $(params.revision)}
+              - {name: GITHUB_SHA, value: $(params.revision)}
+              - {name: CACHE, value: $(workspaces.cache.path)}
+              - {name: JOURNEY_FILTER, value: $(params.filter)}
+          steps:
+            - name: clone
+              script: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                # From a mirror on the PVC, so a run fetches only the objects
+                # it lacks (a fresh shallow fetch took two minutes from the
+                # cluster). One fetch at a time.
+                git config --global --add safe.directory '*'
+                mirror="$CACHE/git/gtk-office-suite.git"
+                mkdir -p "$CACHE/git"
+                (
+                  flock 9
+                  if [ ! -d "$mirror" ]; then
+                    git init -q --bare "$mirror.tmp"
+                    git -C "$mirror.tmp" config gc.auto 0
+                    mv "$mirror.tmp" "$mirror"
+                  fi
+                  for a in 1 2 3 4; do
+                    git -C "$mirror" cat-file -e "$REV^{commit}" 2>/dev/null && break
+                    git -C "$mirror" fetch -q --no-tags "$REPO" "$REV" || sleep $((a * 10))
+                  done
+                ) 9>"$mirror.lock"
+                git init -q .
+                echo "$mirror/objects" > .git/objects/info/alternates
+                git checkout -q --detach "$REV"
+                git log -1 --oneline
+            - name: smoke
+              computeResources:
+                # Two CPUs held for it: the journeys wait 15 s for an app to
+                # reach the accessibility bus, and a starved pod missed that.
+                requests: {cpu: "2", memory: 3Gi}
+                limits: {cpu: "6", memory: 12Gi}
+              env:
+                # The image's pinned Rust (RUSTUP_HOME, PATH); the registry
+                # on the PVC.
+                - {name: CARGO_HOME, value: $(workspaces.cache.path)/cargo}
+                - {name: CARGO_TERM_COLOR, value: always}
+                - {name: CARGO_PROFILE_DEV_DEBUG, value: line-tables-only}
+                - {name: CARGO_PROFILE_TEST_DEBUG, value: line-tables-only}
+                - {name: CARGO_INCREMENTAL, value: "0"}
+                - {name: CARGO_BUILD_JOBS, value: "6"}
+                - {name: SCCACHE_VERSION, value: v0.21.0}
+                - {name: SCCACHE_SHA256, value: 178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80}
+                # Named exactly `sccache` (see test.yaml).
+                - {name: RUSTC_WRAPPER, value: $(workspaces.cache.path)/sccache/v0.21.0/sccache}
+                - {name: SCCACHE_WEBDAV_ENDPOINT, value: "http://sccache.build-cache.svc.cluster.local:8080/"}
+                - {name: SCCACHE_WEBDAV_KEY_PREFIX, value: gtk-office-suite}
+                - {name: GUI_TEST_VIDEO, value: failures}
+                - {name: GUI_TEST_VIDEO_DIR, value: /workspace/src/tests/gui/videos}
+                - {name: GUI_TEST_DIAGNOSTICS_LOG, value: /workspace/src/gtk-diagnostics/smoke.jsonl}
+                - {name: PIP_ROOT_USER_ACTION, value: ignore}
+              script: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                mkdir -p "$CARGO_HOME"
+                # The step's PID 1 (Tekton's entrypoint) reaps nothing, and
+                # LibreOffice, Xvfb and D-Bus leave orphans whose zombies make
+                # the next soffice exit 255. Run the rest under tini as a
+                # subreaper, pinned and cached on the PVC.
+                TINI="$CACHE/tini/v0.19.0/tini"
+                if [ -z "${UNDER_TINI:-}" ]; then
+                  (
+                    flock 9
+                    if [ ! -x "$TINI" ]; then
+                      mkdir -p "${TINI%/*}"
+                      curl -fsSL -o "$TINI.tmp" https://github.com/krallin/tini/releases/download/v0.19.0/tini-static-amd64
+                      echo "c5b0666b4cb676901f90dfcb37106783c5fe2077b04590973b885950611b30ee  $TINI.tmp" | sha256sum -c - >/dev/null
+                      chmod 0755 "$TINI.tmp"
+                      mv "$TINI.tmp" "$TINI"
+                    fi
+                  ) 9>"$CACHE/tini.lock"
+                  exec env UNDER_TINI=1 "$TINI" -s -g -- bash "$0" "$@"
+                fi
+                (
+                  flock 9
+                  if [ ! -x "$RUSTC_WRAPPER" ]; then
+                    mkdir -p "$(dirname "$RUSTC_WRAPPER")"
+                    t=$(mktemp -d)
+                    curl -LsSf -o "$t/sccache.tgz" "https://github.com/mozilla/sccache/releases/download/$SCCACHE_VERSION/sccache-$SCCACHE_VERSION-x86_64-unknown-linux-musl.tar.gz"
+                    echo "$SCCACHE_SHA256  $t/sccache.tgz" | sha256sum -c -
+                    tar xzf "$t/sccache.tgz" -C "$t"
+                    install -m 0755 "$t/sccache-$SCCACHE_VERSION-x86_64-unknown-linux-musl/sccache" "$RUSTC_WRAPPER.tmp"
+                    mv "$RUSTC_WRAPPER.tmp" "$RUSTC_WRAPPER"
+                    rm -rf "$t"
+                  fi
+                ) 9>"$CACHE/rustup.lock"
+                rustc --version
+
+                echo "==> Build app binaries"
+                cargo build --bin letters --bin tables --bin decks
+                "$RUSTC_WRAPPER" --show-stats | sed -n '1,12p' || true
+
+                # mss from the hashed file, as in every other lane, so its
+                # version does not depend on the image.
+                python3 -m pip install -q --break-system-packages --require-hashes -r tests/gui/requirements-capture.txt
+
+                set --
+                if [ -n "$JOURNEY_FILTER" ]; then
+                  set -- -k "$JOURNEY_FILTER"
+                fi
+                echo "kernel core_pattern: $(cat /proc/sys/kernel/core_pattern)"
+                rc=0
+                echo "==> Smoke journeys ${JOURNEY_FILTER:+(-k $JOURNEY_FILTER)}"
+                tests/gui/run_gui_tests.sh test_smoke.py test_edit_render.py "$@" \
+                  --junitxml="$PWD/smoke-junit.xml" || rc=$?
+
+                # Independent of the app journeys (gui-tests.yml runs it
+                # unless cancelled), so the ledger below has its report.
+                echo "==> Harness retains evidence when a journey fails before its body"
+                tests/gui/run_gui_tests.sh test_harness_artifacts.py \
+                  --junitxml="$PWD/harness-junit.xml" || rc=$((rc ? rc : $?))
+
+                echo "==> Capability ledger vs. collected and completed journeys"
+                ledger_rc=0
+                (
+                  set -euo pipefail
+                  tests/gui/run_gui_tests.sh test_smoke.py test_edit_render.py test_harness_artifacts.py \
+                    --collect-only -q -q > collected.txt
+                  selection=()
+                  if [ -n "$JOURNEY_FILTER" ]; then
+                    {
+                      tests/gui/run_gui_tests.sh test_smoke.py test_edit_render.py \
+                        -k "$JOURNEY_FILTER" --collect-only -q -q
+                      tests/gui/run_gui_tests.sh test_harness_artifacts.py --collect-only -q -q
+                    } > selected.txt
+                    selection=(--pytest-selected "tests/gui=selected.txt")
+                  fi
+                  python3 conformance/collect_test_inventory.py \
+                    --pytest "tests/gui=collected.txt" "${selection[@]}" \
+                    --pytest-junit "tests/gui=smoke-junit.xml" \
+                    --pytest-junit "tests/gui=harness-junit.xml" \
+                    --revision "$GITHUB_SHA" \
+                    --out gui-inventory.json --results-out gui-results.json
+                  python3 conformance/validate_capabilities.py \
+                    --lanes conformance/lanes.json --lane smoke \
+                    --collected gui-inventory.json --results gui-results.json \
+                    --candidate "$GITHUB_SHA"
+                ) || ledger_rc=$?
+
+                if [ -s gtk-diagnostics/smoke.jsonl ]; then
+                  echo "==> GTK diagnostics ($(wc -l < gtk-diagnostics/smoke.jsonl) lines; last 20)"
+                  tail -n 20 gtk-diagnostics/smoke.jsonl
+                fi
+                [ "$rc" -eq 0 ] && [ "$ledger_rc" -eq 0 ] || {
+                  echo "smoke journeys exit $rc, ledger exit $ledger_rc"
+                  find tests/gui/failure_artifacts -maxdepth 2 2>/dev/null | head -40 || true
+                  exit 1
+                }
+
+                echo "==> Buffer-bridge round-trip tests (Xvfb)"
+                scripts/with-display.sh cargo test -p letters bridge

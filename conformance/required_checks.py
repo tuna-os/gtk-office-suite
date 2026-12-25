@@ -40,6 +40,13 @@ classification against the workflows themselves:
       required: a lane whose failure does not block a merge does not run
       on every merged revision in any useful sense.
   R5  Optional and pending rows give a reason; pending rows name an issue.
+  R6  Pipelines-as-Code: every `.tekton/` PipelineRun that pull requests into
+      main start is classified exactly once under `pipelines_as_code`, and
+      every row names one. Its check is "Pipelines as Code CI / <name>".
+      A required one carries no path or CEL filter, and its name is unique.
+      A row's `replaces` lists the workflow jobs whose pull-request half it
+      runs; a lane R4 asks about is satisfied by a required pipeline that
+      replaces its job, since GitHub runs that job on push only.
 
 It changes no settings. Applying the list is a repository-administrator
 decision; `--payload` prints the body for
@@ -48,7 +55,7 @@ and `--compare FILE` diffs the proposal against the output of
 `gh api repos/{owner}/{repo}/branches/main/protection`.
 
 Usage:
-  python3 conformance/required_checks.py                 # R1-R5
+  python3 conformance/required_checks.py                 # R1-R6
   python3 conformance/required_checks.py --markdown      # the table ci-gates.md embeds
   python3 conformance/required_checks.py --payload       # JSON for the settings API
   python3 conformance/required_checks.py --compare protection.json
@@ -65,7 +72,13 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
+PIPELINES = REPO_ROOT / ".tekton"
 POLICY = REPO_ROOT / "conformance" / "required-checks.json"
+PAC_PREFIX = "Pipelines as Code CI / "
+PAC_ANNOTATION = "pipelinesascode.tekton.dev/"
+# Annotations that start a PipelineRun on only some pull requests.
+PAC_FILTERS = ("on-path-change", "on-path-change-ignore", "on-cel-expression", "on-label",
+               "on-comment")
 LANES = REPO_ROOT / "conformance" / "lanes.json"
 POLICIES = ("required", "pending", "optional")
 # The pull-request activity a job has to run on to report for every push
@@ -88,6 +101,46 @@ def load_workflows(directory: Path = WORKFLOWS) -> dict:
     if not found:
         raise AssertionError(f"no workflows under {directory}, so there is nothing to check")
     return found
+
+
+def load_pipelines(directory: Path = PIPELINES) -> dict:
+    """{".tekton/x.yaml": parsed PipelineRun} for every Pipelines-as-Code file."""
+    found = {}
+    for path in sorted(list(directory.glob("*.yml")) + list(directory.glob("*.yaml"))):
+        with open(path, encoding="utf-8") as handle:
+            found[f".tekton/{path.name}"] = yaml.safe_load(handle)
+    return found
+
+
+def _pac_list(value) -> list:
+    """`[pull_request, push]` or `pull_request` as a list of strings."""
+    text = str(value or "").strip()
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1]
+    return [item.strip().strip("'\"") for item in text.split(",") if item.strip()]
+
+
+def pac_inventory(pipelines: dict) -> list:
+    """Every PipelineRun a pull request into main starts, with its check name and gaps."""
+    runs = []
+    for path, run in pipelines.items():
+        meta = (run or {}).get("metadata") or {}
+        notes = {k[len(PAC_ANNOTATION):]: v for k, v in (meta.get("annotations") or {}).items()
+                 if k.startswith(PAC_ANNOTATION)}
+        if "pull_request" not in _pac_list(notes.get("on-event")):
+            continue
+        branches = _pac_list(notes.get("on-target-branch"))
+        if branches and not {"main", "refs/heads/main", "*"} & set(branches):
+            continue
+        gaps = [f"filtered ({key}): does not report on every pull request"
+                for key in PAC_FILTERS if notes.get(key)]
+        name = meta.get("name")
+        runs.append({
+            "pipeline": path,
+            "names": [PAC_PREFIX + name] if name else [],
+            "gaps": gaps if name else gaps + ["no metadata.name, so no stable check name"],
+        })
+    return runs
 
 
 def triggers(workflow: dict) -> dict:
@@ -134,6 +187,12 @@ def _if_is_unconditional(expr) -> bool:
     if text.startswith("${{") and text.endswith("}}"):
         text = text[3:-2].strip()
     return text in UNCONDITIONAL_IFS
+
+
+def all_jobs(workflows: dict) -> set:
+    """Every (workflow, job) in any workflow, whatever starts it."""
+    return {(path, job_id) for path, workflow in workflows.items()
+            for job_id in (workflow.get("jobs") or {})}
 
 
 def check_names(job_id: str, job: dict) -> tuple:
@@ -220,9 +279,12 @@ def inventory(workflows: dict) -> list:
     return jobs
 
 
-def check_policy(policy: dict, jobs: list, lanes: dict | None) -> list:
-    """R1-R5."""
+def check_policy(policy: dict, jobs: list, lanes: dict | None,
+                 pipelines: list | None = None, workflow_jobs: set | None = None) -> list:
+    """R1-R6. `pipelines` is pac_inventory(); `workflow_jobs` every (workflow, job)
+    in any workflow, for the `replaces` lists."""
     errors = []
+    pipelines = pipelines or []
     rows = policy.get("jobs", [])
     by_key = {}
     for row in rows:
@@ -249,10 +311,55 @@ def check_policy(policy: dict, jobs: list, lanes: dict | None) -> list:
             errors.append(f"{key[0]} {key[1]}: classified, but no pull-request job has that "
                           "name — renamed, removed, or no longer triggered by pull requests")
 
+    # R6: the Pipelines-as-Code half.
+    pac_rows = {}
+    for row in policy.get("pipelines_as_code", []):
+        path = row.get("pipeline")
+        if path in pac_rows:
+            errors.append(f"{path}: classified twice")
+        pac_rows[path] = row
+        decision = row.get("policy")
+        if decision not in POLICIES:
+            errors.append(f"{path}: unknown policy {decision!r} (expected one of {list(POLICIES)})")
+        if decision in ("optional", "pending") and not str(row.get("reason", "")).strip():
+            errors.append(f"{path}: {decision} without a reason")
+        if decision == "pending" and not isinstance(row.get("issue"), int):
+            errors.append(f"{path}: pending without the issue that blocks it")
+        for replaced in row.get("replaces", []):
+            key = (replaced.get("workflow"), replaced.get("job"))
+            if workflow_jobs is not None and key not in workflow_jobs:
+                errors.append(f"{path}: replaces {key[0]} {key[1]}, which does not exist")
+    known_pac = {run["pipeline"]: run for run in pipelines}
+    for path in known_pac:
+        if path not in pac_rows:
+            errors.append(f"{path}: a pull request starts this PipelineRun but "
+                          "conformance/required-checks.json does not classify it")
+    for path in pac_rows:
+        if path not in known_pac:
+            errors.append(f"{path}: classified, but no PipelineRun a pull request into main "
+                          "starts is in that file")
+
     names_seen = {}
     for job in jobs:
         for name in job["names"]:
             names_seen.setdefault(name, []).append(f"{job['workflow']} {job['job']}")
+    for run in pipelines:
+        for name in run["names"]:
+            names_seen.setdefault(name, []).append(run["pipeline"])
+    for path, run in known_pac.items():
+        decision = pac_rows.get(path, {}).get("policy")
+        if decision not in ("required", "pending"):
+            continue
+        for gap in run["gaps"]:
+            errors.append(f"{path}: {decision}, but {gap}")
+        for name in run["names"]:
+            if len(names_seen[name]) > 1:
+                errors.append(f"{path}: check name {name!r} is also reported by "
+                              f"{[o for o in names_seen[name] if o != path]}")
+    pac_replaced = {(r.get("workflow"), r.get("job"))
+                    for path, row in pac_rows.items()
+                    if row.get("policy") == "required" and path in known_pac
+                    for r in row.get("replaces", [])}
     required = []
     for key, job in known.items():
         row = by_key.get(key)
@@ -288,7 +395,7 @@ def check_policy(policy: dict, jobs: list, lanes: dict | None) -> list:
             continue
         key = (lane.get("workflow"), lane.get("job"))
         decision = by_key.get(key, {}).get("policy")
-        if decision != "required":
+        if decision != "required" and key not in pac_replaced:
             errors.append(
                 f"lane {lane.get('job')!r} ({lane.get('workflow')}) is declared to run on every "
                 f"revision, but its job is {decision or 'unclassified'} — a lane whose failure "
@@ -297,10 +404,22 @@ def check_policy(policy: dict, jobs: list, lanes: dict | None) -> list:
     return errors
 
 
-def proposal(policy: dict, jobs: list) -> list:
-    """[(name, workflow, job, policy, reason, issue)] in a stable order."""
+def proposal(policy: dict, jobs: list, pipelines: list | None = None) -> list:
+    """[(name, workflow, job, policy, reason, issue)] in a stable order. A
+    Pipelines-as-Code row has its file as the workflow and no job."""
     by_key = {(row["workflow"], row["job"]): row for row in policy.get("jobs", [])}
+    pac_rows = {row["pipeline"]: row for row in policy.get("pipelines_as_code", [])}
     out = []
+    for run in pipelines or []:
+        row = pac_rows.get(run["pipeline"], {})
+        reason = str(row.get("reason", "")).strip()
+        replaces = ", ".join(f"`{Path(r['workflow']).name}` → `{r['job']}`"
+                             for r in row.get("replaces", []))
+        if replaces:
+            reason = (reason + " " if reason else "") + f"Runs the pull-request half of {replaces}."
+        for name in run["names"] or [f"{run['pipeline']} (name not derivable)"]:
+            out.append((name, run["pipeline"], "", row.get("policy", "unclassified"),
+                        reason, row.get("issue")))
     for job in jobs:
         row = by_key.get((job["workflow"], job["job"]), {})
         names = job["names"] or [f"{job['job']} (name not derivable)"]
@@ -311,44 +430,53 @@ def proposal(policy: dict, jobs: list) -> list:
     return sorted(out, key=lambda r: (order.get(r[3], len(order)), r[1], r[0]))
 
 
-def required_contexts(policy: dict, jobs: list) -> list:
-    return [name for name, _, _, decision, _, _ in proposal(policy, jobs)
+def required_contexts(policy: dict, jobs: list, pipelines: list | None = None) -> list:
+    return [name for name, _, _, decision, _, _ in proposal(policy, jobs, pipelines)
             if decision == "required"]
 
 
-def render_markdown(policy: dict, jobs: list) -> str:
+def app_for(policy: dict, name: str):
+    """The app a required context must come from: Pipelines-as-Code's for its checks."""
+    if name.startswith(PAC_PREFIX):
+        return policy.get("pipelines_as_code_app_id")
+    return policy.get("app_id")
+
+
+def render_markdown(policy: dict, jobs: list, pipelines: list | None = None) -> str:
     lines = [BEGIN_MARK, "", "| Check name | Workflow → job | Policy | Why |", "|---|---|---|---|"]
-    for name, workflow, job, decision, reason, issue in proposal(policy, jobs):
+    for name, workflow, job, decision, reason, issue in proposal(policy, jobs, pipelines):
         why = reason or "Reports on every pull request; a failure blocks the merge."
         if issue:
             why = f"#{issue}: {why}"
-        lines.append(f"| `{name}` | `{Path(workflow).name}` → `{job}` | {decision} | {why} |")
+        source = f"`{workflow}`" if not job else f"`{Path(workflow).name}` → `{job}`"
+        lines.append(f"| `{name}` | {source} | {decision} | {why} |")
     lines += ["", END_MARK]
     return "\n".join(lines)
 
 
-def payload(policy: dict, jobs: list) -> dict:
-    app_id = policy.get("app_id")
+def payload(policy: dict, jobs: list, pipelines: list | None = None) -> dict:
     return {
         "strict": bool(policy.get("strict", False)),
-        "checks": [{"context": name, "app_id": app_id} for name in required_contexts(policy, jobs)],
+        "checks": [{"context": name, "app_id": app_for(policy, name)}
+                   for name in required_contexts(policy, jobs, pipelines)],
     }
 
 
-def compare(protection: dict, policy: dict, jobs: list) -> list:
+def compare(protection: dict, policy: dict, jobs: list, pipelines: list | None = None) -> list:
     """Differences between the proposal and a branch-protection API response."""
     status = protection.get("required_status_checks") or {}
     configured = {c.get("context"): c.get("app_id") for c in status.get("checks") or []}
     for context in status.get("contexts") or []:
         configured.setdefault(context, None)
-    wanted = required_contexts(policy, jobs)
+    wanted = required_contexts(policy, jobs, pipelines)
     differences = []
     for name in wanted:
         if name not in configured:
             differences.append(f"proposed but not required: {name!r}")
-        elif configured[name] != policy.get("app_id"):
+        elif configured[name] != app_for(policy, name):
+            source = ("Pipelines-as-Code" if name.startswith(PAC_PREFIX) else "GitHub Actions")
             differences.append(f"{name!r} is required from app {configured[name]!r}, "
-                               f"not GitHub Actions ({policy.get('app_id')})")
+                               f"not {source} ({app_for(policy, name)})")
     for name in configured:
         if name not in wanted:
             differences.append(f"required but not proposed: {name!r}")
@@ -360,6 +488,7 @@ def main(argv=None) -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--policy", type=Path, default=POLICY)
     parser.add_argument("--workflows", type=Path, default=WORKFLOWS)
+    parser.add_argument("--pipelines", type=Path, default=PIPELINES)
     parser.add_argument("--lanes", type=Path, default=LANES)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--markdown", action="store_true", help="print the generated table")
@@ -371,21 +500,23 @@ def main(argv=None) -> int:
 
     policy = json.loads(args.policy.read_text())
     lanes = json.loads(args.lanes.read_text())
-    jobs = inventory(load_workflows(args.workflows))
-    errors = check_policy(policy, jobs, lanes)
+    flows = load_workflows(args.workflows)
+    jobs = inventory(flows)
+    pipelines = pac_inventory(load_pipelines(args.pipelines))
+    errors = check_policy(policy, jobs, lanes, pipelines, all_jobs(flows))
     if errors:
         print("REQUIRED-CHECK PROPOSAL INVALID")
         for e in errors:
             print(f"  - {e}")
         return 1
     if args.markdown:
-        print(render_markdown(policy, jobs))
+        print(render_markdown(policy, jobs, pipelines))
         return 0
     if args.payload:
-        print(json.dumps(payload(policy, jobs), indent=2))
+        print(json.dumps(payload(policy, jobs, pipelines), indent=2))
         return 0
     if args.compare:
-        differences = compare(json.loads(args.compare.read_text()), policy, jobs)
+        differences = compare(json.loads(args.compare.read_text()), policy, jobs, pipelines)
         if differences:
             print("BRANCH PROTECTION DIFFERS FROM THE PROPOSAL")
             for d in differences:
@@ -393,9 +524,10 @@ def main(argv=None) -> int:
             return 1
         print("BRANCH PROTECTION MATCHES THE PROPOSAL")
         return 0
-    required = required_contexts(policy, jobs)
+    required = required_contexts(policy, jobs, pipelines)
     print(f"REQUIRED-CHECK PROPOSAL OK: {len(required)} required of "
-          f"{sum(len(j['names']) or 1 for j in jobs)} pull-request checks in {len(jobs)} jobs")
+          f"{sum(len(j['names']) or 1 for j in jobs) + len(pipelines)} pull-request checks in "
+          f"{len(jobs)} jobs and {len(pipelines)} Pipelines-as-Code runs")
     return 0
 
 

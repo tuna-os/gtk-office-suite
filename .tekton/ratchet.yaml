@@ -1,0 +1,87 @@
+# Pipelines-as-Code: ratchet.yml's `Ratchet` job, run on the tuna-os k3s
+# cluster (namespace pac-tuna-os) beside the GitHub-hosted runner. It
+# reports as the check "Pipelines as Code CI / gtk-office-suite-ratchet".
+#
+# The checker is the same: tuna-os/.github's count-ratchet action
+# (ratchet.py and its checks/), fetched from that repository's main as the
+# workflow's `uses: ...@main` does, over .ratchet.toml. A budget raised
+# against main fails unless the pull request carries the `ratchet-raise`
+# label. Pipelines-as-Code does not start a run when a label is added, so
+# after adding it, push or comment `/retest gtk-office-suite-ratchet`.
+# ratchet.yml still runs on every trigger, pull requests included.
+#
+# PILOT (2026-12-19): this runs beside the GitHub workflow, which keeps
+# every trigger and stays the check that counts; the PaC check is not
+# required. It exists to measure CPU, time and cache on the cluster before
+# deciding where the lane lives.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: gtk-office-suite-ratchet
+  annotations:
+    pipelinesascode.tekton.dev/on-event: "[pull_request]"
+    pipelinesascode.tekton.dev/on-target-branch: "[main]"
+    pipelinesascode.tekton.dev/cancel-in-progress: "true"
+    pipelinesascode.tekton.dev/max-keep-runs: "5"
+spec:
+  params:
+    - {name: repo_url, value: "{{ repo_url }}"}
+    - {name: revision, value: "{{ revision }}"}
+    - {name: target_branch, value: "{{ target_branch }}"}
+    # Newline-separated label names; YAML folds them to spaces here.
+    - {name: labels, value: "{{ pull_request_labels }}"}
+  taskRunTemplate:
+    serviceAccountName: pac-runner
+  timeouts:
+    pipeline: 15m
+  pipelineSpec:
+    params:
+      - {name: repo_url}
+      - {name: revision}
+      - {name: target_branch}
+      - {name: labels, default: ""}
+    tasks:
+      - name: ratchet
+        params:
+          - {name: repo_url, value: $(params.repo_url)}
+          - {name: revision, value: $(params.revision)}
+          - {name: target_branch, value: $(params.target_branch)}
+          - {name: labels, value: $(params.labels)}
+        taskSpec:
+          params:
+            - {name: repo_url}
+            - {name: revision}
+            - {name: target_branch}
+            - {name: labels}
+          steps:
+            - name: ratchet
+              image: mirror.gcr.io/library/buildpack-deps:noble
+              workingDir: /workspace/src
+              computeResources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {cpu: "1", memory: 1Gi}
+              env:
+                - {name: REPO, value: $(params.repo_url)}
+                - {name: REV, value: $(params.revision)}
+                - {name: BASE, value: $(params.target_branch)}
+                - {name: LABELS, value: $(params.labels)}
+              script: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                git config --global --add safe.directory "$PWD"
+                git init -q .
+                git remote add origin "$REPO"
+                git fetch -q --depth 1 origin "$REV" "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+                git checkout -q "$REV"
+                git log -1 --oneline
+                git clone -q --depth 1 https://github.com/tuna-os/.github /workspace/dotgithub
+                action=/workspace/dotgithub/.github/actions/count-ratchet
+                echo "count-ratchet at tuna-os/.github $(git -C /workspace/dotgithub rev-parse --short HEAD)"
+                # A label name never holds a comma or a space here (the
+                # ratchet only asks about `ratchet-raise`).
+                labels=$(tr -s ' \n\t' ',' <<<"$LABELS" | sed 's/^,//; s/,$//')
+                echo "labels: ${labels:-none}"
+                export GITHUB_EVENT_NAME=pull_request
+                export RATCHET_ACTION_PATH="$action"
+                python3 "$action/ratchet.py" check --config .ratchet.toml \
+                  --base-ref "$BASE" --labels "$labels"

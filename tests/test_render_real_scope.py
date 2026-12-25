@@ -39,6 +39,23 @@ DCK_006 = ["ROADMAP.md", "decks-core/src/engine/shape.rs", "decks-core/src/odp.r
            "decks-core/tests/master_view.rs"]
 
 
+PAC_REAL = REPO_ROOT / ".tekton" / "render-real.yaml"
+PAC_PARITY = REPO_ROOT / ".tekton" / "render-parity.yaml"
+
+
+def pac_run(path):
+    with open(path, encoding="utf-8") as handle:
+        return yaml.safe_load(handle)
+
+
+def pac_scope_script(path):
+    """The scope task's script, and the PipelineRun's own parameters by name."""
+    run = pac_run(path)
+    task = next(t for t in run["spec"]["pipelineSpec"]["tasks"] if t["name"] == "scope")
+    params = {p["name"]: p["value"] for p in run["spec"]["params"]}
+    return task["taskSpec"]["steps"][0]["script"], params
+
+
 def apps_reached(changed, workflow=REAL):
     return {app for app in real_scope.APPS if real_scope.reaching(app, changed, workflow=workflow)}
 
@@ -418,3 +435,48 @@ class ADraftRendersNothingUnlessAskedTo(unittest.TestCase):
             on = wf.get("on", wf.get(True))
             self.assertIn("ready_for_review", on["pull_request"]["types"], workflow.name)
             self.assertNotIn("labeled", on["pull_request"]["types"], workflow.name)
+
+
+class ThePipelinesRenderNothingForADraft(unittest.TestCase):
+    """#2903 on the Pipelines-as-Code pilots (.tekton/render-*.yaml): the
+    scope task reads the draft flag and the labels from the event and decides
+    before it fetches anything. Each case runs the task's own script with its
+    result paths in a scratch directory and a repository that does not exist:
+    a draft stops before git, and any other pull request goes on to the
+    fetch, which fails here."""
+
+    def run_scope(self, path, draft, labels):
+        import os
+        import subprocess
+        script, _ = pac_scope_script(path)
+        with tempfile.TemporaryDirectory() as tmp:
+            apps, any_ = Path(tmp, "apps"), Path(tmp, "any")
+            script = (script.replace("$(results.apps.path)", str(apps))
+                            .replace("$(results.any.path)", str(any_)))
+            env = dict(os.environ, EVENT="pull_request", DRAFT=draft, LABELS=labels,
+                       REPO=str(Path(tmp, "no-such-repository")), REV="0" * 40, BASE="main",
+                       GIT_CEILING_DIRECTORIES=tmp, HOME=tmp)
+            done = subprocess.run(["bash", "-c", script], cwd=tmp, env=env,
+                                  capture_output=True, text=True)
+            read = lambda f: f.read_text() if f.exists() else None
+            return done.returncode, read(apps), read(any_), done.stdout
+
+    def test_the_parameters_come_from_the_event(self):
+        for path in (PAC_REAL, PAC_PARITY):
+            _, params = pac_scope_script(path)
+            self.assertEqual(params["draft"], "{{ body.pull_request.draft }}", path.name)
+            self.assertEqual(params["labels"], "{{ pull_request_labels }}", path.name)
+
+    def test_a_draft_renders_nothing(self):
+        for path in (PAC_REAL, PAC_PARITY):
+            code, apps, any_, out = self.run_scope(path, "true", "documentation")
+            self.assertEqual((code, apps, any_), (0, "[]", "false"), path.name)
+            self.assertIn("render-ci", out)
+
+    def test_a_labelled_draft_or_a_ready_pull_request_goes_on_to_the_fetch(self):
+        # PaC joins the labels with newlines; the YAML string folds them.
+        for path in (PAC_REAL, PAC_PARITY):
+            for draft, labels in (("true", "hive-pause render-ci"), ("false", "")):
+                code, apps, _, _ = self.run_scope(path, draft, labels)
+                self.assertNotEqual(code, 0, (path.name, draft, labels))
+                self.assertIsNone(apps)
