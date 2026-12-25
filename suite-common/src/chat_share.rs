@@ -94,8 +94,8 @@ pub fn staging_dir() -> std::io::Result<PathBuf> {
     chat_share::staging_dir(&glib::user_cache_dir(), KEEP_COPIES)
 }
 
-/// Offer the file at `path` to `room`, or to the room open in Mandelbrot, and
-/// call `done` with how the hand-over went.
+/// Offer the file at `path` to `room`, or to the one the person chooses in
+/// Mandelbrot when it is `None`, and call `done` with how the hand-over went.
 pub fn share_file(path: PathBuf, room: Option<String>, done: impl FnOnce(Result<(), String>) + 'static) {
     glib::spawn_future_local(async move { done(hand_over(&path, room.as_deref()).await) });
 }

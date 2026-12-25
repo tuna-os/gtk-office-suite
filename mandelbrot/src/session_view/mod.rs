@@ -18,16 +18,19 @@ mod invite_request;
 mod media_viewer;
 mod room_details;
 mod room_history;
+mod share_room_dialog;
 mod sidebar;
 mod space_overview;
 
-pub(crate) use self::create_direct_chat_dialog::CreateDirectChatDialog;
 #[cfg(test)]
 pub(crate) use self::room_history::{ComposerState, RelationInfo};
 use self::{
     content::Content, create_room_dialog::CreateRoomDialog, explore::Explore, invite::Invite,
     invite_request::InviteRequest, media_viewer::MediaViewer, room_details::RoomDetails,
     room_history::RoomHistory, sidebar::Sidebar, space_overview::SpaceOverview,
+};
+pub(crate) use self::{
+    create_direct_chat_dialog::CreateDirectChatDialog, share_room_dialog::ShareRoomDialog,
 };
 use crate::{
     Window,

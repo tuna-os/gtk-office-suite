@@ -116,7 +116,7 @@ pub(crate) fn register(app: &adw::Application, window: &adw::ApplicationWindow, 
         app.add_action(&act);
     }
     // Share to Chat: a copy of the deck, as Save would write it, offered to
-    // the room open in Mandelbrot, which asks before it sends (A3, #3279).
+    // a room chosen in Mandelbrot, which asks before it sends (A3, #3279).
     {
         let act = gio::SimpleAction::new("share-to-chat", None);
         act.connect_activate(share_to_chat(ctl, window));

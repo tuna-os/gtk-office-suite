@@ -1,4 +1,4 @@
-use std::{borrow::Cow, cell::RefCell, fmt, rc::Rc, time::Duration};
+use std::{borrow::Cow, cell::RefCell, fmt, path::Path, rc::Rc, time::Duration};
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
@@ -12,6 +12,7 @@ use crate::{
     prelude::*,
     session::{InlineReply, Session, SessionState},
     session_list::{FailedSession, SessionInfo, SessionList},
+    session_view::ShareRoomDialog,
     spawn,
     system_settings::SystemSettings,
     toast,
@@ -54,6 +55,9 @@ mod imp {
         inline_replies: RefCell<Option<gio::SignalSubscription>>,
         /// The replies typed in notifications that were not sent yet.
         pub(super) pending_inline_replies: RefCell<Vec<InlineReply>>,
+        /// The dialog that asks which room to share a file in, while it is
+        /// open.
+        share_room_dialog: glib::WeakRef<ShareRoomDialog>,
     }
 
     impl Default for Application {
@@ -67,6 +71,7 @@ mod imp {
                 background_hold: Default::default(),
                 inline_replies: Default::default(),
                 pending_inline_replies: Default::default(),
+                share_room_dialog: Default::default(),
             }
         }
     }
@@ -489,7 +494,7 @@ mod imp {
                     .build(),
                 // `share-file(path, room)`: show the composer's confirmation for
                 // sending a file in a room, for "Share to Room…" in the other suite
-                // apps. An empty `room` means the room that is open.
+                // apps. An empty `room` means to ask which room first.
                 gio::ActionEntry::builder("share-file")
                     .parameter_type(Some(&<(String, String)>::static_variant_type()))
                     .activate(|obj: &super::Application, _, variant| {
@@ -712,9 +717,9 @@ mod imp {
             dialog.present(Some(&self.present_main_window()));
         }
 
-        /// Share the file at `path` in `room` (the open room when empty): the
-        /// room is shown and the composer asks the person to confirm sending
-        /// it.
+        /// Share the file at `path` in `room`, after asking which room when it
+        /// is empty: the room is shown and the composer asks the person to
+        /// confirm sending it.
         fn share_file(&self, path: &str, room: &str) {
             let window = self.present_main_window();
 
@@ -733,20 +738,23 @@ mod imp {
                 return;
             }
 
+            let Some(room) = &request.room else {
+                self.ask_room_to_share(&window, &request.path);
+                return;
+            };
+
             let session_view = window.session_view().clone();
 
-            if let Some(room) = &request.room {
-                let Ok(identifier) = ruma::RoomOrAliasId::parse(room.as_str()) else {
-                    warn!("Cannot share in `{room}`: not a room ID or alias");
-                    toast!(window, gettext("Not a Matrix room"));
-                    return;
-                };
+            let Ok(identifier) = ruma::RoomOrAliasId::parse(room.as_str()) else {
+                warn!("Cannot share in `{room}`: not a room ID or alias");
+                toast!(window, gettext("Not a Matrix room"));
+                return;
+            };
 
-                if !session_view.select_room_if_exists(&identifier) {
-                    warn!("Cannot share in `{room}`: the room is not in this account");
-                    toast!(window, gettext("Room not found"));
-                    return;
-                }
+            if !session_view.select_room_if_exists(&identifier) {
+                warn!("Cannot share in `{room}`: the room is not in this account");
+                toast!(window, gettext("Room not found"));
+                return;
             }
 
             let file = gio::File::for_path(&request.path);
@@ -755,6 +763,73 @@ mod imp {
                     toast!(window, gettext("Open a room to share the file in"));
                 }
             });
+        }
+
+        /// Ask which room of the session that the window shows the file at
+        /// `path` should be shared in, then let the composer of that room ask
+        /// to confirm sending it.
+        ///
+        /// This replaces the dialog of a previous request, if it is still open.
+        fn ask_room_to_share(&self, window: &Window, path: &Path) {
+            if let Some(dialog) = self.share_room_dialog.upgrade() {
+                dialog.force_close();
+            }
+
+            let Some(session) = window.shown_session() else {
+                warn!("Cannot share a file: no session is ready");
+                toast!(window, gettext("Sign in to share this file"));
+                return;
+            };
+
+            let file_name = path
+                .file_name()
+                .map(|name| name.to_string_lossy())
+                .unwrap_or_default();
+            let dialog = ShareRoomDialog::new(&session, &file_name);
+            self.share_room_dialog.set(Some(&dialog));
+
+            dialog.connect_closed(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    imp.share_room_dialog.set(None);
+                }
+            ));
+
+            let file = gio::File::for_path(path);
+            dialog.connect_room_chosen(clone!(
+                #[weak]
+                window,
+                move |_, room| {
+                    // Selecting a room of another session would show it in this one.
+                    if !crate::hand_off::is_of_shown_session(
+                        room.session().as_ref(),
+                        window.shown_session().as_ref(),
+                    ) {
+                        warn!("Cannot share a file: the chosen room's session is not shown");
+                        toast!(window, gettext("Could not share this file"));
+                        return;
+                    }
+
+                    let session_view = window.session_view().clone();
+                    session_view.select_room(room.clone());
+
+                    let room = room.clone();
+                    let file = file.clone();
+                    spawn!(async move {
+                        // Checked here, right before the composer takes the room, so that
+                        // nothing can show another one in between.
+                        let is_shown = session_view.selected_room() == Some(room);
+
+                        if !is_shown || !session_view.send_file(file).await {
+                            warn!("Cannot share a file: the chosen room is not shown");
+                            toast!(window, gettext("Could not share this file"));
+                        }
+                    });
+                }
+            ));
+
+            dialog.present(Some(window));
         }
 
         /// Process the given URI.
