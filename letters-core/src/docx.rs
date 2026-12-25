@@ -7,7 +7,7 @@
 // LO-authored corpus in tests/lo_parity.rs.
 
 use crate::docx_numbering::LevelTabs;
-use crate::model::{Alignment, BorderStyle, Document, LineHeight, ListKind, ListLabel, NumberFormat, PageBorder, PageGeometry, Paragraph, ParaBorder, ParaBorders, ParaStyle, Run, RunStyle, TabAlign, TabLeader, TabStop};
+use crate::model::{Alignment, BorderStyle, Document, LineHeight, ListKind, ListLabel, NoteStyle, NumberFormat, PageBorder, PageGeometry, Paragraph, ParaBorder, ParaBorders, ParaStyle, Run, RunStyle, TabAlign, TabLeader, TabStop};
 use rdocx_oxml::shared::ST_Jc;
 
 /// The body-paragraph properties rdocx does not hand back, in twips.
@@ -1512,6 +1512,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         page: read_page_geometry(&doc),
         base_font: read_base_font(&doc),
         heading_styles: read_heading_styles(&doc),
+        note_style: read_note_style(&doc),
         comments: Vec::new(),
         table_columns,
         table_rows,
@@ -2774,7 +2775,7 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
     let bytes = out
         .to_bytes()
         .map_err(|e| format!("Cannot save {}: {}", path.as_ref().display(), e))?;
-    let bytes = with_letters_styles(&bytes, &doc.base_font, &doc.heading_styles)
+    let bytes = with_letters_styles(&bytes, &doc.base_font, &doc.heading_styles, doc.note_style)
         .map_err(|e| format!("Cannot save {}: {}", path.as_ref().display(), e))?;
     let tabbed = paras.iter().flat_map(|p| &p.runs).any(|r| r.text.contains('\t'));
     let has_post = post.iter().any(ParaPost::nontrivial);
@@ -2840,7 +2841,7 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
 /// This writes the document's base font with no paragraph spacing, and
 /// Heading 1–6 as Letters draws them: bold, `layout::heading_scale` times
 /// the body size.
-fn with_letters_styles(package: &[u8], base: &crate::model::BaseFont, heading_styles: &[RunStyle]) -> Result<Vec<u8>, String> {
+fn with_letters_styles(package: &[u8], base: &crate::model::BaseFont, heading_styles: &[RunStyle], note: Option<NoteStyle>) -> Result<Vec<u8>, String> {
     let family = base.family.clone().unwrap_or_else(|| crate::layout::LayoutOptions::default().font_family);
     let size_hp = base.size_hp.unwrap_or((crate::layout::LayoutOptions::default().font_size_pt * 2.0) as u16);
     let family = xml_escape(&family);
@@ -2887,6 +2888,19 @@ fn with_letters_styles(package: &[u8], base: &crate::model::BaseFont, heading_st
         })
         .collect();
 
+    // The document's footnote style, which each note then names.
+    let note_style = note.map_or_else(String::new, |n| {
+        format!(
+            "<w:style w:type=\"paragraph\" w:styleId=\"FootnoteText\"><w:name w:val=\"footnote text\"/>\
+             <w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"{after}\" w:line=\"{line}\" w:lineRule=\"auto\"/></w:pPr>\
+             <w:rPr><w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/></w:rPr></w:style>",
+            after = (n.space_after_pt * 20.0).round(),
+            line = (f64::from(n.line_spacing) * 240.0).round(),
+            hp = n.size_hp,
+        )
+    });
+    let styles = headings + &note_style;
+
     let mut zin = zip::ZipArchive::new(std::io::Cursor::new(package)).map_err(|e| e.to_string())?;
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -2897,7 +2911,10 @@ fn with_letters_styles(package: &[u8], base: &crate::model::BaseFont, heading_st
         std::io::Read::read_to_end(&mut f, &mut data).map_err(|e| e.to_string())?;
         if name == "word/styles.xml" {
             let xml = String::from_utf8(data).map_err(|e| e.to_string())?;
-            data = patch_styles_xml(&xml, &defaults, &headings).into_bytes();
+            data = patch_styles_xml(&xml, &defaults, &styles).into_bytes();
+        } else if name == "word/footnotes.xml" && note.is_some() {
+            let xml = String::from_utf8(data).map_err(|e| e.to_string())?;
+            data = name_note_style(&xml).into_bytes();
         } else if name.starts_with("word/theme/") && name.ends_with(".xml") {
             let xml = String::from_utf8(data).map_err(|e| e.to_string())?;
             data = patch_theme_fonts(&xml, &family).into_bytes();
@@ -4198,6 +4215,26 @@ fn read_heading_styles(doc: &rdocx::Document) -> Vec<RunStyle> {
             }
         })
         .collect()
+}
+
+/// `footnotes.xml` with each note's paragraph naming `FootnoteText`; the
+/// separators, which have no reference mark, stay as rdocx wrote them.
+fn name_note_style(xml: &str) -> String {
+    let note = "<w:p><w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/>";
+    let styled = note.replacen("<w:p>", "<w:p><w:pPr><w:pStyle w:val=\"FootnoteText\"/></w:pPr>", 1);
+    xml.replace(note, &styled)
+}
+
+/// The look of the document's footnote style, if it defines one with a size.
+fn read_note_style(doc: &rdocx::Document) -> Option<NoteStyle> {
+    doc.style("FootnoteText")?;
+    let size = doc.resolve_run_properties(Some("FootnoteText"), None).sz?.0;
+    let ppr = doc.resolve_paragraph_properties(Some("FootnoteText"));
+    Some(NoteStyle {
+        size_hp: u16::try_from(size).ok().filter(|hp| *hp > 0)?,
+        line_spacing: styled_line_multiple(&ppr).unwrap_or(1.0) as f32,
+        space_after_pt: ppr.space_after.map(twips_pt).unwrap_or(0.0),
+    })
 }
 
 /// The body font: docDefaults run properties plus the default paragraph

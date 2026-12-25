@@ -604,11 +604,11 @@ pub const NOTE_RULE_FRACTION: f64 = 0.25;
 
 /// Footnote `i` as the paragraph drawn at the foot of its page, as
 /// LibreOffice draws a Word footnote: its number at body size, a space, and
-/// its text at `NOTE_SCALE` of it, spaced like the document's body
-/// paragraphs (a note is a Normal paragraph in Word). The engine and the
-/// painter both build it here.
+/// its text in the document's footnote style (`Document::note_style`), else
+/// at `NOTE_SCALE` of it, spaced like the document's body paragraphs. The
+/// engine and the painter both build it here.
 pub fn note_paragraph(doc: &Document, i: usize, opts: &LayoutOptions) -> Paragraph {
-    let hp = (opts.font_size_pt * NOTE_SCALE * 2.0).round() as u16;
+    let hp = doc.note_style.map_or_else(|| (opts.font_size_pt * NOTE_SCALE * 2.0).round() as u16, |n| n.size_hp);
     let size = crate::model::RunStyle { font_size_hp: Some(hp), ..Default::default() };
     let text = doc.footnotes.get(i).cloned().unwrap_or_default();
     let body = doc
@@ -618,8 +618,8 @@ pub fn note_paragraph(doc: &Document, i: usize, opts: &LayoutOptions) -> Paragra
         .map(|p| &p.style);
     Paragraph {
         style: crate::model::ParaStyle {
-            line_spacing: body.map_or(1.0, |s| s.line_spacing),
-            space_after_pt: body.map_or(0.0, |s| s.space_after_pt),
+            line_spacing: doc.note_style.map_or_else(|| body.map_or(1.0, |s| s.line_spacing), |n| n.line_spacing),
+            space_after_pt: doc.note_style.map_or_else(|| body.map_or(0.0, |s| s.space_after_pt), |n| n.space_after_pt),
             ..Default::default()
         },
         // A Word note's text carries its own leading space after the

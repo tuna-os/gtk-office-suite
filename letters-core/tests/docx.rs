@@ -3149,3 +3149,47 @@ fn a_runs_horizontal_scale_is_read_and_written() {
     let back: Vec<Option<u16>> = round_trip(&rt).paragraphs.iter().map(|p| p.runs[0].style.text_scale_pct).collect();
     assert_eq!(back, scales, "a save keeps each run's scale");
 }
+
+#[test]
+fn a_footnote_is_set_in_the_documents_footnote_style() {
+    let dir = tempfile::tempdir().unwrap();
+    let written = dir.path().join("written.docx");
+    let styled = dir.path().join("styled.docx");
+    let mut d = Document::from_plain_text("body");
+    d.base_font.size_hp = Some(22);
+    d.paragraphs[0].style.space_after_pt = 8.0;
+    d.paragraphs[0].runs.push(Run { text: String::new(), style: RunStyle { footnote: Some(0), ..Default::default() } });
+    d.footnotes = vec!["The note.".into()];
+    docx::write(&d, &written).unwrap();
+    // Word's own "footnote text" style: 10 pt, single, nothing after.
+    let style = r#"<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="20"/></w:rPr></w:style></w:styles>"#;
+    let mut zin = zip::ZipArchive::new(std::fs::File::open(&written).unwrap()).unwrap();
+    let mut zout = zip::ZipWriter::new(std::fs::File::create(&styled).unwrap());
+    for i in 0..zin.len() {
+        let mut part = zin.by_index(i).unwrap();
+        let name = part.name().unwrap().into_owned();
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut part, &mut data).unwrap();
+        if name == "word/styles.xml" {
+            data = String::from_utf8(data).unwrap().replace("</w:styles>", style).into_bytes();
+        }
+        zout.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut zout, &data).unwrap();
+    }
+    zout.finish().unwrap();
+
+    // As read, and as saved again by Letters.
+    let read = docx::read(styled.to_str().unwrap()).unwrap();
+    let saved = dir.path().join("saved.docx");
+    docx::write(&read, &saved).unwrap();
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&saved).unwrap()).unwrap();
+    let mut notes = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("word/footnotes.xml").unwrap(), &mut notes).unwrap();
+    assert!(notes.contains(r#"<w:pStyle w:val="FootnoteText"/>"#), "a note names its style: {notes}");
+    for doc in [round_trip(&read), read] {
+        let opts = letters_core::layout::LayoutOptions::default().for_document(&doc);
+        let note = letters_core::layout::note_paragraph(&doc, 0, &opts);
+        assert_eq!(note.runs[1].style.font_size_hp, Some(20));
+        assert_eq!((note.style.line_spacing, note.style.space_after_pt), (1.0, 0.0));
+    }
+}
