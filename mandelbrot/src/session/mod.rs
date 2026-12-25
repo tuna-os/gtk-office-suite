@@ -223,6 +223,11 @@ mod imp {
         pub(super) missed_sync_count: Cell<usize>,
         /// Keeps the requests that set the user's presence in order.
         pub(super) presence_lock: Mutex<()>,
+        /// The timer that renews the user's online status.
+        pub(super) presence_renewal_source: RefCell<Option<glib::SourceId>>,
+        /// A shorter interval between renewals, for tests.
+        #[cfg(test)]
+        pub(super) presence_renewal_interval: Cell<Option<std::time::Duration>>,
     }
 
     #[glib::object_subclass]
@@ -252,6 +257,7 @@ mod imp {
                 handle.abort();
             }
 
+            self.stop_presence_renewal();
             self.stop_sliding_sync();
         }
     }
@@ -372,6 +378,9 @@ mod imp {
             }
 
             self.state.set(state);
+            if state == SessionState::LoggedOut {
+                self.stop_presence_renewal();
+            }
             self.obj().notify_state();
         }
 

@@ -313,3 +313,136 @@ async fn starting_sliding_sync_reports_the_presence() {
         );
     }
 }
+
+const RENEWAL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// A session that shares its presence and renews it often.
+async fn sharing_session(mode: SyncMode) -> (Session, Requests) {
+    let (client, requests) = client().await;
+    set_up(&client).await;
+    let session = Session::with_client_for_tests(client);
+    session
+        .imp()
+        .presence_renewal_interval
+        .set(Some(RENEWAL_INTERVAL));
+    session
+        .settings()
+        .set_share_presence_enabled_for_tests(true);
+    start_sync(&session, mode);
+    (session, requests)
+}
+
+/// Wait for several renewal intervals, and check that no presence is set
+/// anymore.
+async fn assert_no_more_presences(requests: &Requests) {
+    // Requests that were already started may still arrive.
+    glib::timeout_future(RENEWAL_INTERVAL * 3).await;
+    let presences = requests.presences();
+    glib::timeout_future(RENEWAL_INTERVAL * 5).await;
+    assert_eq!(requests.presences(), presences);
+}
+
+/// The identifier of the running renewal timer.
+fn renewal_timer(session: &Session) -> Option<u32> {
+    let source = session.imp().presence_renewal_source.borrow();
+    source.as_ref().map(glib::SourceId::as_raw)
+}
+
+#[gtk::test]
+async fn online_status_is_renewed_with_sliding_sync() {
+    let (session, requests) = sharing_session(SyncMode::SlidingSync).await;
+
+    // One when the setting changes, one when sync starts, and the renewals.
+    let presences = requests.wait_for_presences(5).await;
+    assert!(presences.iter().all(|presence| presence == "online"));
+
+    // Starting sync again does not start a second timer.
+    let timer = renewal_timer(&session);
+    assert!(timer.is_some());
+    session.imp().sync();
+    assert_eq!(renewal_timer(&session), timer);
+}
+
+#[gtk::test]
+async fn online_status_is_not_renewed_after_sharing_is_turned_off() {
+    let (session, requests) = sharing_session(SyncMode::SlidingSync).await;
+    requests.wait_for_presences(4).await;
+
+    session
+        .settings()
+        .set_share_presence_enabled_for_tests(false);
+
+    wait_until(|| requests.presences().last().is_some_and(|p| p == "offline")).await;
+    assert_no_more_presences(&requests).await;
+    assert_eq!(requests.presences().last().unwrap(), "offline");
+
+    // Turning sharing on again renews again.
+    let count = requests.presences().len();
+    session
+        .settings()
+        .set_share_presence_enabled_for_tests(true);
+    requests.wait_for_presences(count + 3).await;
+}
+
+#[gtk::test]
+async fn online_status_is_renewed_only_while_the_homeserver_is_reachable() {
+    let (session, requests) = sharing_session(SyncMode::SlidingSync).await;
+    requests.wait_for_presences(4).await;
+
+    session.imp().set_is_homeserver_reachable(false);
+    assert_no_more_presences(&requests).await;
+
+    let count = requests.presences().len();
+    session.imp().set_is_homeserver_reachable(true);
+    requests.wait_for_presences(count + 3).await;
+}
+
+#[gtk::test]
+async fn online_status_is_not_renewed_after_logout() {
+    let (session, requests) = sharing_session(SyncMode::SlidingSync).await;
+    requests.wait_for_presences(4).await;
+
+    session.imp().set_state(SessionState::LoggedOut);
+
+    assert_no_more_presences(&requests).await;
+}
+
+#[gtk::test]
+async fn online_status_is_not_renewed_after_the_session_is_disposed() {
+    let (session, requests) = sharing_session(SyncMode::SlidingSync).await;
+    requests.wait_for_presences(4).await;
+
+    // SAFETY: the session is not used afterwards.
+    unsafe { session.run_dispose() };
+
+    assert_no_more_presences(&requests).await;
+}
+
+/// Renewals do not wait for an earlier request, so none can follow it with an
+/// outdated status.
+#[gtk::test]
+async fn renewals_do_not_pile_up_behind_a_running_request() {
+    let (session, requests) = sharing_session(SyncMode::SlidingSync).await;
+    requests.wait_for_presences(4).await;
+
+    let guard = session.imp().presence_lock.lock().await;
+    assert_no_more_presences(&requests).await;
+    let count = requests.presences().len();
+
+    session
+        .settings()
+        .set_share_presence_enabled_for_tests(false);
+    drop(guard);
+
+    requests.wait_for_presences(count + 1).await;
+    assert_no_more_presences(&requests).await;
+    assert_eq!(requests.presences()[count..], ["offline"]);
+}
+
+/// Classic sync requests keep the user online.
+#[gtk::test]
+async fn online_status_is_not_renewed_with_classic_sync() {
+    let (_session, requests) = sharing_session(SyncMode::Classic).await;
+    requests.wait_for_presences(2).await;
+    assert_no_more_presences(&requests).await;
+}
