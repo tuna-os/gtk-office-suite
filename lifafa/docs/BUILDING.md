@@ -4,8 +4,10 @@ Hylki needs the Rust toolchain ([rustup](https://rustup.rs)), a C compiler,
 and the GTK 4 / libadwaita / WebKitGTK 6 development libraries, plus
 GStreamer, OpenSSL, gettext and Wayland headers. OpenSSL's libcrypto also backs the
 SQLCipher that encrypts the mail cache, which is built from the copy
-`rusqlite` bundles. At runtime it needs a Secret Service provider (e.g.
-gnome-keyring), which keeps the cache's key as well as the passwords.
+`rusqlite` bundles, and the Sequoia library that handles OpenPGP v6 keys,
+whose bindings to it are generated at build time with libclang. At runtime it
+needs a Secret Service provider (e.g. gnome-keyring), which keeps the cache's
+key as well as the passwords.
 Dictating a quick reply also needs GStreamer's "good" plugins (Fedora's
 `gstreamer1-plugins-good`; Debian's `gstreamer1.0-plugins-good` and
 `gstreamer1.0-pulseaudio`).
@@ -17,7 +19,7 @@ Dictating a quick reply also needs GStreamer's "good" plugins (Fedora's
 ```sh
 sudo dnf install gcc gcc-c++ gtk4-devel libadwaita-devel webkitgtk6.0-devel \
     poppler-glib-devel gstreamer1-devel gstreamer1-plugins-base-devel \
-    openssl-devel gettext-devel wayland-devel
+    openssl-devel clang-devel gettext-devel wayland-devel
 ```
 
 **Debian / Ubuntu**
@@ -25,7 +27,8 @@ sudo dnf install gcc gcc-c++ gtk4-devel libadwaita-devel webkitgtk6.0-devel \
 ```sh
 sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev \
     libwebkitgtk-6.0-dev libpoppler-glib-dev libgstreamer1.0-dev \
-    libgstreamer-plugins-base1.0-dev libssl-dev gettext libwayland-dev
+    libgstreamer-plugins-base1.0-dev libssl-dev libclang-dev gettext \
+    libwayland-dev
 ```
 
 ## Build and install

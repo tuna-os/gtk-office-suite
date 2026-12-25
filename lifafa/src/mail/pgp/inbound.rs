@@ -264,12 +264,44 @@ fn unwrap_shape(shape: Shape, _raw: &[u8], gpg: &Gpg) -> Unwrapped {
         Shape::Encrypted { armored } | Shape::InlineEncrypted { armored } => {
             let out = run(gpg, &["--decrypt"], &armored, None);
             let mut outcome = parse_status(&out.status_lines);
-            let decrypted = outcome.decryption_ok && !out.stdout.is_empty();
+            let mut plaintext = out.stdout.clone();
+            let mut by_found = false;
+            // gpg decrypts mail signed with a key it cannot read (#759) and
+            // then gives up at the signature, printing nothing. Beside a v4
+            // signature it may instead miss a key or call that one bad.
+            // Unwrapped, the signed message inside is read and checked by
+            // Sequoia.
+            let mut by_sequoia = false;
+            let unsettled = match &outcome.sig {
+                Some((kind, _, _)) => kind == "BADSIG",
+                None => outcome.missing_key.is_some() || gave_up(&out.status_lines),
+            };
+            if outcome.decryption_ok && unsettled {
+                let inner = run(gpg, &["--unwrap"], &armored, None);
+                if let Some((o, text, found)) = super::v6::read_signed(gpg, &inner.stdout) {
+                    let (o, found) = settle((o, found), || {
+                        let signature = super::v6::gpg_signatures(&inner.stdout)?;
+                        let (o, found, _) = gpg_detached(gpg, &text, &signature);
+                        Some((o, found))
+                    });
+                    outcome.sig = o.sig;
+                    outcome.fingerprint = o.fingerprint;
+                    outcome.trust = o.trust;
+                    outcome.missing_key = o.missing_key;
+                    plaintext = text;
+                    by_found = found;
+                    by_sequoia = true;
+                }
+            }
+            let decrypted = outcome.decryption_ok && !plaintext.is_empty();
             // A signer the keyring lacks may be one Hylki found: the
             // signed message inside, unwrapped of its encryption, is
             // checked again against those keys.
-            let mut by_found = false;
-            if decrypted && outcome.missing_key.is_some() && gpg.found_keyring_if_any().is_some() {
+            if decrypted
+                && !by_sequoia
+                && outcome.missing_key.is_some()
+                && gpg.found_keyring_if_any().is_some()
+            {
                 let inner = run(gpg, &["--unwrap"], &armored, None);
                 if !inner.stdout.is_empty() {
                     if let Some(o) = recheck_with_found(gpg, &["--decrypt"], &inner.stdout, None) {
@@ -306,10 +338,10 @@ fn unwrap_shape(shape: Shape, _raw: &[u8], gpg: &Gpg) -> Unwrapped {
             }
             let inner = decrypted.then(|| {
                 // PGP/MIME wraps a full MIME entity; inline PGP is bare text.
-                if looks_like_mime(&out.stdout) {
-                    out.stdout.clone()
+                if looks_like_mime(&plaintext) {
+                    plaintext.clone()
                 } else {
-                    text_entity(&out.stdout)
+                    text_entity(&plaintext)
                 }
             });
             let subject = inner.as_deref().and_then(protected_subject);
@@ -326,15 +358,17 @@ fn unwrap_shape(shape: Shape, _raw: &[u8], gpg: &Gpg) -> Unwrapped {
             }
         }
         Shape::Signed { data, signature } => {
-            let out = run(gpg, &["--verify"], &data, Some(&signature));
-            let mut outcome = parse_status(&out.status_lines);
-            let by_found = outcome.missing_key.is_some()
-                && match recheck_with_found(gpg, &["--verify"], &data, Some(&signature)) {
-                    Some(o) => {
-                        outcome = o;
-                        true
+            let (outcome, by_found, detail) =
+                match super::v6::verify_detached(gpg, &data, &signature) {
+                    Some(checked) => {
+                        let (o, found) = settle(checked, || {
+                            let signature = super::v6::gpg_signatures(&signature)?;
+                            let (o, found, _) = gpg_detached(gpg, &data, &signature);
+                            Some((o, found))
+                        });
+                        (o, found, None)
                     }
-                    None => false,
+                    None => gpg_detached(gpg, &data, &signature),
                 };
             let mut notes = Vec::new();
             let signature = signature_verdict(&outcome, &mut notes);
@@ -342,7 +376,7 @@ fn unwrap_shape(shape: Shape, _raw: &[u8], gpg: &Gpg) -> Unwrapped {
                 found_key_note(&signature, &outcome, &mut notes);
             }
             if matches!(signature, PgpSignature::None) {
-                if let Some(d) = out.detail.clone() {
+                if let Some(d) = detail {
                     notes.push(d);
                 }
             }
@@ -360,25 +394,26 @@ fn unwrap_shape(shape: Shape, _raw: &[u8], gpg: &Gpg) -> Unwrapped {
         Shape::InlineSigned { text } => {
             // `--decrypt` on a clear-signed block verifies it and prints the
             // signed text, dearmoured.
-            let out = run(gpg, &["--decrypt"], &text, None);
-            let mut outcome = parse_status(&out.status_lines);
-            let by_found = outcome.missing_key.is_some()
-                && match recheck_with_found(gpg, &["--decrypt"], &text, None) {
-                    Some(o) => {
-                        outcome = o;
-                        true
-                    }
-                    None => false,
-                };
+            let (outcome, signed_text, by_found) = match super::v6::verify_cleartext(gpg, &text) {
+                Some((o, signed_text, found)) => {
+                    let (o, found) = settle((o, found), || {
+                        let block = super::v6::gpg_cleartext(&text)?;
+                        let (o, _, found) = gpg_clear_signed(gpg, &block);
+                        Some((o, found))
+                    });
+                    (o, signed_text, found)
+                }
+                None => gpg_clear_signed(gpg, &text),
+            };
             let mut notes = Vec::new();
             let signature = signature_verdict(&outcome, &mut notes);
             if by_found {
                 found_key_note(&signature, &outcome, &mut notes);
             }
-            let inner = if out.stdout.is_empty() {
+            let inner = if signed_text.is_empty() {
                 text_entity(&text)
             } else {
-                text_entity(&out.stdout)
+                text_entity(&signed_text)
             };
             Unwrapped {
                 inner: Some(inner),
@@ -392,6 +427,58 @@ fn unwrap_shape(shape: Shape, _raw: &[u8], gpg: &Gpg) -> Unwrapped {
             }
         }
     }
+}
+
+/// A detached signature as gpg judges it, against the user's keyring and
+/// then the found one: the outcome, whether a found key made it, and gpg's
+/// error text.
+fn gpg_detached(gpg: &Gpg, data: &[u8], signature: &[u8]) -> (Outcome, bool, Option<String>) {
+    let out = run(gpg, &["--verify"], data, Some(signature));
+    let outcome = parse_status(&out.status_lines);
+    if outcome.missing_key.is_some() {
+        if let Some(o) = recheck_with_found(gpg, &["--verify"], data, Some(signature)) {
+            return (o, true, out.detail);
+        }
+    }
+    (outcome, false, out.detail)
+}
+
+/// [`gpg_detached`] for a clear-signed block, with the signed text.
+fn gpg_clear_signed(gpg: &Gpg, text: &[u8]) -> (Outcome, Vec<u8>, bool) {
+    let out = run(gpg, &["--decrypt"], text, None);
+    let outcome = parse_status(&out.status_lines);
+    if outcome.missing_key.is_some() {
+        if let Some(o) = recheck_with_found(gpg, &["--decrypt"], text, None) {
+            return (o, out.stdout, true);
+        }
+    }
+    (outcome, out.stdout, false)
+}
+
+/// Between Sequoia's verdict and gpg's on a message both can judge, each
+/// with whether a found key made it. A key in the user's keyring or store
+/// comes before a found one, and any key held before a request for one.
+fn settle(
+    sequoia: (Outcome, bool),
+    gpg: impl FnOnce() -> Option<(Outcome, bool)>,
+) -> (Outcome, bool) {
+    let (ours, found) = (sequoia.0.sig.is_some(), sequoia.1);
+    if ours && !found {
+        return sequoia;
+    }
+    match gpg() {
+        Some((o, by_found)) if o.sig.is_some() && !(ours && by_found) => (o, by_found),
+        Some(other) if !ours && other.0.missing_key.is_some() => other,
+        _ => sequoia,
+    }
+}
+
+/// Whether gpg stopped partway through a message it had decrypted, as it
+/// does at a signature packet of a version it does not know.
+fn gave_up(status: &[String]) -> bool {
+    status
+        .iter()
+        .any(|l| l.starts_with("ERROR ") || l.starts_with("FAILURE "))
 }
 
 /// A signature by a key the user's keyring lacks, checked again against

@@ -17,6 +17,8 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "lifafa" / "fork" / "with-suite-common.py"
 
@@ -235,3 +237,29 @@ class RebrandedBusIdentityTest(unittest.TestCase):
         self.assertIsNotNone(dev)
         self.assertEqual(dev.get("id"), "org.tunaos")
         self.assertEqual((dev.findtext("name") or "").strip(), "TunaOS")
+
+
+class LifafaBuildDependenciesTest(unittest.TestCase):
+    """Sequoia's OpenSSL bindings are generated with libclang while Lifafa
+    builds (#3387), so every dnf job that compiles it must install it."""
+
+    def test_every_fedora_job_that_builds_lifafa_installs_clang_devel(self):
+        builders, missing = [], []
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            jobs = yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
+            for job_id, job in jobs.items():
+                steps = job.get("steps") or []
+                script = "\n".join(step.get("run", "") for step in steps)
+                builds = any(
+                    step.get("working-directory") == "lifafa"
+                    and re.search(r"\bcargo (build|check|clippy|test|run)\b", step.get("run", ""))
+                    for step in steps
+                )
+                if not builds or "dnf install" not in script:
+                    continue
+                name = f"{path.name}: {job_id}"
+                builders.append(name)
+                if not re.search(r"(?<![\w-])clang-devel(?![\w-])", script):
+                    missing.append(name)
+        self.assertGreaterEqual(len(builders), 2, builders)
+        self.assertEqual(missing, [])

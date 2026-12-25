@@ -2576,6 +2576,16 @@ msgstr "A(z) {id} kulccsal aláírva."
 msgid "Import the sender’s public key to verify it."
 msgstr "Az ellenőrzéshez importálja a feladó nyilvános kulcsát."
 
+msgid "no OpenPGP key for {addr}"
+msgstr "nincs OpenPGP-kulcs ehhez: {addr}"
+
+msgid "Key {id} cannot encrypt."
+msgstr ""
+
+#, fuzzy
+msgid "That key is not in your keyring."
+msgstr "Ez a kulcs már nincs a kulcstartóján."
+
 msgid "Labeled"
 msgstr ""
 
@@ -4572,6 +4582,13 @@ msgid "fourth"
 msgstr ""
 
 msgid "fifth"
+msgstr ""
+
+#, fuzzy
+msgid "Calendar color"
+msgstr "Hozzáadás a naptárhoz"
+
+msgid "Not supported by {provider}"
 msgstr ""
 
 msgid "all-day"
@@ -9476,9 +9493,6 @@ msgstr "A gpg nem írta alá az üzenetet."
 #, fuzzy
 msgid "The draft could not be decrypted."
 msgstr "A fájl nem megnyitható"
-
-msgid "no OpenPGP key for {addr}"
-msgstr "nincs OpenPGP-kulcs ehhez: {addr}"
 
 #, fuzzy
 msgid ""

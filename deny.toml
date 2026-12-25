@@ -151,6 +151,11 @@ exceptions = [
     # LibTomCrypt's WTFPL; both are permissive and GPL-compatible, and are
     # allowed for this one crate only.
     { allow = ["blessing", "WTFPL"], crate = "sqlcipher-src" },
+    # Lifafa's OpenPGP v6 keys (upstream's Sequoia, hyprlab/hylki#759). The
+    # LGPL's "or later" combines with Lifafa's AGPL-3.0-or-later; allowed for
+    # these two crates only.
+    { allow = ["LGPL-2.0-or-later"], crate = "sequoia-openpgp" },
+    { allow = ["LGPL-2.0-or-later"], crate = "buffered-reader" },
 ]
 
 [licenses.private]
