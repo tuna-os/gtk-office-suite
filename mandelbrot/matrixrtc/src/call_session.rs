@@ -45,6 +45,18 @@ pub struct RtcCallSessionConfig {
     pub notification_type: Option<String>,
 }
 
+impl RtcCallSessionConfig {
+    /// The configuration for a call in a room that is a direct chat or not.
+    ///
+    /// Starting a call rings the other side of a direct chat.
+    pub fn for_room(is_direct: bool) -> Self {
+        Self {
+            notification_type: is_direct.then(|| "ring".to_owned()),
+            ..Self::default()
+        }
+    }
+}
+
 /// Events emitted by an [`RtcCallSession`].
 #[derive(Clone, Debug)]
 pub enum RtcCallSessionEvent {
@@ -94,6 +106,8 @@ struct SessionState {
     /// first join.
     machinery_created: bool,
     pending_notification: Option<String>,
+    /// The ID of the notification event that we sent to ring.
+    ring_event_id: Option<String>,
     transport: Option<Arc<ToDeviceKeyTransport>>,
     encryption_manager: Option<Arc<RtcEncryptionManager>>,
     pump_tasks: Vec<tokio::task::JoinHandle<()>>,
@@ -164,6 +178,7 @@ impl RtcCallSession {
                 state: Mutex::new(SessionState {
                     machinery_created: false,
                     pending_notification: None,
+                    ring_event_id: None,
                     transport: None,
                     encryption_manager: None,
                     pump_tasks: Vec::new(),
@@ -188,6 +203,21 @@ impl RtcCallSession {
     /// The current memberships of the session, oldest first.
     pub fn memberships(&self) -> Vec<CallMembership> {
         self.ctx.memberships.lock().unwrap().clone()
+    }
+
+    /// Whether a decline ([MSC4310]) from `sender`, referring to the
+    /// notification `event_id`, means that nobody is going to answer us.
+    ///
+    /// [MSC4310]: https://github.com/matrix-org/matrix-spec-proposals/pull/4310
+    pub fn is_ring_declined(&self, sender: &str, event_id: &str) -> bool {
+        let own_user_id = &self.ctx.own_identity.user_id;
+        sender != own_user_id
+            && self.ctx.state.lock().unwrap().ring_event_id.as_deref() == Some(event_id)
+            // Once somebody else is in the call, it goes on.
+            && self
+                .memberships()
+                .iter()
+                .all(|membership| membership.user_id() == own_user_id)
     }
 
     /// The connection status of the membership manager, or `None` if the
@@ -548,10 +578,14 @@ impl RtcCallSession {
                 .await
             {
                 Ok(response) => {
+                    let event_id = response.event_id.to_string();
+                    if content["notification_type"] == "ring" {
+                        ctx.state.lock().unwrap().ring_event_id = Some(event_id.clone());
+                    }
                     content
                         .as_object_mut()
                         .expect("content is an object")
-                        .insert("event_id".to_owned(), response.event_id.to_string().into());
+                        .insert("event_id".to_owned(), event_id.into());
                     ctx.emit(&RtcCallSessionEvent::DidSendCallNotification(content));
                 }
                 Err(error) => {

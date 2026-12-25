@@ -2110,7 +2110,7 @@ class DecksRichRecoverySmoke(BaseGUITestCase):
     after a kill and relaunch the recovered window shows the same slides
     and object kinds — the versioned payload's end-to-end shape, with the
     semantic richness (notes, styles, masters, assets) held by
-    decks-core/tests/snapshot_fidelity.rs instead of AT-SPI scraping."""
+    decks-core/tests/it/snapshot_fidelity.rs instead of AT-SPI scraping."""
 
     app_name = "decks"
 

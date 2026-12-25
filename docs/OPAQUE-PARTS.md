@@ -29,7 +29,7 @@ The rest of a package is what the writers regenerate from the model: document, s
 ## Tests
 
 - `suite-common-core/src/carry.rs`: carrying OOXML and ODF parts with their types, relationships and manifest entries; nothing crossing families or going into a plain-text save; the single atomic replace, which leaves the target untouched while the writer runs and leaves no staging file behind; `problems` finding a dangling relationship, an override for a missing part and a part with no type.
-- `letters-core/tests/package_consistency.rs`, `decks-core/tests/package_consistency.rs`, `tables-core/tests/package_consistency.rs`: each writer's own packages have no `problems`.
+- `letters-core/tests/package_consistency.rs`, `decks-core/tests/it/package_consistency.rs`, `tables-core/tests/package_consistency.rs`: each writer's own packages have no `problems`.
 - `letters-core/src/loss.rs`: the parts Letters asks about, and none for a file it wrote.
 - GUI journeys in `tests/gui/test_smoke.py`. Each opens a package with a custom XML part and a thumbnail, edits it, saves with Ctrl+S, and checks that the parts are there byte for byte and that the package's types, relationships and parts agree:
   - `LettersOpaquePartsSmoke`
