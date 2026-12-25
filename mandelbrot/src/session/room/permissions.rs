@@ -21,7 +21,7 @@ use ruma::{
     int,
     room_version_rules::AuthorizationRules,
 };
-use tracing::error;
+use tracing::{debug, error};
 
 use super::{Member, Membership, Room};
 use crate::{prelude::*, spawn, spawn_tokio};
@@ -267,7 +267,7 @@ mod imp {
             let power_levels = match handle.await.expect("task was not aborted") {
                 Ok(power_levels) => power_levels,
                 Err(error) => {
-                    error!("Could not load room power levels: {error}");
+                    log_power_levels_error(&error);
                     return;
                 }
             };
@@ -745,5 +745,60 @@ impl Permissions {
 impl Default for Permissions {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Log why the power levels of a room could not be loaded.
+fn log_power_levels_error(error: &matrix_sdk_base::Error) {
+    if matches!(error, matrix_sdk_base::Error::InsufficientData) {
+        // They are not in the store before the first sync of the room, which
+        // the event handler for them picks up.
+        debug!("Room power levels are not known yet");
+    } else {
+        error!("Could not load room power levels: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io,
+        sync::{Arc, Mutex},
+    };
+
+    use super::log_power_levels_error;
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Log {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().expect("lock").extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Before the first sync of a room, its power levels are not in the store
+    /// yet. That is not an error of the app.
+    #[test]
+    fn power_levels_that_are_not_synced_yet_are_not_an_error() {
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(move || writer.clone())
+            .finish();
+
+        tracing::subscriber::with_default(subscriber, || {
+            log_power_levels_error(&matrix_sdk_base::Error::InsufficientData);
+        });
+
+        let text = String::from_utf8(log.0.lock().expect("lock").clone()).expect("UTF-8");
+        assert!(text.contains("power levels"), "{text}");
+        assert!(!text.contains("ERROR"), "{text}");
     }
 }

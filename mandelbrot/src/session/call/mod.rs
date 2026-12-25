@@ -10,7 +10,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use gtk::{glib, glib::clone, prelude::*, subclass::prelude::*};
+use gtk::{gio, glib, glib::clone, prelude::*, subclass::prelude::*};
 use mandelbrot_matrixrtc::{
     CallMembership, CallMembershipIdentity, MatrixRtcSession, MemberStateEvent, RtcCallSession,
     RtcCallSessionConfig, RtcCallSessionEvent, RtcRoom, Status, ToDeviceEvent, Transport,
@@ -890,6 +890,10 @@ impl CallManager {
             self.imp().screens.borrow_mut().remove(room_id);
         }
 
+        // The window that was used to leave may be the last one: do not quit while
+        // the request to leave is in flight.
+        let hold = gio::Application::default().map(|app| app.hold());
+
         let engine = Arc::clone(&call.engine);
         let state = call.state.clone();
         let handle = spawn_tokio!(async move {
@@ -907,6 +911,7 @@ impl CallManager {
             if state.connection_state() != CallConnectionState::Disconnected {
                 state.hang_up();
             }
+            drop(hold);
         });
     }
 }
@@ -971,6 +976,9 @@ fn apply_media_event(state: &CallState, event: media::MediaEvent) {
             if let Some(participant) = find_participant(state, &identity) {
                 participant.set_video_paintable(None::<gtk::gdk::Paintable>);
             }
+        }
+        media::MediaEvent::SpeakersChanged { identities } => {
+            state.set_speakers(&identities);
         }
         media::MediaEvent::Ended { error } => {
             if error.is_some() && state.connection_state() != CallConnectionState::Disconnected {
@@ -1336,5 +1344,116 @@ mod inhibitor_tests {
         assert_eq!(flags(), ApplicationInhibitFlags::empty());
         call_manager.update_inhibitor();
         assert_eq!(flags(), ApplicationInhibitFlags::empty());
+    }
+}
+
+#[cfg(test)]
+mod leave_tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use matrix_sdk::ruma::room_id;
+
+    use super::*;
+
+    /// Leaving from the small window after the main window was closed removes
+    /// the last window, while the request to leave is still in flight.
+    #[gtk::test]
+    fn the_application_does_not_quit_before_the_call_is_left() {
+        let room_id = room_id!("!room:matrix.example");
+        let client = spawn_tokio!(async {
+            Client::builder()
+                .homeserver_url("http://localhost")
+                .build()
+                .await
+        });
+        let client = glib::MainContext::default()
+            .block_on(client)
+            .expect("task was not aborted")
+            .expect("client should be built");
+        let engine = RtcCallSession::new(
+            Arc::new(SdkRtcClientApi::new(client)),
+            RtcRoom {
+                room_id: room_id.to_owned(),
+                version: "11".to_owned(),
+            },
+            CallMembershipIdentity {
+                user_id: "@user:matrix.example".to_owned(),
+                device_id: "DEVICE".to_owned(),
+                member_id: "@user:matrix.example:DEVICE".to_owned(),
+            },
+            RtcCallSessionConfig::default(),
+        )
+        .expect("call session should be created");
+
+        let call_manager = CallManager::new();
+        let state = CallState::new();
+        state.set_connection_state(CallConnectionState::Connected);
+        call_manager.imp().calls.borrow_mut().insert(
+            room_id.to_owned(),
+            ActiveCall {
+                engine: Arc::new(engine),
+                state: state.clone(),
+                pump: spawn!(async {}),
+                handlers: Vec::new(),
+                #[cfg(feature = "calls-media")]
+                media: None,
+                #[cfg(feature = "calls-media")]
+                media_pump: None,
+            },
+        );
+
+        let app = gtk::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
+        app.set_default();
+        app.connect_activate(clone!(
+            #[strong]
+            call_manager,
+            move |app| {
+                let window = gtk::ApplicationWindow::new(app);
+                call_manager.leave_call(room_id);
+                window.destroy();
+            }
+        ));
+        // Leaving disconnects the state once the request is over.
+        let left_before_shutdown = Rc::new(Cell::new(false));
+        app.connect_shutdown(clone!(
+            #[strong]
+            state,
+            #[strong]
+            left_before_shutdown,
+            move |_| {
+                left_before_shutdown
+                    .set(state.connection_state() == CallConnectionState::Disconnected);
+            }
+        ));
+        app.run_with_args::<&str>(&[]);
+
+        assert!(left_before_shutdown.get());
+    }
+}
+
+#[cfg(all(test, feature = "calls-media"))]
+mod media_event_tests {
+    use super::*;
+
+    #[test]
+    fn speakers_of_the_media_connection_reach_the_call_state() {
+        let state = CallState::new();
+        for identity in ["alice", "bob"] {
+            state
+                .participants()
+                .append(&CallParticipant::with_identity(identity, identity, false));
+        }
+
+        apply_media_event(
+            &state,
+            media::MediaEvent::SpeakersChanged {
+                identities: vec!["bob".to_owned()],
+            },
+        );
+
+        let active_speaker = state
+            .active_speaker()
+            .map(|participant| participant.identity());
+        assert_eq!(active_speaker.as_deref(), Some("bob"));
     }
 }

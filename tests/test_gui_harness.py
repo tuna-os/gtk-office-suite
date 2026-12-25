@@ -1288,5 +1288,49 @@ class MandelbrotDriver(unittest.TestCase):
                 self.assertTrue(os.listdir(self.dumps), "a failure dumps the tree")
 
 
+    def _small_window(self, small_close=True):
+        """A call in the main window, which the small window can take over."""
+        def show(shown, hidden=()):
+            def press():
+                for node in shown:
+                    node.showing = True
+                for node in hidden:
+                    node.showing = False
+            return press
+
+        dialog = _Node("dialog", "Call")
+        small = _Node("frame", "Call")
+        call_bar = _Node("panel")
+        to_small = _Node("button", "Move to Small Window", on_press=show([small], [dialog]))
+        to_main = _Node("button", "Back to Main Window", on_press=show([dialog], [small]))
+        small_button = _Node("button", "Close", on_press=show([call_bar], [small]))
+        return_button = _Node("button", "Return to Call", on_press=show([dialog], [call_bar]))
+        main_button = _Node("button", "Close", on_press=lambda: None)
+        for parent, nodes in ((dialog, [to_small]),
+                              (small, [to_main, small_button] if small_close else [to_main]),
+                              (call_bar, [return_button, _Node("button", "Leave Call")])):
+            parent.children = nodes
+            for node in nodes:
+                node.parent = parent
+        small.showing = call_bar.showing = False
+        main = _Node("frame", "Mandelbrot", [main_button, call_bar, dialog])
+        nodes = types.SimpleNamespace(main_close=main_button, small_close=small_button, to_small=to_small,
+                                      to_main=to_main, call_return=return_button)
+        return _Node("application", "fractal", [main, small]), nodes
+
+    def test_small_window_goes_there_and_back_and_closes_only_the_small_window(self):
+        app, nodes = self._small_window()
+        self.assertEqual(self._drive(app, "small-window"), 0)
+        self.assertEqual((nodes.to_small.done, nodes.to_main.done), (["click", "click"], ["click"]))
+        self.assertEqual((nodes.small_close.done, nodes.main_close.done), (["click"], []))
+        self.assertEqual(nodes.call_return.done, ["click"])
+
+    def test_small_window_never_falls_back_to_the_main_windows_close_button(self):
+        app, nodes = self._small_window(small_close=False)
+        with self.assertRaisesRegex(SystemExit, "no Close button"):
+            self._drive(app, "small-window")
+        self.assertEqual(nodes.main_close.done, [])
+
+
 if __name__ == "__main__":
     unittest.main()

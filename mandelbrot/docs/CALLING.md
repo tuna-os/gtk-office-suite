@@ -50,6 +50,24 @@ flow.
 4. Closing the call view does **not** leave the call. A compact call bar above the room timeline
    brings you back to it. Use the **Leave Call** button to hang up.
 
+### Keeping the call visible next to other apps
+
+The **Move to Small Window** button at the top of the call view moves the call to a small window
+of its own. It shows the participant who is speaking (or who spoke last), with buttons to mute your
+microphone and to leave the call. **Back to Main Window** moves the call back. Your connection to
+the call is not touched either way.
+
+Closing the small window does **not** leave the call: Mandelbrot shows the room, with the call bar
+above the timeline, and says that you are still in the call. The call bar is only there while you are
+connected or reconnecting; otherwise, Mandelbrot opens the call view instead.
+
+An app cannot keep its own window above the others on Wayland, but you can: right-click the header
+bar of the small window and choose **Always on Top**. **Always on Visible Workspace**, in the same
+menu, makes it follow you between workspaces. Both are in GNOME and in tuna-desktop, and have to be
+chosen again for each new small window. See [design/call-window.md](design/call-window.md) for why.
+
+### Connection status
+
 The connection status is shown in the call view: _Connecting…_, _Reconnecting…_ (your call
 membership on the homeserver is being re-established), or _Connection failed_. Mandelbrot only
 publishes your call membership after it has connected to the SFU, so other participants never see
