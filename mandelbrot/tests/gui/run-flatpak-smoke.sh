@@ -25,7 +25,7 @@ HARNESS_NAME=flatpak-smoke
 . "$(dirname "$0")/headless-session.sh"
 
 if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
-    BUNDLE=$(realpath "${1:?usage: $0 bundle.flatpak}")
+    BUNDLE=$(realpath -e "${1:?usage: $0 bundle.flatpak}") || exit 2
     OUT=$(realpath -m "${OUT:-smoke-logs}")
     mkdir -p "$OUT"
     export BUNDLE OUT

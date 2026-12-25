@@ -239,6 +239,15 @@ cd tests/e2e
 ./run-gui-background-notification.sh path/to/Mandelbrot.flatpak
 ```
 
-It needs the host packages listed in `tests/gui/headless-session.sh` and is not
-a required CI job. An encrypted room is not covered (the bot has no crypto
-stack); see the E2EE limits in `PRIVACY.md`.
+It needs the host packages listed in `tests/gui/headless-session.sh`. The
+non-gating `gui-background-notification` job in `mandelbrot.yml` runs it
+against the bundle that workflow builds. Its earlier CI runs failed first in
+the UI driver's login step and then at opening the room, because `open-room`
+refused room version 12 IDs, which have no server name.
+`gui-background-notification` passed on commit e69cb4b0: the backgrounded app
+raised one notification each for a direct message and a group mention, and
+`open-room` showed the right room. The job is non-gating. The test sets the
+GSetting directly instead of going through the portal dialog, and opens the
+room through `open-room` instead of clicking the notification. An encrypted
+room is not covered (the bot has no crypto stack); see the E2EE limits in
+`PRIVACY.md`.
