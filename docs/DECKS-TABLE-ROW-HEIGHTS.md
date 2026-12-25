@@ -10,7 +10,9 @@ their frame are not scaled to it: their rows are as tall as their text at
 as their text at the font's own pitch (A). What makes Impress use one or
 the other is not known. In a sweep of 17 synthetic one-column tables, all
 stop short, so neither the table's height nor its row count explains the
-split (see The sweep's results).
+split (see The sweep's results). A copy of one filled table fills with its
+slide's title and two text boxes, and stops short without them (see The real
+copy's results).
 
 ## Method
 
@@ -235,11 +237,49 @@ expected at A:
 | 5 | 208.8 pt | 197.1 pt |
 
 Only the three-line header differs on slides 1 to 4, by 4.2 pt (under 6 px at
-96 DPI), so measure the header row and not only the table's last edge. A variant
-that stops filling while slide 1 fills names the cause. If slide 1 does not
-fill, compare the LibreOffice versions of the two runs first. No results are
-recorded yet.
+96 DPI).
 
 The copy sets the theme fonts literally and leaves out ids, language tags and
 the title's unused list levels. On slide 4 the white header and label text
 does not show, since its fills are gone.
+
+## The real copy's results
+
+Measured in `lo-1.png` to `lo-5.png` of the fixture, from the
+`render-lab-decks` artifact of CI run 51793412417. The images are 1281 × 720 px
+for 960 × 540 pt slides, so 0.749 pt a pixel. Each boundary is the centre of a
+rule. On slide 3 the bottom rule is white on white, so it was taken as the
+pixel below the last fill, where slide 1 has it. Slide 4 does draw rules: black
+between rows and light grey at the top and bottom. All edges could be read.
+
+| Slide | Change | Boundaries (px from the top) | Header | Drawn sum | A sum | Frame (C) | Frame |
+|---|---|---|---|---|---|---|---|
+| 1 | None | 144, 230, 275, 320, 364, 409, 454 | 64.4 | 232.3 | 228.1 | 232.4 | fills |
+| 2 | Table alone | 144, 225, 269, 314, 359, 403, 448 | 60.7 | 227.8 | 228.1 | 232.4 | stops short |
+| 3 | One column | 144, 230, 275, 320, 364, 409, 454 | 64.4 | 232.3 | 228.1 | 232.4 | fills |
+| 4 | Plain style | 144, 230, 275, 320, 364, 409, 454 | 64.4 | 232.3 | 228.1 | 232.4 | fills |
+| 5 | Rows grow | 144, 230, 269, 307, 346, 384, 422.5 | 64.4 | 208.7 | 197.1 | 208.8 | fills |
+
+What follows:
+
+- The copy reproduces the source table: its header and drawn sum are within
+  0.3 pt of Monthly 16 above.
+- **Removing the other shapes is the one change that stops the fill.** The
+  lead is the title and the two text boxes. The run does not say which of the
+  three matters, or why.
+- The column count, the table style with its cell borders and fills, and
+  whether every row has to grow do not stop the fill here.
+- The sweep's slides hold tables and no other shapes, as slide 2 holds no
+  other shape. That may be why none of its tables fills.
+- Another shape is not enough for every real table: HRC 4 and 6 and Reporting 2
+  have a slide-number shape and stop short.
+
+No file in the artifact was found to name the LibreOffice version.
+
+## Next step
+
+Add a fixture that keeps the table of slide 1 and one other shape a slide: the
+title alone, the "Risk Severity Matrix" text box alone, and the footer text box
+alone. A slide that fills names a shape that is enough by itself. The title is
+a text box that also claims to be the title placeholder, so if only it fills,
+placeholder handling on import is the place to look next.
