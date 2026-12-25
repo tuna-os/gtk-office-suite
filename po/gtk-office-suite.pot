@@ -120,3 +120,87 @@ msgstr ""
 #: tables/src/window.rs:1426
 msgid "Apply to Selection"
 msgstr ""
+
+#: suite-common/src/chat_share.rs:65
+msgid "Share to _Chat…"
+msgstr ""
+
+#: suite-common/src/chat_share.rs:75
+msgid "Could Not Share to Chat"
+msgstr ""
+
+#: suite-common/src/chat_share.rs:69
+msgid "Share to Chat…"
+msgstr ""
+
+#: decks/src/call_ui.rs:58
+msgid "Present in Call…"
+msgstr ""
+
+#: suite-common/src/lib.rs:321
+msgid "Save Crash-Recovery Snapshot Now"
+msgstr ""
+
+#: suite-common/src/lib.rs:322
+msgid "New Window"
+msgstr ""
+
+#: suite-common/src/lib.rs:323
+msgid "Print…"
+msgstr ""
+
+#: suite-common/src/lib.rs:324
+msgid "Export as PDF…"
+msgstr ""
+
+#: suite-common/src/lib.rs:325
+msgid "Send by Email…"
+msgstr ""
+
+#: suite-common/src/lib.rs:326
+msgid "Send as PDF by Email…"
+msgstr ""
+
+#: decks/src/window.rs:846
+msgid "Insert Table"
+msgstr ""
+
+#: decks/src/window.rs:847
+msgid "Export Slide as PNG…"
+msgstr ""
+
+#: decks/src/window.rs:848
+msgid "Preview Transition"
+msgstr ""
+
+#: decks/src/window.rs:849
+msgid "Go to Speaker Notes"
+msgstr ""
+
+#: decks/src/window.rs:850
+msgid "Edit Slide Master"
+msgstr ""
+
+#: decks/src/window.rs:851
+msgid "Finish Editing Master"
+msgstr ""
+
+#: tables/src/sheet_actions.rs:141
+msgid "Insert Rows"
+msgstr ""
+
+#: tables/src/sheet_actions.rs:142
+msgid "Insert Columns"
+msgstr ""
+
+#: tables/src/sheet_actions.rs:41
+msgid "Delete Rows"
+msgstr ""
+
+#: tables/src/sheet_actions.rs:42
+msgid "Delete Columns"
+msgstr ""
+
+#: tables/src/sheet_actions.rs:145
+msgid "Freeze Rows"
+msgstr ""

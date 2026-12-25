@@ -27,8 +27,7 @@ fn menu_section() -> gio::Menu {
     section.append(Some("Export Slide as P_NG…"), Some("app.export-png"));
     section.append(Some("Send by _Email…"), Some("app.send-by-email"));
     section.append(Some("Send as _PDF by Email…"), Some("app.send-as-pdf-by-email"));
-    let chat = gio::MenuItem::new(Some("Share to _Chat…"), Some("app.share-to-chat"));
-    chat.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
+    let chat = suite_common::chat_share::menu_item();
     section.append_item(&chat);
     section
 }
@@ -117,12 +116,7 @@ pub(crate) fn register(app: &adw::Application, window: &adw::ApplicationWindow, 
     }
     // Share to Chat: a copy of the deck, as Save would write it, offered to
     // a room chosen in Mandelbrot, which asks before it sends (A3, #3279).
-    {
-        let act = gio::SimpleAction::new("share-to-chat", None);
-        act.connect_activate(share_to_chat(ctl, window));
-        suite_common::chat_share::enable_while_running(&act);
-        app.add_action(&act);
-    }
+    suite_common::chat_share::install(app, share_to_chat(ctl, window));
     {
         let (ctl, win) = (ctl.clone(), window.clone());
         let act = gio::SimpleAction::new("export-png", None);
@@ -140,9 +134,9 @@ pub(crate) fn register(app: &adw::Application, window: &adw::ApplicationWindow, 
 
 /// The handler for Share to Chat: write the deck to a private copy and hand
 /// that to Mandelbrot.
-fn share_to_chat(ctl: &Rc<DecksController>, window: &adw::ApplicationWindow) -> impl Fn(&gio::SimpleAction, Option<&glib::Variant>) + 'static {
+fn share_to_chat(ctl: &Rc<DecksController>, window: &adw::ApplicationWindow) -> impl Fn() + 'static {
     let (ctl, win) = (ctl.clone(), window.clone());
-    move |_, _| {
+    move || {
         let failed = |win: &adw::ApplicationWindow, e: &str| {
             suite_common::show_error_dialog(Some(win), &suite_common::i18n("Could Not Share to Chat"), e);
         };

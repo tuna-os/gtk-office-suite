@@ -1,0 +1,2 @@
+- Letters and Tables: **Share to Chat…** in the main menu, shown while Mandelbrot is running, offers a copy of the open document or workbook to a room you choose in Mandelbrot, which asks before it sends (#3279).
+- The command palette (Ctrl+K) no longer lists actions that are disabled and would do nothing, and Tables and Decks name the rows it showed as `unlabeled: app.…` (#3279).

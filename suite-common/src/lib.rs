@@ -316,6 +316,15 @@ fn register_accels_and_labels(app: &adw::Application) {
         ("app.toggle-dark-mode", "Toggle Dark Mode"),
         ("app.quit", "Quit"),
     ]);
+    // Actions that more than one app adds itself.
+    actions::register_labels(&[
+        ("app.autosave-now", &i18n("Save Crash-Recovery Snapshot Now")),
+        ("app.new-window", &i18n("New Window")),
+        ("app.print", &i18n("Print…")),
+        ("app.export-pdf", &i18n("Export as PDF…")),
+        ("app.send-by-email", &i18n("Send by Email…")),
+        ("app.send-as-pdf-by-email", &i18n("Send as PDF by Email…")),
+    ]);
 }
 
 /// The app's settings, if its schema (with a `style` key) is installed; a
@@ -845,7 +854,8 @@ fn accel_display(accel: &str) -> Option<String> {
     gtk::accelerator_parse(accel).map(|(key, mods)| gtk::accelerator_get_label(key, mods).to_string())
 }
 
-/// Collect every parameterless app action as a palette entry. Actions
+/// Collect every enabled parameterless app action as a palette entry; a
+/// disabled one would do nothing when chosen. Actions
 /// without a registered label surface as "unlabeled: app.x" — the palette
 /// coverage test asserts none exist, which forces new actions to be named.
 fn collect_palette_entries(app: &adw::Application) -> Vec<palette::PaletteEntry> {
@@ -859,6 +869,7 @@ fn collect_palette_entries(app: &adw::Application) -> Vec<palette::PaletteEntry>
         .list_actions()
         .into_iter()
         .filter(|name| app.action_parameter_type(name).is_none())
+        .filter(|name| app.is_action_enabled(name))
         .filter(|name| !FORWARDING_TARGETS.contains(&name.as_str()))
         .map(|name| {
             let full = format!("app.{name}");

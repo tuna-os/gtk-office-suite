@@ -12048,31 +12048,47 @@ app.run([])
 """
 
 
-class DecksShareToChatSmoke(BaseGUITestCase):
+class ShareToChatMixin:
     """Share to Chat (#3279): offered only while Mandelbrot is on the session
-    bus, and handing its `share-file` action a copy of the deck it can read. A
-    stand-in owns Mandelbrot's name here; confirming the room is Mandelbrot's
-    own composer."""
+    bus, and handing its `share-file` action a copy of the document it can
+    read. A stand-in owns Mandelbrot's name here; confirming the room is
+    Mandelbrot's own composer."""
 
-    app_name = "decks"
-    aid = "org.tunaos.decks"
+    aid = ""
+    file_name = ""
 
     def setUp(self):
-        self._out = self.temp_dir(prefix="decks-chat-")
+        self._out = self.temp_dir(prefix=f"{self.app_name}-chat-")
         super().setUp()
 
     def _enabled(self):
         import subprocess
 
         reply = subprocess.run(
-            ["gdbus", "call", "--session", "--dest", self.aid, "--object-path", "/org/tunaos/decks",
+            ["gdbus", "call", "--session", "--dest", self.aid, "--object-path", "/" + self.aid.replace(".", "/"),
              "--method", "org.gtk.Actions.Describe", "share-to-chat"],
             capture_output=True, text=True, timeout=10,
         )
         self.assertEqual(reply.returncode, 0, reply.stderr)
         return reply.stdout.startswith("((true")
 
-    def test_share_to_chat_hands_the_deck_to_a_running_mandelbrot(self):
+    def _assert_palette_names_share_to_chat(self):
+        from dogtail import rawinput
+
+        rawinput.keyCombo("<Control>k")
+
+        def listed():
+            labels = {c.name for c in self.app.findChildren(lambda c: c.roleName == "label")}
+            self.assertIn("Share to Chat…", labels, "palette is missing Share to Chat")
+            # test-* actions exist only under GTK_OFFICE_TEST_MODE.
+            unlabeled = sorted(l for l in labels
+                               if l.startswith("unlabeled:") and not l.startswith("unlabeled: app.test-"))
+            self.assertEqual(unlabeled, [], "actions without registry labels: %s" % unlabeled)
+
+        self.eventually(listed)
+        rawinput.keyCombo("Escape")
+
+    def test_share_to_chat_hands_the_document_to_a_running_mandelbrot(self):
         import subprocess
         import sys
 
@@ -12081,18 +12097,63 @@ class DecksShareToChatSmoke(BaseGUITestCase):
         self.addCleanup(fake.wait)
         self.addCleanup(fake.kill)
         self.wait_until(self._enabled, bool, description="Share to Chat to be offered")
+        self._assert_palette_names_share_to_chat()
         self.gapplication_action(self.aid, "share-to-chat")
         request = os.path.join(self._out, "request")
         self.wait_until(lambda: os.path.exists(request), bool, description="Mandelbrot to be asked to share")
         with open(request, encoding="utf-8") as f:
             path, room = f.read().split("\n")
-        self.assertEqual(os.path.basename(path), "Presentation.pptx")
+        self.assertEqual(os.path.basename(path), self.file_name)
         self.assertEqual(room, "", "no room named: Mandelbrot asks which one")
         with open(os.path.join(self._out, "shared"), "rb") as f:
-            self.assertTrue(f.read().startswith(b"PK"), "the shared file is a real deck")
+            self.assertTrue(f.read().startswith(b"PK"), "the shared file is a real document")
         fake.kill()
         self.wait_until(lambda: not self._enabled(), bool, description="Share to Chat to go away with Mandelbrot")
-        self.assertIsNone(self.process.poll(), "Decks crashed sharing to a chat")
+        self.assertIsNone(self.process.poll(), f"{self.app_name} crashed sharing to a chat")
+
+
+class DecksShareToChatSmoke(ShareToChatMixin, BaseGUITestCase):
+    app_name = "decks"
+    aid = "org.tunaos.decks"
+    file_name = "Presentation.pptx"
+
+
+class LettersShareToChatSmoke(ShareToChatMixin, BaseGUITestCase):
+    app_name = "letters"
+    aid = "org.tunaos.letters"
+    file_name = "Quarterly note.docx"
+
+    def setUp(self):
+        d = self.temp_dir(prefix="letters-chat-doc-")
+        path = os.path.join(d, "Quarterly note.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("Quarterly numbers.\n")
+        self.launch_args = [path]
+        self.isolate_snapshot(prefix="letters-chat-snap-")
+        super().setUp()
+
+    def test_share_to_chat_hands_the_document_to_a_running_mandelbrot(self):
+        import zipfile
+        from dogtail import rawinput
+
+        def text():
+            paragraphs = self.trigger_snapshot(self.aid)["paragraphs"]
+            return "".join(run["text"] for para in paragraphs for run in para["runs"])
+
+        self.wait_until(text, lambda t: "Quarterly numbers" in t, description="the note to open")
+        self.wait_for_node(roleName="text")
+        rawinput.keyCombo("<Control>End")
+        rawinput.typeText(" unsaved edit")
+        self.wait_until(text, lambda t: "unsaved edit" in t, description="the edit")
+        super().test_share_to_chat_hands_the_document_to_a_running_mandelbrot()
+        with zipfile.ZipFile(os.path.join(self._out, "shared")) as docx:
+            self.assertIn("unsaved edit", docx.read("word/document.xml").decode())
+
+
+class TablesShareToChatSmoke(ShareToChatMixin, BaseGUITestCase):
+    app_name = "tables"
+    aid = "org.tunaos.tables"
+    file_name = "Workbook.xlsx"
 
 
 class PrintSpoolMixin:

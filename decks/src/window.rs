@@ -843,6 +843,12 @@ impl DecksWindow {
             ("app.rehearse", "Rehearse Presentation"),
             ("app.undo", "Undo"),
             ("app.redo", "Redo"),
+            ("app.insert-table", &suite_common::i18n("Insert Table")),
+            ("app.export-png", &suite_common::i18n("Export Slide as PNG…")),
+            ("app.preview-transition", &suite_common::i18n("Preview Transition")),
+            ("app.focus-notes", &suite_common::i18n("Go to Speaker Notes")),
+            ("app.edit-master", &suite_common::i18n("Edit Slide Master")),
+            ("app.finish-master", &suite_common::i18n("Finish Editing Master")),
         ]);
 
         // Expose the canonical controller history to Gio automation as well
