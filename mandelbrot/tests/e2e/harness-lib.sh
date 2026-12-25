@@ -25,6 +25,10 @@ log() { printf '[%s] %s\n' "$HARNESS_NAME" "$*"; }
 result() { # PASS|FAIL|INFO <name> [details]
     RESULTS+=("$1 $2 ${3:-}")
     log "RESULT $1 $2 ${3:-}"
+    # An annotation, so a red CI run names its failure without the log.
+    if [ "$1" = FAIL ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+        printf '::error::%s %s\n' "$2" "${3:-}"
+    fi
 }
 die() {
     log "FATAL: $*"
