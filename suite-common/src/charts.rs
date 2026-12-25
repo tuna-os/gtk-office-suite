@@ -213,6 +213,9 @@ pub fn draw_chart_with(cr: &Context, categories: &[String], series: &[Series], k
         h -= used;
         top = used;
     }
+    // LibreOffice's line and scatter layout was measured at the default
+    // text size with nothing over the plot.
+    let as_measured = opts.text_px.is_none() && top == 0.0;
     if !series.is_empty() {
         match kind {
             ChartKind::Bar => {
@@ -220,15 +223,15 @@ pub fn draw_chart_with(cr: &Context, categories: &[String], series: &[Series], k
                 let rect = opts.plot.filter(|_| !opts.plot_outer).map(|[x, y, pw, ph]| (x * width, y * height - top, pw * width, ph * height));
                 draw_bars(cr, categories, series, w, h, opts, rect)
             }
-            ChartKind::Line => draw_category(cr, categories, series, w, h, Style::Line, opts),
-            ChartKind::Area => draw_category(cr, categories, series, w, h, Style::Area, opts),
+            ChartKind::Line => draw_category(cr, categories, series, (w, h), Style::Line, opts, as_measured),
+            ChartKind::Area => draw_category(cr, categories, series, (w, h), Style::Area, opts, as_measured),
             ChartKind::Pie => {
                 // A plot placed by hand is placed on the whole chart, the
                 // title's room included.
                 let rect = opts.plot.map(|[x, y, pw, ph]| (x * width, y * height - top, pw * width, ph * height));
                 draw_pie(cr, categories, &series[0], w, h, opts, rect);
             }
-            ChartKind::Scatter => draw_scatter(cr, categories, series, w, h),
+            ChartKind::Scatter => draw_scatter(cr, categories, series, w, h, as_measured),
         }
     }
     TEXT.with(|t| t.set(CHART_TEXT));
@@ -335,10 +338,10 @@ pub fn draw_chart_decorated(cr: &Context, categories: &[String], series: &[Serie
     if !series.is_empty() {
         match kind {
             ChartKind::Bar => draw_bars(cr, categories, &plot_series, plot_w, plot_h, &Options::default(), None),
-            ChartKind::Line => draw_category(cr, categories, &plot_series, plot_w, plot_h, Style::Line, &Options::default()),
-            ChartKind::Area => draw_category(cr, categories, &plot_series, plot_w, plot_h, Style::Area, &Options::default()),
+            ChartKind::Line => draw_category(cr, categories, &plot_series, (plot_w, plot_h), Style::Line, &Options::default(), false),
+            ChartKind::Area => draw_category(cr, categories, &plot_series, (plot_w, plot_h), Style::Area, &Options::default(), false),
             ChartKind::Pie => draw_pie(cr, categories, &plot_series[0], plot_w, plot_h, &Options::default(), None),
-            ChartKind::Scatter => draw_scatter(cr, categories, &plot_series, plot_w, plot_h),
+            ChartKind::Scatter => draw_scatter(cr, categories, &plot_series, plot_w, plot_h, false),
         }
     }
     let _ = cr.restore();
@@ -555,9 +558,9 @@ struct Plot {
 
 impl Plot {
     /// A line or scatter plot beside a legend `legend_w` wide at its right,
-    /// under no title, in the default text size: as LibreOffice lays it
-    /// out, a margin of 2% of the chart plus room for the labels (measured
-    /// on charts from 6×4 to 14×12 cm).
+    /// with no chart or axis title, in the default text size: as
+    /// LibreOffice lays it out, a margin of 2% of the chart plus room for
+    /// the labels (measured on charts from 6×4 to 14×12 cm).
     fn beside_legend(w: f64, h: f64, axis_w: f64, legend_w: f64) -> Self {
         Plot {
             left: 0.02 * w + axis_w + 3.0,
@@ -838,15 +841,15 @@ enum Style {
 /// of each category's slot; an area's categories sit on the axis ticks, the
 /// first at the left edge and the last at the right, as in Excel and Calc.
 /// Series are drawn in order, a later area in front of an earlier one.
-fn draw_category(cr: &Context, categories: &[String], series: &[Series], w: f64, h: f64, style: Style, opts: &Options) {
+fn draw_category(cr: &Context, categories: &[String], series: &[Series], (w, h): (f64, f64), style: Style, opts: &Options, as_measured: bool) {
     let axis = ValueAxis::new(max_of(series));
     let key = if style == Style::Line { Key::Line } else { Key::Square };
     let legend = if opts.no_legend { Vec::new() } else { legend_in(series, opts) };
     let legend_w = legend_width(cr, &legend, key);
     let axis_w = if opts.hide_value_axis { 0.0 } else { axis.widest(cr) + 4.0 };
     // LibreOffice's layout, where it was measured: a line chart with both
-    // axes and a legend, in the default text size.
-    let measured = style == Style::Line && !legend.is_empty() && !opts.hide_value_axis && !opts.hide_category_axis && opts.text_px.is_none();
+    // axes and a legend (and see `as_measured`).
+    let measured = as_measured && style == Style::Line && !legend.is_empty() && !opts.hide_value_axis && !opts.hide_category_axis;
     let Plot { left, right, top: top_y, bottom, label_gap, baseline } = if measured {
         Plot::beside_legend(w, h, axis.widest(cr), legend_w)
     } else {
@@ -1016,7 +1019,7 @@ fn draw_pie(cr: &Context, categories: &[String], series: &Series, w: f64, h: f64
 /// An XY scatter: numeric axes from 0 with gridlines both ways, and each
 /// point a marker, as Calc and Excel draw one without lines. The
 /// categories are the x values every series shares.
-fn draw_scatter(cr: &Context, categories: &[String], series: &[Series], w: f64, h: f64) {
+fn draw_scatter(cr: &Context, categories: &[String], series: &[Series], w: f64, h: f64, as_measured: bool) {
     let xs: Vec<Option<f64>> = categories.iter().map(|c| c.trim().parse::<f64>().ok().filter(|x| x.is_finite())).collect();
     let points: Vec<Vec<(f64, f64)>> = series
         .iter()
@@ -1026,8 +1029,8 @@ fn draw_scatter(cr: &Context, categories: &[String], series: &[Series], w: f64, 
     let x_axis = ValueAxis::new(points.iter().flatten().map(|p| p.0).fold(0.0, f64::max));
     let legend = legend_entries(series);
     let legend_w = legend_width(cr, &legend, Key::Marker);
-    let Plot { left, right, top: top_y, bottom, label_gap, baseline } = if legend.is_empty() {
-        Plot { left: y_axis.widest(cr) + 14.0, right: w - 10.0, top: 12.0, bottom: h - CHART_TEXT_PX - 14.0, label_gap: LABEL_GAP, baseline: LABEL_BASELINE }
+    let Plot { left, right, top: top_y, bottom, label_gap, baseline } = if !as_measured || legend.is_empty() {
+        Plot { left: y_axis.widest(cr) + 14.0, right: w - 10.0 - legend_w, top: 12.0, bottom: h - CHART_TEXT_PX - 14.0, label_gap: LABEL_GAP, baseline: LABEL_BASELINE }
     } else {
         Plot::beside_legend(w, h, y_axis.widest(cr), legend_w)
     };
@@ -1483,6 +1486,44 @@ mod tests {
                     "{kind:?} {w}x{h}: {got:?}, LibreOffice {want:?}"
                 );
             }
+        }
+    }
+
+    /// LibreOffice's offsets were measured at the default text size with
+    /// nothing over or under the plot, so a line or scatter chart with a
+    /// set text size or a title keeps the usual plot: 12 px over it and
+    /// room for one label row under it, inside what the titles leave.
+    #[test]
+    fn a_line_or_scatter_plot_that_was_not_measured_keeps_the_usual_one() {
+        let categories: Vec<String> = ["1", "2.5", "4", "6"].iter().map(|s| s.to_string()).collect();
+        let values = [3.0, 7.0, 5.0, 9.0];
+        let one = [Series { name: Some("Column B"), values: &values }];
+        let (w, h) = (340, 227);
+        // The first and last gridlines with `over` and `under` px taken by
+        // titles.
+        let usual = |over: f64, under: f64| ((over + 12.0) as usize, (h as f64 - under - CHART_TEXT_PX - 14.0).round() as usize);
+        let rows = |draw: &dyn Fn(&Context)| {
+            let mut s = ImageSurface::create(Format::ARgb32, w, h).unwrap();
+            {
+                let cr = Context::new(&s).unwrap();
+                crate::use_ui_font_rendering(&cr);
+                draw(&cr);
+            }
+            grid_rows(&mut s)
+        };
+        let (w, h) = (w as f64, h as f64);
+        for kind in [ChartKind::Line, ChartKind::Scatter] {
+            let with = |opts: Options| rows(&|cr| draw_chart_with(cr, &categories, &one, kind, w, h, &opts));
+            for px in [CHART_TEXT_PX, 24.0] {
+                assert_eq!(with(Options { text_px: Some(px), ..Options::default() }), usual(0.0, 0.0), "{kind:?} text {px}");
+            }
+            // A 20 px title takes 38 px.
+            let titled = with(Options { title: Some("Sales"), title_px: Some(20.0), ..Options::default() });
+            assert_eq!(titled, usual(38.0, 0.0), "{kind:?} title");
+            let decorated = |decor: Decor| rows(&|cr| draw_chart_decorated(cr, &categories, &one, kind, w, h, &decor));
+            assert_eq!(decorated(Decor { title: "Sales", ..Decor::default() }), usual(TITLE_H, 0.0), "{kind:?} decorated title");
+            assert_eq!(decorated(Decor { x_title: Some("Quarter"), ..Decor::default() }), usual(0.0, AXIS_TITLE), "{kind:?} x title");
+            assert_eq!(decorated(Decor { y_title: Some("Total"), ..Decor::default() }), usual(0.0, 0.0), "{kind:?} y title");
         }
     }
 
