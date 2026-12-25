@@ -86,7 +86,8 @@ in_dbus_session() { # script_path "$@"
     if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
         export MANDELBROT_TEST_IN_DBUS=1
         local script
-        script=$(realpath -e "$1") || gui_die "cannot find $1 from $PWD"
+        script=$(realpath -e "$1") && [ -f "$script" ] ||
+            gui_die "in_dbus_session: no script at '$1' (from $PWD)"
         shift
         exec dbus-run-session -- bash "$script" "$@"
     fi

@@ -15,6 +15,7 @@ use tracing::{error, warn};
 use self::login_dialog::BridgeLoginDialog;
 use crate::{
     Application, Window,
+    application::main_window,
     components::Avatar,
     gettext_f,
     session::{Bridge, BridgeHealth, BridgeLogin, BridgeManager, Session, User},
@@ -835,10 +836,7 @@ impl BridgesPage {
 
     /// Show `room` in the main window and close the settings.
     fn show_room(&self, room: crate::session::Room) {
-        let Some(window) = Application::default()
-            .active_window()
-            .and_downcast::<Window>()
-        else {
+        let Some(window) = main_window::<Window>(&Application::default()) else {
             error!("No window to show the room in");
             return;
         };
