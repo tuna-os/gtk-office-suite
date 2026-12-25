@@ -46,6 +46,27 @@ summary() {
     return $failed
 }
 
+# Print one GitHub error annotation, without the test's credentials.
+annotate_error() { # title message
+    local message
+    message=$(sed -E 's#sy[tr]_[A-Za-z0-9_+/=-]+#***#g; s/testpassword/***/g' <<<"$2")
+    message=${message//'%'/%25}
+    message=${message//$'\r'/%0D}
+    message=${message//$'\n'/%0A}
+    printf '::error title=%s::%s\n' "$1" "$message"
+}
+
+# On GitHub, annotate the run with the last line of each given log: annotations
+# are shown whole where a log is cut. result() has annotated the FAILs.
+annotate_failures() { # title [log_file…]
+    [ "${GITHUB_ACTIONS:-}" = true ] || return 0
+    local title=$1 file
+    shift
+    for file in "$@"; do
+        annotate_error "$title" "$(basename "$file"): $(grep '[^[:space:]]' "$file" | tail -n 1)"
+    done
+}
+
 # --- compose ---------------------------------------------------------------
 
 # Set COMPOSE in the environment to force a provider (e.g. COMPOSE="docker

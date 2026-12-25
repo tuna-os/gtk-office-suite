@@ -18,6 +18,7 @@ Steps:
   leave-call  press "Leave Call"
   wait-name   wait until an accessible with the given name is showing
               (--contains: with the given text anywhere in its name)
+  send-attachment  press "Send" in the dialog that previews a file
   press       press the button with the given name
   choose-room  search a room in the Share to Chat dialog and choose it
   close-window  press Close buttons until the main window is hidden
@@ -109,6 +110,13 @@ def is_checked(node):
         return False
 
 
+def is_sensitive(node):
+    try:
+        return node.get_state_set().contains(Atspi.StateType.SENSITIVE)
+    except GLib.Error:
+        return False
+
+
 def find_app(timeout):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -166,6 +174,15 @@ class Driver:
             f"timed out after {timeout}s waiting for any of "
             f"{[label for label, _ in labelled_predicates]}"
         )
+
+    def wait_gone(self, label, predicate, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if not self.find_all(predicate):
+                return
+            time.sleep(0.2)  # pacing: poll interval
+        self.dump(f"still-showing-{label}")
+        raise SystemExit(f"{label} is still showing after {timeout}s")
 
     def press(self, node, label):
         names = action_names(node)
@@ -454,6 +471,22 @@ def step_wait_name(driver, args):
     log(f"found {describe(node)}")
 
 
+def step_send_attachment(driver, args):
+    """Confirm sending the file that the attachment dialog previews.
+
+    The composer's own buttons are "Send Message" and "Send a File", so only
+    the dialog has a "Send". It is insensitive until the preview is loaded.
+    """
+    send = named("Send", roles=BUTTON)
+    driver.press(
+        driver.wait_for("send", lambda node: send(node) and is_sensitive(node), args.timeout),
+        "Send",
+    )
+    # The action returns before the click: wait for the dialog to close.
+    driver.wait_gone("send", send, args.timeout)
+    log("the attachment dialog is closed")
+
+
 def window_hidden(driver, timeout=3):
     """Whether no top-level window is showing, giving it `timeout` to react."""
     deadline = time.monotonic() + timeout
@@ -543,6 +576,7 @@ def main():
         action="store_true",
         help="match the text anywhere in the accessible name, not the whole name",
     )
+    sub.add_parser("send-attachment")
     press = sub.add_parser("press")
     press.add_argument("name")
     choose_room = sub.add_parser("choose-room")
@@ -564,6 +598,8 @@ def main():
         step_leave_call(driver, args)
     elif args.step == "wait-name":
         step_wait_name(driver, args)
+    elif args.step == "send-attachment":
+        step_send_attachment(driver, args)
     elif args.step == "press":
         step_press(driver, args)
     elif args.step == "choose-room":

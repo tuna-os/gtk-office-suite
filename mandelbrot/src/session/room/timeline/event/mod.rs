@@ -270,6 +270,15 @@ mod imp {
             }
 
             self.update_bridge_status();
+
+            if is_upload_progress(
+                prev_item.as_ref().and_then(|i| i.send_state()),
+                item.send_state(),
+            ) {
+                // Nothing else changed: don't load the content again for every chunk.
+                return;
+            }
+
             obj.emit_by_name::<()>("item-changed", &[]);
         }
 
@@ -1278,6 +1287,13 @@ impl Event {
     }
 }
 
+/// Whether the change between the given send states is only that a media upload
+/// made some progress.
+fn is_upload_progress(previous: Option<&EventSendState>, new: Option<&EventSendState>) -> bool {
+    matches!(previous, Some(EventSendState::NotSentYet { .. }))
+        && matches!(new, Some(EventSendState::NotSentYet { progress: Some(_) }))
+}
+
 /// Convert raw JSON to a pretty-formatted JSON string.
 fn raw_to_pretty_string<T>(raw: &Raw<T>) -> String {
     // We have to convert it to a Value, because a RawValue cannot be
@@ -1298,4 +1314,39 @@ const NON_REDACTABLE_EVENTS: &[TimelineEventType] = &[
 #[derive(Deserialize)]
 struct UnsignedRedactedDeHelper {
     redacted_because: Option<IgnoredAny>,
+}
+
+#[cfg(test)]
+mod tests {
+    use matrix_sdk::send_queue::AbstractProgress;
+    use matrix_sdk_ui::timeline::MediaUploadProgress;
+    use ruma::owned_event_id;
+
+    use super::*;
+
+    #[test]
+    fn upload_progress_is_not_a_new_content() {
+        let queued = EventSendState::NotSentYet { progress: None };
+        let uploading = EventSendState::NotSentYet {
+            progress: Some(MediaUploadProgress {
+                index: 0,
+                progress: AbstractProgress {
+                    current: 1,
+                    total: 2,
+                },
+            }),
+        };
+        let sent = EventSendState::Sent {
+            event_id: owned_event_id!("$a"),
+        };
+
+        assert!(is_upload_progress(Some(&queued), Some(&uploading)));
+        assert!(is_upload_progress(Some(&uploading), Some(&uploading)));
+        // The upload is done or the content was edited.
+        assert!(!is_upload_progress(Some(&uploading), Some(&queued)));
+        assert!(!is_upload_progress(Some(&uploading), Some(&sent)));
+        // A new item, or an upload that is retried.
+        assert!(!is_upload_progress(None, Some(&uploading)));
+        assert!(!is_upload_progress(Some(&sent), Some(&uploading)));
+    }
 }

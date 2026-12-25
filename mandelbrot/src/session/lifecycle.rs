@@ -10,7 +10,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use tracing::{debug, error, info};
 
 use super::{SessionState, imp::Session};
-use crate::{session_list::SessionInfoExt, spawn, spawn_tokio};
+use crate::{Application, session_list::SessionInfoExt, spawn, spawn_tokio};
 
 impl Session {
     /// The homeserver URL as a `GNetworkAddress`.
@@ -157,6 +157,8 @@ impl Session {
         self.security.set_session(Some(&*self.obj()));
 
         let client = self.client().clone();
+        // For the progress on the dock icon.
+        client.send_queue().enable_upload_progress(true);
         spawn_tokio!(async move {
             client
                 .send_queue()
@@ -253,6 +255,9 @@ impl Session {
         obj.info().clone().delete().await;
 
         self.notifications.clear();
+        Application::default()
+            .launcher_entry()
+            .remove_session(obj.session_id());
 
         debug!(
             session = obj.session_id(),
