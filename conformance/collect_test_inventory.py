@@ -24,7 +24,7 @@ Usage:
       --pytest tests/gui=collected.txt --out inventory.json
 
 The cargo prefix is whatever makes the id unambiguous: "letters-core" for
-that crate's lib tests, "letters-core::docx" for its tests/docx.rs
+that crate's lib tests, "letters-core::lo_parity" for its tests/lo_parity.rs
 integration target, whose test names are bare.
 """
 

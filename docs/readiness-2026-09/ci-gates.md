@@ -540,6 +540,12 @@ by hand:
 | `Publish real-document results (decks)` | `render-real.yml` → `publish` | optional | Main only (schedule or a request on main): publishes the scoreboards and syncs issues with the write token `lab` does not get (#1678). Skipped on pull requests. |
 | `Publish real-document results (letters)` | `render-real.yml` → `publish` | optional | Main only (schedule or a request on main): publishes the scoreboards and syncs issues with the write token `lab` does not get (#1678). Skipped on pull requests. |
 | `Publish real-document results (tables)` | `render-real.yml` → `publish` | optional | Main only (schedule or a request on main): publishes the scoreboards and syncs issues with the write token `lab` does not get (#1678). Skipped on pull requests. |
+| `Real documents shard (decks 1/2)` | `render-real.yml` → `shard` | optional | Half of one app's real documents (#3121). `lab` is the verdict: it needs every shard, runs after a failed one and fails on it. |
+| `Real documents shard (decks 2/2)` | `render-real.yml` → `shard` | optional | Half of one app's real documents (#3121). `lab` is the verdict: it needs every shard, runs after a failed one and fails on it. |
+| `Real documents shard (letters 1/2)` | `render-real.yml` → `shard` | optional | Half of one app's real documents (#3121). `lab` is the verdict: it needs every shard, runs after a failed one and fails on it. |
+| `Real documents shard (letters 2/2)` | `render-real.yml` → `shard` | optional | Half of one app's real documents (#3121). `lab` is the verdict: it needs every shard, runs after a failed one and fails on it. |
+| `Real documents shard (tables 1/2)` | `render-real.yml` → `shard` | optional | Half of one app's real documents (#3121). `lab` is the verdict: it needs every shard, runs after a failed one and fails on it. |
+| `Real documents shard (tables 2/2)` | `render-real.yml` → `shard` | optional | Half of one app's real documents (#3121). `lab` is the verdict: it needs every shard, runs after a failed one and fails on it. |
 
 <!-- required-checks:end -->
 <!-- required-checks:end -->

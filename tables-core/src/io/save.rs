@@ -208,7 +208,7 @@ pub fn save_sheets_to_xlsx_bytes(
                         // app treats it as numeric by default. Writing it as a
                         // number here round-trips as "INF" (calamine's own
                         // float formatting) on reopen, silently corrupting the
-                        // cell — caught by tables-core/tests/property.rs.
+                        // cell — caught by tables-core/tests/it/property.rs.
                         if let Some(n) = val.parse::<f64>().ok().filter(|n| n.is_finite()) {
                             match &format {
                                 Some(f) => sheet.write_number_with_format(r as u32, c as u16, n, f),
@@ -1131,7 +1131,7 @@ mod tests {
         // floats, but a user typing that text means literal text, not
         // IEEE-754 infinity/NaN — regression test for the round-trip
         // corruption ("inf" -> written as numeric infinity -> read back
-        // as "INF") caught by tables-core/tests/property.rs.
+        // as "INF") caught by tables-core/tests/it/property.rs.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("inf.xlsx").to_string_lossy().into_owned();
 
