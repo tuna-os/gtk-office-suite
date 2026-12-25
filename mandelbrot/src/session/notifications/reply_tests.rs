@@ -1148,3 +1148,83 @@ async fn quitting_does_not_bring_back_notifications() {
         assert_eq!(buttons[0].purpose, None);
     }
 }
+
+/// Activate the given action as a notification that starts the application
+/// does, before the sessions are restored, and check that it shows the room.
+async fn action_waits_for_the_sessions(action: &str, intent: SessionIntent) -> (Session, Window) {
+    let session = sending_session(GROUP, None).await;
+    let app = application();
+    app.register(gio::Cancellable::NONE).unwrap();
+
+    // There is no await until the list is ready, so the restoration of the
+    // sessions, which fails without a secret service, does not start.
+    assert!(app.session_list().state() < LoadingState::Ready);
+    let target = intent.to_variant_with_session_id(session.session_id().to_owned());
+    app.activate_action(action, Some(&target));
+
+    // The application would end without a window.
+    let window = app
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<Window>().ok())
+        .expect("there should be a window");
+
+    session.set_ready_for_tests();
+    app.session_list().insert(session.clone());
+    app.session_list().set_ready_for_tests();
+
+    let room = session.room_list().get(test_room_id()).unwrap();
+    wait_until(async || window.session_view().selected_room().as_ref() == Some(&room)).await;
+
+    (session, window)
+}
+
+/// The reply button works when it starts the application.
+#[gtk::test]
+async fn reply_button_starts_the_application() {
+    if !is_own_process("reply_button_starts_the_application") {
+        return;
+    }
+
+    let target = resolved("$threaded").reply_target.unwrap();
+    let (_session, window) = action_waits_for_the_sessions(
+        SessionIntent::REPLY_TO_MESSAGE_ACTION_NAME,
+        SessionIntent::ReplyToMessage(target.clone()),
+    )
+    .await;
+
+    wait_until(async || {
+        focused_toolbar(&window).is_some_and(|toolbar| {
+            toolbar.property::<Timeline>("timeline").thread_root_id() == target.thread_root_id
+        })
+    })
+    .await;
+}
+
+/// Clicking a message notification works when it starts the application.
+#[gtk::test]
+async fn message_notification_starts_the_application() {
+    if !is_own_process("message_notification_starts_the_application") {
+        return;
+    }
+
+    action_waits_for_the_sessions(
+        SessionIntent::SHOW_MATRIX_ID_ACTION_NAME,
+        resolved("$plain").intent,
+    )
+    .await;
+}
+
+/// Accepting a call works when it starts the application.
+#[gtk::test]
+async fn call_notification_starts_the_application() {
+    if !is_own_process("call_notification_starts_the_application") {
+        return;
+    }
+
+    action_waits_for_the_sessions(
+        SessionIntent::SHOW_ROOM_CALL_ACTION_NAME,
+        resolved("$call").intent,
+    )
+    .await;
+}

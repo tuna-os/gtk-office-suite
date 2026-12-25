@@ -899,6 +899,37 @@ mod imp {
         /// Process the given intent for the given session, as soon as the
         /// session is ready.
         fn process_session_intent(&self, session_id: String, intent: SessionIntent) {
+            // A notification might have started the application, which would end
+            // without a window while the intent waits.
+            self.present_main_window();
+
+            if self.session_list.state() < LoadingState::Ready {
+                debug!(
+                    session = session_id,
+                    ?intent,
+                    "Session list is not ready, queuing intent…"
+                );
+                let cell = Rc::new(RefCell::new(Some((session_id, intent))));
+                let handler = self.session_list.connect_state_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    #[strong]
+                    cell,
+                    move |session_list| {
+                        if session_list.state() >= LoadingState::Ready {
+                            imp.intent_handler.disconnect_signals();
+
+                            if let Some((session_id, intent)) = cell.take() {
+                                imp.process_session_intent(session_id, intent);
+                            }
+                        }
+                    }
+                ));
+                self.intent_handler
+                    .set(self.session_list.upcast_ref(), vec![handler]);
+                return;
+            }
+
             let Some(session_info) = self.session_list.get(&session_id) else {
                 warn!(
                     session = session_id,
