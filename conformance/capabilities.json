@@ -515,12 +515,12 @@
           "decks-core::rich_text::tests::a_session_types_formats_and_undoes_locally",
           "decks-core::controller::tests::a_text_session_commits_one_step_and_cancels_without_trace",
           "decks-core::controller::tests::a_text_session_whose_box_vanished_or_changed_stays_open_with_an_error",
-          "decks-core::rich_text::random_sessions_keep_the_invariants_commit_one_step_and_cancel_cleanly"
+          "decks-core::it::rich_text::random_sessions_keep_the_invariants_commit_one_step_and_cancel_cleanly"
         ],
         "format": [
-          "decks-core::rich_text::a_range_formatted_box_saves_and_reopens_in_both_formats_and_across_them",
-          "decks-core::rich_text::an_imported_boxs_unaffected_runs_survive_an_edit_elsewhere_and_a_save",
-          "decks-core::rich_text::text_typed_into_a_blank_box_stays_editable_after_a_save"
+          "decks-core::it::rich_text::a_range_formatted_box_saves_and_reopens_in_both_formats_and_across_them",
+          "decks-core::it::rich_text::an_imported_boxs_unaffected_runs_survive_an_edit_elsewhere_and_a_save",
+          "decks-core::it::rich_text::text_typed_into_a_blank_box_stays_editable_after_a_save"
         ],
         "gui": [
           "tests/gui/test_smoke.py::DecksRichTextRangeSmoke::test_select_by_keys_format_cancel_commit_undo_and_save_both_formats",
