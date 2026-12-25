@@ -1,0 +1,1 @@
+- Tables: size grown rows with wrapped text closer to Calc, padding them by 3 px instead of 6 px where the font's line height differs from Calc's (#1939).

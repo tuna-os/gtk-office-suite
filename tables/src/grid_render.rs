@@ -452,6 +452,11 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
 /// Liberation Sans, Serif and Carlito alike): Pango's lines for those sizes
 /// are 16.9 and 30.6 px.
 const FIT_ROW_PAD: f64 = 1.5;
+/// What a grown row adds for wrapped lines (an xlsx row with no height of its
+/// own holding multi-line wrapped text): Calc draws 11 pt Arial wrapped rows
+/// at 36 / 53 / 70 px for 2 / 3 / 4 lines where Pango's pixel height is
+/// 33 / 50 / 66 px (tables/unheaded-bordered-musts, #1939).
+const WRAP_ROW_PAD: f64 = 3.0;
 /// Calc's standard row height, 0.178 in (12.8 pt): the least it fits an
 /// optimal-height row with text to, however small the font. HMT's core
 /// tables set 9 pt text in such rows and Calc prints them 12.8 pt apart,
@@ -473,7 +478,7 @@ fn one_line_fits_row(font_size: Option<f64>, row_px: f64) -> bool {
     font_size.is_some_and(|size| calc_optimal_row_px(size) <= row_px + 0.5)
 }
 /// What any other grown row adds (an xlsx row with no height of its own
-/// holding wrapped or resized text). Taking Calc's 2 here too turned
+/// holding one larger-font line). Taking Calc's 2 here too turned
 /// july-2026-fiscal-risks' Tier A red in CI.
 const GROW_ROW_PAD: f64 = 6.0;
 
@@ -647,7 +652,13 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
                     continue;
                 }
             }
-            let pad = if fit { FIT_ROW_PAD } else { GROW_ROW_PAD };
+            let pad = if fit {
+                FIT_ROW_PAD
+            } else if layout.line_count() > 1 {
+                WRAP_ROW_PAD
+            } else {
+                GROW_ROW_PAD
+            };
             // A fitted row measures the line unrounded: Pango's 16.9 px
             // line is 17 once rounded, and Calc's 18.4 px row then came
             // out 19 (#2724), half a pixel a row, three rows over a page.
@@ -1563,6 +1574,34 @@ mod tests {
         fit_rows_to_content(&mut sheet);
         assert_eq!(sheet.row_heights[0], tables_core::sheet::ROW_HEIGHT, "one 11 pt line");
         assert!(sheet.row_heights[1] > 40.0, "wrapped lines still grow: {}", sheet.row_heights[1]);
+    }
+
+    /// A grown row holding wrapped lines adds WRAP_ROW_PAD (3 px) to Pango's
+    /// pixel height rather than GROW_ROW_PAD (6 px), keeping multi-row
+    /// wrapped sheets aligned with Calc (#1939).
+    #[test]
+    fn a_wrapped_row_grows_with_wrap_pad() {
+        let text = "first line\nsecond line";
+        let mut sheet = SheetModel::new("S", 1, 1, 0);
+        sheet.set_col_width(0, 200.0);
+        sheet.data[0][0] = text.into();
+        sheet.styles[0][0].font_family = Some("Arial".into());
+        sheet.styles[0][0].font_size = Some(11.0);
+        sheet.styles[0][0].wrap = true;
+        sheet.grow_rows.insert(0);
+        let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).unwrap();
+        let cr = gtk4::cairo::Context::new(&surface).unwrap();
+        suite_common::use_ui_font_rendering(&cr);
+        let layout = super::cell_layout(&cr, &sheet, 0, 0, text, 200.0, None);
+        let (_, size_pt, dpi) = super::layout_line_metrics(&layout).expect("line metrics");
+        if super::face_line_px(&layout).is_some_and(|face| super::line_matches_calc(face, size_pt, dpi)) {
+            // Such a face takes the unpadded path (`wrapped_row_need`).
+            eprintln!("skipping: the face Arial resolves to matches Calc's line");
+            return;
+        }
+        let lines = layout.pixel_size().1 as f64;
+        fit_rows_to_content(&mut sheet);
+        assert_eq!(sheet.row_heights[0], lines + super::WRAP_ROW_PAD);
     }
 
     /// A row at the sheet's own default height (xlsx `defaultRowHeight`, no

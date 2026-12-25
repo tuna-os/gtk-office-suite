@@ -664,8 +664,8 @@
     "C": "amber"
   },
   "tables/unheaded-bordered-musts": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/unprinted-headings": {
