@@ -1514,7 +1514,9 @@ mod tests {
         let (w, h) = (w as f64, h as f64);
         for kind in [ChartKind::Line, ChartKind::Scatter] {
             let with = |opts: Options| rows(&|cr| draw_chart_with(cr, &categories, &one, kind, w, h, &opts));
-            for px in [CHART_TEXT_PX, 24.0] {
+            // A larger size would draw the labels under the plot over its
+            // last gridline in a font as wide as CI's.
+            for px in [CHART_TEXT_PX, 16.0] {
                 assert_eq!(with(Options { text_px: Some(px), ..Options::default() }), usual(0.0, 0.0), "{kind:?} text {px}");
             }
             // A 20 px title takes 38 px.
