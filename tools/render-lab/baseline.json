@@ -173,6 +173,10 @@
     "A": "green",
     "B": "green"
   },
+  "decks/table-height-real-copy": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/table-height-sweep": {
     "A": "amber",
     "B": "amber"

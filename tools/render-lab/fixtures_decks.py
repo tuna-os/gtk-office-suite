@@ -827,6 +827,137 @@ def decks(img):
     height_sweep("table-height-sweep-two-line", 540, (7, 8, 9, 10, 11), 2, 30,
                  "Five one-column tables of 7 to 11 two-line rows on a 540pt slide: each table's row heights as LibreOffice draws them")
 
+    # One real table that fills its frame in Impress, copied, then varied one
+    # difference from the sweep's tables at a time (#3085). Source: slide 16 of
+    # "2025-07-02 Monthly Status Report - HR Pay Project", Public Services and
+    # Procurement Canada, Open Government Licence - Canada 2.0
+    # (real_corpus/manifest.json: decks/real-2025-07-02-monthly-status-report-hr-pay-project).
+    # Theme fonts are set literally (+mn-lt is Arial, +mj-lt Palatino Linotype);
+    # ids, language tags and list levels the slide does not use are left out.
+    def real_copy():
+        from pptx.oxml import parse_xml
+        from pptx.oxml.ns import nsdecls
+
+        def solid(colour):
+            tag = "schemeClr" if colour in ("tx1", "bg1") else "srgbClr"
+            return f'<a:solidFill><a:{tag} val="{colour}"/></a:solidFill>'
+
+        def props(tag, size, colour, attrs="", font="Arial"):
+            return f'<a:{tag} sz="{size}"{attrs}>{solid(colour)}<a:latin typeface="{font}"/></a:{tag}>'
+
+        # Borders are left, right, top, bottom: t is tx1, b is bg1.
+        def cell(text, borders, fill, size=1600, colour="bg1", ppr='<a:pPr algn="l"/>',
+                 bold=' b="1"', end=' b="1"', anchor=""):
+            lines = "".join(
+                f'<a:{side} w="12700" cap="flat" cmpd="sng" algn="ctr">{solid({"t": "tx1", "b": "bg1"}[c])}'
+                '<a:prstDash val="solid"/><a:round/><a:headEnd type="none" w="med" len="med"/>'
+                f'<a:tailEnd type="none" w="med" len="med"/></a:{side}>'
+                for side, c in zip(("lnL", "lnR", "lnT", "lnB"), borders))
+            end_props = "" if end is None else props("endParaRPr", size, colour, end)
+            return (f"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>{ppr}<a:r>{props('rPr', size, colour, bold)}"
+                    f"<a:t>{text}</a:t></a:r>{end_props}</a:p></a:txBody>"
+                    f"<a:tcPr{anchor}>{lines}{solid(fill)}</a:tcPr></a:tc>")
+
+        no_space = ('<a:lnSpc><a:spcPct val="100000"/></a:lnSpc><a:spcBef><a:spcPts val="0"/></a:spcBef>'
+                    '<a:spcAft><a:spcPts val="0"/></a:spcAft><a:buClrTx/><a:buSzTx/>')
+        ppr_tail = ('algn="l" defTabSz="{}" rtl="0" eaLnBrk="1" fontAlgn="auto" latinLnBrk="0" hangingPunct="1"')
+        first_header = (f'<a:pPr marL="0" marR="0" lvl="0" indent="0" {ppr_tail.format(914377)}>{no_space}'
+                        '<a:buFontTx/><a:buNone/><a:tabLst/><a:defRPr/></a:pPr>')
+        rows = [[cell("Likelihood multiplied by Impact", "tttt", "bg1", colour="01193F",
+                      ppr='<a:pPr algn="ctr"/>', bold="", end=' b="0"'),
+                 cell("1 Negligible", "tbbt", "01193F", ppr=first_header)]
+                + [cell(t, "bbbt", "01193F") for t in ("2 Minor", "3 Moderate", "4 Major", "5 Critical")]]
+        green, lime, yellow, amber, red = "00B050", "92D050", "FFFF00", "FFC000", "FF0000"
+        for label, i, borders, fills in (
+                ("5 Almost Certain", 5, "bttb", (lime, yellow, amber, red, red)),
+                ("4 Very Likely", 4, "btbb", (lime, yellow, amber, amber, red)),
+                ("3 Likely", 3, "btbb", (green, lime, yellow, amber, amber)),
+                ("2 Unlikely", 2, "btbb", (green, lime, lime, yellow, yellow)),
+                ("1 Very Unlikely", 1, "btbb", (green, green, green, lime, lime))):
+            rows.append([cell(label, borders, "01193F", end=None if i == 5 else ' b="1"')]
+                        + [cell(i * n, "tttt", fill, 1800, "000000", anchor=' anchor="ctr"')
+                           for n, fill in enumerate(fills, 1)])
+        table = parse_xml(
+            f'<p:graphicFrame {nsdecls("a", "p")}><p:nvGraphicFramePr><p:cNvPr id="10" name="Table 9"/>'
+            '<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>'
+            '<p:xfrm><a:off x="222663" y="1375327"/><a:ext cx="8387548" cy="2950810"/></p:xfrm>'
+            '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>'
+            '<a:tblPr firstRow="1" bandRow="1"><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}'
+            "</a:tableStyleId></a:tblPr><a:tblGrid>"
+            + "".join(f'<a:gridCol w="{w}"/>' for w in (1920240, 1371600) + (1273927,) * 4) + "</a:tblGrid>"
+            + "".join(f'<a:tr h="{h}">{"".join(r)}</a:tr>' for h, r in zip((539128,) + (425570,) * 5, rows))
+            + "</a:tbl></a:graphicData></a:graphic></p:graphicFrame>")
+
+        def shape(number, name, ph, box, body):
+            x, y, cx, cy = box
+            return parse_xml(
+                f'<p:sp {nsdecls("a", "p")}><p:nvSpPr><p:cNvPr id="{number}" name="{name}"/>{ph}</p:nvSpPr>'
+                f'<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>'
+                f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody>{body}</p:txBody></p:sp>')
+
+        bold_attr = ' b="1"'
+        insets = 'wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="t"'
+        # The title is a text box that also claims to be the title placeholder.
+        title = shape(
+            3, "Text Placeholder 6",
+            '<p:cNvSpPr txBox="1"><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title" idx="4294967295"/></p:nvPr>',
+            (222663, 213282, 10944870, 455585),
+            f'<a:bodyPr {insets}><a:noAutofit/></a:bodyPr><a:lstStyle><a:lvl1pPr marL="228594" indent="-228594" algn="l">'
+            '<a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="1000"/></a:spcBef>'
+            '<a:buFont typeface="Arial"/><a:buChar char="&#8226;"/></a:lvl1pPr></a:lstStyle>'
+            '<a:p><a:pPr marL="0" indent="0"><a:spcAft><a:spcPts val="0"/></a:spcAft><a:buNone/></a:pPr>'
+            f'<a:r>{props("rPr", 2800, "14283E", bold_attr, "Palatino Linotype")}'
+            "<a:t>RAIDD Health/Status Indicator Guidelines, 2 of 3</a:t></a:r></a:p>")
+        subtitle = shape(
+            5, "TextBox 4", '<p:cNvSpPr txBox="1"/><p:nvPr/>', (222662, 955175, 7465761, 369332),
+            f'<a:bodyPr {insets}><a:spAutoFit/></a:bodyPr><a:lstStyle/><a:p><a:r><a:rPr b="1">{solid("01193F")}</a:rPr>'
+            "<a:t>Risk Severity Matrix</a:t></a:r></a:p>")
+        footer = shape(
+            7, "TextBox 6", '<p:cNvSpPr txBox="1"/><p:nvPr/>', (0, 6516580, 4349337, 338554),
+            f'<a:bodyPr {insets}><a:spAutoFit/></a:bodyPr><a:lstStyle/><a:p><a:r><a:rPr sz="1600">'
+            '<a:solidFill><a:prstClr val="black"/></a:solidFill></a:rPr>'
+            "<a:t>HR &amp; Pay Project Monthly Progress Report</a:t></a:r></a:p>")
+        return [title, subtitle, table, footer]
+
+    p = deck()
+    p.slide_width, p.slide_height = Emu(12192000), Emu(6858000)
+    for variant in ("exact", "table-alone", "one-column", "plain-style", "rows-grow"):
+        s = p.slides.add_slide(p.slide_layouts[6])
+        shapes = real_copy()
+        table = shapes[2]
+        frame = table.find(qn("p:xfrm")).find(qn("a:ext"))
+        tbl = next(table.iter(qn("a:tbl")))
+        if variant == "table-alone":
+            shapes = [table]
+        elif variant == "one-column":
+            for extra in tbl.find(qn("a:tblGrid"))[1:]:
+                extra.getparent().remove(extra)
+            for row in tbl.findall(qn("a:tr")):
+                for extra in row.findall(qn("a:tc"))[1:]:
+                    row.remove(extra)
+            frame.set("cx", "1920240")
+        elif variant == "plain-style":
+            tbl.tblPr.find(qn("a:tableStyleId")).text = "{5940675A-B579-460E-94D1-54222C63F5DA}"
+            tbl.tblPr.set("firstRow", "0")
+            tbl.tblPr.set("bandRow", "0")
+            for tc_pr in tbl.iter(qn("a:tcPr")):
+                for child in list(tc_pr):
+                    tc_pr.remove(child)
+        elif variant == "rows-grow":
+            for row in tbl.findall(qn("a:tr")):
+                row.set("h", str(Pt(20)))
+            # The header's first cell wraps to three 16pt lines; every other row
+            # is one 18pt line. Each line is 1.2 x size, margins 7.2pt a row.
+            frame.set("cy", str(round(((3 * 19.2 + 7.2) + 5 * (21.6 + 7.2)) * Pt(1))))
+        for element in shapes:
+            s.shapes._spTree.append(element)
+    save(p, "table-height-real-copy",
+         "Slide 1: a real 6x6 risk matrix that fills its frame, with its title and two text boxes. "
+         "Slide 2: the table alone. Slide 3: its first column only, the frame as wide. "
+         "Slide 4: the 'No Style, Table Grid' style, no header or bands, no cell borders or fills "
+         "(so the white header and label text does not show). "
+         "Slide 5: every row stated at 20pt and grown to its text, the frame at the grown height")
+
     # The HR-to-Pay deck's annex tables (#1398): Arial 14pt cells that wrap
     # to two or more lines, with no a:lnSpc of their own. LibreOffice 26.2
     # draws their lines 16.81pt apart, 1.2 sizes, as it does for Carlito.

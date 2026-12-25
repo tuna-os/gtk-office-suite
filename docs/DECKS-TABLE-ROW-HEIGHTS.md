@@ -214,9 +214,32 @@ run, since neither artifact names a version.
 
 ## Next step
 
-Add a fixture that copies one real table that **fills** its frame, Monthly
-slide 16 (it also tells B from C), with its table and slide XML kept. Then
-make variants that each remove one difference from the sweep's tables, such
-as the columns, the table style and cell properties, or the other shapes on
-the slide. The variant that stops filling names the cause. If the exact copy
-does not fill either, compare the LibreOffice versions of the two runs first.
+Read the `table-height-real-copy` fixture, a deck that copies Monthly slide 16,
+which **fills** its frame and also tells B from C. Slide 1 is the copy; each
+later slide changes one thing from slide 1:
+
+| Slide | Change | What it tests |
+|---|---|---|
+| 1 | None | Whether the copy fills |
+| 2 | The table alone, no other shapes | The title and text boxes |
+| 3 | Only the first column, the frame as wide | Several columns |
+| 4 | The "No Style, Table Grid" style, `firstRow` and `bandRow` off, no cell borders or fills | The table style and cell properties |
+| 5 | All six rows stated at 20 pt, the frame at their grown height | Rows that must all grow |
+
+Each frame states the table's height at C, and a table that stops short is
+expected at A:
+
+| Slides | Frame (C) | A sum |
+|---|---|---|
+| 1 to 4 | 232.4 pt | 228.1 pt |
+| 5 | 208.8 pt | 197.1 pt |
+
+Only the three-line header differs on slides 1 to 4, by 4.2 pt (under 6 px at
+96 DPI), so measure the header row and not only the table's last edge. A variant
+that stops filling while slide 1 fills names the cause. If slide 1 does not
+fill, compare the LibreOffice versions of the two runs first. No results are
+recorded yet.
+
+The copy sets the theme fonts literally and leaves out ids, language tags and
+the title's unused list levels. On slide 4 the white header and label text
+does not show, since its fills are gone.
