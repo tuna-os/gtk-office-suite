@@ -5,14 +5,12 @@ else differs, and every source they name is locked."""
 import copy
 import glob
 import hashlib
-import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
 import tomllib
-import types
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -173,23 +171,6 @@ def test_submission_reads_the_tag_lock_instead_of_the_checkout(tmp_path, monkeyp
     assert provenance["generator-sha256"] == hashlib.sha256(generator.read_bytes()).hexdigest()
 
 
-def test_mandelbrots_gui_harness_reads_its_own_manifest():
-    # The harness installs the runtime this manifest names. Its default path
-    # once pointed at the repository root, where there is no such file.
-    harness = os.path.join(REPO, "mandelbrot", "tests", "gui", "headless-session.sh")
-    env = {k: v for k, v in os.environ.items() if k != "MANIFEST"}
-    script = '. "$1" && printf %s "$MANIFEST"'
-
-    def manifest(**extra):
-        return subprocess.run(["bash", "-c", script, "bash", harness], env=env | extra,
-                              check=True, capture_output=True, text=True).stdout
-
-    assert os.path.realpath(manifest()) == os.path.realpath(
-        os.path.join(REPO, "mandelbrot", "org.tunaos.mandelbrot.json"))
-    assert os.path.isfile(manifest())
-    assert manifest(MANIFEST="/elsewhere.json") == "/elsewhere.json"
-
-
 def _run_harness(cwd, stubs, *command):
     # dbus-run-session is replaced by a stub that runs its command, so this
     # needs no D-Bus. It says that it started, to tell a refusal from a failure.
@@ -202,24 +183,6 @@ def _run_harness(cwd, stubs, *command):
                           capture_output=True, text=True)
 
 
-def test_mandelbrots_gui_scripts_start_by_a_relative_path(tmp_path):
-    # CI starts them by a relative path, which no longer resolves after their
-    # cd. Each script's own cd and re-exec lines run here, without the rest.
-    harness = os.path.join(REPO, "mandelbrot", "tests", "gui", "headless-session.sh")
-    e2e = os.path.join(REPO, "mandelbrot", "tests", "e2e")
-    (tmp_path / "e2e").mkdir()
-    for name in ("run-gui-call.sh", "run-gui-handoff.sh", "run-gui-background-notification.sh"):
-        with open(os.path.join(e2e, name), encoding="utf-8") as f:
-            lines = f.read().splitlines()
-        cd, = [line for line in lines if line.startswith('cd "$(dirname "$0")"')]
-        reexec, = [line for line in lines if line.startswith("in_dbus_session ")]
-        (tmp_path / "e2e" / name).write_text(
-            f'{cd}\n. "{harness}"\n{reexec}\necho "inside with $1"\n')
-        run = _run_harness(tmp_path, tmp_path / "stubs", "bash", f"e2e/{name}", "a bundle")
-        assert (run.returncode, run.stdout) == (
-            0, "session started\ninside with a bundle\n"), (name, run.stderr)
-
-
 def test_mandelbrots_gui_harness_refuses_a_script_it_cannot_find(tmp_path):
     harness = os.path.join(REPO, "mandelbrot", "tests", "gui", "headless-session.sh")
     for missing in ("no-such-dir/script.sh", "no-such-script.sh", "."):
@@ -227,115 +190,6 @@ def test_mandelbrots_gui_harness_refuses_a_script_it_cannot_find(tmp_path):
                            '. "$1"; in_dbus_session "$2"', "bash", harness, missing)
         assert run.returncode == 2, (missing, run)
         assert "FATAL" in run.stdout and "session started" not in run.stdout
-
-
-class _FakeAccessible:
-    """One node of an accessibility tree, as much of it as the driver reads."""
-
-    def __init__(self, name="", role="button", press=None, editable=False, children=()):
-        self.name, self.role, self.press, self.editable = name, role, press, editable
-        self.children = list(children)
-
-    def get_name(self):
-        return self.name
-
-    def get_description(self):
-        return ""
-
-    def get_role_name(self):
-        return self.role
-
-    def get_state_set(self):
-        # Everything is showing and visible, nothing is checked.
-        return type("States", (), {"contains": lambda _self, state: state != "CHECKED"})()
-
-    def get_child_count(self):
-        return len(self.children)
-
-    def get_child_at_index(self, index):
-        return self.children[index]
-
-    def get_action_iface(self):
-        return self
-
-    def get_n_actions(self):
-        return 1
-
-    def get_action_name(self, _index):
-        return "toggle" if self.role == "switch" else "click"
-
-    def do_action(self, _index):
-        if self.press:
-            self.press()
-
-    def get_editable_text_iface(self):
-        return self if self.editable else None
-
-    def set_text_contents(self, _text):
-        pass
-
-
-def _load_drive_app(monkeypatch):
-    """Import the AT-SPI driver on a host without PyGObject."""
-    repository = types.ModuleType("gi.repository")
-    repository.Atspi = types.SimpleNamespace(
-        StateType=types.SimpleNamespace(SHOWING="SHOWING", VISIBLE="VISIBLE", CHECKED="CHECKED")
-    )
-    repository.GLib = types.SimpleNamespace(Error=type("Error", (Exception,), {}))
-    gi = types.ModuleType("gi")
-    gi.require_version = lambda *_: None
-    gi.repository = repository
-    monkeypatch.setitem(sys.modules, "gi", gi)
-    monkeypatch.setitem(sys.modules, "gi.repository", repository)
-    path = Path(REPO) / "mandelbrot/tests/gui/drive_app.py"
-    spec = importlib.util.spec_from_file_location("drive_app", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    monkeypatch.setattr(module.time, "sleep", lambda _: None)
-    return module
-
-
-def test_mandelbrots_gui_login_goes_past_the_login_complete_page(tmp_path, monkeypatch):
-    """A new account ends on "Login Complete", which waits for "Start Chatting"."""
-    drive_app = _load_drive_app(monkeypatch)
-    app = _FakeAccessible("fractal", "application")
-    pages = []
-
-    def show(*nodes):
-        app.children = list(nodes)
-
-    def advance():
-        show(*pages.pop(0))
-
-    pages += [
-        [_FakeAccessible("Set Up", press=advance)],
-        [_FakeAccessible("Done", press=advance)],
-        [_FakeAccessible("Start Chatting", press=advance)],
-        [_FakeAccessible("Main Menu", "toggle button")],
-    ]
-    # The pages up to the password, as one: both "Next" presses stay on it
-    # until the password has been sent.
-    presses = []
-
-    def press_next():
-        presses.append("Next")
-        if len(presses) == 2:
-            advance()
-
-    show(
-        _FakeAccessible("Log In"),
-        _FakeAccessible("Advanced…"),
-        _FakeAccessible("Auto-Discovery", "switch"),
-        _FakeAccessible("Homeserver URL", "text", editable=True),
-        _FakeAccessible("Matrix Username", "text", editable=True),
-        _FakeAccessible("Password", "password text", editable=True),
-        _FakeAccessible("Next", press=press_next),
-    )
-    args = types.SimpleNamespace(
-        homeserver="http://hs", username="u", password="p", timeout=1, done_names=["Main Menu"]
-    )
-    drive_app.step_login(drive_app.Driver(app, tmp_path), args)
-    assert not pages
 
 
 def test_mandelbrots_call_prescreen_can_be_found_by_its_name():

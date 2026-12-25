@@ -1,6 +1,8 @@
 //! Session lifecycle: preparation, homeserver reachability, token storage and
 //! clean-up after logout.
 
+use std::future::Future;
+
 use futures_util::StreamExt;
 use gtk::{gio, glib, glib::clone, prelude::*, subclass::prelude::*};
 use matrix_sdk::SessionChange;
@@ -230,8 +232,11 @@ impl Session {
     pub(super) async fn clean_up(&self) {
         // Logging out closes the small window of a call, which may be the last
         // one: do not quit before the data of the session is deleted.
-        let _hold = gio::Application::default().map(|app| app.hold());
+        holding_application(self.delete_logged_out_session()).await;
+    }
 
+    /// Stop the logged out session and delete its data.
+    async fn delete_logged_out_session(&self) {
         let obj = self.obj();
         self.set_state(SessionState::LoggedOut);
 
@@ -253,5 +258,51 @@ impl Session {
             session = obj.session_id(),
             "The logged out session was cleaned up"
         );
+    }
+}
+
+/// Run `future` while holding the default application, so that closing its last
+/// window meanwhile does not quit it before the future is done.
+async fn holding_application<F: Future>(future: F) -> F::Output {
+    let _hold = gio::Application::default().map(|app| app.hold());
+    future.await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    use super::*;
+
+    #[gtk::test]
+    fn the_application_does_not_quit_before_the_clean_up_is_over() {
+        let app = gtk::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
+        app.set_default();
+        let cleaned_up = Rc::new(Cell::new(false));
+        app.connect_activate(clone!(
+            #[strong]
+            cleaned_up,
+            move |app| {
+                let window = gtk::ApplicationWindow::new(app);
+                let cleaned_up = cleaned_up.clone();
+                spawn!(holding_application(async move {
+                    // Logging out destroys the only window.
+                    window.destroy();
+                    glib::timeout_future(Duration::from_millis(50)).await;
+                    cleaned_up.set(true);
+                }));
+            }
+        ));
+        let cleaned_up_before_shutdown = Rc::new(Cell::new(false));
+        app.connect_shutdown(clone!(
+            #[strong]
+            cleaned_up,
+            #[strong]
+            cleaned_up_before_shutdown,
+            move |_| cleaned_up_before_shutdown.set(cleaned_up.get())
+        ));
+        app.run_with_args::<&str>(&[]);
+
+        assert!(cleaned_up_before_shutdown.get());
     }
 }
