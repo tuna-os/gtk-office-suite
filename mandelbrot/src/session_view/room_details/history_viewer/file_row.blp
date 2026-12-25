@@ -5,15 +5,33 @@ template $ContentFileHistoryViewerRow: Adw.Bin {
   Gtk.Box {
     spacing: 12;
 
-    Gtk.Button button {
-      clicked => $button_clicked() swapped;
+    Gtk.Button open_button {
+      clicked => $open_file() swapped;
+      icon-name: "document-open-symbolic";
+      valign: center;
+      tooltip-text: _("Open File");
+
+      accessibility {
+        label: _("Open File");
+      }
+
+      styles [
+        "circular",
+      ]
+    }
+
+    Gtk.Button save_button {
+      clicked => $save_file() swapped;
       icon-name: "save-symbolic";
       valign: center;
       tooltip-text: _("Save File");
 
+      accessibility {
+        label: _("Save File");
+      }
+
       styles [
         "circular",
-        "suggested-action",
       ]
     }
 

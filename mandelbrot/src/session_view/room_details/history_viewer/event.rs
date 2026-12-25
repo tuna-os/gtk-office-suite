@@ -156,21 +156,4 @@ impl HistoryViewerEvent {
     pub(crate) fn visual_media_message(&self) -> Option<VisualMediaMessage> {
         VisualMediaMessage::from_message(&self.matrix_event().content.msgtype)
     }
-
-    /// Get the binary content of this event.
-    pub(crate) async fn get_file_content(&self) -> Result<Vec<u8>, matrix_sdk::Error> {
-        let Some(room) = self.room() else {
-            return Err(matrix_sdk::Error::UnknownError(
-                "Could not upgrade Room".into(),
-            ));
-        };
-        let Some(session) = room.session() else {
-            return Err(matrix_sdk::Error::UnknownError(
-                "Could not upgrade Session".into(),
-            ));
-        };
-
-        let client = session.client();
-        self.media_message().into_content(&client).await
-    }
 }

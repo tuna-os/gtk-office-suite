@@ -185,7 +185,8 @@ jobs:
       # login::local_server::tests loads the compiled resource bundles from
       # the meson build directory, so build those first. Without a display a
       # #[gtk::test] prints a GTK init panic and reports "ok" without running
-      # its body, so serve a Broadway display.
+      # its body, so serve a Broadway display. In a sandbox GTK asks a portal
+      # for its file dialogs and there is none here, so turn portals off.
       - name: tests
         run: |
           flatpak-builder --disable-rofiles-fuse --build-shell=fractal \
@@ -195,7 +196,7 @@ jobs:
           pwd
           ninja -C _flatpak_build data/resources/resources.gresource src/ui-resources.gresource
           gtk4-broadwayd :5 >/dev/null 2>&1 &
-          export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5
+          export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5 GDK_DEBUG=no-portals
           cargo test --workspace --features calls-media
           EOF
 
