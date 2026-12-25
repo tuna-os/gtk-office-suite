@@ -3,7 +3,7 @@
 //
 // Model-level DOCX I/O: paragraphs, styled runs (incl. highlight and inline
 // code via SourceText), headings, alignment, lists, hyperlinks. Tables are
-// flattened (see read()). Fidelity is measured by tests/docx.rs and the
+// flattened (see read()). Fidelity is measured by tests/it/docx.rs and the
 // LO-authored corpus in tests/lo_parity.rs.
 
 use crate::docx_numbering::LevelTabs;

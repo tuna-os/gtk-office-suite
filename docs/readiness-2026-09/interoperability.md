@@ -26,7 +26,7 @@ Architecture: readers return complete semantic document state plus source-packag
       can't read `.xlsb` (`an_xlsb_workbook_is_refused_with_the_reason`). Tables' Open dialog omitted `.xlsm` and
       `.tsv`, which it reads, and its desktop entry omitted `.xls`, `.xlsm` and `.tsv`. The CSV/ODS half is
       #1204's: a format Tables only reads is never overwritten with xlsx bytes (`TablesCsvSaveSmoke`,
-      `TablesOdsSaveSmoke`, `TablesXlsSaveSmoke`, `tables-core/tests/save_capability.rs`).
+      `TablesOdsSaveSmoke`, `TablesXlsSaveSmoke`, `tables-core/tests/it/save_capability.rs`).
 - [x] Version fixtures with author/version, format, expected semantics, feature IDs and permitted losses.
       Each fixture set has a `fixtures.json` beside its files (#1275): per file, the authoring app and version, the
       format, the feature IDs it proves, the semantics the round trip checks, the losses it is permitted (each naming
@@ -77,7 +77,7 @@ Architecture: readers return complete semantic document state plus source-packag
       40-kilobyte file could ask a reader for gigabytes. The bound comes from `Read::take` rather than the archive's
       declared size, because a bomb simply lies about that, and the buffer is grown incrementally rather than
       preallocated — preallocating from a declared size *is* the allocation the bomb is asking for.
-      `letters-core/tests/hostile_packages.rs` and `decks-core/tests/it/hostile_packages.rs` build hostile archives in memory and assert the production
+      `letters-core/tests/it/hostile_packages.rs` and `decks-core/tests/it/hostile_packages.rs` build hostile archives in memory and assert the production
       readers refuse them, that an oversized *optional* part is skipped rather than fatal, and that ordinary documents
       still open.
       **Malformed/truncated corpus cases and retained minimized fuzz failures are done.**

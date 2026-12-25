@@ -72,7 +72,7 @@ AutosaveSlot used to store bytes and metadata in separate atomic writes. Each wr
       whether Tables can read its own output back, so they passed for as long
       as the reader ignored all four. A round-trip claim needs both halves to
       be *ours*; an oracle comparison is a different claim wearing the same
-      words. `tables-core/tests/snapshot_fidelity.rs` closes it through the
+      words. `tables-core/tests/it/snapshot_fidelity.rs` closes it through the
       byte path a snapshot actually uses, with the negative controls that a
       careless fix would trip (a default sheet must not come back carrying
       "explicit" defaults, and sheet two must not inherit sheet one's layout).

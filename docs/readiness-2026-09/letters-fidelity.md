@@ -44,7 +44,7 @@ comparison. Upstream capability claims are not Letters capabilities.
   `letters-core/src/layout/mod.rs` produces the `RenderTree`; `layout/pango.rs`
   shapes and draws it. `doc_tab.rs::typeset_for`, `page_view.rs`, `printing.rs`
   and headless PDF export use `Typeset`. Hit testing, selection and caret use
-  the same positioned text. `letters-core/tests/pagination.rs` checks PDF page
+  the same positioned text. `letters-core/tests/it/pagination.rs` checks PDF page
   count and page text, not full Word-compatible geometry. The separately
   labelled Typst export is an alternative conversion, not WYSIWYG evidence.
 - **DOCX and ODT are implemented, but are model projections.** `docx.rs` maps
@@ -276,7 +276,7 @@ A per-tab live model owns the complete represented Document and edit history; se
       "Export as PDF with Typst" is a separately labelled alternative engine and is not the document's PDF.
       `Typeset::page_breaks` reports where each page starts as a character offset in the document's text. Line
       ranges were already character offsets, converted from Pango's byte indices in one place (`line_boxes`).
-      `the_pdf_has_the_typesets_pages_with_the_text_its_breaks_say` (`letters-core/tests/pagination.rs`, PR lane)
+      `the_pdf_has_the_typesets_pages_with_the_text_its_breaks_say` (`letters-core/tests/it/pagination.rs`, PR lane)
       lays out a document whose breaks depend on run sizes and spacing, with multi-byte text before every break. The
       PDF it writes, read back with poppler, has the same page count, and each page holds exactly the text between
       its breaks.

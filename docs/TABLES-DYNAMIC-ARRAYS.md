@@ -7,7 +7,7 @@ inferred from the formula suggestion list. Every row and limit below is
 pinned by a test, so an engine upgrade that changes one fails CI and this
 page is updated with it:
 
-- `tables-core/tests/dynamic_arrays.rs` (engine, controller, XLSX writer)
+- `tables-core/tests/it/dynamic_arrays.rs` (engine, controller, XLSX writer)
 - `tables-core/tests/soffice_oracle.rs`, `a_calc_24_2_rewrite_keeps_the_formulas_and_loses_the_cached_values`
 - `tests/test_tables_dynamic_arrays.py` holds the table below to the
   functions those tests exercise (`ADMITTED` in
