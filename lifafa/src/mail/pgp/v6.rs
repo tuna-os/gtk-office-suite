@@ -28,7 +28,9 @@ mod verify;
 
 pub(super) use encrypt::{encrypt, export_minimal};
 pub(super) use store::Store;
-pub(super) use verify::{read_signed, verify_cleartext, verify_detached};
+pub(super) use verify::{
+    gpg_cleartext, gpg_signatures, read_signed, verify_cleartext, verify_detached,
+};
 
 /// Whether gpg cannot take `cert`: a v6 key, or one with a key that uses
 /// an algorithm only RFC 9580 defines.

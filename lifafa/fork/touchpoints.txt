@@ -375,9 +375,11 @@ src/ui/calendar_page/inspect.rs
 # KeyInfo itself, so upstream's nine-argument constructor and its #[allow],
 # which Ratchet counts, are gone. v6/verify.rs and v6/tests.rs: clear-signed
 # armor markers count only at the start of a line, so marker lines inside
-# the signed text no longer cut the block short. Drop each once upstream
-# does the same.
+# the signed text no longer cut the block short. inbound.rs (listed above),
+# v6.rs and v6/verify.rs: mail signed with a v4 and a v6 key is judged by
+# whichever key is held. Drop each once upstream does the same.
 src/mail/pgp/keys.rs
+src/mail/pgp/v6.rs
 src/mail/pgp/v6/store.rs
 src/mail/pgp/v6/tests.rs
 src/mail/pgp/v6/verify.rs

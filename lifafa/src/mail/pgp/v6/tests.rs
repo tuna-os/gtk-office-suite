@@ -27,16 +27,14 @@ use crate::mail::pgp::{
 };
 use crate::models::{PgpSignature, PgpTrust};
 
-/// Keyrings under one directory of the temp directory, their agents
-/// stopped and all of it removed when the test is over.
+/// Keyrings under one private staging directory, their agents stopped and
+/// all of it removed when the test is over. Its path is short, as gpg-agent's
+/// socket path has to be.
 struct Root(PathBuf);
 
 impl Root {
-    fn new(tag: &str) -> Root {
-        let dir = std::env::temp_dir().join(format!("hylki-v6-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Root(dir)
+    fn new() -> Root {
+        Root(suite_common_core::mail::staging_dir().unwrap())
     }
 
     fn keyring(&self, name: &str) -> Gpg {
@@ -53,6 +51,13 @@ impl Drop for Root {
         }
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// The user's own secret key, to put the same one in another keyring.
+fn export_secret_of(gpg: &Gpg, fpr: &str) -> Vec<u8> {
+    let out = run(gpg, &["--armor", "--export-secret-keys", fpr], b"", None);
+    assert!(!out.stdout.is_empty(), "{:?}", out.status_lines);
+    out.stdout
 }
 
 /// A correspondent's key in the RFC 9580 profile: a v6 key.
@@ -278,7 +283,7 @@ fn a_v6_key_id_is_the_front_of_its_fingerprint() {
 
 #[test]
 fn a_v6_key_is_kept_beside_gpg_and_checked_by_hylki() {
-    let root = Root::new("keep");
+    let root = Root::new();
     let me = root.keyring("me");
     let six = v6_cert(&[SIX]);
     let f = fpr(&six);
@@ -348,7 +353,7 @@ fn a_v6_key_is_kept_beside_gpg_and_checked_by_hylki() {
 
 #[test]
 fn a_v6_signature_on_pgp_mime_is_checked() {
-    let root = Root::new("sig");
+    let root = Root::new();
     let me = root.keyring("me");
     let six = v6_cert(&[SIX]);
     let mail = signed_mail(SIX, PART, &detached(&six, PART.as_bytes()));
@@ -420,7 +425,7 @@ fn a_v6_signature_on_pgp_mime_is_checked() {
 
 #[test]
 fn a_v6_clear_signed_body_is_checked() {
-    let root = Root::new("clear");
+    let root = Root::new();
     let me = root.keyring("me");
     let six = v6_cert(&[SIX]);
     import_keys(&me, &public(&six)).unwrap();
@@ -446,7 +451,7 @@ fn mail_a_v6_key_signed_and_encrypted_to_the_user_reads() {
         eprintln!("gpg not installed; skipping");
         return;
     }
-    let root = Root::new("read");
+    let root = Root::new();
     let me = root.keyring("me");
     let own = generate_key(&me, "Me", "me@hylki.invalid", "never", "").expect("own key");
     let own_cert = Cert::from_bytes(&export_public(&me, &own).unwrap()).unwrap();
@@ -477,7 +482,7 @@ fn encrypting_to_a_v6_key_keeps_the_sent_copy_readable() {
         eprintln!("gpg not installed; skipping");
         return;
     }
-    let root = Root::new("send");
+    let root = Root::new();
     let me = root.keyring("me");
     let own = generate_key(&me, "Me", "me@hylki.invalid", "never", "").expect("own key");
     let six = v6_cert(&[SIX]);
@@ -533,7 +538,7 @@ fn encrypting_to_a_v6_key_keeps_the_sent_copy_readable() {
 
 #[test]
 fn a_found_v6_key_keeps_only_its_address() {
-    let root = Root::new("found");
+    let root = Root::new();
     let found = root.keyring("found");
     let six = v6_cert(&[SIX, "Other <other@hylki.invalid>"]);
     let f = discovery::import_one(&found, &six.to_vec().unwrap(), SIX_ADDR).expect("taken");
@@ -560,7 +565,7 @@ fn a_found_v6_key_keeps_only_its_address() {
 /// or begins the block.
 #[test]
 fn marker_lines_in_a_v6_clear_signed_body_do_not_cut_it_short() {
-    let root = Root::new("markers");
+    let root = Root::new();
     let me = root.keyring("me");
     let six = v6_cert(&[SIX]);
     import_keys(&me, &public(&six)).unwrap();
@@ -594,5 +599,168 @@ fn marker_lines_in_a_v6_clear_signed_body_do_not_cut_it_short() {
         );
         let inner = String::from_utf8_lossy(u.inner.as_deref().unwrap()).replace("\r\n", "\n");
         assert!(inner.contains(body.trim_end()), "{body:?}: {inner:?}");
+    }
+}
+
+/// `data` signed by each of `signers`, in the order given.
+fn signed_by(signers: &[&Cert], data: &[u8], form: Form, to: Option<&Cert>) -> Vec<u8> {
+    let p = StandardPolicy::new();
+    let mut sink = Vec::new();
+    let mut m = Message::new(&mut sink);
+    if form == Form::Detached {
+        m = Armorer::new(m)
+            .kind(armor::Kind::Signature)
+            .build()
+            .unwrap();
+    }
+    if let Some(to) = to {
+        let recipients = to
+            .keys()
+            .with_policy(&p, None)
+            .supported()
+            .for_transport_encryption();
+        m = Armorer::new(m).build().unwrap();
+        m = Encryptor::for_recipients(m, recipients).build().unwrap();
+    }
+    let mut s = Signer::new(m, signing_pair(signers[0])).unwrap();
+    for other in &signers[1..] {
+        s = s.add_signer(signing_pair(other)).unwrap();
+    }
+    s = match form {
+        Form::Detached => s.detached(),
+        Form::Clear => s.cleartext(),
+        Form::Encrypted => s,
+    };
+    let mut m = s.build().unwrap();
+    if form == Form::Encrypted {
+        m = LiteralWriter::new(m).build().unwrap();
+    }
+    m.write_all(data).unwrap();
+    m.finalize().unwrap();
+    sink
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Form {
+    Detached,
+    Clear,
+    Encrypted,
+}
+
+/// A sender moving to v6 signs with both keys, so older clients still check
+/// the v4 signature: whichever comes first, a key the user holds is used.
+#[test]
+fn mail_signed_with_a_v4_and_a_v6_key_is_checked_with_the_key_held() {
+    if !available() {
+        eprintln!("gpg not installed; skipping");
+        return;
+    }
+    const FROM: &str = "Two <two@hylki.invalid>";
+    let four = v4_cert(FROM);
+    let six = v6_cert(&[FROM]);
+    let root = Root::new();
+    let me = root.keyring("me");
+    let own = generate_key(&me, "Me", "me@hylki.invalid", "never", "").expect("own key");
+    let own_cert = Cert::from_bytes(&export_public(&me, &own).unwrap()).unwrap();
+    let secret = export_secret_of(&me, &own);
+
+    let mut wrong = Vec::new();
+    for held in ["neither", "v4", "v6", "both", "v4, v6 found", "v6 found"] {
+        let keyring = root.keyring(&held.replace([' ', ','], ""));
+        let taken = run(&keyring, &["--import"], &secret, None).status_lines;
+        assert!(
+            taken.iter().any(|l| l.starts_with("IMPORT_OK ")),
+            "{taken:?}"
+        );
+        if matches!(held, "v4" | "both" | "v4, v6 found") {
+            import_keys(&keyring, &public(&four)).unwrap();
+        }
+        if matches!(held, "v6" | "both") {
+            import_keys(&keyring, &public(&six)).unwrap();
+        }
+        if held.ends_with("v6 found") {
+            let found = keyring.found_keyring().unwrap();
+            discovery::import_one(&found, &six.to_vec().unwrap(), "two@hylki.invalid").unwrap();
+        }
+        for (order, signers) in [("v6, v4", [&six, &four]), ("v4, v6", [&four, &six])] {
+            for form in [Form::Detached, Form::Clear, Form::Encrypted] {
+                let mail = match form {
+                    Form::Detached => signed_mail(
+                        FROM,
+                        PART,
+                        &signed_by(&signers, PART.as_bytes(), form, None),
+                    ),
+                    Form::Clear => format!(
+                        "From: {FROM}\r\nSubject: x\r\nContent-Type: text/plain\r\n\r\n{}",
+                        String::from_utf8_lossy(&signed_by(
+                            &signers,
+                            b"signed by two\n",
+                            form,
+                            None
+                        ))
+                    )
+                    .into_bytes(),
+                    Form::Encrypted => encrypted_mail(
+                        FROM,
+                        &signed_by(&signers, PART.as_bytes(), form, Some(&own_cert)),
+                    ),
+                };
+                let u = unwrap_message(&mail, &keyring).expect("signed");
+                let signature = u.status.signature;
+                let by = |cert: &Cert| match &signature {
+                    PgpSignature::Good { key_id, .. } => cert
+                        .keys()
+                        .any(|k| super::hex(&k.key().fingerprint()) == *key_id),
+                    _ => false,
+                };
+                let right = match held {
+                    "neither" => matches!(signature, PgpSignature::NoKey { .. }),
+                    // The key in the user's keyring over one Hylki found.
+                    "v4" | "v4, v6 found" => by(&four),
+                    "v6" | "v6 found" => by(&six),
+                    _ => by(&four) || by(&six),
+                };
+                let text = String::from_utf8_lossy(u.inner.as_deref().unwrap_or_default());
+                if !right || !text.contains("signed by") {
+                    wrong.push(format!("{held}; {order}; {form:?}: {signature:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Sequoia calls good signatures bad when a clear-signed block carries two
+/// of its own, so each is checked alone.
+#[test]
+fn a_clear_signed_body_two_v6_keys_signed_is_checked_with_either() {
+    let a = v6_cert(&[SIX]);
+    let b = v6_cert(&[SIX]);
+    for held in [&a, &b] {
+        let root = Root::new();
+        let me = root.keyring("me");
+        import_keys(&me, &public(held)).unwrap();
+        for signers in [[&a, &b], [&b, &a]] {
+            let detached = signed_by(&signers, PART.as_bytes(), Form::Detached, None);
+            let status = unwrap_message(&signed_mail(SIX, PART, &detached), &me)
+                .unwrap()
+                .status;
+            assert!(
+                matches!(status.signature, PgpSignature::Good { .. }),
+                "{:?}",
+                status.signature
+            );
+            let block = signed_by(&signers, b"signed by two\n", Form::Clear, None);
+            let mail = format!(
+                "From: {SIX}\r\nContent-Type: text/plain\r\n\r\n{}",
+                String::from_utf8_lossy(&block)
+            );
+            let status = unwrap_message(mail.as_bytes(), &me).unwrap().status;
+            assert!(
+                matches!(status.signature, PgpSignature::Good { .. }),
+                "{:?}",
+                status.signature
+            );
+        }
     }
 }
