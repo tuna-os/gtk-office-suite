@@ -2107,18 +2107,25 @@ impl SheetModel {
     }
 
     /// [`used_extent`](Self::used_extent), widened to the last column any
-    /// cell's text runs on into: Calc prints those empty columns too.
+    /// cell's text runs on into: Calc prints those empty columns too. A
+    /// print area is not widened (it cuts the text at its edge), and text in
+    /// a frozen column widens only as far as the pane it is drawn in.
     /// `text_width(r, c)` is the width that cell's text needs, padding
     /// included, in pixels; it is asked only of a cell that may overflow.
     pub fn extent_with_overflow(&self, mut text_width: impl FnMut(usize, usize) -> f64) -> Option<(usize, usize)> {
         let (last_row, mut last_col) = self.used_extent()?;
+        if self.print_area.is_some() {
+            return Some((last_row, last_col));
+        }
         for r in (0..=last_row).filter(|&r| !self.is_row_hidden(r)) {
             // Only a row's last value has empty cells running to the edge.
             let Some(c) = self.data.get(r).and_then(|row| row.iter().rposition(|v| !v.is_empty())) else {
                 continue;
             };
-            let span = self.overflow_span(r, c, self.cols);
-            if span == 0 || self.is_col_hidden(c) {
+            let limit = if c < self.frozen_cols { self.frozen_cols - c - 1 } else { self.cols };
+            let span = self.overflow_span(r, c, limit);
+            // A number too wide for its cell shows ###, it does not run on.
+            if span == 0 || self.is_col_hidden(c) || self.aligns_right(r, c) {
                 continue;
             }
             let need = text_width(r, c);
@@ -2403,6 +2410,36 @@ mod used_extent_tests {
         assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((1, 9)), "never past the sheet");
         s.styles[1][1].wrap = true;
         assert_eq!(s.extent_with_overflow(|r, _| if r == 1 { 1e9 } else { 0.0 }), Some((1, 1)), "wrapped text stays in its cell");
+    }
+
+    /// Calc widens only the automatic used range: a print area cuts the text
+    /// at its edge.
+    #[test]
+    fn a_print_area_is_not_widened() {
+        let mut s = SheetModel::new("t", 4, 10, 0);
+        s.data[1][1] = "a long link".into();
+        s.print_area = Some((0, 0, 1, 1));
+        assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((1, 1)));
+    }
+
+    /// Text is drawn only up to the edge of the frozen pane it is in.
+    #[test]
+    fn overflow_from_a_frozen_column_stops_at_the_pane_edge() {
+        let mut s = SheetModel::new("t", 4, 10, 0);
+        s.data[1][0] = "a long title".into();
+        s.frozen_cols = 1;
+        assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((1, 0)));
+        s.frozen_cols = 3;
+        assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((1, 2)));
+    }
+
+    /// Calc shows ### for a number too wide for its cell, however aligned.
+    #[test]
+    fn a_left_aligned_number_does_not_widen_the_range() {
+        let mut s = SheetModel::new("t", 4, 10, 0);
+        s.data[0][0] = "123456789012345".into();
+        s.styles[0][0].h_align = crate::style::HAlign::Left;
+        assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((0, 0)));
     }
 
     #[test]

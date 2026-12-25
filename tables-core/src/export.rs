@@ -85,7 +85,12 @@ pub fn printed_size_mm(sheet: &SheetModel, range: (usize, usize, usize, usize)) 
 /// The scale the sheet prints at: its page setup's scale, or the scale
 /// that fits its printed range to the pages its fit-to-page asks for.
 pub fn print_scale(sheet: &SheetModel) -> f64 {
-    let (w, h) = printed_range(sheet).map_or((0.0, 0.0), |range| printed_size_mm(sheet, range));
+    printed_range(sheet).map_or_else(|| sheet.page_setup.print_scale_for(0.0, 0.0), |range| print_scale_of(sheet, range))
+}
+
+/// [`print_scale`] for a `range` other than the sheet's printed one.
+pub fn print_scale_of(sheet: &SheetModel, range: (usize, usize, usize, usize)) -> f64 {
+    let (w, h) = printed_size_mm(sheet, range);
     sheet.page_setup.print_scale_for(w, h)
 }
 
