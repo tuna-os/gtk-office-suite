@@ -1,0 +1,1 @@
+- Mandelbrot: sharing a file from another suite app without naming a room now asks which room, in a searchable list with the most recent rooms first; the composer still asks before anything is sent (#3279).

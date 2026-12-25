@@ -94,23 +94,12 @@ class ReleaseSoakGatesThePublish(unittest.TestCase):
                 )
 
     def test_a_failed_gate_blocks_the_publish(self):
-        """`needs` alone skips on a skipped gate; `always()` publishes through
-        a failed one. The condition has to name each result."""
-        condition = str(workflow(PUBLISH)["jobs"]["publish"].get("if", ""))
-        self.assertTrue(condition, "`publish` has no condition, so a skipped "
-                                   "gate blocks the manual build-only path")
-        self.assertNotIn(
-            "always()",
-            condition,
-            "always() publishes through a failed gate",
-        )
-        for name in gate_jobs():
-            with self.subTest(gate=name):
-                self.assertIn(
-                    f"needs.{name}.result != 'failure'",
-                    condition,
-                    f"`publish` does not refuse a failed {name!r}",
-                )
+        """With no `if:`, a job runs only when everything it needs succeeded:
+        a failed, cancelled or skipped gate stops it. No gate is optional, so
+        no job from the gates to the release may have a condition."""
+        for name, job in workflow(PUBLISH)["jobs"].items():
+            with self.subTest(job=name):
+                self.assertNotIn("if", job)
 
     def test_the_soak_meets_the_stated_stability_target(self):
         repeat = workflow(SOAK)["triggers"]["workflow_call"]["inputs"]["repeat"]

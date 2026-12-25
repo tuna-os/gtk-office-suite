@@ -29,10 +29,17 @@ sharp when they are scaled to 1080p.
 
 ## Keeping them up to date
 
-`.github/workflows/overview-videos.yml` records them every Monday, on
-demand (Actions → Overview videos → Run workflow), and for every
-published release. A run uploads them as the `overview-videos` artifact.
-A release run also attaches them to the release page.
+`.github/workflows/overview-videos.yml` records them every Monday, for
+every release `publish-flatpak.yml` publishes, and on request. A run uploads
+them as the `overview-videos` artifact. A release run also attaches them to
+the release page. A request always runs `main`'s copy of the workflow (#1690):
+
+```bash
+gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=overview-videos
+# for a release, whose page gets them:
+gh api repos/tuna-os/gtk-office-suite/dispatches \
+  -f event_type=overview-videos -f 'client_payload[tag]=v<version>'
+```
 
 To record them locally:
 

@@ -2474,9 +2474,9 @@ fn multi_section_docx_round_trips_geometry_and_headers() {
         border: None,
     };
     d.sections = vec![
-        DocSection { id: 0, range: ParagraphRange::new(0, 1), geometry: portrait, header: None, footer: None },
-        DocSection { id: 1, range: ParagraphRange::new(1, 2), geometry: landscape, header: Some("Appendix {page}".into()), footer: None },
-        DocSection { id: 2, range: ParagraphRange::new(2, 4), geometry: portrait, header: None, footer: Some(String::new()) },
+        DocSection { id: 0, range: ParagraphRange::new(0, 1), geometry: portrait, header: None, footer: None, header_lines: Vec::new(), footer_lines: Vec::new() },
+        DocSection { id: 1, range: ParagraphRange::new(1, 2), geometry: landscape, header: Some("Appendix {page}".into()), footer: None, header_lines: Vec::new(), footer_lines: Vec::new() },
+        DocSection { id: 2, range: ParagraphRange::new(2, 4), geometry: portrait, header: None, footer: Some(String::new()), header_lines: Vec::new(), footer_lines: Vec::new() },
     ];
     d.next_section_id = 3;
     d.page = Some(portrait);
