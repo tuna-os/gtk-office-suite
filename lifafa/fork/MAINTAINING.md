@@ -194,6 +194,21 @@ diff since then to `lifafa/`.
   - every artifact they create is cleaned up;
   - secrets come from a password manager into the environment and are never
     printed.
+- **Two-step sign-in against Tuta** (#2246), from the `lifafa` directory,
+  with `hylki-tuta` on `PATH` (see [HELPERS.md](HELPERS.md#tuta-helper)):
+
+  ```sh
+  TUTA_LIVE=<address> TUTA_LIVE_PASSWORD="$PASSWORD" \
+    cargo test --locked live_tuta_totp_sign_in -- --ignored --nocapture
+  ```
+
+  The account needs an authenticator app; type its current code when asked.
+  A pass proves that the password, a wrong code and then the right one all
+  go to one pending sign-in, which opens one session (ended afterwards). It
+  runs the sign-in code under the account form, not the GTK widgets.
+  Throttling is checked only when Tuta happens to throttle the run, which
+  then fails and must be repeated later; do not provoke it. The fake-helper
+  tests cover it otherwise.
 - **Before a fork release:** run the full suite, both helpers' suites, the
   live Tuta test, and a Flatpak build of the rebranded tree.
 
