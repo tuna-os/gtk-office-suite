@@ -1451,10 +1451,15 @@ fn emit_line(flow: &mut Flow, idx: usize, para: &Paragraph, text: &[char], k: us
 /// its frame (the page, the page inside its margins, or the paragraph's
 /// column and first line's `top`).
 fn place_floating(flow: &mut Flow, idx: usize, para: &Paragraph, top: f64, behind: bool) {
-    for (run, x, y, w, h) in floating_boxes(flow, para, top) {
+    let page_h = flow.geometry.height_pt;
+    for (run, x, raw_y, w, h) in floating_boxes(flow, para, top) {
         if run.style.image_anchor.is_some_and(|a| a.behind != behind) {
             continue;
         }
+        if let Some(a) = run.style.image_anchor {
+            flow.floats.push((flow.page_len(), (a.v_from == crate::model::AnchorFrame::Text).then_some(raw_y)));
+        }
+        let y = on_page(raw_y, h, page_h);
         match (&run.style.image, &run.style.text_box) {
             (Some(src), _) => flow.push(Item::Image { para: idx, src: src.clone(), x_pt: x, y_pt: y, width_pt: w, height_pt: h }),
             (None, Some(tb)) => flow.push(Item::TextBox { para: idx, x_pt: x, y_pt: y, width_pt: w, height_pt: h, text_box: tb.clone() }),
@@ -1465,7 +1470,7 @@ fn place_floating(flow: &mut Flow, idx: usize, para: &Paragraph, top: f64, behin
 
 /// Paragraph `para`'s floating pictures and text boxes, each with its box
 /// on the current page (x, y, width, height) when its first line's top is
-/// `top`.
+/// `top`. The y is the file's, not yet held on the page (`on_page`).
 fn floating_boxes<'p>(flow: &Flow, para: &'p Paragraph, top: f64) -> Vec<(&'p Run, f64, f64, f64, f64)> {
     use crate::model::{AnchorAlign, AnchorFrame};
     let g = flow.geometry;
@@ -1496,11 +1501,16 @@ fn floating_boxes<'p>(flow: &Flow, para: &'p Paragraph, top: f64) -> Vec<(&'p Ru
             None => start + offset as f64 / EMU_PER_PT,
         };
         let x = place(left, width, w, anchor.x_emu, anchor.h_align);
-        // Kept on the page: Word moves a picture that would hang off it.
-        let y = place(upper, height, h, anchor.y_emu, anchor.v_align).clamp(0.0, (g.height_pt - h).max(0.0));
+        let y = place(upper, height, h, anchor.y_emu, anchor.v_align);
         out.push((run, x, y, w, h));
     }
     out
+}
+
+/// The y of a floating object `h` tall, kept on a page `page_h` tall: Word
+/// moves a picture that would hang off it.
+fn on_page(y: f64, h: f64, page_h: f64) -> f64 {
+    y.clamp(0.0, (page_h - h).max(0.0))
 }
 
 /// Shape paragraph `para` for the column, beside the floating objects on
@@ -1522,6 +1532,7 @@ fn shape_beside_floats(flow: &mut Flow, para: &Paragraph, col_w: f64, opts: &Lay
     let own: Vec<WrapBox> = floating_boxes(flow, para, top)
         .into_iter()
         .filter_map(|(run, x, y, w, h)| {
+            let y = on_page(y, h, flow.geometry.height_pt);
             run.style.image_anchor.filter(|a| a.wrap != Wrap::None && !a.behind).map(|a| {
                 let contour = run.style.image.as_deref().filter(|_| a.contour && run.style.text_box.is_none()).and_then(contour_of);
                 let (gap_l, gap_r) = a.gap_emu.map_or((WRAP_GAP_PT, WRAP_GAP_PT), |(l, r)| (f64::from(l) / EMU_PER_PT, f64::from(r) / EMU_PER_PT));
@@ -1714,15 +1725,20 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
                 let spills = slices[fit..].iter().any(|s| matches!(s, Slice::Line(..)));
                 let fit = if spills && fit > 0 { fit } else { slices.len() };
                 let at = flow.page_len();
+                flow.floats.clear();
                 place_slices(flow, doc, &paras, &slices[..fit], cx + pad.left_pt, top);
+                let floats = flow.floats.drain(..).map(|(i, hangs_at)| (i - at, hangs_at)).collect();
+                let placed = flow.page_len() - at;
                 let bottom = top + slices[..fit].iter().map(Slice::height).sum::<f64>() + rule_pt;
                 let carry = (fit < slices.len()).then(|| (paras, slices[fit..].to_vec()));
+                let share = valign(col).filter(|_| carry.is_none()).map_or(0.0, crate::model::VAlign::share);
                 // Its box down to where its content breaks here, as Writer
                 // ends the split row there (#2655); the next page draws the rest.
                 if carry.is_some() {
+                    shift_tall(tall, flow.pages.len(), at);
                     flow.insert(at, Item::Cell { table: first.table, row, col, x_pt: cx, y_pt: top, width_pt: width, height_pt: bottom - top, fill: fill(col), ruled, open: open(col) });
                 }
-                tall.push(Tall { row, col, width, last_row, top, page: flow.pages.len(), column: flow.column, bottom, fill: fill(col), at, carry });
+                tall.push(Tall { row, col, width, last_row, top, page: flow.pages.len(), column: flow.column, bottom, fill: fill(col), at, placed, floats, share, carry });
             }
         };
         // The height is the file's number, and a row taller than the page
@@ -2068,6 +2084,14 @@ struct Tall {
     /// its text (the Crime Supervisor form's grey "Minimum/ Maximum hours
     /// allowed" heading drew as an empty box on pages 4 and 5).
     at: usize,
+    /// How many items its content is, from `at`.
+    placed: usize,
+    /// Its floating objects' places among those items, and where each that
+    /// hangs from the text was anchored (`Flow::floats`).
+    floats: Vec<(usize, Option<f64>)>,
+    /// How much of the box's spare height goes above that content
+    /// (`VAlign::share`), known only once its last row is placed.
+    share: f64,
     /// What did not fit above the foot of its first page: its paragraphs
     /// and the slices still to place, at the top of its next row piece on
     /// a later page (`resume_tall`).
@@ -2088,17 +2112,27 @@ fn resume_tall(flow: &mut Flow, doc: &Document, table: u32, tall: &mut [Tall], p
     // Supervisor form's "Type of Involvement" heading had no box at all).
     let ruled = !doc.table_unruled.contains(&table);
     let foot = flow.bottom();
-    for t in tall.iter_mut().filter(|t| t.carry.is_none() && t.last_row >= row && (t.page, t.column) != (page, column)) {
+    for i in 0..tall.len() {
+        let t = &tall[i];
+        if t.carry.is_some() || t.last_row < row || (t.page, t.column) == (page, column) {
+            continue;
+        }
         let cx = flow.column_x() - pad.left_pt + col_x[t.col as usize];
         let item = Item::Cell { table, row: t.row, col: t.col, x_pt: cx, y_pt: t.top, width_pt: t.width, height_pt: foot - t.top, fill: t.fill.clone(), ruled, open: open_edges(doc, table, t.row, t.col) };
-        if let Some(p) = t.page.checked_sub(1).and_then(|i| flow.pages.get_mut(i)) {
-            p.items.insert(t.at.min(p.items.len()), item);
+        // In the column before, this can be the current page.
+        let (old_page, at) = (t.page, t.at);
+        if let Some(p) = old_page.checked_sub(1).and_then(|p| flow.pages.get_mut(p)) {
+            p.items.insert(at.min(p.items.len()), item);
+            shift_tall(tall, old_page, at);
         }
+        let t = &mut tall[i];
         t.top = top;
         t.page = page;
         t.column = column;
         t.at = flow.page_len();
         t.bottom = top;
+        t.placed = 0;
+        t.share = 0.0;
     }
     for t in tall.iter_mut().filter(|t| t.carry.is_some() && (t.page, t.column) != (page, column)) {
         let Some((paras, rest)) = t.carry.take() else { continue };
@@ -2109,6 +2143,9 @@ fn resume_tall(flow: &mut Flow, doc: &Document, table: u32, tall: &mut [Tall], p
         t.top = top;
         t.page = page;
         t.column = column;
+        // A cell split across pages fills each from the top.
+        t.placed = 0;
+        t.share = 0.0;
         t.bottom = top + lead + rest.iter().map(Slice::height).sum::<f64>() + rule_pt;
     }
     tall.iter().filter(|t| t.last_row == row && (t.page, t.column) == (page, column)).map(|t| t.bottom - top).fold(0.0, f64::max)
@@ -2121,7 +2158,8 @@ fn open_edges(doc: &Document, table: u32, row: u32, col: u32) -> crate::model::O
 
 /// Draw the box of each merged cell whose last row is `row`, now placed:
 /// from its first row's top to here, when both are in this column of this
-/// page. One that crossed a page keeps its content and loses its box.
+/// page, and set its content in it where the cell says. One that crossed a
+/// page keeps its content and loses its box.
 fn close_tall(flow: &mut Flow, doc: &Document, tall: &mut Vec<Tall>, table: u32, row: u32, col_x: &[f64], left_pad: f64) {
     let ruled = !doc.table_unruled.contains(&table);
     let (page, column, y, x0) = (flow.pages.len(), flow.column, flow.y, flow.column_x());
@@ -2130,9 +2168,46 @@ fn close_tall(flow: &mut Flow, doc: &Document, tall: &mut Vec<Tall>, table: u32,
     let mut ending: Vec<Tall> = ending.into_iter().filter(|t| (t.page, t.column) == (page, column)).collect();
     // The latest first, so each insertion leaves the earlier places as read.
     ending.sort_by_key(|t| std::cmp::Reverse(t.at));
+    // All the content is set in its boxes before any box goes in: a cell
+    // continued from the page before has no items here and starts where the
+    // next cell does, so a box inserted at it would take that cell's place.
+    for t in &ending {
+        set_tall_content(flow, t, (y - t.bottom).max(0.0) * t.share);
+    }
     for t in ending {
         let cx = x0 - left_pad + col_x[t.col as usize];
+        shift_tall(tall, page, t.at);
         flow.insert(t.at, Item::Cell { table, row: t.row, col: t.col, x_pt: cx, y_pt: t.top, width_pt: t.width, height_pt: y - t.top, fill: t.fill.clone(), ruled, open: open_edges(doc, table, t.row, t.col) });
+    }
+}
+
+/// A box is going in at `at` on page `page`: keep the places of the merged
+/// cells still open there, in any column, on their own content.
+fn shift_tall(tall: &mut [Tall], page: usize, at: usize) {
+    for t in tall.iter_mut().filter(|t| t.page == page && t.at >= at) {
+        t.at += 1;
+    }
+}
+
+/// Move merged cell `t`'s content, on the current page, `drop` down its
+/// box. An object placed from the page or its margins stays; one hanging
+/// from the text goes with it, and stays on the page (`on_page`).
+fn set_tall_content(flow: &mut Flow, t: &Tall, drop: f64) {
+    // Nothing to move; a cell that runs on past its page has no share.
+    if drop <= 0.0 {
+        return;
+    }
+    let Some(page) = flow.pages.last_mut() else { return };
+    let page_h = page.geometry.height_pt;
+    let Some(items) = page.items.get_mut(t.at..t.at + t.placed) else { return };
+    for (i, item) in items.iter_mut().enumerate() {
+        match (t.floats.iter().find(|f| f.0 == i).map(|f| f.1), item) {
+            (Some(None), _) => {}
+            // Held on the page from where it now hangs, not from where it
+            // was first held.
+            (Some(Some(y)), Item::Image { y_pt, height_pt, .. } | Item::TextBox { y_pt, height_pt, .. }) => *y_pt = on_page(y + drop, *height_pt, page_h),
+            (_, item) => shift_item(item, 0.0, drop),
+        }
     }
 }
 
@@ -2411,6 +2486,10 @@ struct Flow<'o> {
     /// Where that paragraph's own floating objects hang from when it is
     /// moved below one: the top it had.
     anchor_top: Option<f64>,
+    /// Each floating object placed since a merged cell last cleared this:
+    /// its place among the page's items and, if it hangs from the text, the
+    /// y the file gives it there (before `on_page`).
+    floats: Vec<(usize, Option<f64>)>,
 }
 
 /// A floating object text flows around: its box on the page and how.
@@ -2531,6 +2610,7 @@ impl<'o> Flow<'o> {
             wraps: Vec::new(),
             wrap_below: None,
             anchor_top: None,
+            floats: Vec::new(),
         };
         f.new_page();
         f
