@@ -360,6 +360,42 @@ fn a_masters_text_run_keeps_its_own_typeface() {
     }
 }
 
+#[test]
+fn a_masters_text_run_highlight_keeps_its_text_colour() {
+    let xml = r##"<p:sldMaster xmlns:p="x" xmlns:a="y"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="10" name="TextBox"/><p:cNvSpPr txBox="1"/><p:nvPr userDrawn="1"/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="95250"/></a:xfrm></p:spPr>
+          <p:txBody><a:p>
+            <a:r><a:rPr><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:rPr><a:t>plain </a:t></a:r>
+            <a:r><a:rPr><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:highlight><a:srgbClr val="B2E0F1"/></a:highlight></a:rPr><a:t>marked </a:t></a:r>
+            <a:r><a:rPr><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:highlight><a:schemeClr val="accent1"/></a:highlight></a:rPr><a:t>themed</a:t></a:r>
+          </a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sldMaster>"##;
+    let (_, shapes) = parse_master_shapes(xml);
+    let runs = match &shapes[..] {
+        [SlideObject::TextBox { runs, .. }] => runs,
+        other => panic!("expected the text box, got {other:?}"),
+    };
+    let looks: Vec<_> = runs
+        .iter()
+        .map(|r| {
+            (
+                r.text.as_str(),
+                r.style.color.as_deref(),
+                r.style.highlight_color.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        looks,
+        [
+            ("plain ", Some("000000"), None),
+            ("marked ", Some("000000"), Some("b2e0f1")),
+            ("themed", Some("000000"), Some("4472c4")),
+        ]
+    );
+}
+
 /// A hidden shape on a master (`p:cNvPr hidden="1"`: think-cell's data
 /// store) is not drawn, as PowerPoint and Impress do not draw it; the
 /// shapes around it are.

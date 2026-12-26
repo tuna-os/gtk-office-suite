@@ -184,6 +184,24 @@ fn a_link_run_keeps_its_modified_scheme_colour() {
     assert!(c.is_some() && c != Some("4472c4".into()), "modifier lost: {got:?}");
 }
 
+#[test]
+fn a_highlighted_link_keeps_its_text_colour() {
+    let link = r#"<a:hlinkClick r:id="rId9"/>"#;
+    let got = run_colours(&format!(
+        r#"<a:r><a:rPr><a:highlight><a:srgbClr val="B2E0F1"/></a:highlight>{link}</a:rPr><a:t>rgb</a:t></a:r>
+           <a:r><a:rPr><a:highlight><a:schemeClr val="accent1"/></a:highlight>{link}</a:rPr><a:t>scheme</a:t></a:r>"#
+    ));
+    let expected = Some("0563c1".to_string());
+    for text in ["rgb", "scheme"] {
+        let run = got.iter().find(|r| r.0 == text).unwrap();
+        assert_eq!(
+            run.1, expected,
+            "{text} highlight changed the link colour: {got:?}"
+        );
+        assert_eq!(run.2.as_deref(), Some("https://example.com/"));
+    }
+}
+
 /// A link marked to keep its text's colour (Office 2019's
 /// `ahyp:hlinkClr val="tx"`) takes no hyperlink colour: it draws as the
 /// text around it does, as PowerPoint and Impress draw the ethical-review

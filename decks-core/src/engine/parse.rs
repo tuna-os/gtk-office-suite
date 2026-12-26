@@ -520,6 +520,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
             // recolour) belongs to the picture, not the background.
             let mut in_bg_blip = false;
             let mut in_rpr = false;
+            let mut in_solid_fill = false;
             // The groups (p:grpSp) the walker is inside, outermost first:
             // a shape in one is placed in the group's child frame.
             let mut groups: Vec<GroupFrame> = Vec::new();
@@ -713,7 +714,8 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                 }
                                 in_rpr = true;
                             }
-                            "a:schemeClr" if in_rpr => {
+                            "a:solidFill" => in_solid_fill = true,
+                            "a:schemeClr" if in_rpr && in_solid_fill => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     note_scheme_run_colour(&mut shape.cur_style, e, &slide_theme);
                                     shape.cur_scheme_mod = true;
@@ -767,7 +769,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     shape.note_break_look();
                                 }
                             }
-                            "a:schemeClr" if in_rpr => {
+                            "a:schemeClr" if in_rpr && in_solid_fill => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     note_scheme_run_colour(&mut shape.cur_style, e, &slide_theme);
                                 }
@@ -777,7 +779,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     shape.cur_link_hued = apply_run_link(&mut shape.cur_style, e, &slide_link_rels, &slide_theme);
                                 }
                             }
-                            "a:srgbClr" if in_rpr || (in_bg && !in_bg_blip) => {
+                            "a:srgbClr" if (in_rpr && in_solid_fill) || (in_bg && !in_bg_blip) => {
                                 if let Some(val) = e
                                     .attributes()
                                     .filter_map(|a| a.ok())
@@ -785,7 +787,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                 {
                                     let hex =
                                         val.value.to_lowercase();
-                                    if in_rpr {
+                                    if in_rpr && in_solid_fill {
                                         if let Some(shape) = current_shape.as_mut() {
                                             shape.cur_style.color = Some(hex);
                                         }
@@ -914,6 +916,9 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                         }
                         if name.as_ref() == "a:rPr" {
                             in_rpr = false;
+                        }
+                        if name.as_ref() == "a:solidFill" {
+                            in_solid_fill = false;
                         }
                         if name.as_ref() == "a:br" {
                             if let Some(shape) = current_shape.as_mut() {
