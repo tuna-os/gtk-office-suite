@@ -1,7 +1,15 @@
 //! Spell checking for the message composer (#3268): a zspell adapter for the
 //! suite's [`Checker`] contract (ADR 0014), with no GTK in it.
 
-use std::{cell::RefCell, collections::BTreeSet, ops::Range, path::Path, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::BTreeSet,
+    fs::File,
+    io::{BufRead, BufReader},
+    ops::Range,
+    path::Path,
+    rc::Rc,
+};
 
 use futures_util::{
     FutureExt,
@@ -27,7 +35,7 @@ pub(crate) const DICTIONARY_DIRS: &[&str] = &[
 /// The most suggestions offered for a misspelled word.
 const MAX_SUGGESTIONS: usize = 5;
 
-/// The names, such as `en_US`, of the dictionaries in `dirs`.
+/// The names, such as `en_US`, of the dictionaries in `dirs` that can be read.
 pub(crate) fn installed_dictionaries(dirs: &[&str]) -> Vec<String> {
     let names = dirs
         .iter()
@@ -35,7 +43,7 @@ pub(crate) fn installed_dictionaries(dirs: &[&str]) -> Vec<String> {
         .flatten()
         .filter_map(|entry| Some(entry.ok()?.path()))
         .filter(|path| path.extension().is_some_and(|ext| ext == "dic"))
-        .filter(|path| path.is_file() && path.with_extension("aff").is_file())
+        .filter(|path| path.is_file() && declares_utf8(&path.with_extension("aff")))
         .filter_map(|path| {
             let name = path.file_stem()?.to_str()?;
             LanguageTag::parse(name).map(|_| name.to_owned())
@@ -43,6 +51,23 @@ pub(crate) fn installed_dictionaries(dirs: &[&str]) -> Vec<String> {
         .collect::<BTreeSet<_>>();
 
     names.into_iter().collect()
+}
+
+/// Whether there is an affix file at `aff` that does not declare an encoding
+/// other than UTF-8, the only one that can be read.
+fn declares_utf8(aff: &Path) -> bool {
+    File::open(aff).is_ok_and(|file| {
+        // Stops at the declaration, which is at the top of the file.
+        BufReader::new(file)
+            .split(b'\n')
+            .map_while(Result::ok)
+            .find_map(|line| {
+                let line = String::from_utf8_lossy(&line);
+                let encoding = line.trim_start_matches('\u{feff}').strip_prefix("SET ")?;
+                Some(encoding.trim().eq_ignore_ascii_case("UTF-8"))
+            })
+            .unwrap_or(true)
+    })
 }
 
 /// A hunspell dictionary for one language.
@@ -596,6 +621,18 @@ mod tests {
                 second.path().to_str().unwrap(),
             ]),
             ["en_GB", "en_US", "pt_BR"]
+        );
+    }
+
+    #[test]
+    fn a_dictionary_in_another_encoding_is_not_listed() {
+        let dir = dictionaries(&["en_US", "de_DE", "fr_FR"]);
+        std::fs::write(dir.path().join("de_DE.aff"), b"# \xfc\nSET ISO8859-1\n").unwrap();
+        std::fs::write(dir.path().join("fr_FR.aff"), "\u{feff}SET UTF-8\r\n").unwrap();
+
+        assert_eq!(
+            installed_dictionaries(&[dir.path().to_str().unwrap()]),
+            ["en_US", "fr_FR"]
         );
     }
 

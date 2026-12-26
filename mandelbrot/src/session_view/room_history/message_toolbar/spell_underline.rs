@@ -77,7 +77,13 @@ impl SuggestionMenu {
     /// Add the suggestions to the context menu of `view`.
     fn new(view: &gtk::TextView) -> Self {
         let menu = Self::default();
-        view.set_extra_menu(Some(&menu.model));
+        // `GtkSource.View` has a menu of its own there, which stays.
+        let extra = gio::Menu::new();
+        extra.append_section(None, &menu.model);
+        if let Some(own) = view.extra_menu() {
+            extra.append_section(None, &own);
+        }
+        view.set_extra_menu(Some(&extra));
 
         let replace = gio::SimpleAction::new("replace", Some(glib::VariantTy::STRING));
         let target = menu.target.clone();
@@ -150,7 +156,6 @@ impl SuggestionMenu {
 
     /// [`Self::fill`] for the word under the point of `view`.
     fn fill_at_point(&self, view: &gtk::TextView, x: f64, y: f64) {
-        #[allow(clippy::cast_possible_truncation)]
         let (x, y) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
         let iter = view.iter_at_location(x, y);
         self.fill(&view.buffer(), iter, false, checker().as_deref());
@@ -340,6 +345,46 @@ mod tests {
         buffer.undo();
         assert_eq!(text(), "café \u{FFFC}wrold café");
         assert!(!anchor.is_deleted());
+    }
+
+    #[gtk::test]
+    fn the_suggestions_keep_the_menu_the_view_already_has() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("en_US.dic"), "1\nworld\n").unwrap();
+        std::fs::write(dir.path().join("en_US.aff"), "SET UTF-8\n").unwrap();
+        let checker = ZspellChecker::load(&[dir.path().to_str().unwrap()], &["en_US"]).unwrap();
+
+        // As `GtkSource.View` does with its "Change Case" submenu.
+        let view = gtk::TextView::new();
+        let own = gio::Menu::new();
+        own.append(Some("Change Case"), Some("source.change-case"));
+        view.set_extra_menu(Some(&own));
+        let menu = SuggestionMenu::new(&view);
+        let buffer = view.buffer();
+        buffer.set_text("wrold");
+        underline(&buffer, Some(&checker));
+
+        let labels = || labels(&view.extra_menu().unwrap());
+
+        assert_eq!(labels(), ["Change Case"]);
+        menu.fill(&buffer, Some(buffer.start_iter()), false, Some(&checker));
+        assert_eq!(labels(), ["world", "Change Case"]);
+        menu.fill(&buffer, None, false, Some(&checker));
+        assert_eq!(labels(), ["Change Case"]);
+    }
+
+    /// The labels of the items of `model` and of its sections, in order.
+    fn labels(model: &gio::MenuModel) -> Vec<String> {
+        (0..model.n_items())
+            .flat_map(|item| match model.item_link(item, "section") {
+                Some(section) => labels(&section),
+                None => model
+                    .item_attribute_value(item, "label", None)
+                    .and_then(|label| label.get::<String>())
+                    .into_iter()
+                    .collect(),
+            })
+            .collect()
     }
 }
 // typos:on
