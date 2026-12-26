@@ -359,9 +359,13 @@ async fn serve(room: TestRoom, gate: Option<Arc<Gate>>, sent: Option<SentMessage
                     gate.requested.notify_one();
                     gate.released.notified().await;
                 }
-                let response = match sent.filter(|_| path.contains("/send/m.room.message/")) {
+                let recorded = ["/send/m.room.message/", "/pushers/set", "/logout"]
+                    .iter()
+                    .any(|part| path.contains(part));
+                let response = match sent.filter(|_| recorded) {
                     Some(sent) => {
-                        let content = serde_json::from_slice(&body).unwrap();
+                        // A logout has no body.
+                        let content = serde_json::from_slice(&body).unwrap_or_default();
                         sent.lock().unwrap().push((path, content));
                         Some(json!({ "event_id": "$sent" }))
                     }

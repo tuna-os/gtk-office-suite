@@ -234,16 +234,20 @@ later slide changes one thing from slide 1:
 | 6 | The table and the title only | The title alone |
 | 7 | The table and the "Risk Severity Matrix" text box only | That text box alone |
 | 8 | The table and the footer text box only | The footer alone |
+| 9 | As 7, the text box at the footer's place | The text box's place |
+| 10 | As 8, the footer at the "Risk Severity Matrix" box's place | That place |
+| 11 | As 7, the text box after the table in the shape tree | The text box's order |
+| 12 | As 7, the text box with the footer's text and run properties | The text box's text |
 
 Each frame states the table's height at C, and a table that stops short is
 expected at A:
 
 | Slides | Frame (C) | A sum |
 |---|---|---|
-| 1 to 4 and 6 to 8 | 232.4 pt | 228.1 pt |
+| 1 to 4 and 6 to 12 | 232.4 pt | 228.1 pt |
 | 5 | 208.8 pt | 197.1 pt |
 
-Only the three-line header differs on slides 1 to 4 and 6 to 8, by 4.2 pt
+Only the three-line header differs on slides 1 to 4 and 6 to 12, by 4.2 pt
 (under 6 px at 96 DPI).
 
 The copy sets the theme fonts literally and leaves out ids, language tags and
@@ -325,16 +329,23 @@ place (4 pt above the table, or at the foot of the slide), order in the shape
 tree (before the table, or after it), width, and text (bold, coloured and with
 no stated size, or 16 pt black).
 
-A new fixture would separate these. Each slide holds the table and one text box:
+Slides 9 to 12 of `table-height-real-copy` are built to separate these, and
+**have not been measured yet**. Each holds the table and one text box. Slides 7
+and 8 are the controls: 7 must fill and 8 must stop short, or the run says
+nothing about 9 to 12. A fill is the frame's 232.4 pt, a stop 228.1 pt.
 
-| Slide | Text box | What a fill would show |
-|---|---|---|
-| 1 | "Risk Severity Matrix", unchanged | The control: it must fill |
-| 2 | Footer, unchanged | The control: it must stop short |
-| 3 | "Risk Severity Matrix" at the footer's place | Its place is not needed |
-| 4 | Footer at the "Risk Severity Matrix" box's place | That place is enough |
-| 5 | "Risk Severity Matrix" after the table in the shape tree | Coming first is not needed |
-| 6 | "Risk Severity Matrix" with the footer's text and run properties | Its text is not needed |
+| Slide | Text box | A fill would show | A stop would show |
+|---|---|---|---|
+| 9 | "Risk Severity Matrix" at the footer's place | Its place is not needed | Its place is needed |
+| 10 | Footer at the "Risk Severity Matrix" box's place | That place is enough | That place is not enough by itself |
+| 11 | "Risk Severity Matrix" after the table in the shape tree | Coming first is not needed | Coming first is needed |
+| 12 | "Risk Severity Matrix" with the footer's text and run properties | Its text is not needed | Its text is needed |
 
-No slide changes a box's width. If slides 3, 5 and 6 all fill and slide 4
-does not, test the width next.
+The places are not exact swaps, since the two boxes differ in height. Slide
+9's box has the footer's x, and sits on the bottom edge of the slide, 2.4 pt
+above the footer's y. Slide 10's box has the other box's x and y, so it ends
+6.4 pt above the table, not 4 pt. Slide 12's box keeps its stated height,
+though `spAutoFit` may resize it to its 16 pt text.
+
+No slide changes a box's width. If slides 9, 11 and 12 all fill and slide 10
+stops short, test the width next.

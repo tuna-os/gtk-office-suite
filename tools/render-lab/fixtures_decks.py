@@ -922,16 +922,35 @@ def decks(img):
     p = deck()
     p.slide_width, p.slide_height = Emu(12192000), Emu(6858000)
     for variant in ("exact", "table-alone", "one-column", "plain-style", "rows-grow",
-                    "title-only", "subtitle-only", "footer-only"):
+                    "title-only", "subtitle-only", "footer-only", "subtitle-at-footer",
+                    "footer-at-subtitle", "subtitle-after-table", "subtitle-footer-text"):
         s = p.slides.add_slide(p.slide_layouts[6])
         shapes = real_copy()
         table = shapes[2]
         frame = table.find(qn("p:xfrm")).find(qn("a:ext"))
         tbl = next(table.iter(qn("a:tbl")))
-        # One other shape a slide, in slide 1's order around the table.
-        beside = {"title-only": 0, "subtitle-only": 1, "footer-only": 3}
+        # One other shape a slide, in slide 1's order around the table. Slides 9
+        # to 12 then change one thing about that text box: its place (9, 10;
+        # 9 sits a little above the footer's y, as it is taller and would
+        # leave the slide), its order (11) or its text (12).
+        beside = {"title-only": 0, "subtitle-only": 1, "footer-only": 3, "subtitle-at-footer": 1,
+                  "footer-at-subtitle": 3, "subtitle-after-table": 1, "subtitle-footer-text": 1}
+        subtitle, footer = shapes[1], shapes[3]
+        offset = qn("p:spPr") + "/" + qn("a:xfrm") + "/" + qn("a:off")
+        if variant == "subtitle-at-footer":
+            height = int(subtitle.find(qn("p:spPr") + "/" + qn("a:xfrm") + "/" + qn("a:ext")).get("cy"))
+            subtitle.find(offset).set("x", footer.find(offset).get("x"))
+            subtitle.find(offset).set("y", str(p.slide_height - height))
+        elif variant == "footer-at-subtitle":
+            for axis in ("x", "y"):
+                footer.find(offset).set(axis, subtitle.find(offset).get(axis))
+        elif variant == "subtitle-footer-text":
+            run = subtitle.find(qn("p:txBody") + "/" + qn("a:p") + "/" + qn("a:r"))
+            run.getparent().replace(run, footer.find(qn("p:txBody") + "/" + qn("a:p") + "/" + qn("a:r")))
         if variant in beside:
             shapes = [shape for i, shape in enumerate(shapes) if i in (beside[variant], 2)]
+            if variant == "subtitle-after-table":
+                shapes.reverse()
         elif variant == "table-alone":
             shapes = [table]
         elif variant == "one-column":
@@ -963,7 +982,10 @@ def decks(img):
          "(so the white header and label text does not show). "
          "Slide 5: every row stated at 20pt and grown to its text, the frame at the grown height. "
          "Slides 6 to 8: slide 1's table with one other shape: the title, the 'Risk Severity Matrix' "
-         "text box, the footer text box")
+         "text box, the footer text box. "
+         "Slides 9 to 12: slide 1's table with one changed text box: 'Risk Severity Matrix' at the "
+         "footer's place, the footer at the 'Risk Severity Matrix' box's place, 'Risk Severity Matrix' "
+         "after the table in the shape tree, 'Risk Severity Matrix' with the footer's text and run properties")
 
     # The HR-to-Pay deck's annex tables (#1398): Arial 14pt cells that wrap
     # to two or more lines, with no a:lnSpc of their own. LibreOffice 26.2
