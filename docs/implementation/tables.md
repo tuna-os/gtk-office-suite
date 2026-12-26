@@ -769,7 +769,7 @@ an explicitly unimplemented capability, not a hidden acceptance shortcut.
 ## TBL-014 — Production printing/PDF that matches the workbook
 
 **Goal/evidence.** `grid_render.rs::render_sheet_pdf` already implements the
-single-page, viewport-clipped **test hook** described in
+single-page **test hook** (viewport-clipped, except a fit-to-page sheet) described in
 [TABLES-EXPORT-PARITY](../TABLES-EXPORT-PARITY.md); that document's “spec only”
 wording is historical. In contrast the production `export-pdf` action calls
 `tables_core::export::to_pdf_with_setup`, whose input is `TablesEngine` grid text

@@ -46,17 +46,26 @@ print-pipeline path, for the same reason.
 
 ## 2. What the hook draws: the render-dump rect, not the viewport
 
-**Decision: full used-range rect (clipped to the viewport), single PDF
-page — not the current viewport.** Rationale:
+**Decision: full printed-range rect (clipped to the viewport, except as
+below), single PDF page — not the current viewport.** The printed range is
+`grid_render::printed_extent`: the used range, widened to the empty columns
+that a cell's text overflows into, as Calc prints them (#1620). It is not
+widened for a sheet with a print area, and text in a frozen column widens it
+only to the edge of its pane. Rationale:
 
 - The existing `test-render-dump` action in `tables/src/window.rs`
   restores the saved view (`grid_render::restore_saved_view`), computes
-  the used range's far edge
-  (`sheet.used_extent()` → `col_x + col_width`, `row_y + row_height`),
-  and snapshots the rect `(0, 0, w.min(aw), h.min(ah))` — the used range
+  the printed range's far edge
+  (`printed_extent` → `col_x + col_width`, `row_y + row_height`),
+  and snapshots the rect `(0, 0, w.min(aw), h.min(ah))` — that range
   clipped to the drawing area. The export draws **that same rect**: it is
-  "the rendered sheet", and for the three in-scope fixtures the used range
+  "the rendered sheet", and for the three in-scope fixtures the range
   fits the window, so rect and viewport coincide in practice.
+- One exception: a fit-to-page sheet with no print area is **not** clipped
+  in the export. Its scale is computed to hold the whole printed range
+  (`export::print_scale_of`), so a clip would cut a page that fits. The
+  render-dump still clips, so for such a sheet the two rects differ when
+  the range is larger than the window.
 - The rect must be computed **after** `restore_saved_view`, as the
   render-dump does. The `tables/frozen` fixture is saved scrolled
   (`pane.topLeftCell = E20`, `freeze_panes = B2` in
@@ -81,7 +90,7 @@ New function (name indicative, not mandated): `render_sheet_pdf` next to
 `draw_grid` in `tables/src/grid_render.rs` — create a Cairo `PdfSurface`
 at the rect size in points (pixels × 72/96), `restrict` to PDF 1.4 like
 Decks, replay `draw_grid` onto it with the restored scroll offsets and
-`show_gridlines = false`, one `show_page`. Empty sheet (no used extent)
+`show_gridlines = false`, one `show_page`. Empty sheet (no printed extent)
 is an error, mirroring Decks' "no slides to export" rather than an empty
 PDF. Unit tests mirror Decks': real `%PDF` header, one page
 (`/Type /Page` count minus `/Type /Pages`), `/MediaBox` equal to the rect
@@ -129,7 +138,8 @@ fixture-scoping finding to report, not a licence to paginate in the hook.
 
 ## 5. Out of scope (explicitly not this hook)
 
-- Pagination / multi-page sheets, print scaling, page setup and margins.
+- Pagination / multi-page sheets and page margins. (The print scale and
+  fit-to-page do size the hook's one page, since #1336.)
 - Any other tables fixture (`wrap-text` and `number-formats` are amber on
   screen; charts, conditional formatting and the rest stay screenshot-only).
 - The Typst path, threshold or metric changes, `baseline.json`, and the
