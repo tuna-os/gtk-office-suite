@@ -45,14 +45,23 @@ its own comments:
 | `--filesystem=xdg-data/icons/hicolor:create`, `xdg-data/applications:create`, `xdg-data/nautilus-python/extensions:create` | App-icon choice, per-user launcher copy, the Files extension. | Write access outside the sandbox for three optional features. |
 | **`--filesystem=home:ro`, `/run/media:ro`, `/media:ro`** | A file manager's "Send by email" hands files over as `attach=` paths inside a `mailto:` URI, which Flatpak does not forward as files, so the app must read them where they are. | **The broadest grant in the suite.** Reading all of `$HOME` is what the Nautilus path needs and nothing else does. The alternative is to receive the files through the Email/Documents portal path (the `mailto:` flow is the fallback the suite's own apps avoid; see `suite-common-core/src/mail.rs`), which is B9's work. |
 
-## Mandelbrot (development manifest)
+## Mandelbrot
 
 `--socket=fallback-x11`, `--socket=wayland`, `--socket=pulseaudio`,
 `--share=network`, `--share=ipc`, `--device=dri`, plus debug environment
-variables. No filesystem access: attachments and uploads go through the file
-chooser portal. A call also needs the camera, which it reaches through the
-Camera portal (`src/components/camera`), not a device grant. Nothing to narrow
-here; the release manifest, when it lands, should be diffed against this one.
+variables in the development manifest. Both the development and release
+manifests also grant `--talk-name=org.unifiedpush.Distributor.*`. No filesystem
+access is needed: attachments and uploads go through the file chooser portal.
+A call also needs the camera, which it reaches through the Camera portal
+(`src/components/camera`), not a device grant.
+
+| Grant | Why it is there | Narrowing |
+|---|---|---|
+| `--talk-name=org.unifiedpush.Distributor.*` | Account Settings can register with the UnifiedPush distributor the user chooses, through `org.unifiedpush.Distributor1`. | The service name is selected at runtime from distributors on the session bus, so the wildcard is required. There is no portal for this API. |
+
+The app's own D-Bus activation service is installed under its application ID
+in the standard `datadir/dbus-1/services` location and is included in the
+Flatpak export; it does not need a separate sandbox permission.
 
 ### Decided: the address book is opt-in (#3286)
 

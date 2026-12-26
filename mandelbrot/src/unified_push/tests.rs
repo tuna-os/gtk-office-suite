@@ -22,7 +22,7 @@ use matrix_sdk::{
 use ruma::{owned_device_id, owned_user_id};
 use serde_json::{Value as JsonValue, json};
 
-use super::{lifecycle::*, setup::*, *};
+use super::{lifecycle::*, settings::InvalidGateway, setup::*, *};
 use crate::{session::SessionBus, spawn_tokio};
 
 const ROOM: &str = "!room:example.org";

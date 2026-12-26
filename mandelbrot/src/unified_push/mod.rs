@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
 pub(crate) mod lifecycle;
+pub(crate) mod settings;
 pub(crate) mod setup;
 #[cfg(test)]
 mod tests;
