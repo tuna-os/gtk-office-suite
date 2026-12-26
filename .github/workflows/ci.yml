@@ -622,6 +622,8 @@ jobs:
         with:
           bundle: ${{ matrix.app }}.flatpak
           manifest-path: flatpak/org.tunaos.${{ matrix.app }}.json
+          # The action's own upload cannot set a retention; the next step does.
+          upload-artifact: false
           # Keyed by commit, this cache could never be restored by a later
           # run, and the module does `cargo clean` and rebuilds from its
           # source directory regardless; every pull request push only
@@ -629,6 +631,16 @@ jobs:
           # do reuse. Off on pull requests.
           cache: ${{ github.event_name != 'pull_request' }}
           cache-key: flatpak-${{ matrix.app }}-${{ github.sha }}
+
+      # Under the name the action gave it. Before the page-ink check, so the
+      # bundle is kept when that check fails.
+      - name: Upload the Flatpak bundle
+        if: contains(fromJSON(needs.test.outputs.flatpak), matrix.app)
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ matrix.app }}-x86_64.flatpak
+          path: ${{ matrix.app }}.flatpak
+          retention-days: 7
 
       # The page Letters shows, from the Flatpak just built: the GUI smoke
       # tests look at the window of the binary cargo built, so a blank page

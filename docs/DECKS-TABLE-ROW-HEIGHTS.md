@@ -11,10 +11,11 @@ as their text at the font's own pitch (A). What makes Impress use one or
 the other is not known. In a sweep of 17 synthetic one-column tables, all
 stop short, so neither the table's height nor its row count explains the
 split (see The sweep's results). A copy of one filled table fills with its
-slide's title and two text boxes, and stops short without them (see The real
-copy's results). Both findings hold for CI's images only: a local
-LibreOffice 26.2.7.3 fills all 17 sweep tables, and the copy without its other
-shapes (see A second LibreOffice).
+slide's title and two text boxes, and stops short without them. One of them is
+enough by itself: the "Risk Severity Matrix" text box above the table. The title
+alone and the footer alone are not (see The real copy's results). Both findings
+hold for CI's images only: a local LibreOffice 26.2.7.3 fills all 17 sweep
+tables, and the copy without its other shapes (see A second LibreOffice).
 
 ## Method
 
@@ -267,21 +268,36 @@ the top and bottom. All edges could be read.
 | 4 | Plain style | 144, 230, 275, 320, 364, 409, 454 | 64.5 | 232.5 | 228.1 | 232.4 | fills |
 | 5 | Rows grow | 144, 230, 269, 307, 346, 384, 422.5 | 64.5 | 208.9 | 197.1 | 208.8 | fills |
 
+Slides 6 to 8 were measured the same way in `lo-6.png` to `lo-8.png` from the
+`render-lab-decks` artifact of CI run 51888116771, whose images are also 1281 ×
+720 px. Its `lo-version.log` reads LibreOffice 24.2.7.2. Slides 1 and 2 were
+measured again in that run as controls, and their boundaries are the same as
+above: slide 1 fills and slide 2 stops short.
+
+| Slide | Change | Boundaries (px from the top) | Header | Drawn sum | A sum | Frame (C) | Frame |
+|---|---|---|---|---|---|---|---|
+| 6 | Title alone | 144, 225, 269, 314, 359, 403, 448 | 60.75 | 228.0 | 228.1 | 232.4 | stops short |
+| 7 | "Risk Severity Matrix" box alone | 144, 230, 275, 320, 364, 409, 454 | 64.5 | 232.5 | 228.1 | 232.4 | fills |
+| 8 | Footer alone | 144, 225, 269, 314, 359, 403, 448 | 60.75 | 228.0 | 228.1 | 232.4 | stops short |
+
 What follows:
 
 - The copy reproduces the source table: its header and drawn sum are within
   0.3 pt of Monthly 16 above.
-- **In this run, removing the other shapes is the one change that stops the
-  fill.** The lead is the title and the two text boxes. The run does not say
-  which of the three matters, or why.
+- **Of slides 2 to 5, only removing the other shapes stops the fill.**
+- **The "Risk Severity Matrix" text box is enough by itself** (slide 7). The
+  title is not (slide 6), nor is the footer (slide 8). So title placeholder
+  handling does not explain this fill. The run does not say what about the text
+  box does.
 - The column count, the table style with its cell borders and fills, and
   whether every row has to grow do not stop the fill here.
-- The sweep's slides hold tables and no other shapes, as slide 2 holds no
-  other shape. That may be why none of its tables fills.
+- The sweep's slides hold tables and no other shapes, so none has such a text
+  box. That may be why none of its tables fills.
 - Another shape is not enough for every real table: HRC 4 and 6 and Reporting 2
   have a slide-number shape and stop short.
 
-No file in the artifact was found to name the LibreOffice version.
+No file in the artifact of run 51793412417 was found to name the LibreOffice
+version.
 
 ## A second LibreOffice
 
@@ -295,17 +311,30 @@ LibreOffice 26.2.7.3, at 96 DPI:
 | Real copy, slide 2 (table alone) | stops short, bottom edge at 448 px | fills, bottom edge at 454 px |
 
 So the two set-ups lay these tables out differently, and on 26.2.7.3 the other
-shapes are not needed for a fill. A difference in version is the likely cause,
-but that is not confirmed: the CI runs' version has not been read. Each run's
-job log names it (`lo_render.py` prints it).
+shapes are not needed for a fill. CI run 51888116771, which gave slides 6 to 8,
+used LibreOffice 24.2.7.2, and its slides 1 and 2 match the CI column above. A
+difference in version is the likely cause, but that is not confirmed: the two
+also differ in set-up, and the versions of the earlier CI runs have not been
+read.
 
 ## Next step
 
-Slides 6 to 8 of the real copy keep the table of slide 1 and one other shape a
-slide: the title alone, the "Risk Severity Matrix" text box alone, and the
-footer text box alone. They are built and not yet measured. Read them from
-`lo-6.png` to `lo-8.png`, and the LibreOffice version from `lo-version.log`, in
-the next render run's `render-lab-decks` artifact. A slide that fills there
-names a shape that is enough by itself. The title is a text box that also claims
-to be the title placeholder, so if only it fills, placeholder handling on import
-is the place to look next.
+Find what about the "Risk Severity Matrix" text box makes the table fill. The
+footer is also a text box with `spAutoFit`, and it does not. The two differ in
+place (4 pt above the table, or at the foot of the slide), order in the shape
+tree (before the table, or after it), width, and text (bold, coloured and with
+no stated size, or 16 pt black).
+
+A new fixture would separate these. Each slide holds the table and one text box:
+
+| Slide | Text box | What a fill would show |
+|---|---|---|
+| 1 | "Risk Severity Matrix", unchanged | The control: it must fill |
+| 2 | Footer, unchanged | The control: it must stop short |
+| 3 | "Risk Severity Matrix" at the footer's place | Its place is not needed |
+| 4 | Footer at the "Risk Severity Matrix" box's place | That place is enough |
+| 5 | "Risk Severity Matrix" after the table in the shape tree | Coming first is not needed |
+| 6 | "Risk Severity Matrix" with the footer's text and run properties | Its text is not needed |
+
+No slide changes a box's width. If slides 3, 5 and 6 all fill and slide 4
+does not, test the width next.
