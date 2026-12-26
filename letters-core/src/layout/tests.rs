@@ -319,6 +319,101 @@ fn a_merged_cells_content_sits_where_the_cell_says() {
     assert!(above > 100.0 && below < 2.0, "at the bottom: {above} {below}");
 }
 
+/// A merged cell continued from the page before and one starting at the top
+/// of this page, ending in the same row, begin at the same item: each still
+/// gets its own box, and only the centred one's text moves down.
+#[test]
+fn a_continued_merged_cell_and_an_aligned_one_end_together() {
+    use crate::model::{CellSpan, CellVAlign, VAlign};
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 20, 3);
+    d.table_rows.insert(table, vec![Some(RowHeight { pt: 50.0, exact: false }); 20]);
+    for p in d.paragraphs.iter_mut().filter(|p| p.style.table_cell.is_some()) {
+        p.runs = vec![Run::plain("x")];
+    }
+    d.table_spans.insert(table, vec![CellSpan { row: 0, col: 0, rows: 20, cols: 1 }]);
+    // The first row of page 2.
+    let second = lay(&d).pages[1]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Cell { col: 2, row, .. } => Some(*row),
+            _ => None,
+        })
+        .unwrap();
+    d.table_spans.get_mut(&table).unwrap().push(CellSpan { row: second, col: 1, rows: 20 - second, cols: 1 });
+    d.table_valign.insert(table, vec![CellVAlign { row: second, col: 1, align: VAlign::Center }]);
+    let t = lay(&d);
+    let boxed = |col: u32| {
+        t.pages[1]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                Item::Cell { col: c, y_pt, height_pt, .. } if *c == col => Some((*y_pt, *height_pt)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(boxed(0), boxed(1), "both merged cells' boxes run down the rows");
+    let i = d.paragraphs.iter().position(|p| p.style.table_cell == Some(TableCell { table, row: second, col: 1 })).unwrap();
+    let (y, h) = t.pages[1]
+        .items
+        .iter()
+        .find_map(|it| match it {
+            Item::Line { source: Source::Paragraph(q), top_pt, height_pt, .. } if *q == i => Some((*top_pt, *height_pt)),
+            _ => None,
+        })
+        .unwrap();
+    let (top, height) = boxed(1);
+    assert!(((y - top) - (top + height - y - h)).abs() < 1.0, "centred: {y} {h} in {top} {height}");
+}
+
+/// A picture or text box in a merged cell moves with its text only when it
+/// hangs from the text, and then stays on the page; one placed from the page
+/// or its margins stays where the file puts it.
+#[test]
+fn a_floating_object_in_an_aligned_merged_cell_moves_only_with_the_text() {
+    use crate::model::{AnchorFrame, CellSpan, CellVAlign, ImageAnchor, TextBox, VAlign};
+    let ys = |v_from: AnchorFrame, y_pt: i64, align: Option<VAlign>| {
+        let mut d = doc_of(1, "after");
+        let table = d.insert_table_at(0, 2, 2);
+        d.table_rows.insert(table, vec![Some(RowHeight { pt: 100.0, exact: false }); 2]);
+        d.table_spans.insert(table, vec![CellSpan { row: 0, col: 0, rows: 2, cols: 1 }]);
+        d.table_valign.insert(table, align.map(|align| CellVAlign { row: 0, col: 0, align }).into_iter().collect());
+        let anchor = Some(ImageAnchor { v_from, y_emu: y_pt * 12_700, ..Default::default() });
+        let picture = crate::model::RunStyle {
+            image: Some("/nonexistent.png".into()),
+            image_extent_emu: Some((457_200, 457_200)),
+            image_anchor: anchor,
+            ..Default::default()
+        };
+        let text_box = crate::model::RunStyle {
+            text_box: Some(Box::new(TextBox { extent_emu: (457_200, 457_200), ..Default::default() })),
+            image_anchor: anchor,
+            ..Default::default()
+        };
+        let i = d.paragraphs.iter().position(|p| p.style.table_cell == Some(TableCell { table, row: 0, col: 0 })).unwrap();
+        d.paragraphs[i].runs = vec![Run::plain("x"), Run { text: "p".into(), style: picture }, Run { text: String::new(), style: text_box }];
+        let t = lay(&d);
+        let line = t.pages[0].items.iter().find_map(|it| match it { Item::Line { source: Source::Paragraph(q), top_pt, .. } if *q == i => Some(*top_pt), _ => None }).unwrap();
+        let objects: Vec<f64> = t.pages[0].items.iter().filter_map(|it| match it { Item::Image { y_pt, .. } | Item::TextBox { y_pt, .. } => Some(*y_pt), _ => None }).collect();
+        assert_eq!(objects.len(), 2);
+        (line, objects, t.pages[0].height_pt)
+    };
+    for frame in [AnchorFrame::Page, AnchorFrame::Margin] {
+        let (top_line, top, _) = ys(frame, 100, None);
+        let (line, centred, _) = ys(frame, 100, Some(VAlign::Center));
+        assert!(line > top_line + 30.0);
+        assert_eq!(centred, top, "{frame:?}");
+    }
+    let (top_line, top, _) = ys(AnchorFrame::Text, 5, None);
+    let (line, centred, _) = ys(AnchorFrame::Text, 5, Some(VAlign::Center));
+    assert_eq!(centred, top.iter().map(|y| y + line - top_line).collect::<Vec<_>>());
+    // 36pt tall, hanging far enough down that the drop would take it off.
+    let (_, low, page) = ys(AnchorFrame::Text, 650, Some(VAlign::Bottom));
+    assert_eq!(low, vec![page - 36.0; 2], "kept on the page");
+}
+
 /// A list item's marker hangs as far before its text as the file says,
 /// else `HANGING_PT`; the text stays where it was.
 #[test]
