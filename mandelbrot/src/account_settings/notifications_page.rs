@@ -11,6 +11,7 @@ use crate::{
         NOTIFICATION_POLICY_KEY, NotificationPolicy, NotificationsGlobalSetting,
         NotificationsSettings, is_shared, shared_settings,
     },
+    session_list::SessionInfoExt,
     spawn, toast,
     unified_push::{lifecycle, settings as push_settings, setup},
     utils::{BoundObjectWeakRef, PlaceholderObject, SingleItemListModel},
