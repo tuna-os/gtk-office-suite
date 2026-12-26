@@ -8,6 +8,7 @@
 #   RENDER_LAB_OUT=/tmp/x tools/render-lab/run.sh
 #   RENDER_LAB_CORPUS=real tools/render-lab/run.sh --app letters
 #   RENDER_LAB_CORPUS=real RENDER_LAB_SHARD=1/2 tools/render-lab/run.sh --app letters
+#   RENDER_LAB_SHARD=1/2 tools/render-lab/run.sh --app letters   # half the fixtures
 #
 # RENDER_LAB_CORPUS=real runs the published real documents of
 # tools/render-lab/real_corpus (#1200) instead of the single-feature
@@ -73,7 +74,7 @@ if [ -n "$REAL" ]; then
         ${RENDER_LAB_SHARD:+--shard "$RENDER_LAB_SHARD"} \
         --cache "${RENDER_LAB_CORPUS_CACHE:-$REPO/.cache/render-lab-corpus}"
 else
-    python3 "$LAB/fixtures.py" "$OUT/fixtures"
+    python3 "$LAB/fixtures.py" "$OUT/fixtures" ${RENDER_LAB_SHARD:+--shard "$RENDER_LAB_SHARD"}
 fi
 if [ -z "${RENDER_LAB_SKIP_BUILD:-}" ]; then
     echo "== build"
@@ -90,7 +91,7 @@ if [ -z "$REAL" ]; then
     # Edit, save and reopen through the GUI; the saved files join the
     # manifest as <app>/edited-journey (#1201), so the LibreOffice reference
     # and the capture below cover them like any fixture.
-    python3 "$LAB/edit_journeys.py" "$OUT/fixtures" "${APP_ARGS[@]}" || echo "(an edit journey failed; see above)"
+    python3 "$LAB/edit_journeys.py" "$OUT/fixtures" "${APP_ARGS[@]}" ${RENDER_LAB_SHARD:+--shard "$RENDER_LAB_SHARD"} || echo "(an edit journey failed; see above)"
 fi
 echo "== LibreOffice reference"
 python3 "$LAB/lo_render.py" "$OUT/fixtures" "$OUT" "${APP_ARGS[@]}" || echo "(some references failed; see above)"

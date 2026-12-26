@@ -92,7 +92,8 @@ from compare_pixels import (  # noqa: F401
     salient_colors,
     ssim,
 )
-from compare_report import TIER_AGREE, TIERS, VERDICT_RANK, fmt, ratchet, write_report  # noqa: F401
+from compare_report import TIER_AGREE, TIERS, VERDICT_RANK, annotation, fmt, ratchet, write_report  # noqa: F401
+from parallel import ordered_map
 from timing import timed
 
 # Budgets. Deliberately explicit: moving one is a reviewed change.
@@ -1001,6 +1002,25 @@ def tier_a_losses(card):
     )
 
 
+def compare_fixture(out, fx):
+    """(scores by tier, A~B, A~PDF) of one fixture; runs in a pool worker."""
+    key = f"{fx['app']}/{fx['feature']}"
+    d = os.path.join(out, fx["app"], fx["feature"])
+    cache = {}  # keyed by reference page, all of them under `d`
+    with timed(out, key, "compare"):
+        scores = {t: score_fixture(fx["app"], d, t, cache, fx["feature"]) for t in TIERS}
+        return scores, tier_agreement(d), print_agreement(d)
+
+
+def uncaptured(out, manifest):
+    """The fixtures with no capture of ours in any tier."""
+    return [
+        f"{fx['app']}/{fx['feature']}"
+        for fx in manifest
+        if not any(glob.glob(os.path.join(out, fx["app"], fx["feature"], f"{t}-[0-9]*.png")) for t in TIERS)
+    ]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("fixtures")
@@ -1013,19 +1033,20 @@ def main():
     # Repeatable: the combine job in render-parity.yml compares only the apps
     # a pull request reaches (`--app letters --app decks`).
     ap.add_argument("--app", action="append")
+    # The report job: the lab shards each saw only part of this manifest, and
+    # the ratchet passes over an unbaselined fixture none of them captured.
+    ap.add_argument("--require-captures", action="store_true",
+                    help="fail on a listed fixture that has no capture")
     args = ap.parse_args()
 
     manifest = json.load(open(os.path.join(args.fixtures, "manifest.json")))
     if args.app:
         manifest = [fx for fx in manifest if fx["app"] in args.app]
-    results, cache, agreement, printed = {}, {}, {}, {}
-    for fx in manifest:
+    results, agreement, printed = {}, {}, {}
+    scored = ordered_map(functools.partial(compare_fixture, args.out), manifest)
+    for fx, (scores, agree, pdf) in zip(manifest, scored):
         key = f"{fx['app']}/{fx['feature']}"
-        d = os.path.join(args.out, fx["app"], fx["feature"])
-        with timed(args.out, key, "compare"):
-            results[key] = {t: score_fixture(fx["app"], d, t, cache, fx["feature"]) for t in TIERS}
-            agreement[key] = tier_agreement(d)
-            printed[key] = print_agreement(d)
+        results[key], agreement[key], printed[key] = scores, agree, pdf
         line = "  ".join(f"{t}:{(results[key][t] or {'verdict': '-'})['verdict']}" for t in TIERS)
         if agreement[key] is not None:
             line += f"  A~B:{agreement[key]:.2f}"
@@ -1070,7 +1091,15 @@ def main():
         if any(totals[t][k] for k in ("green", "amber", "red")):
             print(f"Tier {t}: " + ", ".join(f"{totals[t][k]} {k}" for k in VERDICT_RANK))
 
+    missed = uncaptured(args.out, manifest) if args.require_captures else []
+    if missed:
+        text = f"no shard captured: {', '.join(missed)}"
+        print(f"compare: {text}", file=sys.stderr)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(annotation("Render shard coverage", text))
     ratchet(args, ratchet_fixtures(args.fixtures, manifest, args.app), card, agreement, printed)
+    if missed:
+        sys.exit(1)
 
 
 def ratchet_fixtures(fixtures_dir, manifest, apps=None):

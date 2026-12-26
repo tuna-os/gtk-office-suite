@@ -9,9 +9,10 @@ our own writers, so our reader is exercised on foreign input) and listed in
 manifest.json with the app, the feature id, and a one-line statement of
 what must be visible on screen.
 
-Usage: fixtures.py <out-dir>
+Usage: fixtures.py <out-dir> [--shard I/N]
 """
 
+import argparse
 import json
 import os
 import re
@@ -20,6 +21,11 @@ import sys
 import zipfile
 
 from PIL import Image, ImageDraw
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from fetch_real_corpus import parse_shard  # noqa: E402
+from shards import fixture_shard  # noqa: E402
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "render-lab-out/fixtures"
 MANIFEST = []
@@ -1685,6 +1691,10 @@ decks = fixtures_decks.decks
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out", nargs="?")  # read above, as OUT
+    ap.add_argument("--shard", type=parse_shard, help="I/N: list only this shard of the fixtures")
+    args = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
     img = test_image(os.path.join(OUT, "test-image.png"))
     letters(img)
@@ -1695,6 +1705,8 @@ def main():
     letters_floating_image_gap(img)
     tables(img)
     decks(img)
+    if args.shard:  # every file is written; the lab runs what is listed
+        MANIFEST[:] = fixture_shard(MANIFEST, *args.shard)
     with open(os.path.join(OUT, "manifest.json"), "w") as f:
         json.dump(MANIFEST, f, indent=2)
     print(f"{len(MANIFEST)} fixtures -> {OUT}")

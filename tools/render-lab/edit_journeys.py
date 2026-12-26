@@ -19,7 +19,7 @@ The report job, which compares every app's captures without re-running
 the labs, uses --manifest-only: the entries alone, for compare.py to look
 up the captures each lab uploaded.
 
-Usage: edit_journeys.py <fixtures-dir> [--app APP] [--manifest-only]
+Usage: edit_journeys.py <fixtures-dir> [--app APP] [--shard I/N] [--manifest-only]
 """
 
 import argparse
@@ -29,6 +29,10 @@ import subprocess
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from fetch_real_corpus import parse_shard  # noqa: E402
+from shards import journey_shard  # noqa: E402
 
 # (app, feature, journey, extension, what the fixture shows)
 JOURNEYS = [
@@ -78,6 +82,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("fixtures")
     ap.add_argument("--app")
+    ap.add_argument("--shard", type=parse_shard, help="I/N: run only this shard of the journeys")
     ap.add_argument("--manifest-only", action="store_true")
     args = ap.parse_args()
 
@@ -87,7 +92,8 @@ def main():
     manifest = [fx for fx in manifest if fx["feature"] not in FEATURES]
     out = os.path.join(fixtures, "edited")
     failures = 0
-    for app, feature, journey, ext, expect in JOURNEYS:
+    journeys = journey_shard(JOURNEYS, *args.shard) if args.shard else JOURNEYS
+    for app, feature, journey, ext, expect in journeys:
         if args.app and app != args.app:
             continue
         saved = os.path.join(out, app, f"{feature}.{ext}")

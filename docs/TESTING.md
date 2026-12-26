@@ -161,7 +161,12 @@ three checks report on every PR and can be required. Each app's documents
 render in two parallel `Real documents shard` jobs;
 `Real documents (<app>)` checks with `check_shards.py` that they covered the
 corpus, joins their results and fails if any shard failed. `render-parity.yml`
-asks once (`Render scope`) and starts lab jobs only for the apps reached; its
+asks once (`Render scope`) and starts lab jobs only for the apps reached. Each
+app's fixtures render in two parallel `Render lab` shards
+(`tools/render-lab/shards.py`), each ratcheting its own half;
+`Tiers A+B vs LibreOffice` judges the whole manifest again and fails on a
+fixture no shard captured. `compare.py` and `pixel_diff.py` score fixtures in
+one process per CPU (`RENDER_LAB_JOBS=1` for a serial run). Its
 two report jobs run on every PR and fail when the scope or a lab in scope did
 not succeed, so they are its verdict. A docs-only PR starts no lab; push to
 `main`, the nightly schedule and a requested run render every app. A draft PR
