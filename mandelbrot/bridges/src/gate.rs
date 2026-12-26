@@ -8,7 +8,7 @@
 
 use std::{collections::BTreeSet, time::Duration};
 
-use crate::{message::ViewLimited, room::RoomFeatures};
+use crate::room::RoomFeatures;
 
 /// The result of checking a file against the room's limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,8 +144,6 @@ pub trait FeatureGate {
     fn check_media(&self, msgtype: &str, media: MediaSize) -> MediaCheck;
     /// Whether any file of `msgtype` can be sent; for showing buttons.
     fn can_send_msgtype(&self, msgtype: &str) -> bool;
-    /// Whether a file of `msgtype` can be sent with this view-once limit.
-    fn can_send_view_limited(&self, msgtype: &str, limit: &ViewLimited) -> bool;
     /// The longest text message the network accepts, if limited.
     fn max_text_length(&self) -> Option<u32>;
     /// How a text message of `len` characters fits the network's limit.
@@ -396,14 +394,6 @@ impl FeatureGate for Option<&RoomFeatures> {
         })
     }
 
-    fn can_send_view_limited(&self, msgtype: &str, limit: &ViewLimited) -> bool {
-        self.is_none_or(|f| {
-            f.file
-                .get(msgtype)
-                .is_some_and(|file| file.supports_view_limited_type(limit))
-        })
-    }
-
     fn max_text_length(&self) -> Option<u32> {
         // mautrix omits zero, meaning no limit.
         self.and_then(|f| f.max_text_length).filter(|max| *max > 0)
@@ -641,35 +631,6 @@ mod tests {
             none.check_media("m.video", media(Some(u64::MAX), None, None)),
             MediaCheck::Ok
         );
-    }
-
-    #[test]
-    fn view_limited_sending_is_gated_per_file_type() {
-        use crate::message::ViewLimited;
-
-        let features: RoomFeatures = serde_json::from_value(json!({
-            "file": {
-                "m.image": {
-                    "view_limited_types": [
-                        {"type": "count", "count": 1},
-                        {"type": "time", "time": 30_000}
-                    ]
-                }
-            }
-        }))
-        .unwrap();
-        let count = ViewLimited::from_value(&json!({"type": "count", "count": 1})).unwrap();
-        let time = ViewLimited::from_value(&json!({"type": "time", "time": 30_000})).unwrap();
-        let unsupported = ViewLimited::from_value(&json!({"type": "count", "count": 2})).unwrap();
-
-        let gate = Some(&features);
-        assert!(gate.can_send_view_limited("m.image", &count));
-        assert!(gate.can_send_view_limited("m.image", &time));
-        assert!(!gate.can_send_view_limited("m.file", &count));
-        assert!(!gate.can_send_view_limited("m.image", &unsupported));
-
-        let no_features: Option<&RoomFeatures> = None;
-        assert!(no_features.can_send_view_limited("m.image", &count));
     }
 
     #[test]

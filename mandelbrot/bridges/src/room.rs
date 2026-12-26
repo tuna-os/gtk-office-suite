@@ -1,16 +1,9 @@
 //! Bridge metadata carried in rooms, readable by any client from sync.
 
-use std::{
-    collections::BTreeMap,
-    num::{NonZeroU32, NonZeroU64},
-};
+use std::collections::BTreeMap;
 
 use ruma::{OwnedEventId, OwnedUserId, UserId};
-use serde::{
-    Deserialize, Deserializer, Serialize, Serializer, de::Error as DeError, ser::SerializeMap,
-};
-
-use crate::message::{ViewLimitType, ViewLimited};
+use serde::{Deserialize, Serialize};
 
 /// State event type of MSC2346 bridge info.
 pub const BRIDGE_EVENT_TYPE: &str = "m.bridge";
@@ -396,85 +389,9 @@ pub struct FileFeatures {
     /// limit).
     #[serde(default)]
     pub max_duration: Option<u64>,
-    /// View-once limits supported for this file type.
-    #[serde(
-        default,
-        deserialize_with = "deserialize_view_limited_types",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub view_limited_types: Option<Vec<ViewLimitedType>>,
-}
-
-/// A view-once limit supported by a file feature.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ViewLimitedType {
-    /// The number of views.
-    Count(NonZeroU32),
-    /// The duration in milliseconds after opening.
-    Time(NonZeroU64),
-}
-
-impl<'de> Deserialize<'de> for ViewLimitedType {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Wire {
-            #[serde(rename = "type")]
-            kind: ViewLimitType,
-            #[serde(default)]
-            count: serde_json::Value,
-            #[serde(default)]
-            time: serde_json::Value,
-        }
-
-        let wire = Wire::deserialize(deserializer)?;
-        match wire.kind {
-            ViewLimitType::Count => wire
-                .count
-                .as_u64()
-                .and_then(|count| u32::try_from(count).ok())
-                .and_then(NonZeroU32::new)
-                .map(Self::Count)
-                .ok_or_else(|| D::Error::custom("view count must be greater than zero")),
-            ViewLimitType::Time => wire
-                .time
-                .as_u64()
-                .and_then(NonZeroU64::new)
-                .map(Self::Time)
-                .ok_or_else(|| D::Error::custom("view duration must be greater than zero")),
-            ViewLimitType::Other(_) => Err(D::Error::custom("unsupported view limit type")),
-        }
-    }
-}
-
-impl Serialize for ViewLimitedType {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(2))?;
-        match self {
-            Self::Count(count) => {
-                map.serialize_entry("type", ViewLimitType::Count.as_str())?;
-                map.serialize_entry("count", &count.get())?;
-            }
-            Self::Time(time) => {
-                map.serialize_entry("type", ViewLimitType::Time.as_str())?;
-                map.serialize_entry("time", &time.get())?;
-            }
-        }
-        map.end()
-    }
-}
-
-fn deserialize_view_limited_types<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Vec<ViewLimitedType>>, D::Error> {
-    Ok(
-        Option::<Vec<serde_json::Value>>::deserialize(deserializer)?.and_then(|values| {
-            let valid: Vec<_> = values
-                .into_iter()
-                .filter_map(|value| ViewLimitedType::deserialize(value).ok())
-                .collect();
-            (!valid.is_empty()).then_some(valid)
-        }),
-    )
+    /// File feature fields not yet used by the UI.
+    #[serde(flatten)]
+    pub other: BTreeMap<String, serde_json::Value>,
 }
 
 impl FileFeatures {
@@ -489,23 +406,6 @@ impl FileFeatures {
             return *level;
         }
         self.mime_types.get("*/*").copied().unwrap_or_default()
-    }
-
-    /// Whether this file type supports the exact outbound view-once limit.
-    pub fn supports_view_limited_type(&self, limit: &ViewLimited) -> bool {
-        self.view_limited_types
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .any(|supported| match (supported, &limit.kind) {
-                (ViewLimitedType::Count(count), ViewLimitType::Count) => {
-                    limit.count > 0 && count.get() == limit.count
-                }
-                (ViewLimitedType::Time(time), ViewLimitType::Time) => {
-                    limit.time_ms > 0 && time.get() == limit.time_ms
-                }
-                _ => false,
-            })
     }
 }
 
@@ -882,67 +782,6 @@ impl DisappearingTimer {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn file_features_match_view_limited_types() {
-        use serde_json::json;
-
-        use crate::message::ViewLimited;
-
-        let features: FileFeatures = serde_json::from_value(json!({
-            "view_limited_types": [
-                {"type": "count", "count": 1, "time": "irrelevant"},
-                {"type": "time", "time": 30_000, "count": "irrelevant"}
-            ]
-        }))
-        .unwrap();
-
-        let count =
-            ViewLimited::from_value(&json!({"type": "count", "count": 1, "time": 1})).unwrap();
-        let time =
-            ViewLimited::from_value(&json!({"type": "time", "time": 30_000, "count": 1})).unwrap();
-        let unsupported_count =
-            ViewLimited::from_value(&json!({"type": "count", "count": 2})).unwrap();
-
-        assert!(features.supports_view_limited_type(&count));
-        assert!(features.supports_view_limited_type(&time));
-        assert!(!features.supports_view_limited_type(&unsupported_count));
-
-        let null: FileFeatures =
-            serde_json::from_value(json!({"view_limited_types": null})).unwrap();
-        assert!(!null.supports_view_limited_type(&count));
-        let room: RoomFeatures = serde_json::from_value(json!({
-            "file": {"m.image": {"view_limited_types": null}}
-        }))
-        .unwrap();
-        assert!(room.file["m.image"].view_limited_types.is_none());
-
-        let invalid: FileFeatures = serde_json::from_value(json!({
-            "view_limited_types": [
-                {"type": "count", "count": 0},
-                {"type": "time", "time": 0},
-                {"type": "count"},
-                {"type": "time"},
-                {"type": "future", "count": 1}
-            ]
-        }))
-        .unwrap();
-        assert_eq!(invalid.view_limited_types, None);
-
-        assert_eq!(
-            serde_json::to_value(&features).unwrap()["view_limited_types"],
-            json!([
-                {"type": "count", "count": 1},
-                {"type": "time", "time": 30_000}
-            ])
-        );
-
-        let unsupported: FileFeatures = serde_json::from_value(json!({
-            "view_limited_types": [{"type": "future", "count": 1}]
-        }))
-        .unwrap();
-        assert!(!unsupported.supports_view_limited_type(&count));
-    }
-
     #[test]
     fn room_features_read_chat_actions() {
         let features: RoomFeatures = serde_json::from_value(serde_json::json!({

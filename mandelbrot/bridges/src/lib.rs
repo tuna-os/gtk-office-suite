@@ -34,6 +34,7 @@ pub mod provisioning;
 pub mod room;
 pub mod state;
 pub mod text;
+pub mod view_limited;
 
 pub use error::{Error, Result};
 pub use text::LocalizedText;
