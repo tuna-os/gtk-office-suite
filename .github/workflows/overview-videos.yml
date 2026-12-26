@@ -86,7 +86,7 @@ jobs:
         with:
           name: overview-videos
           path: videos/*.mp4
-          retention-days: 90
+          retention-days: 30
           if-no-files-found: error
 
   # Only for a release: without a tag, `tag` is skipped and so is this.

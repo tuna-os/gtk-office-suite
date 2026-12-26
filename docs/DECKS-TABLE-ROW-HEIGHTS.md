@@ -230,17 +230,20 @@ later slide changes one thing from slide 1:
 | 3 | Only the first column, the frame as wide | Several columns |
 | 4 | The "No Style, Table Grid" style, `firstRow` and `bandRow` off, no cell borders or fills | The table style and cell properties |
 | 5 | All six rows stated at 20 pt, the frame at their grown height | Rows that must all grow |
+| 6 | The table and the title only | The title alone |
+| 7 | The table and the "Risk Severity Matrix" text box only | That text box alone |
+| 8 | The table and the footer text box only | The footer alone |
 
 Each frame states the table's height at C, and a table that stops short is
 expected at A:
 
 | Slides | Frame (C) | A sum |
 |---|---|---|
-| 1 to 4 | 232.4 pt | 228.1 pt |
+| 1 to 4 and 6 to 8 | 232.4 pt | 228.1 pt |
 | 5 | 208.8 pt | 197.1 pt |
 
-Only the three-line header differs on slides 1 to 4, by 4.2 pt (under 6 px at
-96 DPI).
+Only the three-line header differs on slides 1 to 4 and 6 to 8, by 4.2 pt
+(under 6 px at 96 DPI).
 
 The copy sets the theme fonts literally and leaves out ids, language tags and
 the title's unused list levels. On slide 4 the white header and label text
@@ -298,9 +301,11 @@ job log names it (`lo_render.py` prints it).
 
 ## Next step
 
-Add a fixture that keeps the table of slide 1 and one other shape a slide: the
-title alone, the "Risk Severity Matrix" text box alone, and the footer text box
-alone. Render it in CI and record the LibreOffice version from the job log. A
-slide that fills there names a shape that is enough by itself. The title is a
-text box that also claims to be the title placeholder, so if only it fills,
-placeholder handling on import is the place to look next.
+Slides 6 to 8 of the real copy keep the table of slide 1 and one other shape a
+slide: the title alone, the "Risk Severity Matrix" text box alone, and the
+footer text box alone. They are built and not yet measured. Read them from
+`lo-6.png` to `lo-8.png`, and the LibreOffice version from `lo-version.log`, in
+the next render run's `render-lab-decks` artifact. A slide that fills there
+names a shape that is enough by itself. The title is a text box that also claims
+to be the title placeholder, so if only it fills, placeholder handling on import
+is the place to look next.

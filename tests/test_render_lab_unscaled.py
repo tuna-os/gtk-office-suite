@@ -111,3 +111,20 @@ def test_an_unreadable_version_is_noted_and_the_render_goes_on(tmp_path, monkeyp
 
 def mod_result(cmd, stdout):
     return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+
+def test_each_fixtures_directory_names_the_libreoffice_that_drew_it(tmp_path, monkeypatch, capsys):
+    lo = _lo_render()
+    fixtures, out = tmp_path / "fixtures", tmp_path / "out"
+    fixtures.mkdir()
+    (fixtures / "manifest.json").write_text('[{"app": "decks", "feature": "f", "file": "f.pptx"}]')
+    monkeypatch.setattr(lo, "soffice", lambda: "soffice")
+    monkeypatch.setattr(lo.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "LibreOffice 1.2\n", ""))
+    monkeypatch.setattr(lo, "to_pdf", lambda *a, **k: "f.pdf")
+    monkeypatch.setattr(lo, "rasterize", lambda pdf, dest: 1)
+    monkeypatch.setattr(lo.sys, "argv", ["lo_render.py", str(fixtures), str(out)])
+    with pytest.raises(SystemExit) as done:
+        lo.main()
+    assert done.value.code == 0
+    assert (out / "decks/f/lo-version.log").read_text() == "LibreOffice 1.2\n"
+    assert "lo  LibreOffice 1.2" in capsys.readouterr().out, "the job log still names it"
