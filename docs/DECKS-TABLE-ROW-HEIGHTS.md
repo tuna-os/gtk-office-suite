@@ -1,8 +1,8 @@
-# Decks: what sets an imported table's row heights in Impress (#3085)
+# Decks: what sets an imported table's row heights in Impress (#3085, #3404)
 
 Some imported tables fill their `graphicFrame` in Impress and others stop
 short of it. This records what the render lab's reference images show, which
-rules were tried, and why the layout in Decks was left unchanged.
+rules were tried, and why Decks' layout remains a heuristic.
 
 **Result.** No single rule tried fits every table. The tables that fill
 their frame are not scaled to it: their rows are as tall as their text at
@@ -131,15 +131,24 @@ Decks does not always leave the rest of the frame empty, as the issue says.
 `TableData::laid_out_rows` (`decks-core/src/engine/table.rs`) starts from A
 and then:
 
-- if a row grew for its text and the frame is up to 1.2 times
+- if every row grew by nearly the same amount (the full range is at most 5%
+  of the mean growth), it keeps their natural heights;
+- otherwise, if rows grew for their text and the frame is up to 1.2 times
   (`FRAME_OVERSHOOT`) the rows' sum, it scales the rows to the frame, as B;
-- if rows overshoot a frame taller than the stated rows by up to the same
+- if non-uniformly grown rows overshoot a frame taller than the stated rows by up to the same
   factor, it scales them down to it;
 - otherwise it leaves the rows alone.
 
-That is within 1 pt on the Vanguard tables. By the numbers above it should
-make HRC 4, 6 and 13 and Monthly 12 too tall (an inference from the rule;
-Decks' own images were not measured).
+This is a heuristic, not a rule established by LibreOffice. The measured
+Vanguard annex tables and real-copy slide 5 have varied row heights; the
+synthetic sweeps have almost uniform growth and stop short in the CI images
+from LibreOffice 24.2. LibreOffice 26.2 fills those sweeps, so the result is
+version- or context-dependent. The measurements above are LibreOffice output,
+not proof that Decks matches those real documents. The unit tests use
+synthetic row requirements; render-lab must confirm the editor's output and
+baseline. By the numbers above, the non-uniform fit heuristic should make HRC
+4, 6 and 13 and Monthly 12 too tall (an inference from the rule; Decks' own
+images were not measured).
 
 ## The sweep
 

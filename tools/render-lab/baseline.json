@@ -183,14 +183,14 @@
   },
   "decks/table-height-sweep": {
     "A": "amber",
-    "B": "amber"
+    "B": "green"
   },
   "decks/table-height-sweep-tall-slide": {
     "A": "amber"
   },
   "decks/table-height-sweep-two-line": {
-    "A": "amber",
-    "B": "red"
+    "A": "green",
+    "B": "green"
   },
   "decks/table-line-spacing": {
     "A": "green",
