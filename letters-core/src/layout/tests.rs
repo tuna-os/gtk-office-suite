@@ -863,18 +863,69 @@ fn a_minimum_table_row_adds_cell_padding_outside_its_height() {
             .unwrap()
     };
     assert_eq!(height(&d), 48.0);
-    d.table_rows.insert(
+}
+
+#[test]
+fn an_odt_minimum_table_row_keeps_padding_inside_its_height() {
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 1, 1);
+    d.table_row_height_includes_padding = true;
+    d.table_padding.insert(
         table,
-        vec![Some(RowHeight {
-            pt: 40.0,
-            exact: true,
-        })],
+        CellPadding {
+            top_pt: 14.175,
+            bottom_pt: 14.175,
+            ..Default::default()
+        },
     );
-    assert_eq!(
-        height(&d),
-        40.0,
-        "an exact height already includes the cell padding"
+    d.table_rows
+        .insert(table, vec![Some(RowHeight { pt: 85.04, exact: false })]);
+
+    let height = lay(&d).pages[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Cell { height_pt, .. } => Some(*height_pt),
+            _ => None,
+        })
+        .unwrap();
+    assert!((height - 85.04).abs() < 0.01);
+}
+
+#[test]
+fn an_exact_docx_row_adds_only_bottom_cell_padding_to_its_height() {
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 1, 1);
+    d.table_rows
+        .insert(table, vec![Some(RowHeight { pt: 40.0, exact: true })]);
+    d.table_padding.insert(
+        table,
+        CellPadding {
+            bottom_pt: 10.0,
+            ..Default::default()
+        },
     );
+
+    let height = |d: &Document| {
+        lay(d).pages[0]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                Item::Cell { height_pt, .. } => Some(*height_pt),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(height(&d), 50.0);
+
+    d.table_padding.insert(
+        table,
+        CellPadding {
+            top_pt: 10.0,
+            ..Default::default()
+        },
+    );
+    assert_eq!(height(&d), 40.0);
 }
 
 /// A table's rules take their own width in each row: a 0.75pt grid's

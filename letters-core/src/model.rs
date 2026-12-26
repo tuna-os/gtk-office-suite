@@ -904,6 +904,10 @@ pub struct Document {
     /// row that sizes to its content), as the file gave them.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub table_rows: std::collections::BTreeMap<u32, Vec<Option<RowHeight>>>,
+    /// Whether a row's declared height already includes its cell padding,
+    /// as ODF's `style:min-row-height` does (unlike OOXML's `w:trHeight`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub table_row_height_includes_padding: bool,
     /// Each table's merged cells, by table id: a cell that spans more than
     /// one row or column, and the grid positions it covers. A covered
     /// position keeps its (empty) paragraph, so the grid stays whole.
@@ -1215,6 +1219,7 @@ impl Document {
             comments: Vec::new(),
             table_columns: Default::default(),
             table_rows: Default::default(),
+            table_row_height_includes_padding: false,
             table_spans: Default::default(),
             table_fills: Default::default(),
             table_padding: Default::default(),
