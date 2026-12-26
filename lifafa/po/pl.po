@@ -858,9 +858,12 @@ msgid "Empty"
 msgstr "Opróżnij"
 
 #, fuzzy
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
 msgstr[0] ""
 "Wszystkie wiadomości z tego katalogu zostaną trwale usunięte z serwera. Tej "
 "czynności nie można cofnąć."
@@ -872,10 +875,9 @@ msgstr[2] ""
 "czynności nie można cofnąć."
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
-msgstr ""
-"Wszystkie wiadomości z tego katalogu zostaną trwale usunięte z serwera. Tej "
-"czynności nie można cofnąć."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
+msgstr "Wszystkie wiadomości z tego katalogu zostaną trwale usunięte z serwera.\nTej czynności nie można cofnąć."
 
 msgid "Empty Trash in Every Account?"
 msgstr ""
@@ -885,17 +887,18 @@ msgstr ""
 
 #, fuzzy
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
 "Wszystkie wiadomości z tego katalogu zostaną trwale usunięte z serwera. Tej "
 "czynności nie można cofnąć."
 
 #, fuzzy
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "Znajdź w wiadomości"
-msgstr[1] "Znajdź w wiadomości"
-msgstr[2] "Znajdź w wiadomości"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{n} wiadomość"
+msgstr[1] "{n} wiadomości"
+msgstr[2] "{n} wiadomości"
 
 msgid ""
 "The forward of filter {rule} was refused. The message stays where it is and "
@@ -8991,6 +8994,10 @@ msgstr "Wyświetl w wiadomości"
 msgid "Beside each folder's unread count."
 msgstr ""
 
+#, fuzzy
+msgid "Show unread counts on Trash and Junk"
+msgstr "Wyszukaj katalogi"
+
 msgid "Highlight only new unread mail"
 msgstr ""
 
@@ -11588,6 +11595,13 @@ msgstr "Zbiorcza skrzynka odbiorcza w jasnym motywie"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#, fuzzy
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "Znajdź w wiadomości"
+#~ msgstr[1] "Znajdź w wiadomości"
+#~ msgstr[2] "Znajdź w wiadomości"
 
 #, fuzzy
 #~ msgid "Copying the code…"

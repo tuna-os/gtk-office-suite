@@ -803,9 +803,12 @@ msgid "Empty"
 msgstr "Svuota"
 
 #, fuzzy
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
 msgstr[0] ""
 "Ogni messaggio in essa verrà cancellato dal server. Questa azione non può "
 "essere annullata."
@@ -814,10 +817,9 @@ msgstr[1] ""
 "essere annullata."
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
-msgstr ""
-"Ogni messaggio in essa verrà cancellato dal server. Questa azione non può "
-"essere annullata."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
+msgstr "Ogni messaggio in essa verrà cancellato dal server.\nQuesta azione non può essere annullata."
 
 msgid "Empty Trash in Every Account?"
 msgstr "Svuotare il Cestino in tutti gli account?"
@@ -826,16 +828,15 @@ msgid "Empty Junk in Every Account?"
 msgstr "Svuotare Indesiderata in ogni account?"
 
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
-msgstr ""
-"Ogni messaggio in essi verrà cancellato dal server. Questa azione non può "
-"essere annullata."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
+msgstr "Ogni messaggio in essi verrà cancellato dal server.\nQuesta azione non può essere annullata."
 
 #, fuzzy
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "Trova nel messaggio"
-msgstr[1] "Trova nel messaggio"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{n} messaggio"
+msgstr[1] "{n} messaggi"
 
 msgid ""
 "The forward of filter {rule} was refused. The message stays where it is and "
@@ -8527,6 +8528,10 @@ msgstr "Mostra messaggio"
 msgid "Beside each folder's unread count."
 msgstr ""
 
+#, fuzzy
+msgid "Show unread counts on Trash and Junk"
+msgstr "Tutto tranne Cestino e Posta indesiderata"
+
 msgid "Highlight only new unread mail"
 msgstr "Evidenzia solo la nuova posta non letta"
 
@@ -11049,6 +11054,12 @@ msgstr "La posta in arrivo unificata in modalità chiara"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#, fuzzy
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "Trova nel messaggio"
+#~ msgstr[1] "Trova nel messaggio"
 
 #, fuzzy
 #~ msgid ""

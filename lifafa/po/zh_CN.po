@@ -775,14 +775,18 @@ msgstr "要清空“{name}”吗？"
 msgid "Empty"
 msgstr "清空"
 
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
-msgstr[0] "{count} 封邮件将从服务器上删除。此操作无法撤销。"
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
+msgstr[0] "{count} 封邮件将从服务器上删除。\n此操作无法撤销。"
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
-msgstr "其中的所有邮件都将从服务器上删除。此操作无法撤销。"
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
+msgstr "其中的所有邮件都将从服务器上删除。\n此操作无法撤销。"
 
 msgid "Empty Trash in Every Account?"
 msgstr "要清空所有账户的垃圾箱吗？"
@@ -791,12 +795,13 @@ msgid "Empty Junk in Every Account?"
 msgstr "要清空所有账户的垃圾邮件吗？"
 
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
-msgstr "其中的所有邮件都将从服务器上删除。此操作无法撤销。"
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
+msgstr "其中的所有邮件都将从服务器上删除。\n此操作无法撤销。"
 
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "{account}：{count} 封邮件"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{count} 封邮件"
 
 #, fuzzy
 msgid ""
@@ -8063,6 +8068,10 @@ msgstr "显示邮件"
 msgid "Beside each folder's unread count."
 msgstr ""
 
+#, fuzzy
+msgid "Show unread counts on Trash and Junk"
+msgstr "此账户（垃圾箱和垃圾邮件除外）"
+
 msgid "Highlight only new unread mail"
 msgstr "仅高亮新的未读邮件"
 
@@ -10470,6 +10479,10 @@ msgstr "浅色模式下的统一收件箱"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "{account}：{count} 封邮件"
 
 #, fuzzy
 #~ msgid ""

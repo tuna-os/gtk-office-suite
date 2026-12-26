@@ -41,6 +41,52 @@
   moved into is indexed again the next time it is opened: it showed only its
   newest 200 until Hylki was restarted.
 
+- **Changed: Trash and Junk have no unread count in the sidebar.** Mail
+  there is on its way out, so, like Sent, they wear no chip, in an account's
+  folders, Favorites or the unified Trash and Junk rows.
+  **Settings → Sidebar → Show unread counts on Trash and Junk** brings the
+  chips back. See
+  [Unread counts on Trash and Junk](docs/DOCUMENTATION.md#unread-counts-on-trash-and-junk).
+
+- **Changed: Empty Trash in Every Account lists the accounts in two
+  columns**, each account on the left and its count on the right, where they
+  were one centered line each with the count run on after the name. The
+  Empty Trash and Empty Junk questions put "This cannot be undone." on a line
+  of its own, and a dialog heading that fits on one line no longer sits in
+  the room of two.
+
+- **Fix: an account rail item named itself after a dialog closed.** Cancel
+  on the Empty Trash question could leave the hover label of the last
+  account in the rail showing until the next click. The label now shows only
+  when the pointer moves over an item, not when GTK reports an enter it
+  makes up itself as a dialog lets go of the pointer.
+
+- **New: an event's own color** (#756, requested by rsx-xp). The event
+  editor has a Color row under Calendar: the calendar's color by default, a
+  palette color or any color, saved as the event's `COLOR`. Google,
+  Microsoft 365 and Exchange drop the color when the event is saved, so there
+  the row is greyed out and says which provider does not support it.
+  iCloud, Nextcloud and Fastmail keep it.
+
+- **New: past events are dimmed** (#760, requested by rsx-xp). Events that
+  have ended are drawn faded, as declined meetings are, in the day, week and
+  month views and the agenda. **Settings → Calendars → Appearance → Dim past
+  events**, on by default, turns it off.
+
+- **Fix: an event's popover selected its title** (#761). Clicking an event
+  showed its title highlighted as if it could be edited, and typing did
+  nothing. The popover now gives the focus to Edit.
+
+- **Fix: the week view's hours jumped between weeks.** A week with more
+  all-day rows than the one before made the strip above the hours taller and
+  pushed the hours down the screen. The view now keeps the hours where they
+  were.
+
+- **Fix: the month view's day popover squeezed its titles** (#762). The
+  popover stayed 320 pixels wide with a wide time column, which left each
+  title a few letters a line. It now grows to fit its titles, up to a width
+  where long ones wrap.
+
 - **Translations:** Brazilian Portuguese (PR #758 by Jeferson Araujo): the
   dialogs for changing or deleting a repeating event.
 
