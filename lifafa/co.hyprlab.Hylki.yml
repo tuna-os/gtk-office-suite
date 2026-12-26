@@ -208,11 +208,17 @@ modules:
   # native/proton-unofficial-sdk submodule), installed under the name the
   # app looks for, hylki-proton. The build has no network, so its modules
   # are the ones the SDK commits in vendor/.
+  #
+  # Go comes from the two archives below, not from the golang SDK extension:
+  # the SDK's go.mod names the Go release whose standard library has the
+  # fixes it needs, GOTOOLCHAIN=local refuses an older one, and the
+  # extension's 25.08 branch trails Go's patch releases by weeks (#3027).
+  # Move both archives together when go.mod asks for a newer Go.
   - name: hylki-proton
     buildsystem: simple
     subdir: native/proton-unofficial-sdk
     build-options:
-      append-path: /usr/lib/sdk/golang/bin
+      prepend-path: /run/build/hylki-proton/go-toolchain/bin
       env:
         GOFLAGS: -mod=vendor
         GOPROXY: 'off'
@@ -234,6 +240,18 @@ modules:
       - type: dir
         path: native/proton-unofficial-sdk
         dest: native/proton-unofficial-sdk
+      - type: archive
+        only-arches:
+          - x86_64
+        url: https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+        sha256: 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+        dest: go-toolchain
+      - type: archive
+        only-arches:
+          - aarch64
+        url: https://go.dev/dl/go1.27.5.linux-arm64.tar.gz
+        sha256: 6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+        dest: go-toolchain
   - name: hylki
     buildsystem: simple
     # Leave the binary as cargo built it, symbol table included, so a crash
