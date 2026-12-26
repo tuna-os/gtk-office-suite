@@ -1249,6 +1249,19 @@ def tables(img=None):
     save(wb, "hyperlink-theme-colors", "Underlined hyperlink blue and followed-hyperlink purple text")
 
     wb, ws = book()
+    # #3120, reduced from the July 2026 fiscal-risks contents list: indent
+    # levels are measured in the workbook's default font, not the cell's.
+    ws.column_dimensions["A"].width = 44
+    for row, (text, levels, size) in enumerate(
+        (("No indent", 0, 11), ("Indent one", 1, 11), ("Indent two", 2, 11), ("Indent six", 6, 11), ("Indent two, 20 pt", 2, 20)),
+        start=1,
+    ):
+        cell = ws.cell(row, 1, text)
+        cell.font = font(size=size)
+        cell.alignment = Alignment(horizontal="left", indent=levels)
+    save(wb, "cell-indent", "Each indent level moves text about one and a half characters right; A5 starts where A3 does")
+
+    wb, ws = book()
     for i, color in enumerate(("FFC7CE", "C6EFCE", "FFEB9C", "BDD7EE"), start=1):
         ws.cell(i, 1, color).fill = PatternFill("solid", fgColor=color)
     save(wb, "fills", "Four cells with pink, green, yellow and blue backgrounds")
