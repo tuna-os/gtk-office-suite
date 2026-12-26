@@ -115,21 +115,21 @@ Body:
 > `a_body_overtakes_a_sweeps_tag_chunks` verifies that the body load moves
 > ahead while the queued chunks keep their order.
 >
-> Verified: `rustfmt --check --edition 2021
-> src/worker/preempt/reader_tests.rs` passes. The focused test did not run
-> because this environment lacks the `poppler-glib` development files needed
-> to build.
+> Verification: Before opening, run `cargo test --locked
+> a_body_overtakes_a_sweeps_tag_chunks` and `rustfmt --check --edition 2021
+> src/worker/preempt/reader_tests.rs`, then replace this instruction with the
+> results.
 >
-> Not verified: test execution or behavior against a live mail server.
+> Not verified: behavior against a live mail server.
 
 To carry only these changes from the suite checkout to an upstream clone, use
-the diff command, keep only the `SetKeywordMany` hunk and the new test in
-`/tmp/set-keyword-many.patch`, then apply that selected patch in the upstream
-checkout:
+the diff command below to make a candidate patch. It includes other changes
+from the sync in these files, so trim it to only the `SetKeywordMany` match-arm
+hunk and the new test before applying it in the upstream checkout:
 
 ```sh
 git diff --relative=lifafa 58225a35^ -- lifafa/src/worker/preempt.rs lifafa/src/worker/preempt/reader_tests.rs > /tmp/set-keyword-many.diff
-git apply /tmp/set-keyword-many.patch
+git apply /tmp/set-keyword-many.diff
 ```
 
 ## Opened
