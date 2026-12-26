@@ -106,6 +106,32 @@ class MatchWordsTest(unittest.TestCase):
         found, _, _ = self.compare.match_words(ref, ours)
         self.assertEqual(found, 0.0)
 
+    def test_a_word_the_page_edge_cut_matches_our_sliver_past_it(self):
+        # tables/hyperlink-overflow-unheaded: the page cuts the link after
+        # "-a" (CI's build: "-ad"); our capture, cut to the same window, keeps
+        # a sliver of the next letter, read as "c".
+        def at(text, left, width):
+            return (text, left + width / 2, 200, ("1", "1", "0"), (left, 195, width, 10))
+
+        ours = [at("httpswwwgovukgovernmentpublicationsplanninginspectorateac", 188, 455)]
+        for tail in ("planninginspectoratea", "planninginspectoratead"):
+            ref = [
+                at("https", 188, 35),
+                at("wwwgovukgovernment", 230, 150),
+                at("publications", 390, 80),
+                at(tail, 478, 164),
+            ]
+            found, _, lost = self.compare.match_words(ref, ours)
+            self.assertEqual((found, lost), (1.0, 0), tail)
+        # The page's first words were not read at all.
+        ref = [at("publications", 390, 80), at("planninginspectoratea", 478, 164)]
+        self.assertEqual(self.compare.match_words(ref, ours)[0], 1.0)
+        # Text that ends short of where ours does was not cut there, and a
+        # different ending is different text.
+        for short in (at("planninginspectoratea", 440, 164), at("planninginspectorxy", 478, 164)):
+            found, _, _ = self.compare.match_words([short], ours)
+            self.assertEqual(found, 0.0, short[0])
+
     def test_a_shifted_page_still_reports_its_shift(self):
         ref = [word("alpha", 100, 100), word("beta", 200, 100)]
         ours = [word("alpha", 100, 112), word("beta", 200, 112)]

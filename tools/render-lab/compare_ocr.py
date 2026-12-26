@@ -319,6 +319,52 @@ def join_matches(ref, ours, dist, taken):
             taken.update(run)
 
 
+# How far (1x px) apart two reads' right ends, or their rows, may be and
+# still be text cut at the same page edge; and how much of the cut word the
+# two sides must share.
+CUT_TOL = 8.0
+
+CUT_MIN_CHARS = 8
+
+
+def cut_matches(ref, ours, dist, taken):
+    """Pair the text LibreOffice's page edge cut through with our read of
+    it. Our capture is cut to the same window, within a pixel or so, so each
+    side may keep a different sliver of the next letter: the page's
+    "planninginspectorate-a" (or "-ad") against our "-ac"
+    (tables/hyperlink-overflow-unheaded).
+
+    Only the reference's rightmost read can be cut, one of ours must end
+    where it does, and the two must end in the same text once at most the
+    last letter of each is dropped. The other unpaired reference words that
+    ours holds, inside its box, then pair with it too. Updates `dist` and
+    `taken` as join_matches does."""
+
+    def end(w):
+        return w[4][0] + w[4][2]
+
+    if not ref:
+        return
+    i = max(range(len(ref)), key=lambda k: end(ref[k]))
+    if i in dist:
+        return
+    last = ref[i]
+    for j, o in enumerate(ours):
+        gap = abs(end(o) - end(last))
+        if j in taken or gap > CUT_TOL or abs(o[2] - last[2]) > CUT_TOL:
+            continue
+        tails = [t for t in (last[0], last[0][:-1]) if len(t) >= CUT_MIN_CHARS]
+        if not any(stem.endswith(t) for stem in (o[0], o[0][:-1]) for t in tails):
+            continue
+        dist[i] = gap
+        taken.add(j)
+        for k, w in enumerate(ref):
+            inside = o[4][0] - CUT_TOL <= w[4][0] and abs(o[2] - w[2]) <= CUT_TOL
+            if k not in dist and inside and w[0] in o[0]:
+                dist[k] = gap
+        return
+
+
 # Two reads of the reference are of the same glyphs when their boxes overlap
 # this much (intersection over union), and ours is at the same place within
 # the distance union_words calls the same word (1x px).
@@ -482,6 +528,7 @@ def match_words(ref, ours, reread=None, detail=None, glyphs_agree=None):
             dist[i] = d
             taken.add(j)
     join_matches(ref, ours, dist, taken)
+    cut_matches(ref, ours, dist, taken)
     found, counted, disp = 0, 0, []
     per_line = {}
     line_words = {}
