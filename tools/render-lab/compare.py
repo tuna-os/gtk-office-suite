@@ -426,7 +426,8 @@ def align(app, lo_path, ours_path, page_window=False):
     LibreOffice's, so cells line up and every metric compares layout within
     the grid. For an unruled reference and an unclipped capture, compare
     ink bounding boxes after removing the screen's header bands; neither
-    side then has a frame defining the used range's whitespace.
+    side then has a frame defining the used range's whitespace. A ruled,
+    unheaded reference cut at the paper's edge is compared unresampled.
     """
     ref_raw = load(lo_path)
     if app != "tables":
@@ -480,7 +481,24 @@ def align(app, lo_path, ours_path, page_window=False):
         v_complete = len(ys_c) and ys_c.max() < cells.height - 1
         ref_h_clipped = len(xs_r) and xs_r.max() >= ref_raw.width - 4
         ours_h_clipped = len(xs_c) and xs_c.max() >= cells.width - 4 and ours.width >= 960
-        if complete and not ruled:
+        if ruled and ref_h_clipped and not ours_h_clipped and len(xs):
+            # A ruled sheet whose column runs off the paper (#3120): compare
+            # cells with cells, from the first ink on each side (our empty
+            # column A goes with the headings). Nothing is resampled: the
+            # reference prints at 100% (lo_render.unscaled_copy), and our
+            # capture need not end at the printed page's last row. So the
+            # size of our grid is not measured. Rows only one side draws
+            # stay, against blank paper.
+            shown = cells.crop(
+                (xs.min(), ys.min(), min(cells.width, xs.min() + ref.width), ys.max() + 1)
+            )
+            size = (ref.width, max(ref.height, shown.height))
+            ours = Image.new("RGB", size, "white")
+            ours.paste(shown, (0, 0))
+            page = Image.new("RGB", size, "white")
+            page.paste(ref, (0, 0))
+            ref, scale = page, None
+        elif complete and not ruled:
             ours = cells.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
             scale = (ours.width / ref.width + ours.height / ref.height) / 2
         elif v_complete and not ruled and ref_h_clipped and ours_h_clipped:
