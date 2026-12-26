@@ -302,6 +302,24 @@ class ArtifactReport(unittest.TestCase):
         self.assertEqual([item["name"] for item in found[:2]], ["until", "since"])
         self.assertEqual(len(found), 100)
 
+    def test_fetch_deduplicates_artifacts_that_shift_between_pages(self):
+        first_page = [dict(artifact("shared", "2026-12-12T00:00:00Z"), id=1)]
+        first_page.extend(dict(artifact(f"first-{i}", "2026-12-12T00:00:00Z"), id=i + 2)
+                          for i in range(99))
+        second_page = [first_page[0]]
+        second_page.extend(dict(artifact(f"second-{i}", "2026-12-12T00:00:00Z"), id=i + 101)
+                           for i in range(99))
+        pages = {
+            1: {"total_count": 200, "artifacts": first_page},
+            2: {"total_count": 200, "artifacts": second_page},
+        }
+
+        found, total = m.fetch_artifacts(
+            date(2026, 12, 12), date(2026, 12, 12), lambda page: pages[page], 2)
+        self.assertEqual(total, 200)
+        self.assertEqual(len(found), 199)
+        self.assertEqual(sum(item["name"] == "shared" for item in found), 1)
+
     def test_fetch_fails_instead_of_returning_partial_data_at_cap(self):
         calls = []
 

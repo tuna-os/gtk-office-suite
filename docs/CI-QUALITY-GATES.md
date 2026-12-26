@@ -48,11 +48,13 @@ gh workflow run ci-metrics.yml -f report=artifacts -f since=YYYY-MM-DD -f until=
 ```
 
 Both dates are included and are UTC. The report is in the run's summary and
-the `ci-metrics-report` artifact. The issue #3116 baseline was 71,991 artifacts
-(1.3 GB) from 2026-12-12 through 2026-12-25; compare it with the after window
-2026-12-27 through 2027-01-09. Older artifacts still using 90-day retention
-remain until they expire, so compare artifacts created per day and their
-retention, not only the repository-wide total.
+the `ci-metrics-report` artifact. The issue cited a repository-wide snapshot
+of 71,991 artifacts (1.3 GB) from the Actions API on 2026-12-18; this is not
+the 14-day before-window total. Measure the before window, 2026-12-12 through
+2026-12-25, and compare it with the after window, 2026-12-27 through
+2027-01-09. Older artifacts still using 90-day retention remain until they
+expire, so compare artifacts created per day and their retention, not only the
+repository-wide total.
 
 Artifact uploads keep `if: always()`: a timed-out or cancelled job can be the
 one whose diagnostics are needed, and retention is now short. Per-cell

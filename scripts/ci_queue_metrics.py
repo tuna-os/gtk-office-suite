@@ -525,6 +525,7 @@ def fetch_artifacts(since, until, get_page, max_requests):
     raises instead of returning a report from incomplete data.
     """
     artifacts = []
+    seen_ids = set()
     total_count = 0
     page = 1
     while True:
@@ -538,7 +539,12 @@ def fetch_artifacts(since, until, get_page, max_requests):
             break
         created_days = [parse_ts(item["created_at"]).astimezone(timezone.utc).date()
                         for item in page_artifacts]
-        artifacts.extend(item for item, day in zip(page_artifacts, created_days) if since <= day <= until)
+        for item, day in zip(page_artifacts, created_days):
+            artifact_id = item.get("id")
+            if since <= day <= until and (artifact_id is None or artifact_id not in seen_ids):
+                artifacts.append(item)
+                if artifact_id is not None:
+                    seen_ids.add(artifact_id)
         if all(day < since for day in created_days):
             break
         if len(page_artifacts) < 100 or page * 100 >= data["total_count"]:
