@@ -854,9 +854,12 @@ msgid "Empty"
 msgstr "Άδειασμα"
 
 #, fuzzy
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
 msgstr[0] ""
 "Κάθε μήνυμα σε αυτόν θα διαγραφεί από τον διακομιστή. Αυτή η ενέργεια δεν "
 "αναιρείται."
@@ -865,10 +868,9 @@ msgstr[1] ""
 "αναιρείται."
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
-msgstr ""
-"Κάθε μήνυμα σε αυτόν θα διαγραφεί από τον διακομιστή. Αυτή η ενέργεια δεν "
-"αναιρείται."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
+msgstr "Κάθε μήνυμα σε αυτόν θα διαγραφεί από τον διακομιστή.\nΑυτή η ενέργεια δεν αναιρείται."
 
 msgid "Empty Trash in Every Account?"
 msgstr "Άδειασμα κάδου σε όλους τους λογαριασμούς;"
@@ -877,16 +879,15 @@ msgid "Empty Junk in Every Account?"
 msgstr "Άδειασμα ανεπιθύμητων σε όλους τους λογαριασμούς;"
 
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
-msgstr ""
-"Κάθε μήνυμα σε αυτούς θα διαγραφεί από τον διακομιστή. Αυτό δεν μπορεί να "
-"αναιρεθεί."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
+msgstr "Κάθε μήνυμα σε αυτούς θα διαγραφεί από τον διακομιστή.\nΑυτό δεν μπορεί να αναιρεθεί."
 
 #, fuzzy
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "{n} μη αναγνωσμένο μήνυμα"
-msgstr[1] "{n} μη αναγνωσμένα μηνύματα"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{n} μήνυμα"
+msgstr[1] "{n} μηνύματα"
 
 #, fuzzy
 msgid ""
@@ -8667,6 +8668,10 @@ msgstr "Εμφάνιση στο μήνυμα"
 msgid "Beside each folder's unread count."
 msgstr ""
 
+#, fuzzy
+msgid "Show unread counts on Trash and Junk"
+msgstr "Όλοι οι φάκελοι (εκτός από Κάδο και Ανεπιθύμητα)"
+
 msgid "Highlight only new unread mail"
 msgstr "Επισήμανση μόνο νέας μη αναγνωσμένης αλληλογραφίας"
 
@@ -11249,6 +11254,12 @@ msgstr "Τα ενοποιημένα εισερχόμενα σε φωτεινή �
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#, fuzzy
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "{n} μη αναγνωσμένο μήνυμα"
+#~ msgstr[1] "{n} μη αναγνωσμένα μηνύματα"
 
 #, fuzzy
 #~ msgid ""

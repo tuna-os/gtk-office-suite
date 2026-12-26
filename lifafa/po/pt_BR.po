@@ -798,20 +798,19 @@ msgstr "Esvaziar «{name}»?"
 msgid "Empty"
 msgstr "Esvaziar"
 
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
-msgstr[0] ""
-"{count} mensagem será apagada do servidor. Esta ação não pode ser desfeita."
-msgstr[1] ""
-"{count} mensagens serão apagadas do servidor. Esta ação não pode ser "
-"desfeita."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
+msgstr[0] "{count} mensagem será apagada do servidor.\nEsta ação não pode ser desfeita."
+msgstr[1] "{count} mensagens serão apagadas do servidor.\nEsta ação não pode ser desfeita."
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
-msgstr ""
-"Todas as mensagens da pasta serão excluídas do servidor. Esta ação não pode "
-"ser desfeita."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
+msgstr "Todas as mensagens da pasta serão excluídas do servidor.\nEsta ação não pode ser desfeita."
 
 msgid "Empty Trash in Every Account?"
 msgstr "Esvaziar a Lixeira de todas as contas?"
@@ -820,15 +819,14 @@ msgid "Empty Junk in Every Account?"
 msgstr "Esvaziar o Spam de todas as contas?"
 
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
-msgstr ""
-"Todas as mensagens nessas pastas serão excluídas do servidor. Esta ação não "
-"pode ser desfeita."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
+msgstr "Todas as mensagens nessas pastas serão excluídas do servidor.\nEsta ação não pode ser desfeita."
 
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "{account}: {count} mensagem"
-msgstr[1] "{account}: {count} mensagens"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{count} mensagem"
+msgstr[1] "{count} mensagens"
 
 #, fuzzy
 msgid ""
@@ -8549,6 +8547,10 @@ msgstr "Mostrar mensagem"
 msgid "Beside each folder's unread count."
 msgstr ""
 
+#, fuzzy
+msgid "Show unread counts on Trash and Junk"
+msgstr "Esta conta (exceto Lixeira e Spam)"
+
 msgid "Highlight only new unread mail"
 msgstr "Destacar apenas as novas mensagens não lidas"
 
@@ -11091,6 +11093,11 @@ msgstr "A caixa de entrada unificada no modo claro"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "{account}: {count} mensagem"
+#~ msgstr[1] "{account}: {count} mensagens"
 
 #, fuzzy
 #~ msgid ""

@@ -795,21 +795,19 @@ msgstr "Leeg “{name}”?"
 msgid "Empty"
 msgstr "Legen"
 
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
-msgstr[0] ""
-"Het {count} bericht wordt van de server verwijderd. Dit kan niet ongedaan "
-"worden gemaakt."
-msgstr[1] ""
-"{count} berichten worden van de server verwijderd. Dit kan niet ongedaan "
-"worden gemaakt."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
+msgstr[0] "Het {count} bericht wordt van de server verwijderd.\nDit kan niet ongedaan worden gemaakt."
+msgstr[1] "{count} berichten worden van de server verwijderd.\nDit kan niet ongedaan worden gemaakt."
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
-msgstr ""
-"Elk bericht daarin wordt van de server verwijderd. Dit kan niet ongedaan "
-"worden gemaakt."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
+msgstr "Elk bericht daarin wordt van de server verwijderd.\nDit kan niet ongedaan worden gemaakt."
 
 msgid "Empty Trash in Every Account?"
 msgstr "Prullenbak in elk account legen?"
@@ -818,15 +816,14 @@ msgid "Empty Junk in Every Account?"
 msgstr "Junk in elk account legen?"
 
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
-msgstr ""
-"Elk bericht daarin wordt van de server verwijderd. Dit kan niet ongedaan "
-"worden gemaakt."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
+msgstr "Elk bericht daarin wordt van de server verwijderd.\nDit kan niet ongedaan worden gemaakt."
 
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "{account}: {count} bericht"
-msgstr[1] "{account}: {count} berichten"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{count} bericht"
+msgstr[1] "{count} berichten"
 
 #, fuzzy
 msgid ""
@@ -8544,6 +8541,10 @@ msgstr "Toon bericht"
 msgid "Beside each folder's unread count."
 msgstr ""
 
+#, fuzzy
+msgid "Show unread counts on Trash and Junk"
+msgstr "Dit account (behalve Prullenbak en Junk)"
+
 msgid "Highlight only new unread mail"
 msgstr "Markeer alleen nieuwe, ongelezen e-mail"
 
@@ -11081,6 +11082,11 @@ msgstr "De uniforme inbox in lichte modus"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "{account}: {count} bericht"
+#~ msgstr[1] "{account}: {count} berichten"
 
 #, fuzzy
 #~ msgid ""
