@@ -52,6 +52,7 @@ use crate::{
             filename_for_mime,
             image::ImageInfoLoader,
         },
+        spell::{DICTIONARY_DIRS, installed_dictionaries},
     },
 };
 
@@ -125,6 +126,8 @@ mod imp {
         #[template_child]
         pub(super) message_entry: TemplateChild<sourceview::View>,
         #[template_child]
+        spell_language_menu: TemplateChild<gio::Menu>,
+        #[template_child]
         attach_button: TemplateChild<gtk::Button>,
         #[template_child]
         send_button: TemplateChild<gtk::Button>,
@@ -162,6 +165,9 @@ mod imp {
         /// Whether misspelled words are underlined.
         #[property(get, set)]
         spell_checking_enabled: Cell<bool>,
+        /// The name of the spelling dictionary, or empty to follow the locale.
+        #[property(get, set)]
+        spell_checking_language: RefCell<String>,
         completion: CompletionPopover,
         /// The current composer state.
         #[property(get = Self::current_composer_state)]
@@ -221,6 +227,10 @@ mod imp {
                 "message-toolbar.spell-checking",
                 "spell-checking-enabled",
             );
+            klass.install_property_action(
+                "message-toolbar.spell-language",
+                "spell-checking-language",
+            );
         }
 
         fn instance_init(obj: &InitializingObject<Self>) {
@@ -258,16 +268,19 @@ mod imp {
                     .bind("spell-checking-enabled", &*obj, "spell-checking-enabled")
                     .build();
 
+                application
+                    .settings()
+                    .bind("spell-checking-language", &*obj, "spell-checking-language")
+                    .build();
+
                 obj.connect_spell_checking_enabled_notify(|obj| obj.imp().check_spelling());
-                spawn!(clone!(
-                    #[weak(rename_to = imp)]
-                    self,
-                    async move {
-                        spell_underline::load_dictionary().await;
-                        imp.check_spelling();
-                    }
-                ));
+                obj.connect_spell_checking_language_notify(|obj| obj.imp().load_dictionary());
+                self.load_dictionary();
             }
+
+            // Spelling suggestions and languages.
+            spell_underline::add_suggestion_menu(&*self.message_entry);
+            self.init_spell_language_menu();
 
             // Tab auto-completion.
             self.completion.set_parent(&*self.message_entry);
@@ -724,6 +737,42 @@ mod imp {
             self.update_related_event();
 
             obj.notify_current_composer_state();
+        }
+
+        /// Fill the menu of the spelling languages.
+        fn init_spell_language_menu(&self) {
+            let automatic = gettext("Automatic");
+            let installed = installed_dictionaries(DICTIONARY_DIRS);
+            let choices = std::iter::once((automatic, "")).chain(
+                installed
+                    .iter()
+                    // An underscore would mark a mnemonic.
+                    .map(|name| (name.replace('_', "-"), name.as_str())),
+            );
+
+            for (label, name) in choices {
+                let item = gio::MenuItem::new(Some(&label), None);
+                item.set_action_and_target_value(
+                    Some("message-toolbar.spell-language"),
+                    Some(&name.to_variant()),
+                );
+                self.spell_language_menu.append_item(&item);
+            }
+        }
+
+        /// Load the dictionary of the chosen language, then check the message
+        /// entry with it.
+        fn load_dictionary(&self) {
+            let language = self.spell_checking_language.borrow().clone();
+
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    spell_underline::load_dictionary(language).await;
+                    imp.check_spelling();
+                }
+            ));
         }
 
         /// Underline the misspelled words of the message entry.

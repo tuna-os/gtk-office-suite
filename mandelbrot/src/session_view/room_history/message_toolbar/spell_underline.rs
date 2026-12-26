@@ -1,43 +1,234 @@
-//! The underlines under the misspelled words of the composer (#3268).
+//! The underlines under the misspelled words of the composer, and the
+//! suggestions for them in its context menu (#3268).
 
-use std::sync::OnceLock;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use gtk::{gio, glib, pango, prelude::*};
+use gtk::{gdk, gio, glib, pango, prelude::*};
 use suite_common_core::language::Checker;
 use tracing::error;
 
-use crate::utils::spell::{DICTIONARY_DIRS, ZspellChecker, char_range};
+use crate::utils::spell::{DICTIONARY_DIRS, Latest, ZspellChecker, char_range};
 
 /// The name of the tag of a misspelled word.
 const TAG_NAME: &str = "misspelled";
 
-/// The dictionary of the user's language, once loaded, if there is one.
-static CHECKER: OnceLock<Option<ZspellChecker>> = OnceLock::new();
+thread_local! {
+    /// The dictionary of the chosen language, if there is one.
+    static DICTIONARY: Latest<Option<Arc<ZspellChecker>>> = Latest::default();
+}
 
-/// Load the dictionary of the user's language, off the main thread.
-pub(super) async fn load_dictionary() {
-    let locales = glib::language_names();
-    let result = gio::spawn_blocking(move || {
-        CHECKER.get_or_init(|| {
+/// Load the dictionary called `language`, or the one of the user's locale if it
+/// is empty, off the main thread.
+///
+/// This returns once the latest language asked for is loaded.
+pub(super) async fn load_dictionary(language: String) {
+    let dictionary = DICTIONARY.with(Clone::clone);
+
+    dictionary.request(&language, || {
+        let locales = glib::language_names();
+        let choice = language.clone();
+        let load = gio::spawn_blocking(move || {
             let locales = locales
                 .iter()
                 .map(glib::GString::as_str)
                 .collect::<Vec<_>>();
-            ZspellChecker::load(DICTIONARY_DIRS, &locales)
+            ZspellChecker::load_choice(DICTIONARY_DIRS, &choice, &locales).map(Arc::new)
         });
-    })
-    .await;
 
-    if result.is_err() {
-        error!("Could not load the spelling dictionary");
-    }
+        async move {
+            load.await.unwrap_or_else(|_| {
+                error!("Could not load the spelling dictionary");
+                None
+            })
+        }
+    });
+
+    dictionary.settle().await;
+}
+
+/// The dictionary to check with, once loaded.
+fn checker() -> Option<Arc<ZspellChecker>> {
+    DICTIONARY.with(Latest::get).flatten()
 }
 
 /// Underline the misspelled words of `buffer`, or remove the underlines if
 /// checking is not `enabled` or there is no dictionary.
 pub(super) fn update(buffer: &gtk::TextBuffer, enabled: bool) {
-    let checker = CHECKER.get().and_then(Option::as_ref);
-    underline(buffer, checker.filter(|_| enabled));
+    let checker = checker();
+    underline(buffer, checker.as_deref().filter(|_| enabled));
+}
+
+/// The underlined word of a buffer that the suggestions of the menu replace.
+struct Target {
+    buffer: gtk::TextBuffer,
+    start: i32,
+    end: i32,
+    word: String,
+}
+
+/// The suggestions in the context menu of a text view.
+#[derive(Clone, Default)]
+struct SuggestionMenu {
+    model: gio::Menu,
+    target: Rc<RefCell<Option<Target>>>,
+}
+
+impl SuggestionMenu {
+    /// Add the suggestions to the context menu of `view`.
+    fn new(view: &gtk::TextView) -> Self {
+        let menu = Self::default();
+        view.set_extra_menu(Some(&menu.model));
+
+        let replace = gio::SimpleAction::new("replace", Some(glib::VariantTy::STRING));
+        let target = menu.target.clone();
+        replace.connect_activate(move |_, suggestion| {
+            if let (Some(target), Some(suggestion)) =
+                (target.take(), suggestion.and_then(glib::Variant::str))
+            {
+                replace_word(&target, suggestion);
+            }
+        });
+        let actions = gio::SimpleActionGroup::new();
+        actions.add_action(&replace);
+        view.insert_action_group("spelling", Some(&actions));
+
+        menu
+    }
+
+    /// Offer the corrections of the underlined word at `iter`, if there is one.
+    ///
+    /// With `or_before`, the word that ends at `iter` counts too, as for the
+    /// cursor after a word.
+    fn fill(
+        &self,
+        buffer: &gtk::TextBuffer,
+        iter: Option<gtk::TextIter>,
+        or_before: bool,
+        checker: Option<&ZspellChecker>,
+    ) {
+        self.model.remove_all();
+        self.target.take();
+
+        let (Some(mut start), Some(checker), Some(tag)) =
+            (iter, checker, buffer.tag_table().lookup(TAG_NAME))
+        else {
+            return;
+        };
+        let found = start.has_tag(&tag)
+            || (or_before && start.ends_tag(Some(&tag)) && start.backward_char());
+        if !found {
+            return;
+        }
+
+        let mut end = start;
+        if !start.starts_tag(Some(&tag)) {
+            start.backward_to_tag_toggle(Some(&tag));
+        }
+        end.forward_to_tag_toggle(Some(&tag));
+        let word = buffer.slice(&start, &end, true).to_string();
+
+        let section = gio::Menu::new();
+        for suggestion in checker.suggestions(&word) {
+            let item = gio::MenuItem::new(Some(&suggestion), None);
+            item.set_action_and_target_value(
+                Some("spelling.replace"),
+                Some(&suggestion.to_variant()),
+            );
+            section.append_item(&item);
+        }
+
+        if section.n_items() > 0 {
+            self.model.append_section(None, &section);
+            self.target.replace(Some(Target {
+                buffer: buffer.clone(),
+                start: start.offset(),
+                end: end.offset(),
+                word,
+            }));
+        }
+    }
+
+    /// [`Self::fill`] for the word under the point of `view`.
+    fn fill_at_point(&self, view: &gtk::TextView, x: f64, y: f64) {
+        #[allow(clippy::cast_possible_truncation)]
+        let (x, y) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+        let iter = view.iter_at_location(x, y);
+        self.fill(&view.buffer(), iter, false, checker().as_deref());
+    }
+
+    /// [`Self::fill`] for the word at the cursor of `view`.
+    fn fill_at_cursor(&self, view: &gtk::TextView) {
+        let buffer = view.buffer();
+        let iter = buffer.iter_at_mark(&buffer.get_insert());
+        self.fill(&buffer, Some(iter), true, checker().as_deref());
+    }
+}
+
+/// Replace the word of `target`, as a single step to undo, if it is still
+/// there.
+fn replace_word(target: &Target, replacement: &str) {
+    let buffer = &target.buffer;
+    let mut start = buffer.iter_at_offset(target.start);
+    let mut end = buffer.iter_at_offset(target.end);
+    if buffer.slice(&start, &end, true) != target.word.as_str() {
+        return;
+    }
+
+    buffer.begin_user_action();
+    buffer.delete(&mut start, &mut end);
+    buffer.insert(&mut start, replacement);
+    buffer.end_user_action();
+}
+
+/// Offer corrections of a misspelled word in the context menu of `view`: the
+/// word under the pointer, or at the cursor when the keyboard opens the menu.
+pub(super) fn add_suggestion_menu(view: &impl IsA<gtk::TextView>) {
+    let view = view.upcast_ref::<gtk::TextView>();
+    let menu = SuggestionMenu::new(view);
+
+    // These run before the view opens its menu.
+    let click = gtk::GestureClick::builder()
+        .button(gdk::BUTTON_SECONDARY)
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    click.connect_pressed(glib::clone!(
+        #[strong]
+        menu,
+        move |gesture, _, x, y| {
+            if let Some(view) = gesture.widget().and_downcast::<gtk::TextView>() {
+                menu.fill_at_point(&view, x, y);
+            }
+        }
+    ));
+    view.add_controller(click);
+
+    let long_press = gtk::GestureLongPress::builder()
+        .touch_only(true)
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    long_press.connect_pressed(glib::clone!(
+        #[strong]
+        menu,
+        move |gesture, x, y| {
+            if let Some(view) = gesture.widget().and_downcast::<gtk::TextView>() {
+                menu.fill_at_point(&view, x, y);
+            }
+        }
+    ));
+    view.add_controller(long_press);
+
+    let keys = gtk::EventControllerKey::builder()
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    keys.connect_key_pressed(move |controller, key, _, modifiers| {
+        let opens_menu = key == gdk::Key::Menu
+            || (key == gdk::Key::F10 && modifiers.contains(gdk::ModifierType::SHIFT_MASK));
+        if opens_menu && let Some(view) = controller.widget().and_downcast::<gtk::TextView>() {
+            menu.fill_at_cursor(&view);
+        }
+        glib::Propagation::Proceed
+    });
+    view.add_controller(keys);
 }
 
 fn underline(buffer: &gtk::TextBuffer, checker: Option<&ZspellChecker>) {
@@ -105,6 +296,50 @@ mod tests {
 
         underline(&buffer, None);
         assert_eq!(underlined(), [] as [i32; 0]);
+    }
+
+    #[gtk::test]
+    fn a_suggestion_replaces_only_the_word_and_keeps_the_mention() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("en_US.dic"), "2\ncafé\nworld\n").unwrap();
+        std::fs::write(dir.path().join("en_US.aff"), "SET UTF-8\n").unwrap();
+        let checker = ZspellChecker::load(&[dir.path().to_str().unwrap()], &["en_US"]).unwrap();
+
+        let view = gtk::TextView::new();
+        let menu = SuggestionMenu::new(&view);
+        let buffer = view.buffer();
+        buffer.set_text("café ");
+        let anchor = buffer.create_child_anchor(&mut buffer.end_iter());
+        buffer.insert(&mut buffer.end_iter(), "wrold café");
+        underline(&buffer, Some(&checker));
+
+        let text = || {
+            let (start, end) = buffer.bounds();
+            buffer.slice(&start, &end, true).to_string()
+        };
+        let fill = |offset, or_before| {
+            let iter = buffer.iter_at_offset(offset);
+            menu.fill(&buffer, Some(iter), or_before, Some(&checker));
+            menu.model.n_items()
+        };
+
+        // A correct word, the mention, and the space after the word.
+        assert_eq!(fill(1, true), 0);
+        assert_eq!(fill(5, true), 0);
+        assert_eq!(fill(12, true), 0);
+        // The pointer past the end of the word is not on it, the cursor is.
+        assert_eq!(fill(11, false), 0);
+        assert_eq!(fill(11, true), 1);
+        assert_eq!(fill(8, false), 1);
+
+        view.activate_action("spelling.replace", Some(&"world".to_variant()))
+            .unwrap();
+        assert_eq!(text(), "café \u{FFFC}world café");
+        assert!(!anchor.is_deleted());
+
+        buffer.undo();
+        assert_eq!(text(), "café \u{FFFC}wrold café");
+        assert!(!anchor.is_deleted());
     }
 }
 // typos:on
