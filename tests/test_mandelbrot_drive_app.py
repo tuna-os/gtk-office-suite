@@ -8,6 +8,7 @@ first run against a real accessibility tree ended in a TypeError.
 `gi` is stubbed, so this needs neither PyGObject nor a display.
 """
 
+import configparser
 import importlib.util
 import json
 import os
@@ -277,6 +278,55 @@ class OpenWarning(DriverTest):
         with self.assertRaisesRegex(SystemExit, "is showing"):
             drive_app.step_absent(self.driver(app), args)
         drive_app.step_absent(self.driver(FakeNode("mandelbrot", "application")), args)
+
+
+class OpenFileStub(unittest.TestCase):
+    """The open-file e2e's default app, and its check of the setup."""
+
+    TYPES = 5
+    # `gio mime`, which writes in several flushed pieces.
+    GIO = r"""gio() {
+        printf 'Default application for "%s": %s\n' "$2" "$DEFAULT"
+        sleep 0.2
+        printf 'Registered applications:\n\t%s\n' "$RECOMMENDED"
+        printf 'Recommended applications:\n\t%s\n' "$RECOMMENDED"
+    }"""
+
+    def register(self, default="open-file-stub.desktop", recommended="open-file-stub.desktop"):
+        with tempfile.TemporaryDirectory() as directory:
+            script = rf"""set -o pipefail; {self.GIO}
+                die() {{ echo "$*"; exit 2; }}
+                eval "$(sed -n '/^register_stub()/,/^}}/p' "$1")"
+                WORK=$2 XDG_DATA_HOME=$2/data XDG_CONFIG_HOME=$2/config
+                RECORDS=$2/opened.jsonl STUB_NAME=Stub
+                register_stub"""
+            run = subprocess.run(
+                ["bash", "-uc", script, "test", OPEN_FILE_E2E, directory],
+                env={**os.environ, "DEFAULT": default, "RECOMMENDED": recommended},
+                capture_output=True,
+                text=True,
+            )
+            apps = pathlib.Path(directory, "config", "mimeapps.list").read_text()
+            return run, apps
+
+    def test_the_setup_check_reads_all_of_gio(self):
+        run, _ = self.register()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_the_stub_is_the_default_and_an_added_app_of_every_type(self):
+        # Without an association the portal's chooser does not offer the stub.
+        _, apps = self.register()
+        groups = configparser.ConfigParser(delimiters="=", interpolation=None)
+        groups.read_string(apps)
+        default, added = groups["Default Applications"], groups["Added Associations"]
+        self.assertEqual(len(default), self.TYPES)
+        self.assertEqual(dict(added), {kind: f"{app};" for kind, app in default.items()})
+
+    def test_a_stub_that_is_not_the_default_or_not_recommended_fails(self):
+        for wrong in ({"default": "other.desktop"}, {"recommended": "other.desktop"}):
+            with self.subTest(**wrong):
+                run, _ = self.register(**wrong)
+                self.assertEqual(run.returncode, 2, run.stderr)
 
 
 class OpenFileCleanup(unittest.TestCase):

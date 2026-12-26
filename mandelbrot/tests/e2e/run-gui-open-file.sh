@@ -127,7 +127,7 @@ drive() { # step args…
 
 # A desktop app that records what it is given. It never runs it.
 register_stub() {
-    local stub=$WORK/open-file-stub types type
+    local stub=$WORK/open-file-stub types type info
     cat >"$stub" <<STUB
 #!/bin/sh
 writable=false
@@ -150,15 +150,26 @@ STUB
         printf 'Exec=%s %%f\n' "$stub"
         printf 'MimeType=%s;\n' "$(IFS=';'; echo "${types[*]}")"
     } >"$XDG_DATA_HOME/applications/open-file-stub.desktop"
+    # Default, and associated: GIO does not read the desktop file's MimeType
+    # without a cache, and the portal's chooser offers only associated apps.
     {
         printf '[Default Applications]\n'
         for type in "${types[@]}"; do
             printf '%s=open-file-stub.desktop\n' "$type"
         done
+        printf '[Added Associations]\n'
+        for type in "${types[@]}"; do
+            printf '%s=open-file-stub.desktop;\n' "$type"
+        done
     } >"$XDG_CONFIG_HOME/mimeapps.list"
     for type in "${types[@]:0:4}"; do
-        XDG_CURRENT_DESKTOP=GNOME gio mime "$type" | head -n 1 | grep -q open-file-stub.desktop ||
+        # All of the output first: `gio` writes it in pieces, and a reader that
+        # stops early kills it with SIGPIPE.
+        info=$(LC_ALL=C XDG_CURRENT_DESKTOP=GNOME gio mime "$type")
+        [[ ${info%%$'\n'*} == *open-file-stub.desktop* ]] ||
             die "the stub is not the default app for $type"
+        [[ $info == *"Recommended applications:"*open-file-stub.desktop* ]] ||
+            die "the stub is not a recommended app for $type"
     done
 }
 
