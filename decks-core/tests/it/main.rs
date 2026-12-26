@@ -34,6 +34,7 @@ mod precedence_resolver;
 mod preset_adjustments;
 mod property;
 mod rich_text;
+mod run_highlight;
 mod run_baseline;
 mod run_caps;
 mod run_letter_spacing;

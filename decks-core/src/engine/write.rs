@@ -409,15 +409,16 @@ fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: 
     }
     let family = style.font_family.as_deref().map(str::trim).filter(|f| !f.is_empty());
     let link = style.link.as_ref().and_then(|target| links.get(target));
-    if style.color.is_some() || family.is_some() || link.is_some() {
+    if style.color.is_some() || style.highlight_color.is_some() || family.is_some() || link.is_some() {
         writer.write_event(Event::Start(r_pr))?;
-        // CT_TextCharacterProperties order: the fill, then a:latin.
-        if let Some(color) = &style.color {
-            writer.write_event(Event::Start(BytesStart::new("a:solidFill")))?;
+        // CT_TextCharacterProperties order: the fill, the highlight, then a:latin.
+        for (tag, color) in [("a:solidFill", &style.color), ("a:highlight", &style.highlight_color)] {
+            let Some(color) = color else { continue };
+            writer.write_event(Event::Start(BytesStart::new(tag)))?;
             let mut clr = BytesStart::new("a:srgbClr");
             clr.push_attribute(("val", color.to_uppercase().as_str()));
             writer.write_event(Event::Empty(clr))?;
-            writer.write_event(Event::End(BytesEnd::new("a:solidFill")))?;
+            writer.write_event(Event::End(BytesEnd::new(tag)))?;
         }
         if let Some(family) = family {
             let mut latin = BytesStart::new("a:latin");

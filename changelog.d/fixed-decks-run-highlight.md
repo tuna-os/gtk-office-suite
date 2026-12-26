@@ -1,0 +1,1 @@
+- Decks draws the highlight colour behind highlighted PowerPoint text, and keeps it when saving as PPTX (#2964).
