@@ -284,8 +284,12 @@ def tables(img=None):
     for row, text in ((1, "Heading"), (4, "Notes"), (7, "Other information"),
                       (10, "Contacts")):
         ws.cell(row, 1, text)
-    c = ws.cell(11, 2, "https://www.gov.uk/government/publications/planning-inspectorate-ad-hoc-analysis-and-statistics")
-    c.hyperlink = "https://www.gov.uk/government/publications/planning-inspectorate-ad-hoc-analysis-and-statistics"
+    # Much wider than column B, but ending well inside the printed page: a
+    # link the page edge cuts leaves part of a word that OCR reads differently
+    # on each side.
+    url = "https://www.gov.uk/government/publications/planning"
+    c = ws.cell(11, 2, url)
+    c.hyperlink = url
     c.font = Font(color="0563C1", underline="single")
     save(wb, "hyperlink-overflow-unheaded",
          "A long underlined hyperlink in B11, wider than column B with empty cells to its right, on an unheaded sheet",

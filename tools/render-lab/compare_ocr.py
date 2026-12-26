@@ -6,7 +6,7 @@ import shutil
 import subprocess
 
 import numpy as np
-from compare_pixels import erase_rules, longest_run
+from compare_pixels import erase_rules
 from PIL import Image
 
 PX_TO_PT = 72.0 / 96.0
@@ -319,149 +319,6 @@ def join_matches(ref, ours, dist, taken):
             taken.update(run)
 
 
-# How far (1x px) a read may end from the page's edge, or sit from its row,
-# and still be the text cut there; and how much of the cut word the two sides
-# must share.
-CUT_TOL = 8.0
-
-CUT_MIN_CHARS = 8
-
-# How far apart (1x px) the two sides' text may start: less than a glyph.
-CUT_LEFT_TOL = 4
-
-# Anything darker than this is text where the edge cuts it: not the screen's
-# light gridlines.
-CUT_INK = 160
-
-# How far from its place a word may be found inside a longer read, as a
-# share of that read's length (proportional fonts).
-CUT_PLACE_TOL = 0.1
-
-# How far (capture px) our text must run on past the window's edge to count as
-# cut there. The window may be off by compare.WINDOW_SNAP_PX, and our text a
-# little wider than LibreOffice's, so an uncut last word overhangs it too:
-# twice that.
-CUT_PAST = 12
-
-# The widest blank (capture px) inside a run of text. A wider one ends it, so
-# that the next column's text is not taken for more of this one.
-CUT_GAP = 3
-
-# An unbroken run of ink this long (capture px), across or down, is a border
-# or an underline, not part of a glyph.
-CUT_RULE_PX = 18
-
-
-def sliced_rows(img, right):
-    """The rows of `img` on which cropping it at column `right` cuts a line of
-    text: a glyph is dark on both sides of the edge, and its line runs on for
-    CUT_PAST or more past it. Ink on both sides alone proves nothing: an edge
-    a pixel or two inside the last glyph of an uncut line has that too. Each
-    line is judged by its own ink, up to the first blank wider than CUT_GAP
-    or vertical border."""
-    none = np.array([], dtype=int)
-    if right < CUT_RULE_PX or right + CUT_PAST >= img.width:
-        return none
-    area = (right - CUT_RULE_PX, 0, min(img.width, right + CUT_RULE_PX), img.height)
-    ink = np.asarray(img.crop(area).convert("L")) < CUT_INK
-    border = longest_run(ink, 0) >= CUT_RULE_PX
-    text = ink & ~border & (longest_run(ink, 1) < CUT_RULE_PX)[:, None]
-    edge = CUT_RULE_PX
-    sliced = np.flatnonzero(text[:, edge - 1] & text[:, edge])
-    # The lines of text at the edge: runs of adjacent rows with ink near it.
-    rows = np.flatnonzero(text[:, edge - CUT_GAP : edge + CUT_PAST].any(axis=1))
-    runs_on = [none]
-    for line in np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1):
-        cut = np.intersect1d(line, sliced)
-        if not cut.size:
-            continue
-        cols = text[line].any(axis=0)
-        last = edge
-        for c in range(edge + 1, text.shape[1]):
-            if border[c] or c - last > CUT_GAP + 1:
-                break
-            if cols[c]:
-                last = c
-        if last - edge >= CUT_PAST:
-            runs_on.append(cut)
-    return np.concatenate(runs_on)
-
-
-def page_cut(ref_grey, ours_grey, edge, rows, box):
-    """`edge` when the evidence says the page cut the text of our read `box`
-    there, else None: our capture's text ran on past that column on this
-    row (`rows`, from sliced_rows), and the reference's ink starts where ours
-    does, so neither side drew more text in front."""
-    left, top, _, height = (int(round(v)) for v in box)
-    if not np.any((rows >= top) & (rows < top + height)):
-        return None
-    area = (max(0, left - CUT_LEFT_TOL), top, int(edge), top + height)
-    starts = []
-    for img in (ref_grey, ours_grey):
-        cols = np.flatnonzero((np.asarray(img.crop(area)) < CUT_INK).any(axis=0))
-        if not cols.size:
-            return None
-        starts.append(cols[0])
-    return edge if abs(int(starts[0]) - int(starts[1])) <= CUT_LEFT_TOL else None
-
-
-def cut_matches(ref, ours, dist, taken, cut):
-    """Pair the text LibreOffice's page edge cut through with our read of
-    it. Our capture is cut to the same window, within a pixel or so, so each
-    side may keep a different sliver of the next letter: the page's
-    "planninginspectorate-a" (or "-ad") against our "-ac"
-    (tables/hyperlink-overflow-unheaded).
-
-    `cut`, called with our read's box, returns where the edge cut that row,
-    or None (`page_cut`, which asks for our text running on past the edge):
-    without it nothing is paired here. A reference word
-    and one of ours must both end at that edge, in the same text once at most
-    the last letter of each is dropped. The row's other unpaired reference
-    words then pair with it too, left to right, each taking its own part of
-    our text at its own place. Updates `dist` and `taken` as join_matches
-    does."""
-
-    def end(w):
-        return w[4][0] + w[4][2]
-
-    def placed(word, o, at):
-        return abs((word[4][0] - o[4][0]) / o[4][2] - at / len(o[0])) <= CUT_PLACE_TOL
-
-    for i, last in enumerate(ref):
-        if i in dist:
-            continue
-        tails = [t for t in (last[0], last[0][:-1]) if len(t) >= CUT_MIN_CHARS]
-        for j, o in enumerate(ours):
-            if j in taken or abs(o[2] - last[2]) > CUT_TOL or abs(end(o) - end(last)) > CUT_TOL:
-                continue
-            # Where the cut word starts in our text.
-            starts = [
-                len(stem) - len(t)
-                for stem in (o[0], o[0][:-1])
-                for t in tails
-                if stem.endswith(t) and placed(last, o, len(stem) - len(t))
-            ]
-            if not starts:
-                continue
-            edge = cut(o[4])
-            if edge is None or max(abs(end(o) - edge), abs(end(last) - edge)) > CUT_TOL:
-                continue
-            gap = abs(end(o) - end(last))
-            dist[i] = gap
-            taken.add(j)
-            head, pos = o[0][: starts[0]], 0
-            for k, w in sorted(enumerate(ref), key=lambda kw: kw[1][4][0]):
-                if k in dist or abs(o[2] - w[2]) > CUT_TOL or w[4][0] < o[4][0] - CUT_TOL:
-                    continue
-                at = head.find(w[0], pos)
-                while at >= 0 and not placed(w, o, at):
-                    at = head.find(w[0], at + 1)
-                if at >= 0:
-                    dist[k] = gap
-                    pos = at + len(w[0])
-            break
-
-
 # Two reads of the reference are of the same glyphs when their boxes overlap
 # this much (intersection over union), and ours is at the same place within
 # the distance union_words calls the same word (1x px).
@@ -582,7 +439,7 @@ def alternate_read(i, ref, dist, glyphs_agree):
     return at if at is not None and glyphs_agree(word[4]) else None
 
 
-def match_words(ref, ours, reread=None, detail=None, glyphs_agree=None, cut=None):
+def match_words(ref, ours, reread=None, detail=None, glyphs_agree=None):
     """(fraction of `ref`'s words found in `ours`, median displacement in
     points, lost lines: `ref` lines of LOST_LINE_MIN_WORDS or more words
     with half or more of them not found).
@@ -602,9 +459,6 @@ def match_words(ref, ours, reread=None, detail=None, glyphs_agree=None, cut=None
     says whether both sides draw the same glyphs there. A printed reference
     word nothing matches is then still found when ours matched a misread of
     it (`alternate_read`) and the glyphs agree, at that read's distance.
-
-    `cut`, when given, is called with one of our words' boxes and says where
-    the page's edge cut that row (`page_cut`), for `cut_matches`.
 
     `reread`, when given, is called with a still unmatched reference word's box
     and returns the word both sides read there on a closer look, or None;
@@ -628,8 +482,6 @@ def match_words(ref, ours, reread=None, detail=None, glyphs_agree=None, cut=None
             dist[i] = d
             taken.add(j)
     join_matches(ref, ours, dist, taken)
-    if cut is not None:
-        cut_matches(ref, ours, dist, taken, cut)
     found, counted, disp = 0, 0, []
     per_line = {}
     line_words = {}
