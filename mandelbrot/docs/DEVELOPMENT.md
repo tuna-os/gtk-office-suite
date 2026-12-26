@@ -182,6 +182,7 @@ when the hook runs.
 | MatrixRTC conformance suite (`matrixrtc/tests/`, ported from matrix-js-sdk, including the Element Call scenarios) | `cargo test --manifest-path matrixrtc/Cargo.toml` | `MatrixRTC conformance tests` |
 | Launch smoke test of the built bundle | `tests/gui/run-flatpak-smoke.sh Mandelbrot.flatpak` | `Flatpak launch smoke test` |
 | Dock icon e2e of the built bundle (Synapse, a bus listener in the place of a dock) | `tests/e2e/run-gui-launcher-entry.sh Mandelbrot.flatpak` | `Mandelbrot dock icon e2e (calls, uploads)` |
+| Open-file e2e of the built bundle (Synapse, a stub default app) | `tests/e2e/run-gui-open-file.sh Mandelbrot.flatpak` | `Mandelbrot open-file e2e` |
 | MatrixRTC live-stack harness (Synapse + LiveKit + `lk-jwt-service`) | see [tests/e2e/README.md](../tests/e2e/README.md) | `MatrixRTC e2e harness` |
 
 ## How we know an update works
@@ -196,6 +197,7 @@ A dependency or runtime update (a Renovate PR or a manual bump) has to get past 
 | `Flatpak build + tests` | the real bundle builds from the manifest and its Meson tests pass; uploads `Mandelbrot-Linux-CI` | every PR, `main` |
 | `Flatpak launch smoke test` | that bundle installs with its runtime, starts on a headless Wayland display (mutter, as upstream Fractal's UI tests), restores sessions through the Secret portal, stays up 20 s, quits cleanly on `app.quit`, and logs no panic, `CRITICAL` or app `ERROR` | every PR, `main` (after the build) |
 | `Mandelbrot dock icon e2e (calls, uploads)` | that bundle, logged in to a local Synapse, broadcasts `com.canonical.Unity.LauncherEntry` out of its sandbox: `urgent` while a call rings, until it is declined or times out, and `progress` while a file is sent, until it is in the room or fails. A listener on the session bus checks the signal; no dock is rendered | every PR, `main` (after the build); not required by the gate |
+| `Mandelbrot open-file e2e` | that bundle, logged in to a local Synapse, opens received DOCX, XLSX and PPTX files, from an unencrypted and an encrypted room, through the portal: the default app gets a read-only copy, a script warns first, and the copies are removed on quit. The default app is a stub, not Letters, Tables or Decks | every PR, `main` (after the build); not required by the gate |
 | `MatrixRTC e2e harness` | real calls between `join_call` clients over Synapse + LiveKit + `lk-jwt-service`: interop, reconnect, restricted SFU, a five-way huddle, a two-homeserver federated call | PRs touching `Cargo.toml`, `Cargo.lock`, `matrixrtc/**`, `src/session/call/**`, `src/session_view/call/**`, `tests/e2e/**`, the manifest or the workflow; nightly; manual dispatch |
 
 Renovate (the repository root's `renovate.json`, rules scoped to `mandelbrot/**`) groups crates that

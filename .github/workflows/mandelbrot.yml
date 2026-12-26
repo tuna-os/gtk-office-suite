@@ -537,6 +537,46 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # Opening received files, end to end (#3281): the bundle from the flatpak
+  # job sends files to an unencrypted and an encrypted room on a local Synapse
+  # (tests/e2e/compose.yml) and opens them through the portal in a stub default
+  # app. Not one of the gate's `needs` yet.
+  open-file-e2e:
+    needs: flatpak
+    name: Mandelbrot open-file e2e
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: Mandelbrot-CI
+      - name: Install flatpak, a headless compositor and the UI driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak mutter dbus jq \
+            gnome-keyring libsecret-tools xdg-desktop-portal xdg-desktop-portal-gnome \
+            xdg-desktop-portal-gtk at-spi2-core python3-gi gir1.2-atspi-2.0 \
+            libglib2.0-bin shared-mime-info
+          # As in the smoke job.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Open received files in the default app
+        env:
+          COMPOSE: docker compose
+        run: mandelbrot/tests/e2e/run-gui-open-file.sh Mandelbrot-CI.flatpak
+      - name: Upload the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mandelbrot-open-file-logs
+          path: mandelbrot/tests/e2e/logs
+          if-no-files-found: warn
+          retention-days: 7
+
   gate:
     name: Mandelbrot gate
     if: always()

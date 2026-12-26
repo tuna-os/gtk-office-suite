@@ -31,6 +31,7 @@ sessions (MSC4143 memberships, MSC4140 delayed leave, MSC4195 SFU auth,
 | `run-gui-url-preview.sh` | Real Flatpak app: a message with a link in an unencrypted room shows the preview made by synapse |
 | `run-gui-background-notification.sh` | Real Flatpak app with its window closed (run in background): one notification per message sent to a DM and a group mention, and the target opens the room |
 | `run-gui-launcher-entry.sh` | Real Flatpak app and a listener on the session bus in the place of a dock: `urgent` while a call rings (declined, timed out) and `progress` while a file is sent (completed, failed) |
+| `run-gui-open-file.sh`  | Real Flatpak app and a stub default app on the host: received office files and a script, from an unencrypted and an encrypted room, opened through the portal; the script warns first, and the decrypted copies are removed on quit |
 | `upload_proxy.py`       | Proxy between the app and the homeserver for `run-gui-launcher-entry.sh`: slows uploads down, or cuts them |
 
 The configs are adapted from element-call's `docker-compose-dev.yml` +
@@ -92,6 +93,13 @@ builds:
 
 ```sh
 ./run-gui-launcher-entry.sh /path/to/Mandelbrot.flatpak
+```
+
+The open-file test needs the same as the dock icon test, with `gio`
+(`libglib2.0-bin`) and `shared-mime-info`. The same workflow runs it:
+
+```sh
+./run-gui-open-file.sh /path/to/Mandelbrot.flatpak
 ```
 
 ### What TEST 1 asserts

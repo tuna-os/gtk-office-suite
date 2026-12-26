@@ -8,10 +8,12 @@ first run against a real accessibility tree ended in a TypeError.
 `gi` is stubbed, so this needs neither PyGObject nor a display.
 """
 
+import configparser
 import importlib.util
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,6 +26,7 @@ DRIVER = TESTS / "gui" / "drive_app.py"
 HARNESS_LIB = TESTS / "e2e" / "harness-lib.sh"
 HEADLESS_SESSION = TESTS / "gui" / "headless-session.sh"
 LAUNCHER_E2E = TESTS / "e2e" / "run-gui-launcher-entry.sh"
+OPEN_FILE_E2E = TESTS / "e2e" / "run-gui-open-file.sh"
 SHOWING = ("showing", "visible")
 
 
@@ -94,6 +97,16 @@ class FakeNode:
     def get_n_actions(self):
         return len(self.actions)
 
+    def get_selection_iface(self):
+        return self if self.role == "list" else None
+
+    def select_child(self, index):
+        self.selected = self.nodes[index]
+        return True
+
+    def get_index_in_parent(self):
+        return self.parent.nodes.index(self)
+
     def get_action_name(self, index):
         return self.actions[index]
 
@@ -162,6 +175,223 @@ class SendAttachment(DriverTest):
         with self.assertRaisesRegex(SystemExit, "still showing"):
             drive_app.step_send_attachment(self.driver(app), self.args)
         self.assertTrue(list(self.dump_dir.iterdir()), "the tree is dumped")
+
+
+LABEL_ACTIONS = ("clipboard.copy", "menu.popup")
+
+
+class AppChooser(DriverTest):
+    """The portal's list of apps: list > list item > label."""
+
+    def chooser(self, label_actions=(), row_actions=()):
+        label = FakeNode("Open File Stub", "label", label_actions)
+        row = FakeNode("", "list item", row_actions, [label])
+        apps = FakeNode("", "list", (), [FakeNode("", "list item"), row])
+        return FakeNode("portal", "application", (), [apps]), apps, row, label
+
+    def test_the_row_of_a_label_is_selected(self):
+        for actions in ((), LABEL_ACTIONS):
+            with self.subTest(actions=actions):
+                app, apps, row, label = self.chooser(label_actions=actions)
+                self.assertTrue(drive_app.select_row(self.driver(app), label))
+                self.assertEqual((apps.selected, label.done), (row, []))
+
+    def test_a_row_that_can_be_activated_is(self):
+        app, apps, row, label = self.chooser(LABEL_ACTIONS, row_actions=("activate",))
+        self.assertTrue(drive_app.select_row(self.driver(app), label))
+        self.assertEqual((apps.selected, row.done, label.done), (row, ["activate"], []))
+
+    def test_a_label_outside_any_row_selects_nothing(self):
+        label = FakeNode("Open File Stub", "label", LABEL_ACTIONS)
+        app = FakeNode("portal", "application", (), [label])
+        self.assertFalse(drive_app.select_row(self.driver(app), label))
+        self.assertEqual(label.done, [])
+
+    def choose(self, app):
+        desktop = FakeNode("desktop", "desktop frame", (), [app])
+        args = types.SimpleNamespace(name="Open File Stub", dump_dir=self.dump_dir, timeout=0.01)
+        with mock.patch.object(drive_app.Atspi, "get_desktop", lambda _: desktop, create=True):
+            return drive_app.step_choose_app(self.driver(app), args)
+
+    def test_the_app_is_chosen_past_a_title_that_names_it(self):
+        _, apps, row, _ = self.chooser(label_actions=LABEL_ACTIONS)
+        title = FakeNode("Open File Stub", "label", LABEL_ACTIONS)
+        confirm = button("Open")
+        app = FakeNode("xdg-desktop-portal-gtk", "application", (), [title, apps, confirm])
+        self.assertEqual(self.choose(app), 0)
+        self.assertEqual((apps.selected, title.done, confirm.done), (row, [], ["click"]))
+
+    def test_a_chooser_without_a_row_for_the_app_is_not_confirmed(self):
+        title = FakeNode("Open File Stub", "label", LABEL_ACTIONS)
+        confirm = button("Open")
+        app = FakeNode("xdg-desktop-portal-gtk", "application", (), [title, confirm])
+        with self.assertRaisesRegex(SystemExit, "no row"):
+            self.choose(app)
+        self.assertEqual(confirm.done, [])
+
+    def test_no_chooser_is_told_apart(self):
+        self.assertEqual(self.choose(FakeNode("xdg-desktop-portal-gtk", "application")), 3)
+
+
+def message(name):
+    open_button = button("Open File")
+    return FakeNode(f"File: {name}", "panel", (), [open_button]), open_button
+
+
+class OpenFile(DriverTest):
+    def test_the_button_of_the_named_file_is_pressed(self):
+        (first, other), (second, wanted) = message("plain-report.docx"), message("plain-report.xlsx")
+        app = FakeNode("mandelbrot", "application", (), [first, second])
+        args = types.SimpleNamespace(name="plain-report.xlsx", timeout=1)
+        drive_app.step_open_file(self.driver(app), args)
+        self.assertEqual((other.done, wanted.done), ([], ["click"]))
+
+    def test_a_message_without_the_button_fails(self):
+        other, _ = message("other.docx")
+        app = FakeNode("mandelbrot", "application", (), [FakeNode("File: a.docx"), other])
+        args = types.SimpleNamespace(name="a.docx", timeout=1)
+        with self.assertRaisesRegex(SystemExit, "no Open File button"):
+            drive_app.step_open_file(self.driver(app), args)
+
+
+class OpenWarning(DriverTest):
+    def warning(self):
+        # Another part of the window has a Cancel too, earlier in the tree.
+        elsewhere, cancel, open_anyway = button("Cancel"), button("Cancel"), button("Open Anyway")
+        dialog = FakeNode("", "dialog", (), [cancel, open_anyway])
+        app = FakeNode("mandelbrot", "application", (), [elsewhere, dialog])
+        for answer in (cancel, open_anyway):
+            answer.on_action = lambda: app.nodes.remove(dialog)
+        return app, elsewhere, cancel, open_anyway
+
+    def test_each_answer_presses_the_button_of_the_warning(self):
+        for answer, expected in (("cancel", (["click"], [])), ("open", ([], ["click"]))):
+            with self.subTest(answer=answer):
+                app, elsewhere, cancel, open_anyway = self.warning()
+                args = types.SimpleNamespace(answer=answer, timeout=1)
+                drive_app.step_answer_warning(self.driver(app), args)
+                self.assertEqual((cancel.done, open_anyway.done), expected)
+                self.assertEqual(elsewhere.done, [])
+
+    def test_absent_fails_only_while_it_shows(self):
+        app, *_ = self.warning()
+        args = types.SimpleNamespace(name="Open Anyway")
+        with self.assertRaisesRegex(SystemExit, "is showing"):
+            drive_app.step_absent(self.driver(app), args)
+        drive_app.step_absent(self.driver(FakeNode("mandelbrot", "application")), args)
+
+
+class OpenFileStub(unittest.TestCase):
+    """The open-file e2e's default app, and its check of the setup."""
+
+    TYPES = 5
+    # `gio mime`, which writes in several flushed pieces.
+    GIO = r"""gio() {
+        printf 'Default application for "%s": %s\n' "$2" "$DEFAULT"
+        sleep 0.2
+        printf 'Registered applications:\n\t%s\n' "$RECOMMENDED"
+        printf 'Recommended applications:\n\t%s\n' "$RECOMMENDED"
+    }"""
+
+    def register(self, default="open-file-stub.desktop", recommended="open-file-stub.desktop"):
+        with tempfile.TemporaryDirectory() as directory:
+            script = rf"""set -o pipefail; {self.GIO}
+                die() {{ echo "$*"; exit 2; }}
+                eval "$(sed -n '/^register_stub()/,/^}}/p' "$1")"
+                WORK=$2 XDG_DATA_HOME=$2/data XDG_CONFIG_HOME=$2/config
+                RECORDS=$2/opened.jsonl STUB_NAME=Stub
+                register_stub"""
+            run = subprocess.run(
+                ["bash", "-uc", script, "test", OPEN_FILE_E2E, directory],
+                env={**os.environ, "DEFAULT": default, "RECOMMENDED": recommended},
+                capture_output=True,
+                text=True,
+            )
+            apps = pathlib.Path(directory, "config", "mimeapps.list").read_text()
+            return run, apps
+
+    def test_the_setup_check_reads_all_of_gio(self):
+        run, _ = self.register()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_the_stub_is_the_default_and_an_added_app_of_every_type(self):
+        # Without an association the portal's chooser does not offer the stub.
+        _, apps = self.register()
+        groups = configparser.ConfigParser(delimiters="=", interpolation=None)
+        groups.read_string(apps)
+        default, added = groups["Default Applications"], groups["Added Associations"]
+        self.assertEqual(len(default), self.TYPES)
+        self.assertEqual(dict(added), {kind: f"{app};" for kind, app in default.items()})
+
+    def test_a_stub_that_is_not_the_default_or_not_recommended_fails(self):
+        for wrong in ({"default": "other.desktop"}, {"recommended": "other.desktop"}):
+            with self.subTest(**wrong):
+                run, _ = self.register(**wrong)
+                self.assertEqual(run.returncode, 2, run.stderr)
+
+
+class OpenFileInnerHalf(unittest.TestCase):
+    """The open-file e2e runs itself again in a new bash, for a private D-Bus."""
+
+    # The script's outer half, with the homeserver and Flatpak stubbed, then
+    # the variables that it set and those that the second bash starts with.
+    SCRIPT = r"""set -u
+        preamble=$(sed -n '/^HARNESS_NAME=/,/^STUB_NAME=/p' "$1")
+        cd "$(dirname "$1")"; eval "$preamble"
+        stack_up() { COMPOSE=docker; }; stack_down() { :; }
+        register() { echo '{"access_token": "token"}'; }
+        create_room() { echo '!room'; }
+        install_bundle() { :; }
+        cd "$2"; BUNDLE=bundle
+        compgen -v >before
+        eval "$(sed -n '/^    LOG_DIR=/,/^    trap - EXIT$/p' "$1")"
+        compgen -v >after
+        preamble=$preamble bash -uc 'cd "$(dirname "$1")"; eval "$preamble"; compgen -v' \
+            inner "$1" >inner"""
+
+    def test_what_the_inner_half_reads_survives_into_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = subprocess.run(
+                ["bash", "-c", self.SCRIPT, "test", OPEN_FILE_E2E, directory],
+                env={**os.environ, "TMPDIR": directory},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            before, after, inner = (
+                set(pathlib.Path(directory, name).read_text().split())
+                for name in ("before", "after", "inner")
+            )
+        _, marker, body = OPEN_FILE_E2E.read_text().partition('\nin_dbus_session "$SCRIPT"')
+        self.assertTrue(marker)
+        code = body + HARNESS_LIB.read_text() + HEADLESS_SESSION.read_text()
+        read = set(re.findall(r"\$\{?[#!]?([A-Za-z_]\w*)", code))
+        handed_over = (after - before) & read
+        self.assertIn("LOG_DIR", handed_over)
+        self.assertEqual(handed_over - inner, set())
+
+
+class OpenFileCleanup(unittest.TestCase):
+    """The driver waits 60 s for an app: only look for one that runs."""
+
+    def cleanup(self, app_pid):
+        script = r"""eval "$(sed -n '/^cleanup()/,/^}/p' "$1")"
+            python3() { echo dumped >&3; }
+            stop_app() { :; }; stop_compositor() { :; }; stack_down() { :; }
+            DRIVE=drive LOG_DIR=logs"""
+        return subprocess.run(
+            ["bash", "-uc", f"exec 3>&1; {script}; {app_pid}; cleanup", "test", OPEN_FILE_E2E],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+
+    def test_the_tree_of_a_running_app_is_dumped(self):
+        self.assertEqual(self.cleanup("APP_PID=$$"), "dumped\n")
+
+    def test_an_app_that_quit_is_not_looked_for(self):
+        self.assertEqual(self.cleanup("true & APP_PID=$!; wait"), "")
+        self.assertEqual(self.cleanup("APP_PID="), "")
 
 
 class Annotations(unittest.TestCase):
