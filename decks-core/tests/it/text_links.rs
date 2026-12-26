@@ -188,3 +188,89 @@ fn a_link_without_an_underline_keeps_none_through_pptx() {
     let mail = by("write");
     assert!(!mail.no_underline && !mail.underline && mail.link.is_some(), "{mail:?}");
 }
+
+/// A one-slide package: a text box and a table cell, each with a link and
+/// a link asking for the text's colour, all `solidFill` 2A2D41, on a theme
+/// whose `hlink` is 003764.
+fn pptx_with_filled_links(path: &std::path::Path) {
+    use std::io::Write;
+    let tx = r#"<a:extLst><a:ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}"><ahyp:hlinkClr xmlns:ahyp="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" val="tx"/></a:ext></a:extLst>"#;
+    let run = |text: &str, inner: &str| {
+        format!(r#"<a:r><a:rPr><a:solidFill><a:srgbClr val="2A2D41"/></a:solidFill><a:hlinkClick r:id="rId9">{inner}</a:hlinkClick></a:rPr><a:t>{text}</a:t></a:r>"#)
+    };
+    let runs = run("theme", "") + &run("text", tx);
+    let slide = format!(
+        r#"<p:sld xmlns:a="a" xmlns:p="p" xmlns:r="r"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="2" name="t"/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm></p:spPr>
+        <p:txBody><a:p>{runs}</a:p></p:txBody></p:sp>
+        <p:graphicFrame><p:xfrm><a:off x="0" y="1905000"/><a:ext cx="1905000" cy="381000"/></p:xfrm><a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="1905000"/></a:tblGrid>
+        <a:tr h="381000"><a:tc><a:txBody><a:p>{runs}</a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#
+    );
+    let rel = |id: &str, kind: &str, target: &str| {
+        format!(r#"<Relationships><Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/></Relationships>"#)
+    };
+    let parts = [
+        ("[Content_Types].xml", "<Types/>".to_string()),
+        ("ppt/presentation.xml", r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#.into()),
+        ("ppt/_rels/presentation.xml.rels", rel("rId1", "slide", "slides/slide1.xml")),
+        ("ppt/theme/theme1.xml", r#"<a:theme xmlns:a="a" name="t"><a:themeElements><a:clrScheme name="c"><a:hlink><a:srgbClr val="003764"/></a:hlink></a:clrScheme></a:themeElements></a:theme>"#.into()),
+        (
+            "ppt/slides/_rels/slide1.xml.rels",
+            rel("rId9", "hyperlink", "https://example.com/")
+                .replace("/>", r#" TargetMode="External"/>"#)
+                .replace("</Relationships>", r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>"#),
+        ),
+        ("ppt/slideLayouts/slideLayout1.xml", r#"<p:sldLayout xmlns:p="p"/>"#.into()),
+        ("ppt/slideLayouts/_rels/slideLayout1.xml.rels", rel("rId1", "slideMaster", "../slideMasters/slideMaster1.xml")),
+        ("ppt/slideMasters/slideMaster1.xml", r#"<p:sldMaster xmlns:p="p"/>"#.into()),
+        ("ppt/slideMasters/_rels/slideMaster1.xml.rels", rel("rId1", "theme", "../theme/theme1.xml")),
+        ("ppt/slides/slide1.xml", slide),
+    ];
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    for (name, body) in parts {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(body.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+/// A linked run is drawn in the theme's hyperlink colour over its own
+/// `solidFill`, as PowerPoint and Impress draw it, unless the link asks
+/// for the text's colour; a save keeps both the fill and that request.
+#[test]
+fn a_link_draws_in_the_theme_hyperlink_colour_and_keeps_its_fill() {
+    let dir = tempfile::tempdir().unwrap();
+    let (first, second) = (dir.path().join("a.pptx"), dir.path().join("b.pptx"));
+    pptx_with_filled_links(&first);
+    let check = |deck: &Deck, what: &str| {
+        let objects = &deck.slides[0].objects;
+        let mut seen = 0;
+        for o in objects {
+            let runs = match o {
+                SlideObject::TextBox { runs, .. } => runs,
+                SlideObject::Table { table, .. } => &table.rows[0][0].runs,
+                _ => continue,
+            };
+            let got: Vec<_> = runs
+                .iter()
+                .map(|r| (r.text.as_str(), r.style.color.as_deref(), r.style.draw_color()))
+                .collect();
+            assert_eq!(
+                got,
+                [("theme", Some("2a2d41"), Some("003764")), ("text", Some("2a2d41"), Some("2a2d41"))],
+                "{what}"
+            );
+            seen += 1;
+        }
+        assert_eq!(seen, 2, "{what}: text box and table");
+    };
+    let deck = decks_core::engine::read_pptx(first.to_str().unwrap()).unwrap();
+    check(&deck, "read");
+    decks_core::engine::write_pptx(second.to_str().unwrap(), &deck).unwrap();
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&second).unwrap()).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("ppt/slides/slide1.xml").unwrap(), &mut xml).unwrap();
+    assert_eq!(xml.matches(r#"val="tx""#).count(), 2, "{xml}");
+    check(&decks_core::engine::read_pptx(second.to_str().unwrap()).unwrap(), "reopened");
+}

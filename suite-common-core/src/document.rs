@@ -41,6 +41,15 @@ pub enum VertAlign {
     Subscript,
 }
 
+/// What a linked run is painted in, as DrawingML says it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LinkPaint {
+    /// The theme's hyperlink colour (`a:hlink`), RRGGBB hex.
+    Theme(String),
+    /// The run's own text colour (`ahyp:hlinkClr val="tx"`).
+    Text,
+}
+
 /// Character formatting every app can show. `Default` is unstyled text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -71,6 +80,10 @@ pub struct RunStyle {
     pub code: bool,
     /// Hyperlink target.
     pub link: Option<String>,
+    /// What a linked run is painted in, where its file says; `color` stays
+    /// the run's own, for when the link is gone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link_paint: Option<LinkPaint>,
     /// Font family name; None is the document's default.
     pub font_family: Option<String>,
     /// Font size in half-points (24 is 12pt); None is the default.
@@ -89,6 +102,16 @@ pub struct RunStyle {
     /// tightens): DrawingML `spc`. None is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub letter_spacing_cpt: Option<i32>,
+}
+
+impl RunStyle {
+    /// The colour the run is drawn in, RRGGBB hex; None is the default.
+    pub fn draw_color(&self) -> Option<&str> {
+        match (&self.link, &self.link_paint) {
+            (Some(_), Some(LinkPaint::Theme(hlink))) => Some(hlink),
+            _ => self.color.as_deref(),
+        }
+    }
 }
 
 impl RunStyle {
