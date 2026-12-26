@@ -19,6 +19,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
     '.github/workflows/ci-metrics.yml':
         - 'actions/checkout@v7.0.1'
+        - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/ci.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'

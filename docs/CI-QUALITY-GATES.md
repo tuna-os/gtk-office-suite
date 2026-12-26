@@ -36,18 +36,34 @@ with its reason.
 
 ### Measuring a change to CI
 
-`ci-metrics.yml` (manual, read-only) reports job-minutes per day, jobs per run,
-failure rate, wall time, peak concurrency and the critical path per
-pull-request SHA. Run it twice: for the 7 full days before the merge, and for
-the 7 full days after it. Leave out the day of the merge.
+`ci-metrics.yml` (manual, read-only) reports either job cost or artifact
+creation and retention; select one report per run so they do not share the
+hourly API request budget. Run it before and after a CI change over equal,
+complete UTC windows, leaving out the day of the merge. For issue #3116, each
+window is 14 days.
 
 ```bash
-gh workflow run ci-metrics.yml -f since=YYYY-MM-DD -f until=YYYY-MM-DD
+gh workflow run ci-metrics.yml -f report=cost -f since=YYYY-MM-DD -f until=YYYY-MM-DD
+gh workflow run ci-metrics.yml -f report=artifacts -f since=YYYY-MM-DD -f until=YYYY-MM-DD
 ```
 
-Both days are included and are UTC. The report is in the run's summary. Job
-numbers are scaled from a sample, and the report prints its size.
-Pipelines-as-Code checks are not Actions runs and are not in it.
+Both dates are included and are UTC. The report is in the run's summary and
+the `ci-metrics-report` artifact. The issue cited a repository-wide snapshot
+of 71,991 artifacts (1.3 GB) from the Actions API on 2026-12-18; this is not
+the 14-day before-window total. Measure the before window, 2026-12-12 through
+2026-12-25, and compare it with the after window, 2026-12-27 through
+2027-01-09. Older artifacts still using 90-day retention remain until they
+expire, so compare artifacts created per day and their retention, not only the
+repository-wide total.
+
+Artifact uploads keep `if: always()`: a timed-out or cancelled job can be the
+one whose diagnostics are needed, and retention is now short. Per-cell
+artifacts are not consolidated unless the measurement shows they matter;
+later jobs download them by name.
+
+For the cost report, job numbers are scaled from a sample, and the report
+prints its size. Pipelines-as-Code checks are not Actions runs and are not in
+it. Issue #3116 stays open until the two-week after measurement is recorded.
 
 The next candidate is skipping a scheduled run whose commit already has a full
 green run. It is not built; decide it on those numbers.
