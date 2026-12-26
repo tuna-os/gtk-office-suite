@@ -70,6 +70,8 @@ esac
 mkdir -p "$OUT"
 echo "== fixtures"
 if [ -n "$REAL" ]; then
+    # A single-feature run's list in the same directory is not this corpus's.
+    rm -f "$OUT/fixtures/generated.json"
     python3 "$LAB/fetch_real_corpus.py" "$OUT/fixtures" "${APP_ARGS[@]}" \
         ${RENDER_LAB_SHARD:+--shard "$RENDER_LAB_SHARD"} \
         --cache "${RENDER_LAB_CORPUS_CACHE:-$REPO/.cache/render-lab-corpus}"
