@@ -697,3 +697,30 @@ fn a_body_overtakes_a_sweeps_chunks() {
         Some(MailRequest::SetFlags { ref uids, .. }) if uids[0] == 500
     ));
 }
+
+/// A message clicked while a large folder is being tagged passes queued
+/// chunks because they only change keywords.
+#[test]
+fn a_body_overtakes_a_sweeps_tag_chunks() {
+    let chunk = |from: u32| MailRequest::SetKeywordMany {
+        path: "INBOX".into(),
+        uids: (from..from + 500).collect(),
+        message_ids: (from..from + 500).map(|uid| uid.to_string()).collect(),
+        keyword: "$label1".into(),
+        add: true,
+    };
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    tx.send(chunk(500)).unwrap();
+    tx.send(body()).unwrap();
+    let mut backlog = std::collections::VecDeque::new();
+    let first = reorder_reader_loads(chunk(0), &mut rx, &mut backlog);
+    assert!(matches!(first, MailRequest::LoadBody { uid: 42, .. }));
+    assert!(matches!(
+        backlog.pop_front(),
+        Some(MailRequest::SetKeywordMany { ref uids, .. }) if uids[0] == 0
+    ));
+    assert!(matches!(
+        backlog.pop_front(),
+        Some(MailRequest::SetKeywordMany { ref uids, .. }) if uids[0] == 500
+    ));
+}
