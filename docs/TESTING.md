@@ -126,6 +126,40 @@ prove a capability *and* the revision you watched them pass on; leave the
 status at `implemented-unverified` until then. `docs/PARITY.md` remains the
 human-facing scorecard — the ledger is what a reviewer can check.
 
+## What a warm cluster `test` run writes (#3295)
+
+Measured on 2026-12-26 after a one-line change, in one warm target directory,
+with the profile settings of `.tekton/test.yaml` (no debug info, stripped, not
+incremental), on 2 CPUs and without sccache. Figures are the growth of
+`write_bytes` in `/proc/<pid>/io`, 1 MB = 10^6 bytes, phase by phase in the
+script's order. "Before" linked the examples; "after" selects `--tests`.
+
+| phase | `letters-core/src/model.rs` before | after | `suite-common/src/charts.rs` before | after |
+|---|---|---|---|---|
+| clippy, workspace | 4 MB | 4 MB | 1 MB | 1 MB |
+| nextest build, workspace | 1015 MB | 906 MB | 204 MB | 204 MB |
+| doctests (the whole `cargo test --doc`) | 0 MB | 0 MB | 0 MB | 0 MB |
+| clippy, `tables-core` collab | 0 MB | 0 MB | 0 MB | 0 MB |
+| clippy, `decks-core` collab | 0 MB | 0 MB | 0 MB | 0 MB |
+| nextest build, collab | 0 MB | 0 MB | 0 MB | 0 MB |
+
+What it shows:
+
+- The workspace test build does almost all the writing, in linked executables.
+  After the `model.rs` change the largest are the `suite-convert` binary
+  (168 MB), the test binaries of `letters-core` (138 MB), `letters` (115 MB)
+  and the `suite-convert` library (109 MB). After the `charts.rs` change they
+  are the `letters`, `decks` and `tables` test binaries (115, 24 and 17 MB).
+- Cargo also linked every example, although the run executes none. After the
+  `model.rs` change that was `letters-core`'s `rtprobe`, `rtprobe2`,
+  `fnprobe`, `cm_probe` and `fuzz_seed_corpus`, about 107 MB. The nextest
+  commands now pass `--tests`, which lists the same 2925 tests. Clippy still
+  compiles the examples; a failure only at link time would now show in
+  `ci.yml` on `main`, not on the pull request.
+- This does **not** explain a warm run that writes 6.6 GB. A run's target slot
+  may have been built from a tree that differs by much more than one line, and
+  sccache's own writes are not in these figures.
+
 ## CI map
 
 "Fails the run" is not "blocks the merge": branch protection on `main`

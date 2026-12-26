@@ -160,6 +160,18 @@ class PipelineUse(unittest.TestCase):
         self.assertNotIn(-1, at)
         self.assertEqual(at, sorted(at))
 
+    def test_no_nextest_command_links_the_examples(self):
+        # Cargo links every example unless targets are selected. The run
+        # executes none, and clippy --all-targets compiles them all (#3295).
+        tasks = yaml.safe_load(PIPELINE.read_text())["spec"]["pipelineSpec"]["tasks"]
+        steps = next(t for t in tasks if t["name"] == "test")["taskSpec"]["steps"]
+        script = next(s for s in steps if s["name"] == "test")["script"].replace("\\\n", " ")
+        commands = re.findall(r"cargo nextest (?:run|list) [^\n]*", script)
+        self.assertEqual(len(commands), 3, commands)
+        for command in commands:
+            self.assertIn(" --tests ", command + " ", command)
+        self.assertIn("cargo clippy --workspace --all-targets", script)
+
 
 class CoreTestTargets(unittest.TestCase):
     """Each file in a crate's `tests/` is a binary of its own, relinked by
