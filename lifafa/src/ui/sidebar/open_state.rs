@@ -6,6 +6,17 @@ use super::types::{chevron_icon, UnifiedRow};
 use super::widgets::slide_tree_row;
 use super::*;
 
+/// Whether a folder of `kind` wears an unread chip. Sent never does: what
+/// you sent is not new mail. Trash and Junk only by choice
+/// (`trash_junk_unread`): mail there is on its way out.
+pub(super) fn counts_unread(kind: FolderKind, trash_junk_unread: bool) -> bool {
+    match kind {
+        FolderKind::Sent => false,
+        FolderKind::Trash | FolderKind::Junk => trash_junk_unread,
+        _ => true,
+    }
+}
+
 impl Sidebar {
     /// Flip one tree node, restyle its caret, and re-apply visibility across
     /// the account's tree — no rebuild, so nothing flickers. Reports the new
@@ -195,7 +206,7 @@ impl Sidebar {
             UnifiedRow::Favorites => self
                 .favorite_folders
                 .iter()
-                .filter(|r| r.folder.kind != FolderKind::Sent)
+                .filter(|r| self.counts_unread(r.folder.kind))
                 .map(|r| r.folder.unread)
                 .sum(),
             UnifiedRow::Filtered => self.filtered_unread(Slot::Unified),
@@ -252,6 +263,12 @@ impl Sidebar {
             UnifiedRow::Favorites | UnifiedRow::Filtered | UnifiedRow::Smart => true,
             UnifiedRow::Tags | UnifiedRow::Contacts => false,
         }
+    }
+
+    /// Whether a folder of `kind` wears an unread chip (see
+    /// [`counts_unread`]).
+    pub(super) fn counts_unread(&self, kind: FolderKind) -> bool {
+        counts_unread(kind, self.trash_junk_unread)
     }
 
     /// Whether the unified Tags section has anything to show.
@@ -340,7 +357,7 @@ impl Sidebar {
     /// The unread total a unified row shows: every account's folder of that
     /// kind (Drafts counts every draft, as its chips do).
     fn kind_unread(&self, kind: FolderKind) -> u32 {
-        if kind == FolderKind::Sent {
+        if !self.counts_unread(kind) {
             return 0;
         }
         self.sections

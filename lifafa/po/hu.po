@@ -863,18 +863,21 @@ msgid "Empty"
 msgstr "Kiürítés"
 
 #, fuzzy
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
 msgstr[0] ""
 "A benne lévő összes üzenet törlődik a kiszolgálóról. Ez nem vonható vissza."
 msgstr[1] ""
 "A benne lévő összes üzenet törlődik a kiszolgálóról. Ez nem vonható vissza."
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
-msgstr ""
-"A benne lévő összes üzenet törlődik a kiszolgálóról. Ez nem vonható vissza."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
+msgstr "A benne lévő összes üzenet törlődik a kiszolgálóról.\nEz nem vonható vissza."
 
 msgid "Empty Trash in Every Account?"
 msgstr ""
@@ -884,15 +887,16 @@ msgstr ""
 
 #, fuzzy
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
 "A benne lévő összes üzenet törlődik a kiszolgálóról. Ez nem vonható vissza."
 
 #, fuzzy
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "Keresés az üzenetben"
-msgstr[1] "Keresés az üzenetben"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{n} üzenet"
+msgstr[1] "{n} üzenet"
 
 msgid ""
 "The forward of filter {rule} was refused. The message stays where it is and "
@@ -8861,6 +8865,10 @@ msgstr "Megjelenítés az üzenetben"
 msgid "Beside each folder's unread count."
 msgstr ""
 
+#, fuzzy
+msgid "Show unread counts on Trash and Junk"
+msgstr "Keresés a mappákban"
+
 msgid "Highlight only new unread mail"
 msgstr ""
 
@@ -11459,6 +11467,12 @@ msgstr "Az egységes beérkező levelek mappa világos üzemmódban"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#, fuzzy
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "Keresés az üzenetben"
+#~ msgstr[1] "Keresés az üzenetben"
 
 #, fuzzy
 #~ msgid "Copying the code…"

@@ -812,9 +812,12 @@ msgid "Empty"
 msgstr "Vaciar"
 
 #, fuzzy
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
 msgstr[0] ""
 "Todos los mensajes que contiene se eliminarán del servidor. Esta acción no "
 "se puede deshacer."
@@ -823,10 +826,9 @@ msgstr[1] ""
 "se puede deshacer."
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
-msgstr ""
-"Todos los mensajes que contiene se eliminarán del servidor. Esta acción no "
-"se puede deshacer."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
+msgstr "Todos los mensajes que contiene se eliminarán del servidor.\nEsta acción no se puede deshacer."
 
 msgid "Empty Trash in Every Account?"
 msgstr "¿Vaciar la papelera de todas las cuentas?"
@@ -835,16 +837,15 @@ msgid "Empty Junk in Every Account?"
 msgstr "¿Vaciar el correo no deseado de todas las cuentas?"
 
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
-msgstr ""
-"Se eliminarán del servidor todos los mensajes de esas carpetas. Esta acción "
-"no se puede deshacer."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
+msgstr "Se eliminarán del servidor todos los mensajes de esas carpetas.\nEsta acción no se puede deshacer."
 
 #, fuzzy
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "Se ha enviado {n} mensaje"
-msgstr[1] "Se han enviado {n} mensajes"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{n} mensaje"
+msgstr[1] "{n} mensajes"
 
 #, fuzzy
 msgid ""
@@ -8625,6 +8626,11 @@ msgstr "Mostrar en el mensaje"
 msgid "Beside each folder's unread count."
 msgstr ""
 
+#, fuzzy
+msgid "Show unread counts on Trash and Junk"
+msgstr ""
+"Conceder acceso a toda la cuenta (excepto Papelera y Correo no deseado)"
+
 msgid "Highlight only new unread mail"
 msgstr "Resaltar solo el correo nuevo sin leer"
 
@@ -11173,6 +11179,12 @@ msgstr "La bandeja de entrada unificada en modo claro"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#, fuzzy
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "Se ha enviado {n} mensaje"
+#~ msgstr[1] "Se han enviado {n} mensajes"
 
 #, fuzzy
 #~ msgid ""

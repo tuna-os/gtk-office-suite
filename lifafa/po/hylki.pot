@@ -749,14 +749,18 @@ msgstr ""
 msgid "Empty"
 msgstr ""
 
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
 msgstr[0] ""
 msgstr[1] ""
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
 
 msgid "Empty Trash in Every Account?"
@@ -766,11 +770,12 @@ msgid "Empty Junk in Every Account?"
 msgstr ""
 
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
 
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
+msgid "{count} message"
+msgid_plural "{count} messages"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -7714,6 +7719,9 @@ msgid "Show message totals"
 msgstr ""
 
 msgid "Beside each folder's unread count."
+msgstr ""
+
+msgid "Show unread counts on Trash and Junk"
 msgstr ""
 
 msgid "Highlight only new unread mail"

@@ -572,15 +572,24 @@ fn hover_label(row: &gtk::ListBoxRow, tip: &str) {
             });
         }
     });
+    // Shown on a move over the item, not on GTK's enter: GTK also makes up
+    // an enter of its own, with no move behind it, when a dialog lets go of
+    // the pointer or the window comes back to the front, and that one can
+    // name an item the pointer is nowhere near, with no leave to follow.
+    // A press puts the label away until the pointer has left the item.
+    let put_away = std::rc::Rc::new(std::cell::Cell::new(false));
     let motion = gtk::EventControllerMotion::new();
     let p = pop.clone();
     let r = row.downgrade();
-    motion.connect_enter(move |_, _, _| {
+    let away = put_away.clone();
+    motion.connect_motion(move |_, _, _| {
+        if p.is_visible() || away.get() {
+            return;
+        }
         let Some(row) = r.upgrade() else {
             return;
         };
-        // Not over the item's own menu: opening one takes a grab, and GTK
-        // reports the pointer entering the row again as it does.
+        // Not over the item's own menu.
         if menu_open(&row, &p) {
             return;
         }
@@ -590,7 +599,11 @@ fn hover_label(row: &gtk::ListBoxRow, tip: &str) {
         p.popup();
     });
     let p = pop.clone();
-    motion.connect_leave(move |_| p.popdown());
+    let away = put_away.clone();
+    motion.connect_leave(move |_| {
+        away.set(false);
+        p.popdown();
+    });
     row.add_controller(motion);
     // Any press on the item puts the label away: a pick moves on, and a
     // right click or a hold opens the item's menu, which the label would
@@ -599,7 +612,10 @@ fn hover_label(row: &gtk::ListBoxRow, tip: &str) {
     press.set_button(0);
     press.set_propagation_phase(gtk::PropagationPhase::Capture);
     let p = pop.clone();
-    press.connect_pressed(move |_, _, _, _| p.popdown());
+    press.connect_pressed(move |_, _, _, _| {
+        put_away.set(true);
+        p.popdown();
+    });
     row.add_controller(press);
     // The strip is rebuilt under the pointer (a pick, a count): the label
     // goes with the row it named.
@@ -731,4 +747,58 @@ fn item_bounds(row: &gtk::ListBoxRow) -> Option<gtk::gdk::Rectangle> {
         (b.width() + 2.0 * gap).ceil() as i32,
         b.height().ceil() as i32,
     ))
+}
+
+#[cfg(test)]
+mod hover_label_tests {
+    use super::*;
+
+    fn controller<T: IsA<gtk::EventController> + IsA<gtk::glib::Object>>(row: &gtk::ListBoxRow) -> T {
+        let all = row.observe_controllers();
+        (0..all.n_items())
+            .rev()
+            .find_map(|i| all.item(i).and_downcast::<T>())
+            .expect("the controller")
+    }
+
+    #[test]
+    fn a_label_follows_a_move_and_stays_down_after_a_press() {
+        suite_common::gtk_test::run(|| {
+            adw::init().unwrap();
+            let row = gtk::ListBoxRow::new();
+            row.set_child(Some(&gtk::Label::new(Some("A"))));
+            let list = gtk::ListBox::new();
+            list.append(&row);
+            let window = gtk::Window::new();
+            window.set_child(Some(&list));
+            window.present();
+
+            hover_label(&row, "Account");
+            let mut child = row.first_child();
+            let pop = loop {
+                let c = child.expect("the label's popover");
+                child = c.next_sibling();
+                if let Ok(pop) = c.downcast::<gtk::Popover>() {
+                    break pop;
+                }
+            };
+            // `hover_label` adds its controllers last.
+            let motion: gtk::EventControllerMotion = controller(&row);
+            let press: gtk::GestureClick = controller(&row);
+
+            // GTK's made-up enter, with no move behind it.
+            motion.emit_by_name::<()>("enter", &[&1.0f64, &1.0f64]);
+            assert!(!pop.is_visible());
+            motion.emit_by_name::<()>("motion", &[&1.0f64, &1.0f64]);
+            assert!(pop.is_visible());
+            press.emit_by_name::<()>("pressed", &[&1i32, &1.0f64, &1.0f64]);
+            assert!(!pop.is_visible());
+            motion.emit_by_name::<()>("motion", &[&2.0f64, &2.0f64]);
+            assert!(!pop.is_visible(), "up again with the pointer still on it");
+            motion.emit_by_name::<()>("leave", &[]);
+            motion.emit_by_name::<()>("motion", &[&1.0f64, &1.0f64]);
+            assert!(pop.is_visible());
+            window.destroy();
+        });
+    }
 }

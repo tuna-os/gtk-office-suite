@@ -276,19 +276,30 @@ def tables(img=None):
 
     wb, ws = book()
     # Reduced from the Planning Inspectorate workbook (#1328): an underlined
-    # hyperlink in B11 (no wrap, left aligned, column B narrower than the
-    # text, C11 onward empty) on an unheaded sheet, with short labels above.
+    # hyperlink (no wrap, left aligned, column B narrower than the text,
+    # C onward empty) on an unheaded sheet, with short labels above.
     ws.sheet_format.defaultRowHeight = 14.5
-    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["A"].width = 40
     ws.column_dimensions["B"].width = 18
     for row, text in ((1, "Heading"), (4, "Notes"), (7, "Other information"),
                       (10, "Contacts")):
         ws.cell(row, 1, text)
-    c = ws.cell(11, 2, "https://www.gov.uk/government/publications/planning-inspectorate-ad-hoc-analysis-and-statistics")
-    c.hyperlink = "https://www.gov.uk/government/publications/planning-inspectorate-ad-hoc-analysis-and-statistics"
-    c.font = Font(color="0563C1", underline="single")
+    # Much wider than column B, so it runs past the used range, but ending
+    # well inside the printed page: a link the page edge cuts leaves part of
+    # a word that OCR reads differently on each side. Its underline must also
+    # stay under half the printed width (column A sets that), or compare.py
+    # takes it for a cell border and leaves our headings in the compared
+    # image. Keep B the last used column: a cell further right would print
+    # those columns whether or not the link's overflow is counted.
+    url = "https://www.gov.uk/government/planning"
+    # Two rows of it: one link's colour is right at the 0.3% of the image
+    # that compare.py needs before it counts a colour.
+    for row in (11, 12):
+        c = ws.cell(row, 2, url)
+        c.hyperlink = url
+        c.font = Font(color="0563C1", underline="single")
     save(wb, "hyperlink-overflow-unheaded",
-         "A long underlined hyperlink in B11, wider than column B with empty cells to its right, on an unheaded sheet",
+         "Long underlined hyperlinks in B11 and B12, wider than column B with empty cells to their right, on an unheaded sheet",
          headings=False)
 
     # Reduced from Hampshire Public Review: additional postcodes (#1347):
