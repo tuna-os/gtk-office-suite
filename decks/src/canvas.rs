@@ -3071,12 +3071,11 @@ mod chart_tests {
     use decks_core::engine::chart::{ChartData, ChartKind};
     use decks_core::engine::Deck;
 
-    /// The extent `(left, top, right, bottom)` of what a thin ring with no
-    /// legend or title draws, read from a saved deck of slide size `page`
-    /// onto a 1280px-wide slide, in a frame of `w`×`h` model units.
-    fn ring_extent(page: Option<(f64, f64)>, w: f64, h: f64) -> (usize, usize, usize, usize) {
+    /// Render a ring with no legend or title, read from a saved deck of slide
+    /// size `page` onto a 1280px-wide slide, in a frame of `w`×`h` model units.
+    fn ring_surface(hole: u8, page: Option<(f64, f64)>, w: f64, h: f64) -> cairo::ImageSurface {
         let mut chart = ChartData::one(ChartKind::Pie, "Response", vec![("Yes".into(), 65.0), ("No".into(), 35.0)]);
-        chart.hole = 87;
+        chart.hole = hole;
         chart.no_legend = true;
         chart.transparent = true;
         let object = SlideObject::Chart { x: 0.0, y: 0.0, w, h, rotation: 0.0, chart };
@@ -3095,12 +3094,18 @@ mod chart_tests {
                 _ => None,
             })
             .expect("the chart");
-        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 720).unwrap();
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 720).unwrap();
         {
             let cr = cairo::Context::new(&surface).unwrap();
             cr.scale(1280.0 / 960.0, 1280.0 / 960.0);
             draw_chart_object(&cr, chart, frame, 960.0);
         }
+        surface
+    }
+
+    /// The extent `(left, top, right, bottom)` of the ring.
+    fn ring_extent(page: Option<(f64, f64)>, w: f64, h: f64) -> (usize, usize, usize, usize) {
+        let mut surface = ring_surface(87, page, w, h);
         let stride = surface.stride() as usize;
         let data = surface.data().unwrap();
         let lit: Vec<(usize, usize)> = (0..720).flat_map(|y| (0..1280).map(move |x| (x, y))).filter(|&(x, y)| data[y * stride + x * 4 + 3] > 127).collect();
@@ -3126,5 +3131,21 @@ mod chart_tests {
         // A 13.33in slide is 96px to the inch here: 13px a side.
         let wide = Some((12_192_000.0, 6_858_000.0));
         near(ring_extent(wide, 360.0, 360.0), (13, 13, 467, 467));
+    }
+
+    #[test]
+    fn a_bare_ring_keeps_the_hole_size_from_the_file() {
+        let (left, top, right, bottom) = ring_extent(None, 360.0, 360.0);
+        let (cx, cy) = ((left + right) / 2, (top + bottom) / 2);
+        let radius = (right - left) / 2;
+        let mut surface = ring_surface(87, None, 360.0, 360.0);
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        let alpha = |fraction: usize| {
+            let x = cx + radius * fraction / 100;
+            data[cy * stride + x * 4 + 3]
+        };
+        assert_eq!(alpha(70), 0, "the 87% hole should be transparent");
+        assert!(alpha(93) > 127, "the outer ring should be drawn");
     }
 }
