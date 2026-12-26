@@ -12,6 +12,8 @@ on:
       - 'suite-common*/**/chat_share.rs'
       - 'lifafa/src/desktop/chat_share.rs'
       - 'flatpak/org.tunaos.letters.json'
+      - 'flatpak/org.tunaos.tables.json'
+      - 'flatpak/org.tunaos.decks.json'
       - 'lifafa/co.hyprlab.Hylki.yml'
       - 'mandelbrot/org.tunaos.mandelbrot.json'
   push:
@@ -22,6 +24,8 @@ on:
       - 'suite-common*/**/chat_share.rs'
       - 'lifafa/src/desktop/chat_share.rs'
       - 'flatpak/org.tunaos.letters.json'
+      - 'flatpak/org.tunaos.tables.json'
+      - 'flatpak/org.tunaos.decks.json'
       - 'lifafa/co.hyprlab.Hylki.yml'
       - 'mandelbrot/org.tunaos.mandelbrot.json'
 
@@ -37,7 +41,9 @@ jobs:
     name: Share to Chat hand-over
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50@sha256:1de59efef01a946d9f28f1ec3458bf6f61dcee3507d7fecdd473f8134da4ec77
+      # Fedora, not a flatpak-github-actions image: those have no package
+      # manager to install the Documents portal with.
+      image: docker.io/library/fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
       # FUSE, for the Documents portal, and nested sandboxes.
       options: --privileged
     timeout-minutes: 30
@@ -46,10 +52,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install the portal and a session bus
-        run: dnf install -y --setopt=install_weak_deps=False xdg-desktop-portal dbus-daemon fuse3 glib2 python3
+      - name: Install Flatpak, the portal and a session bus
+        run: dnf install -y --setopt=install_weak_deps=False flatpak xdg-desktop-portal dbus-daemon fuse3 glib2 python3
 
-      - name: Install the runtimes of the three manifests
+      - name: Install the runtimes of the manifests
         run: |
           set -euo pipefail
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo

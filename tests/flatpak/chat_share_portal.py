@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Share to Chat's hand-over between real Flatpak sandboxes (#3279).
 
-Stand-ins for Letters, Lifafa and Mandelbrot are installed under the real app
-ids, with the runtime and permissions of the real manifests. The senders make
-the calls of suite-common/src/chat_share.rs; the receiver takes Mandelbrot's
-`share-file` action. None of the real apps' code runs here.
+Stand-ins for Letters, Tables, Decks, Lifafa and Mandelbrot are installed
+under the real app ids, with the runtime and permissions of the real manifests.
+The senders make the calls of suite-common/src/chat_share.rs; the receiver takes
+Mandelbrot's `share-file` action. None of the real apps' code runs here.
 
 Run it under `dbus-run-session`, with flatpak, xdg-document-portal (FUSE) and
 XDG_RUNTIME_DIR=/run/user/$UID. It fails, never skips, when one is missing.
@@ -25,14 +25,18 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 LETTERS = "org.tunaos.letters"
+TABLES = "org.tunaos.tables"
+DECKS = "org.tunaos.decks"
 LIFAFA = "org.tunaos.lifafa"
 MANDELBROT = "org.tunaos.mandelbrot"
 MANIFESTS = {
     LETTERS: "flatpak/org.tunaos.letters.json",
+    TABLES: "flatpak/org.tunaos.tables.json",
+    DECKS: "flatpak/org.tunaos.decks.json",
     LIFAFA: "lifafa/co.hyprlab.Hylki.yml",
     MANDELBROT: "mandelbrot/org.tunaos.mandelbrot.json",
 }
-SENDERS = (LETTERS, LIFAFA)
+SENDERS = (LETTERS, TABLES, DECKS, LIFAFA)
 COMMAND = "chat-share-stand-in"
 TIMEOUT = 60
 
