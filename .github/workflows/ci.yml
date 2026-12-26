@@ -163,6 +163,7 @@ jobs:
             tests/test_office_bench.py \
             tests/test_render_real_scope.py \
             tests/test_render_real_shards.py \
+            tests/test_render_lab_shards.py \
             tests/test_installed_check.py \
             tests/test_core_shell_split.py \
             tests/test_release_evidence.py \
@@ -289,6 +290,7 @@ jobs:
             tests/test_office_bench.py \
             tests/test_render_real_scope.py \
             tests/test_render_real_shards.py \
+            tests/test_render_lab_shards.py \
             tests/test_installed_check.py \
             tests/test_core_shell_split.py \
             tests/test_release_evidence.py \

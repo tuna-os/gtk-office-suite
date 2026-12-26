@@ -47,6 +47,7 @@ writes OUT_DIR/pixel-<app>-<tier>.json.
 """
 
 import argparse
+import functools
 import glob
 import json
 import os
@@ -58,6 +59,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from parallel import ordered_map  # noqa: E402
 from scoreboard import scoreboard  # noqa: E402
 
 INK = 200  # grey at or below this is ink, above it paper
@@ -219,44 +221,48 @@ def aligned_sheet(d, name, tier, lo_pages, ours, tol, overlay):
     return pages, expected
 
 
+def measure_fixture(app, tier, tol, overlay, ref, d):
+    """(name, entry) for one fixture directory, or None without reference
+    pages; runs in a pool worker."""
+    on_cells = app == "tables" and ref == "lo" and tier in APP_TIERS
+    lo_pages = {page_no(p): p for p in glob.glob(os.path.join(d, f"{ref}-[0-9]*.png"))}
+    ours = {page_no(p): p for p in glob.glob(os.path.join(d, f"{tier}-[0-9]*.png"))}
+    if not lo_pages:
+        return None
+    if ref == "office" and app == "tables" and 1 in ours and len(lo_pages) > 1:
+        lo_pages = sheet_reference(lo_pages, ours[1])
+    name = f"{app}/{os.path.basename(d)}"
+    pages = {}
+    if on_cells and ours:
+        pages, lo_pages = aligned_sheet(d, name, tier, lo_pages, ours, tol, overlay)
+    for n in sorted(set(lo_pages) - set(pages)):
+        if n not in ours:
+            pages[n] = missed_page()
+            continue
+        stem = "pixel" if ref == "lo" else f"pixel-{ref}"
+        path = os.path.join(d, f"{stem}-{n}.png") if overlay else None
+        pages[n] = compare(lo_pages[n], ours[n], tol, path)
+    return name, {
+        "score": score(pages, len(ours)),
+        "band": float(np.mean([p["band_miss"] for p in pages.values()])),
+        "worst": max(p["ink_miss_1px"] for p in pages.values()),
+        "worst_strict": max(p["ink_mismatch"] for p in pages.values()),
+        "worst_band": max(p["band_miss"] for p in pages.values()),
+        "first_page": pages[min(pages)]["ink_miss_1px"],
+        "pages_lo": len(lo_pages),
+        "pages_ours": len(ours),
+        "extra_pages": sorted(set(ours) - set(lo_pages)),
+        "pages": pages,
+    }
+
+
 def measure(out, app, tier, tol, overlay, ref="lo"):
     """{"<app>/<fixture>": entry} for every fixture of `app` LibreOffice
     rendered (or, with ref="office", of every one with a publisher Office
     PDF's pages, office-N.png: the Office reference tier, #1534). A fixture
     we failed to capture scores 1.0."""
-    on_cells = app == "tables" and ref == "lo" and tier in APP_TIERS
-    report = {}
-    for d in sorted(glob.glob(os.path.join(out, app, "*"))):
-        lo_pages = {page_no(p): p for p in glob.glob(os.path.join(d, f"{ref}-[0-9]*.png"))}
-        ours = {page_no(p): p for p in glob.glob(os.path.join(d, f"{tier}-[0-9]*.png"))}
-        if not lo_pages:
-            continue
-        if ref == "office" and app == "tables" and 1 in ours and len(lo_pages) > 1:
-            lo_pages = sheet_reference(lo_pages, ours[1])
-        name = f"{app}/{os.path.basename(d)}"
-        pages = {}
-        if on_cells and ours:
-            pages, lo_pages = aligned_sheet(d, name, tier, lo_pages, ours, tol, overlay)
-        for n in sorted(set(lo_pages) - set(pages)):
-            if n not in ours:
-                pages[n] = missed_page()
-                continue
-            stem = "pixel" if ref == "lo" else f"pixel-{ref}"
-            path = os.path.join(d, f"{stem}-{n}.png") if overlay else None
-            pages[n] = compare(lo_pages[n], ours[n], tol, path)
-        report[name] = {
-            "score": score(pages, len(ours)),
-            "band": float(np.mean([p["band_miss"] for p in pages.values()])),
-            "worst": max(p["ink_miss_1px"] for p in pages.values()),
-            "worst_strict": max(p["ink_mismatch"] for p in pages.values()),
-            "worst_band": max(p["band_miss"] for p in pages.values()),
-            "first_page": pages[min(pages)]["ink_miss_1px"],
-            "pages_lo": len(lo_pages),
-            "pages_ours": len(ours),
-            "extra_pages": sorted(set(ours) - set(lo_pages)),
-            "pages": pages,
-        }
-    return report
+    fixture = functools.partial(measure_fixture, app, tier, tol, overlay, ref)
+    return dict(filter(None, ordered_map(fixture, sorted(glob.glob(os.path.join(out, app, "*"))))))
 
 
 def main(argv=None):

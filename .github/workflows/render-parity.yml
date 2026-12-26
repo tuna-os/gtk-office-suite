@@ -102,13 +102,13 @@ jobs:
           echo "apps=$apps" | tee -a "$GITHUB_OUTPUT"
           echo "Apps rendered in this run: \`$apps\` (tools/render-lab/real_scope.py)." >> "$GITHUB_STEP_SUMMARY"
 
-  # One job per app in scope, in parallel: each builds only its own app,
-  # renders its fixtures, and gates on its own verdicts (the ratchet in
-  # run.sh). The combine job below turns their outputs into one report, PR
+  # Two jobs per app in scope, in parallel (#3121): each builds only its
+  # app, renders its half of the fixtures (tools/render-lab/shards.py), and
+  # gates on those verdicts (the ratchet in run.sh). The combine job below turns their outputs into one report, PR
   # comment, proposed baseline and issue sync, and is the verdict: it runs
   # on every pull request and fails when a lab in scope did not succeed.
   lab:
-    name: Render lab (${{ matrix.app }})
+    name: Render lab (${{ matrix.app }} ${{ matrix.shard }}/2)
     needs: scope
     if: needs.scope.outputs.apps != '[]'
     runs-on: ubuntu-24.04
@@ -117,6 +117,7 @@ jobs:
       fail-fast: false
       matrix:
         app: ${{ fromJSON(needs.scope.outputs.apps) }}
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -157,10 +158,11 @@ jobs:
         env:
           CONTAINER_ENGINE: docker
           APP: ${{ matrix.app }}
+          RENDER_LAB_SHARD: ${{ matrix.shard }}/2
         run: tools/render-lab/run.sh --app "$APP"
 
       - name: Save cargo cache
-        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: matrix.shard == 1 && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
         with:
           path: |
@@ -172,7 +174,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: render-lab-${{ matrix.app }}
+          name: render-lab-${{ matrix.app }}-${{ matrix.shard }}
           path: |
             render-lab-out/${{ matrix.app }}/*/*.png
             render-lab-out/${{ matrix.app }}/*/lo-*.txt
@@ -253,35 +255,60 @@ jobs:
       # Merging them into one directory lost the app level, the compare
       # found nothing, and the report came out empty but green.
       #
-      # Each app is downloaded by name straight into render-lab-out/<app>.
+      # Each app's two shards are downloaded by name straight into
+      # render-lab-out/<app>.
       # A `pattern:` download is not safe here: since download-artifact v5,
       # a pattern that matches exactly one artifact is extracted flat into
       # `path` with no <artifact-name>/ level, so on a run where only one lab
       # uploaded, its fixtures would land at the top and the app would drop
       # out of the report. A lab that uploaded nothing leaves its download
       # failed (continue-on-error) and is named by the check below.
-      - name: Download captures (letters)
+      - name: Download captures (letters 1/2)
         if: steps.inscope.outputs.letters == 'true'
         continue-on-error: true
         uses: actions/download-artifact@v8.0.2
         with:
-          name: render-lab-letters
+          name: render-lab-letters-1
           path: render-lab-out/letters
 
-      - name: Download captures (tables)
+      - name: Download captures (letters 2/2)
+        if: steps.inscope.outputs.letters == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: render-lab-letters-2
+          path: render-lab-out/letters
+
+      - name: Download captures (tables 1/2)
         if: steps.inscope.outputs.tables == 'true'
         continue-on-error: true
         uses: actions/download-artifact@v8.0.2
         with:
-          name: render-lab-tables
+          name: render-lab-tables-1
           path: render-lab-out/tables
 
-      - name: Download captures (decks)
+      - name: Download captures (tables 2/2)
+        if: steps.inscope.outputs.tables == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: render-lab-tables-2
+          path: render-lab-out/tables
+
+      - name: Download captures (decks 1/2)
         if: steps.inscope.outputs.decks == 'true'
         continue-on-error: true
         uses: actions/download-artifact@v8.0.2
         with:
-          name: render-lab-decks
+          name: render-lab-decks-1
+          path: render-lab-out/decks
+
+      - name: Download captures (decks 2/2)
+        if: steps.inscope.outputs.decks == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: render-lab-decks-2
           path: render-lab-out/decks
 
       - name: Check every app's captures arrived
@@ -322,7 +349,8 @@ jobs:
             python3 tools/render-lab/fixtures.py render-lab-out/fixtures >/dev/null &&
             python3 tools/render-lab/edit_journeys.py render-lab-out/fixtures --manifest-only &&
             python3 tools/render-lab/compare.py render-lab-out/fixtures render-lab-out $APP_ARGS \
-              --baseline tools/render-lab/baseline.json --propose render-lab-out/baseline.proposed.json
+              --baseline tools/render-lab/baseline.json --propose render-lab-out/baseline.proposed.json \
+              --require-captures
             status=$?
             # The pixel scoreboard, worst fixture first, whatever the ratchet said.
             python3 tools/render-lab/pixel_diff.py render-lab-out $APP_ARGS --overlay \

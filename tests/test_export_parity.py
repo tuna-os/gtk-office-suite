@@ -288,7 +288,9 @@ class ScreenRatchetTest(unittest.TestCase):
             return {**unscored, **(self.LOST if feature == "real-survey" else {"verdict": "green"})}
 
         argv = ["compare.py", self.tmp.name, self.tmp.name, "--baseline", self.base]
+        # One worker: a patched score_fixture does not reach pool processes.
         with mock.patch.object(sys, "argv", argv), mock.patch.object(self.compare, "score_fixture", score), \
+                mock.patch.dict(os.environ, {"RENDER_LAB_JOBS": "1"}), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.compare.main()
         with open(os.path.join(self.tmp.name, "lost-lines.txt")) as f:
