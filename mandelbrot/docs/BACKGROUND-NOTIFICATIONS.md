@@ -3,8 +3,8 @@
 Design note for #1966 (part of #1962; feeds B4/B5 in
 `docs/INTEGRATION-PLAN.md`). It records the "check first" comparison, what
 `NotificationClient` gives us, the E2EE limits, and what a UnifiedPush wake-up
-path needs. Steps 1–3 below are implemented; UnifiedPush registration (step 4)
-remains behind its own issue.
+path needs. Steps 1–3 below are implemented, and so is the core of UnifiedPush
+(step 4, #3175). Push cannot be turned on yet.
 
 ## Today
 
@@ -182,33 +182,67 @@ The Flatpak needs no extra permission for the portal. Verification needs a
 real session (portal dialogs, GNOME's background-apps list); it cannot be
 checked in CI.
 
-## UnifiedPush: what a wake-up path with no polling needs
+## UnifiedPush: a wake-up path with no polling
 
-This is an evaluation only. Building it is a separate issue once the
-decisions below are made.
+### Decision: no default gateway
 
-1. **A distributor on the device** (ntfy, Sunup, a KDE/GNOME distributor
-   speaking the UnifiedPush D-Bus API `org.unifiedpush.Distributor1`). The app
-   registers an instance and receives an endpoint URL.
-2. **A push gateway.** Matrix homeservers do not talk to UnifiedPush
-   endpoints directly. They POST the Matrix Push Gateway API to a gateway URL
-   set on the pusher. Matrix-to-UnifiedPush gateways exist (the public
-   `matrix.gateway.unifiedpush.org` is the usual choice); it forwards the
-   notification to the endpoint.
-3. **Self-hosting the gateway** needs: a small HTTPS service reachable from the
-   homeserver (a `/_matrix/push/v1/notify` route, TLS, a stable public name),
-   the ability to reach the user's distributor endpoint, and nothing else
-   stateful. Run it beside the homeserver. The cost is one more public service
-   to keep patched.
-4. **Pusher registration** through `Client::pusher().set(...)` with
-   `PushFormat::EventIdOnly`, `kind: http`, the gateway URL, and the endpoint
-   as `pushkey`. Remove it on logout.
-5. **Wake-up.** The distributor activates Mandelbrot over D-Bus
-   (`Message(token, message, id)`), the app resolves the event id through
-   `NotificationClient`, and draws the notification. No polling.
-6. **Privacy decisions for the maintainers:** whether to default to a public
-   gateway (it learns that a push happened and when, not content), and
-   whether the app ships a default or asks. This changes `PRIVACY.md`.
+Mandelbrot ships **no default push gateway**, and names no public one as a
+default or pre-filled value. Push is off until the user chooses a distributor
+and enters a gateway URL (`https` only). Registration always uses
+`event_id_only`. The project hosts no gateway.
+
+### The parts
+
+1. **A distributor on the device**, which speaks the UnifiedPush D-Bus API. The
+   app registers a token and receives an endpoint URL.
+2. **A push gateway.** Homeservers do not talk to UnifiedPush endpoints
+   directly. They POST the Matrix Push Gateway API to the URL set on the
+   pusher, and the gateway forwards it to the endpoint. The path is normally
+   `/_matrix/push/v1/notify`, and homeservers may refuse any other.
+3. **A pusher** on the homeserver: `kind: http`, `event_id_only`, the gateway
+   URL, and the endpoint as `pushkey`.
+4. **Wake-up.** The distributor activates Mandelbrot over D-Bus, and the app
+   resolves the event ID through `NotificationClient`. No polling.
+
+### What is built
+
+`src/unified_push/` exports the connector `org.unifiedpush.Connector1` at
+`/org/unifiedpush/Connector`. A `Message` with a known token and a payload that
+names an event activates `app.push-notification`. It also has the calls to a
+distributor (`org.unifiedpush.Distributor1`), the validation of the gateway URL
+and the pusher. Nothing calls them yet, so no token is known and every call to
+the connector is ignored.
+
+This is version 1 of the interfaces, with the signatures of the introspection
+files of `KUnifiedPush`. The current specification also has version 2
+(`Connector2`, `Distributor2`), which is not implemented. Neither side was
+tried against a real distributor.
+
+### What remains
+
+* A settings UI to pick the distributor and enter the gateway URL, off by
+  default.
+
+* Persisting the token (and endpoint) per session, loading them before the
+  connector is exported, and registering again with the same token at every
+  start.
+
+* `client.pusher().set` and delete, including removal on logout and when push is
+  turned off. A `pushkey` can be at most 512 bytes, but an endpoint can be
+  1000: a longer one must be refused.
+
+* The `--talk-name` for distributors in the Flatpak manifest, explained in the
+  pull request. Check also that the Flatpak exports the D-Bus service file, so
+  that a distributor can start the app.
+
+* Trying it against a real distributor, and deciding whether to add version 2.
+
+* The `PRIVACY.md` section, added with the feature, saying:
+
+  > Push notifications are off by default. There is no default gateway. The
+  > push gateway you choose and your distributor's push server learn room and
+  > event IDs, the timing of pushes and network metadata, never message
+  > content. Your homeserver stores the pusher.
 
 ## Status and manual verification
 
@@ -222,7 +256,7 @@ decisions below are made.
    resolves `(room_id, event_id)` through `NotificationClient` with
    `NotificationProcessSetup::SingleProcess { sync_service }` and the
    event-ID deduplication rule above. E2EE limits are documented in `PRIVACY.md`.
-4. Future issue: UnifiedPush registration and gateway privacy defaults.
+4. In part: the core of UnifiedPush (see above); it cannot be turned on yet.
 
 Step 2 and the sync-driven notification path (which shares the
 resolve/dedup rule with step 3, but does not call `app.push-notification`) are checked end to end by
