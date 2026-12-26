@@ -434,7 +434,7 @@ mod tests {
         ]));
         assert!(!has_duplicate_answers(&[
             " ".to_owned(),
-            "".to_owned(),
+            String::new(),
             "answer".to_owned(),
         ]));
     }
