@@ -528,11 +528,48 @@ class LifafaRelease(unittest.TestCase):
         for name, job in self.wf["jobs"].items():
             if name != "check":
                 self.assertIn("check", job["needs"], name)
-                self.assertNotIn("if", job, name)
+                self.assertEqual(
+                    job.get("if"),
+                    "needs.check.outputs.proceed == 'true'",
+                    name,
+                )
 
     def test_each_job_holds_one_write(self):
         self.assertEqual(writes(self.wf["jobs"]["publish"]["permissions"]), {"packages"})
         self.assertEqual(writes(self.wf["jobs"]["release"]["permissions"]), {"contents"})
+
+    def test_the_sweep_runs_after_autorelease_and_several_times_daily(self):
+        on = self.wf.get(True, self.wf.get("on", {}))
+        self.assertEqual(
+            set(on["schedule"][0]["cron"].split()),
+            {"17", "12,16,20", "*", "*", "*"},
+        )
+
+    def test_both_triggers_share_one_concurrency_group(self):
+        on = self.wf.get(True, self.wf.get("on", {}))
+        self.assertEqual(self.wf["concurrency"]["group"], "lifafa-release")
+        self.assertFalse(self.wf["concurrency"]["cancel-in-progress"])
+        self.assertEqual(set(on), {"workflow_run", "schedule"})
+
+    def test_artifacts_are_downloaded_from_the_checked_run(self):
+        checked_run = "${{ needs.check.outputs.run_id }}"
+        for name in ("publish", "release"):
+            with self.subTest(job=name):
+                self.assertTrue(
+                    all(
+                        step["with"].get("run-id") == checked_run
+                        for step in self.wf["jobs"][name]["steps"]
+                        if step.get("uses", "").startswith("actions/download-artifact@")
+                    )
+                )
+
+    def test_only_a_non_skipped_checked_run_can_publish(self):
+        for name in ("publish", "release"):
+            with self.subTest(job=name):
+                self.assertEqual(
+                    self.wf["jobs"][name]["if"],
+                    "needs.check.outputs.proceed == 'true'",
+                )
 
 
 class ReusableWorkflowsOfADispatchableCaller(unittest.TestCase):

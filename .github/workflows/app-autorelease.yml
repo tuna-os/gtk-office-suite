@@ -29,14 +29,16 @@ name: App autorelease
 #
 # Neither runs a tag's copy of a workflow with write scopes (#1690).
 #
-# Lifafa is left alone until its first release has been tagged by hand: that
-# release proves its GHCR package takes pushes from this repository
-# (docs/CUTOVER-LIFAFA-MANDELBROT.md, step 3). Mandelbrot's first release is
-# tagged here too: it ships as GitHub Release downloads, with no GHCR push.
+# Lifafa's first release from this repository, lifafa-v2.0.0-tuna1, confirmed
+# the GHCR package accepts pushes from here. Later tags were built but their
+# workflow_run did not start lifafa-release.yml; its scheduled catch-up sweep
+# now publishes the newest tag. Mandelbrot's first release is tagged here too:
+# it ships as GitHub Release downloads, with no GHCR push.
 #
 # Scheduled only, never dispatched: a manual run could pick any branch, and
 # this job pushes tags (tests/test_workflow_credentials.py). To release
-# between runs, push the tag by hand as before.
+# between runs, push the tag by hand as before; Lifafa's publisher also catches
+# missed workflow_run events on its scheduled sweep.
 
 on:
   schedule:

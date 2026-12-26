@@ -148,6 +148,7 @@ jobs:
             tests/test_render_lab_office_render.py \
             tests/test_cut_release.py \
             tests/test_app_release.py \
+            tests/test_lifafa_release.py \
             tests/test_tables_dynamic_arrays.py \
             tests/test_render_lab_wide_column.py \
             tests/test_render_lab_tall_sheet.py \
@@ -277,6 +278,7 @@ jobs:
             tests/test_render_lab_office_render.py \
             tests/test_cut_release.py \
             tests/test_app_release.py \
+            tests/test_lifafa_release.py \
             tests/test_tables_dynamic_arrays.py \
             tests/test_render_lab_wide_column.py \
             tests/test_render_lab_tall_sheet.py \

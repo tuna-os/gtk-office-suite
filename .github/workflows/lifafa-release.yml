@@ -5,12 +5,13 @@ name: Lifafa release
 # bundles for both architectures, SHA256SUMS and the `lifafa-<arch>.tar.gz`
 # tarballs FlatPark installs from.
 #
-# It runs from the default branch on `workflow_run`, so neither a manual run of
-# lifafa-flatpak.yml nor a pushed tag can bring its own copy of these steps
-# with write scopes (#1690). It only downloads that run's artifacts. It takes a
-# run of a tag (a tag push, or app-autorelease.yml's dispatch on the tag) whose
-# builds succeeded, whose commit the tag still names, and whose commit is on
-# main, so the build ran reviewed code (tools/release/release_ref.py).
+# It runs from the default branch on `workflow_run` and on a scheduled
+# catch-up sweep. Neither a manual run of lifafa-flatpak.yml nor a pushed tag
+# can bring its own copy of these steps with write scopes (#1690). It only
+# downloads artifacts from the selected run. The sweep publishes the newest
+# Lifafa tag whose builds succeeded, whose commit the tag still names, and
+# whose commit is on main (tools/release/release_ref.py). It catches tags
+# whose workflow_run event did not start this publisher.
 #
 # Pushing to ghcr.io/tuna-os/lifafa needs the package to grant this repository
 # write access (docs/CUTOVER-LIFAFA-MANDELBROT.md, step 3).
@@ -23,41 +24,64 @@ on:
   workflow_run:  # zizmor: ignore[dangerous-triggers] takes only this repository's lifafa-v* tag runs of a commit on main that the tag names, runs nothing from them and only publishes their artifacts
     workflows: [Lifafa Flatpak]
     types: [completed]
+  schedule:
+    # Three hours after app-autorelease's 09:17 UTC tag/build dispatch, then
+    # several sweeps a day to catch late builds and missed workflow_run events.
+    - cron: '17 12,16,20 * * *'
 
 permissions:
   contents: read
 
 concurrency:
-  group: lifafa-release-${{ github.event.workflow_run.head_branch }}
+  group: lifafa-release
   cancel-in-progress: false
 
 jobs:
   check:
     name: Check the run and the tag
     if: >-
-      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event_name == 'schedule' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
       startsWith(github.event.workflow_run.head_branch, 'lifafa-v') &&
-      contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)
+      contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
       actions: read    # the run's jobs
     outputs:
-      tag: ${{ steps.resolve.outputs.tag }}
+      proceed: ${{ steps.select.outputs.proceed }}
+      tag: ${{ steps.select.outputs.tag }}
+      run_id: ${{ steps.select.outputs.run_id }}
       sha: ${{ steps.resolve.outputs.sha }}
       version: ${{ steps.check.outputs.version }}
-    env:
-      TAG: ${{ github.event.workflow_run.head_branch }}
-      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0   # main's history and the tags
 
+      - name: Select a Lifafa build
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_RUN_ID: ${{ github.event.workflow_run.id }}
+          EVENT_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          EVENT_TYPE: ${{ github.event.workflow_run.event }}
+          EVENT_STATUS: ${{ github.event.workflow_run.status }}
+          EVENT_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          EVENT_TAG: ${{ github.event.workflow_run.head_branch }}
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+        run: python3 tools/release/lifafa_release.py
+
       - name: Resolve the tag
         id: resolve
+        if: steps.select.outputs.proceed == 'true'
+        env:
+          TAG: ${{ steps.select.outputs.tag }}
+          HEAD_SHA: ${{ steps.select.outputs.head_sha }}
         run: |
           set -euo pipefail
           if ! [[ "$TAG" =~ ^lifafa-v[0-9]+(\.[0-9]+)*-tuna[0-9]+$ ]]; then
@@ -66,22 +90,14 @@ jobs:
           fi
           python3 tools/release/release_ref.py "$TAG" --prefix lifafa-v --main "$GITHUB_SHA" --expect "$HEAD_SHA" | tee -a "$GITHUB_OUTPUT"
 
-      - name: Check the builds and the version
+      - name: Check the version
         id: check
+        if: steps.select.outputs.proceed == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
+          TAG: ${{ steps.select.outputs.tag }}
+          HEAD_SHA: ${{ steps.select.outputs.head_sha }}
         run: |
           set -euo pipefail
-          # Every build of the run, both architectures.
-          jobs="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
-            --jq '.jobs[] | select(.name | test("^Lifafa Flatpak \\(")) | "\(.name)=\(.conclusion)"')"
-          printf '%s\n' "$jobs"
-          test "$(grep -c '=success$' <<<"$jobs")" -eq 2 || {
-            echo "::error::run $RUN_ID did not build both architectures; nothing is released"
-            exit 1
-          }
           cargo="$(git show "$HEAD_SHA:lifafa/Cargo.toml" | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)"
           version="${TAG#lifafa-v}"
           case "$version" in
@@ -96,6 +112,7 @@ jobs:
   publish:
     name: Publish Lifafa (${{ matrix.arch }})
     needs: check
+    if: needs.check.outputs.proceed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -117,7 +134,7 @@ jobs:
           sparse-checkout: tools/release
       - uses: actions/download-artifact@v8.0.2
         with:
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ needs.check.outputs.run_id }}
           github-token: ${{ github.token }}
           name: lifafa-oci-${{ matrix.arch }}
           path: oci-${{ matrix.arch }}
@@ -148,6 +165,7 @@ jobs:
   release:
     name: Lifafa GitHub Release
     needs: [check, publish]
+    if: needs.check.outputs.proceed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -171,7 +189,7 @@ jobs:
 
       - uses: actions/download-artifact@v8.0.2
         with:
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ needs.check.outputs.run_id }}
           github-token: ${{ github.token }}
           pattern: lifafa-flatpak-*
           merge-multiple: true
@@ -179,7 +197,7 @@ jobs:
 
       - uses: actions/download-artifact@v8.0.2
         with:
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ needs.check.outputs.run_id }}
           github-token: ${{ github.token }}
           pattern: lifafa-app-tarball-*
           merge-multiple: true
