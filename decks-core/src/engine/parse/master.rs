@@ -165,7 +165,7 @@ pub(super) fn master_shapes(
                 }
             }
             Event::Start(ref e) | Event::Empty(ref e) => match e.name().as_ref() {
-                "p:bg" => in_bg = true,
+                "p:bg" if matches!(ev, Event::Start(_)) => in_bg = true,
                 "p:grpSp" => groups.push(GroupFrame::default()),
                 "p:grpSpPr" if cur.is_none() && matches!(ev, Event::Start(_)) => in_grp_pr = true,
                 "a:xfrm" | "a:off" | "a:ext" | "a:chOff" | "a:chExt" if in_grp_pr => {
@@ -318,11 +318,23 @@ pub(super) fn master_shapes(
                         p.prst = parse_prst_geom(e);
                     }
                 }
-                "a:t" => in_text = true,
+                "a:t" if matches!(ev, Event::Start(_)) => in_text = true,
                 "a:r" | "a:fld" => {
                     if let Some(p) = cur.as_mut() {
                         p.cur_run = Some(p.runs_seen);
                         p.runs_seen += 1;
+                        if !p.connector && !p.picture {
+                            let style = p
+                                .cur_run
+                                .and_then(|i| {
+                                    texts.get(p.sp_index).and_then(|text| text.runs.get(i))
+                                })
+                                .map(|props| props.style());
+                            p.cur_style.highlight =
+                                style.as_ref().is_some_and(|style| style.highlight);
+                            p.cur_style.highlight_color =
+                                style.and_then(|style| style.highlight_color);
+                        }
                     }
                 }
                 "a:rPr" => {
@@ -337,9 +349,15 @@ pub(super) fn master_shapes(
                             p.cur_style.highlight_color = style.highlight_color;
                         }
                     }
-                    in_rpr = true;
+                    if matches!(ev, Event::Start(_)) {
+                        in_rpr = true;
+                    }
                 }
-                "a:solidFill" => in_solid_fill = true,
+                "a:solidFill" => {
+                    if matches!(ev, Event::Start(_)) {
+                        in_solid_fill = true;
+                    }
+                }
                 // The run's own typeface, theme references resolved, as a
                 // slide's run takes it: without it a master's Calibri label
                 // was set in the deck's body font (#1393).
