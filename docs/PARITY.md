@@ -102,12 +102,13 @@ worksheet default before row overrides. The fixture is green in Tiers A and
 B; the real Planning Inspectorate workbook stays amber.
 
 The same workbook's clipped hyperlink is reduced to
-`tables/hyperlink-overflow-unheaded` (a long underlined link in B11 with empty
-cells to its right). The reader and `Sheet::overflow_span` spilling it over
-those cells are pinned by `tables-core/tests/it/hyperlink_overflow.rs`. The
-Tier A capture and the headless `--export-pdf` hook also take in the empty
-columns the link overflows into, as Calc prints them. The fixture is green in
-Tiers A and B; Tier C stays amber.
+`tables/hyperlink-overflow-unheaded` (long underlined links in B11 and B12,
+wider than column B, with empty cells to their right). The reader and
+`Sheet::overflow_span` spilling such a link over those cells are pinned by
+`tables-core/tests/it/hyperlink_overflow.rs`. The Tier A capture and the
+headless `--export-pdf` hook also take in the empty columns the link overflows
+into, as Calc prints them. The fixture is green in Tiers A and B; Tier C stays
+amber.
 
 ### Tier 1 — Core
 
