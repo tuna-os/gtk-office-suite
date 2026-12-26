@@ -1306,6 +1306,30 @@ def decks(img):
         r.font.name = "Aptos"
     save(p, "overlong-word-break", "Each title breaks where LibreOffice breaks it, including inside a word that is wider than its box; no glyph is clipped or lost; every line is readable")
 
+    # #3005: a link over its own solidFill draws in the theme's hyperlink
+    # colour, unless it asks for the text colour (ahyp:hlinkClr val="tx").
+    from pptx.oxml import parse_xml
+    keep_text = (
+        '<a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        '<a:ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}">'
+        '<ahyp:hlinkClr xmlns:ahyp="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" val="tx"/>'
+        '</a:ext></a:extLst>'
+    )
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    box = s.shapes.add_textbox(Inches(1), Inches(1), Inches(8), Inches(2)).text_frame
+    table = s.shapes.add_table(2, 1, Inches(1), Inches(3.5), Inches(8), Inches(1.5)).table
+    for frame, keep in ((box, False), (box, True), (table.cell(0, 0).text_frame, False), (table.cell(1, 0).text_frame, True)):
+        para = frame.paragraphs[0] if not frame.paragraphs[0].runs else frame.add_paragraph()
+        r = para.add_run()
+        r.text = "Link in the text colour" if keep else "Link in the theme colour"
+        r.font.size = Pt(32)
+        r.font.color.rgb = RGBColor(0xC0, 0x30, 0x30)
+        r.hyperlink.address = "https://example.com/"
+        if keep:
+            r._r.rPr.find(qn("a:hlinkClick")).append(parse_xml(keep_text))
+    save(p, "hyperlink-over-fill", "In the text box and the table, the theme-colour links are the theme's hyperlink blue and the text-colour links are red; all are underlined")
+
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(5), Inches(2.5), Inches(3), Inches(2))

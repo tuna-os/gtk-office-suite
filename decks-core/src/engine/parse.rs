@@ -20,7 +20,7 @@ use std::fs::File;
 use std::path::Path;
 use quick_xml::events::Event;
 use quick_xml::Reader;
-use suite_common_core::document::{Run, RunStyle};
+use suite_common_core::document::{LinkPaint, Run, RunStyle};
 use suite_common_core::zip_guard::{BoundedArchive, ZipBudget};
 #[path = "parse/geometry.rs"]
 mod geometry;
@@ -204,6 +204,7 @@ impl PendingShape {
                     text: r.text.clone(),
                     style: RunStyle {
                         link: r.style.link.clone(),
+                        link_paint: r.style.link_paint.clone(),
                         color: if r.style.link.is_some() && !self.run_scheme_mod.get(k).copied().unwrap_or(false) { r.style.color.clone().or_else(|| style.color.clone()) } else { style.color.clone() },
                         ..style.clone()
                     },
@@ -256,11 +257,17 @@ fn note_scheme_run_colour(style: &mut RunStyle, e: &quick_xml::events::BytesStar
 /// `a:schemeClr`), as Impress does. Whether it gave that colour.
 fn apply_run_link(style: &mut RunStyle, e: &quick_xml::events::BytesStart, rels: &std::collections::HashMap<String, String>, theme: &Theme) -> bool {
     style.link = run_link(e, rels);
+    style.link_paint = theme_link_paint(theme);
     let hued = style.link.is_some() && style.color.is_none();
     if hued {
         style.color = theme.slot("hlink").map(|c| c.to_hex().to_lowercase());
     }
     hued
+}
+
+/// A link's paint unless it asks for its text's colour: the theme's.
+pub(super) fn theme_link_paint(theme: &Theme) -> Option<LinkPaint> {
+    theme.slot("hlink").map(|c| LinkPaint::Theme(c.to_hex().to_lowercase()))
 }
 
 /// An Office 2019 hyperlink colour (`ahyp:hlinkClr`, in the link's
@@ -702,6 +709,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     // A link is the run's own: a next run
                                     // with no properties is not linked.
                                     shape.cur_style.link = None;
+                                    shape.cur_style.link_paint = None;
                                 }
                             }
                             "a:rPr" => {
@@ -729,6 +737,9 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                     }
                     Ok(Event::Empty(ref e)) => {
                         if in_rpr && link_keeps_text_colour(e) {
+                            if let Some(shape) = current_shape.as_mut() {
+                                shape.cur_style.link_paint = Some(LinkPaint::Text);
+                            }
                             if let Some(shape) = current_shape.as_mut().filter(|s| s.cur_link_hued) {
                                 shape.cur_style.color = None;
                                 shape.cur_link_hued = false;
@@ -757,6 +768,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.runs_seen += 1;
                                     shape.cur_style.link = None;
+                                    shape.cur_style.link_paint = None;
                                 }
                             }
                             "a:rPr" => {

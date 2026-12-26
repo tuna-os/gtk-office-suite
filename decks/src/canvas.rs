@@ -593,7 +593,8 @@ pub fn set_styled_text(
         // a:rPr solidFill, odp fo:color) and the writers write it back,
         // but nothing drew it: every run took the canvas text colour
         // (render lab decks/text-styles: red and blue text drawn black).
-        if let Some((r, g, b)) = run.style.color.as_deref().and_then(hex_rgb16) {
+        // A link takes the theme's hyperlink colour over it.
+        if let Some((r, g, b)) = run.style.draw_color().and_then(hex_rgb16) {
             add(pango::AttrColor::new_foreground(r, g, b).into());
         }
     }
