@@ -325,7 +325,10 @@ spec:
                   trap 'echo "$BASH_COMMAND" > "$failed_step"' ERR
                   cargo clippy --workspace --all-targets -- -D warnings
                   phase "clippy (workspace)"
-                  scripts/with-display.sh cargo nextest run --workspace --profile ci
+                  # --tests: cargo would also link every example, which nothing
+                  # here runs and clippy has compiled. The list and collab
+                  # commands select the same targets (#3295).
+                  scripts/with-display.sh cargo nextest run --workspace --tests --profile ci
                   phase "nextest (workspace)"
                   scripts/with-display.sh cargo test --doc --workspace
                   phase "doctests"
@@ -333,7 +336,7 @@ spec:
                   phase "clippy (tables-core collab)"
                   cargo clippy -p decks-core --features collab --all-targets -- -D warnings
                   phase "clippy (decks-core collab)"
-                  cargo nextest run -p tables-core -p decks-core \
+                  cargo nextest run -p tables-core -p decks-core --tests \
                     --features tables-core/collab,decks-core/collab \
                     --profile collab -E 'test(collab)' --success-output final
                   phase "nextest (collab)"
@@ -354,7 +357,7 @@ spec:
                 # Collect skip reasons: runs whether or not the above passed.
                 (
                   set -euo pipefail
-                  cargo nextest list --workspace --run-ignored all \
+                  cargo nextest list --workspace --tests --run-ignored all \
                     --message-format json > nextest-list.json
                   args=(--nextest-list nextest-list.json --out skip-reasons.json)
                   if [ -f target/nextest/ci/junit.xml ]; then
