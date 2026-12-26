@@ -2996,7 +2996,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         };
         kept_label_face(face_families.get(&face).cloned().unwrap_or(face))
     };
-    let mut doc = Document { paragraphs: Vec::new(), footnotes: Vec::new(), header: None, footer: None, header_pictures: Vec::new(), footer_pictures: Vec::new(), header_alignment: Default::default(), footer_alignment: Default::default(), header_lines: Vec::new(), footer_lines: Vec::new(), page: None, base_font: read_base_font(&styles), heading_styles: read_heading_styles(&styles), note_style: None, comments: Vec::new(), table_columns: Default::default(), table_rows: Default::default(), table_spans: Default::default(), table_fills: Default::default(), sections: Vec::new(), next_section_id: 0, table_padding: Default::default(), table_unruled: Default::default(), table_rule_colors: Default::default(), table_rule_widths: Default::default(), table_rule_double: Default::default(), table_relative: Default::default(), table_open_edges: Default::default(), table_valign: Default::default(), table_whole_rows: Default::default(), table_header_rows: Default::default(), table_indent: Default::default(), first_header: None, first_footer: None, space_adds: true, justify_shrinks: false, table_edges_rounded: false, table_auto_width: Default::default() };
+    let mut doc = Document { paragraphs: Vec::new(), footnotes: Vec::new(), header: None, footer: None, header_pictures: Vec::new(), footer_pictures: Vec::new(), header_alignment: Default::default(), footer_alignment: Default::default(), header_lines: Vec::new(), footer_lines: Vec::new(), page: None, base_font: read_base_font(&styles), heading_styles: read_heading_styles(&styles), note_style: None, comments: Vec::new(), table_columns: Default::default(), table_rows: Default::default(), table_row_height_includes_padding: true, table_spans: Default::default(), table_fills: Default::default(), sections: Vec::new(), next_section_id: 0, table_padding: Default::default(), table_unruled: Default::default(), table_rule_colors: Default::default(), table_rule_widths: Default::default(), table_rule_double: Default::default(), table_relative: Default::default(), table_open_edges: Default::default(), table_valign: Default::default(), table_whole_rows: Default::default(), table_header_rows: Default::default(), table_indent: Default::default(), first_header: None, first_footer: None, space_adds: true, justify_shrinks: false, table_edges_rounded: false, table_auto_width: Default::default() };
     doc.justify_shrinks = config_flag(&settings, "JustifyLinesWithShrinking");
     // Writer's "Add spacing between paragraphs and tables": on unless a
     // document turns it off, and off the larger of the space after one
@@ -5390,6 +5390,7 @@ mod tests {
         let want = vec![Some(RowHeight { pt: 40.0, exact: false }), None, Some(RowHeight { pt: 18.5, exact: true })];
         d.table_rows.insert(table, want.clone());
         let rt = round_trip(&d);
+        assert!(rt.table_row_height_includes_padding);
         let got: Vec<_> = rt.table_rows.values().cloned().collect();
         assert_eq!(got, [want], "{:?}", rt.table_rows);
         let mut d = Document::from_plain_text("after");

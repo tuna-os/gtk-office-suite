@@ -1748,7 +1748,22 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
             .get(&first.table)
             .and_then(|r| r.get(row as usize).copied().flatten())
             .filter(|h| h.pt.is_finite() && h.pt > 0.0)
-            .map(|h| crate::model::RowHeight { pt: h.pt.min(MAX_ROW_HEIGHT_PT), ..h });
+            .map(|h| {
+                // ODF exact heights include cell padding; OOXML exact
+                // heights add bottom padding outside the declared height.
+                // Minimum heights are compared with padded cell content.
+                let padding = if doc.table_row_height_includes_padding {
+                    0.0
+                } else if h.exact {
+                    pad.bottom_pt.max(0.0)
+                } else {
+                    0.0
+                };
+                crate::model::RowHeight {
+                    pt: (h.pt + padding).min(MAX_ROW_HEIGHT_PT),
+                    ..h
+                }
+            });
         // A fixed height: the row is that tall whatever it holds (taller
         // content runs past it, as Word clips it), and moves whole.
         if let Some(h) = file_h.filter(|h| h.exact) {
