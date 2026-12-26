@@ -2108,6 +2108,7 @@ fn table_row_heights_survive() {
     let want = vec![Some(RowHeight { pt: 40.0, exact: false }), None, Some(RowHeight { pt: 18.5, exact: true })];
     d.table_rows.insert(table, want.clone());
     let rt = round_trip(&d);
+    assert!(!rt.table_row_height_includes_padding);
     let got: Vec<_> = rt.table_rows.values().cloned().collect();
     assert_eq!(got, [want], "{:?}", rt.table_rows);
     let mut d = Document::from_plain_text("after");
