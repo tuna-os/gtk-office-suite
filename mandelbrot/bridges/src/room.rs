@@ -440,6 +440,9 @@ pub struct RoomFeatures {
     /// limit).
     #[serde(default)]
     pub poll_option_max_length: Option<u32>,
+    /// Whether duplicate poll answers are accepted.
+    #[serde(default)]
+    pub poll_duplicate_options: SupportLevel,
     /// Threads.
     #[serde(default)]
     pub thread: SupportLevel,

@@ -1401,6 +1401,7 @@ mod imp {
             dialog.set_limits(
                 features.poll_max_options(),
                 features.poll_option_max_length(),
+                features.poll_allows_duplicate_options(),
             );
             let Some(content) = dialog.response_future(&*obj).await else {
                 return;
