@@ -1211,6 +1211,16 @@ def tables(img=None):
     )
 
     wb, ws = book()
+    ws["A1"] = "Financial statements"
+    ws["A1"].font = Font(name="Liberation Sans", size=24)
+    ws["A4"] = "Income"
+    ws["B4"] = "Statement of income"
+    ws.column_dimensions["B"].width = 40
+    save(wb, "unprinted-headings",
+         "Text-only sheet without printed headings; screen headings and trailing whitespace are excluded from comparison",
+         headings=False)
+
+    wb, ws = book()
     pivot_rows = [
         ("Region", "Apparel - Sum of Sales", "Electronics - Sum of Sales"),
         ("North", 50, 100),
@@ -1705,6 +1715,12 @@ def main():
     letters_floating_image_gap(img)
     tables(img)
     decks(img)
+    # Every fixture, whatever the shard: compare.py reports a baselined id
+    # that is not among them (#3022). The journeys of an earlier run are gone.
+    with open(os.path.join(OUT, "generated.json"), "w") as f:
+        json.dump([f"{fx['app']}/{fx['feature']}" for fx in MANIFEST], f, indent=2)
+    if os.path.exists(os.path.join(OUT, "journeys.json")):
+        os.remove(os.path.join(OUT, "journeys.json"))
     if args.shard:  # every file is written; the lab runs what is listed
         MANIFEST[:] = fixture_shard(MANIFEST, *args.shard)
     with open(os.path.join(OUT, "manifest.json"), "w") as f:

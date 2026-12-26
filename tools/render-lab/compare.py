@@ -93,6 +93,7 @@ from compare_pixels import (  # noqa: F401
     ssim,
 )
 from compare_report import TIER_AGREE, TIERS, VERDICT_RANK, annotation, fmt, ratchet, write_report  # noqa: F401
+from edit_journeys import FEATURES  # noqa: E402
 from parallel import ordered_map
 from timing import timed
 
@@ -1134,23 +1135,51 @@ def main():
         print(f"compare: {text}", file=sys.stderr)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print(annotation("Render shard coverage", text))
-    ratchet(args, ratchet_fixtures(args.fixtures, manifest, args.app), card, agreement, printed)
+    base = {}
+    if args.baseline and os.path.exists(args.baseline):
+        base = json.load(open(args.baseline))
+    ratchet(args, ratchet_fixtures(args.fixtures, manifest, args.app, base), card, agreement, printed)
     if missed:
         sys.exit(1)
 
 
-def ratchet_fixtures(fixtures_dir, manifest, apps=None):
+def ratchet_fixtures(fixtures_dir, manifest, apps=None, base=()):
     """The fixtures the ratchet walks: the ones scored, plus the real-corpus
     documents fetch_real_corpus.py could not fetch (its `skipped.json`). A
     withdrawn document used to drop out of the run without a word, so its
     baseline verdict was never checked and its issue never moved (#2900);
-    walked with no measurement, it reports `missing` against that verdict."""
+    walked with no measurement, it reports `missing` against that verdict.
+    The same goes for an id in the baseline `base` that fixtures.py no longer
+    generates (#3022)."""
     path = os.path.join(fixtures_dir, "skipped.json")
+    if os.path.exists(path):
+        skipped = [fx for fx in json.load(open(path)) if not apps or fx["app"] in apps]
+        scored = {(fx["app"], fx["feature"]) for fx in manifest}
+        manifest = manifest + [fx for fx in skipped if (fx["app"], fx["feature"]) not in scored]
+    return manifest + unproduced(fixtures_dir, manifest, apps, base)
+
+
+def unproduced(fixtures_dir, manifest, apps, base):
+    """Entries for the baselined ids of a rendered app that have no fixture.
+    fixtures.py lists all it generates in `generated.json`, across shards (the
+    real corpus writes none). An edit journey counts only if `journeys.json`
+    says this run ran it."""
+    path = os.path.join(fixtures_dir, "generated.json")
     if not os.path.exists(path):
-        return manifest
-    skipped = [fx for fx in json.load(open(path)) if not apps or fx["app"] in apps]
-    scored = {(fx["app"], fx["feature"]) for fx in manifest}
-    return manifest + [fx for fx in skipped if (fx["app"], fx["feature"]) not in scored]
+        return []
+    generated = set(json.load(open(path)))
+    path = os.path.join(fixtures_dir, "journeys.json")
+    ran = set(json.load(open(path))) if os.path.exists(path) else set()
+    rendered = set(apps or (key.split("/")[0] for key in generated))
+    listed = {f"{fx['app']}/{fx['feature']}" for fx in manifest}
+    entries = []
+    for key in sorted(set(base) - listed):
+        app, feature = key.split("/", 1)
+        gone = key in ran if feature in FEATURES else key not in generated
+        if app in rendered and gone:
+            entries.append({"app": app, "feature": feature, "file": "",
+                            "expect": "in the baseline, but the run produced no fixture"})
+    return entries
 
 
 if __name__ == "__main__":
