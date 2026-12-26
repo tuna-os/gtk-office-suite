@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -327,6 +328,47 @@ class OpenFileStub(unittest.TestCase):
             with self.subTest(**wrong):
                 run, _ = self.register(**wrong)
                 self.assertEqual(run.returncode, 2, run.stderr)
+
+
+class OpenFileInnerHalf(unittest.TestCase):
+    """The open-file e2e runs itself again in a new bash, for a private D-Bus."""
+
+    # The script's outer half, with the homeserver and Flatpak stubbed, then
+    # the variables that it set and those that the second bash starts with.
+    SCRIPT = r"""set -u
+        preamble=$(sed -n '/^HARNESS_NAME=/,/^STUB_NAME=/p' "$1")
+        cd "$(dirname "$1")"; eval "$preamble"
+        stack_up() { COMPOSE=docker; }; stack_down() { :; }
+        register() { echo '{"access_token": "token"}'; }
+        create_room() { echo '!room'; }
+        install_bundle() { :; }
+        cd "$2"; BUNDLE=bundle
+        compgen -v >before
+        eval "$(sed -n '/^    LOG_DIR=/,/^    trap - EXIT$/p' "$1")"
+        compgen -v >after
+        preamble=$preamble bash -uc 'cd "$(dirname "$1")"; eval "$preamble"; compgen -v' \
+            inner "$1" >inner"""
+
+    def test_what_the_inner_half_reads_survives_into_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = subprocess.run(
+                ["bash", "-c", self.SCRIPT, "test", OPEN_FILE_E2E, directory],
+                env={**os.environ, "TMPDIR": directory},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            before, after, inner = (
+                set(pathlib.Path(directory, name).read_text().split())
+                for name in ("before", "after", "inner")
+            )
+        _, marker, body = OPEN_FILE_E2E.read_text().partition('\nin_dbus_session "$SCRIPT"')
+        self.assertTrue(marker)
+        code = body + HARNESS_LIB.read_text() + HEADLESS_SESSION.read_text()
+        read = set(re.findall(r"\$\{?[#!]?([A-Za-z_]\w*)", code))
+        handed_over = (after - before) & read
+        self.assertIn("LOG_DIR", handed_over)
+        self.assertEqual(handed_over - inner, set())
 
 
 class OpenFileCleanup(unittest.TestCase):

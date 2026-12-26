@@ -69,7 +69,7 @@ if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
     install_bundle "$BUNDLE" >"$LOG_DIR/install.log" 2>&1 ||
         { cat "$LOG_DIR/install.log"; die "installing the bundle"; }
 
-    export LOG_DIR GUI_USER GUI_TOKEN PLAIN_ROOM SECRET_ROOM COMPOSE
+    export LOG_DIR GUI_USER GUI_TOKEN PLAIN_ROOM SECRET_ROOM COMPOSE WORK
     trap - EXIT
 fi
 in_dbus_session "$SCRIPT" "$@"
