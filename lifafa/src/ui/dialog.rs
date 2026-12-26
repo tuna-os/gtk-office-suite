@@ -75,7 +75,7 @@ pub(crate) fn confirm_destructive(
 /// [`confirm_destructive`] with `extra` under the body. It is put there
 /// before the dialog opens: one added after has the dialog sized without it,
 /// and the heading and body spread out over the room it then takes.
-#[allow(deprecated)] // adw::MessageDialog, see the module comment
+#[expect(deprecated)] // adw::MessageDialog, see the module comment
 pub(crate) fn confirm_destructive_with(
     parent: Option<&gtk::Window>,
     heading: &str,
@@ -112,4 +112,63 @@ pub(crate) fn alert(parent: Option<&gtk::Window>, heading: &str, body: &str) {
     let dialog = message_dialog(parent, Some(heading), Some(body));
     dialog.add_response("ok", &i18n("OK"));
     dialog.present();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The dialog's large heading, the one [`message_dialog`] sets to wrap.
+    fn large_heading(root: &gtk::Widget) -> Option<gtk::Label> {
+        if let Some(label) = root.downcast_ref::<gtk::Label>() {
+            if label.has_css_class("title-2") {
+                return Some(label.clone());
+            }
+        }
+        let mut child = root.first_child();
+        while let Some(c) = child {
+            if let Some(found) = large_heading(&c) {
+                return Some(found);
+            }
+            child = c.next_sibling();
+        }
+        None
+    }
+
+    #[test]
+    fn only_a_heading_too_wide_for_one_line_wraps() {
+        suite_common::gtk_test::run(|| {
+            adw::init().unwrap();
+            let wraps = |heading: &str| {
+                let dialog = message_dialog(None::<&gtk::Window>, Some(heading), None);
+                let wraps = large_heading(dialog.upcast_ref()).unwrap().wraps();
+                dialog.destroy();
+                wraps
+            };
+            assert!(!wraps("Empty?"));
+            assert!(wraps(
+                "Empty the Trash and the Junk folder of every account on this computer?"
+            ));
+        });
+    }
+
+    #[test]
+    #[expect(deprecated)] // adw::MessageDialog, see the module comment
+    fn the_extra_child_is_in_place_when_the_question_opens() {
+        suite_common::gtk_test::run(|| {
+            adw::init().unwrap();
+            let extra = gtk::Label::new(Some("a@x"));
+            let dialog = confirm_destructive_with(
+                None,
+                "Empty?",
+                "This cannot be undone.",
+                Some(extra.upcast_ref()),
+                "empty",
+                "Empty",
+                || {},
+            );
+            assert_eq!(dialog.extra_child(), Some(extra.upcast()));
+            dialog.destroy();
+        });
+    }
 }

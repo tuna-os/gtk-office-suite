@@ -351,7 +351,7 @@ fn account_rows(targets: &[EmptyTarget]) -> Vec<(String, Option<String>)> {
 }
 
 /// Bring the accounts under an open question up to date.
-#[allow(deprecated)] // adw::MessageDialog, see ui::dialog
+#[expect(deprecated)] // adw::MessageDialog, see ui::dialog
 fn show_accounts(dialog: &adw::MessageDialog, ask: &EmptyAsk) {
     if let Some(grid) = account_list(ask) {
         dialog.set_extra_child(Some(&grid));
@@ -481,5 +481,31 @@ mod tests {
         t.settle(None);
         assert!(t.settled);
         assert_eq!(t.count, Some(47));
+    }
+
+    #[test]
+    fn only_every_account_lists_them_in_two_columns() {
+        suite_common::gtk_test::run(|| {
+            adw::init().unwrap();
+            let mut ask = EmptyAsk {
+                gen: 0,
+                every: None,
+                targets: vec![target("a@x", Some(40), true), target("b@x", None, false)],
+                open: None,
+            };
+            assert!(account_list(&ask).is_none());
+            ask.every = Some(FolderKind::Trash);
+            let grid = account_list(&ask).expect("a list");
+            let cell = |column, row| {
+                grid.child_at(column, row)
+                    .and_downcast::<gtk::Label>()
+                    .expect("a label")
+                    .label()
+            };
+            assert_eq!(cell(0, 0), "a@x");
+            assert_eq!(cell(1, 0), "40 messages");
+            assert_eq!(cell(0, 1), "b@x");
+            assert_eq!(cell(1, 1), "");
+        });
     }
 }

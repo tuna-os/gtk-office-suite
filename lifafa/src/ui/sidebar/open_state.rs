@@ -6,6 +6,17 @@ use super::types::{chevron_icon, UnifiedRow};
 use super::widgets::slide_tree_row;
 use super::*;
 
+/// Whether a folder of `kind` wears an unread chip. Sent never does: what
+/// you sent is not new mail. Trash and Junk only by choice
+/// (`trash_junk_unread`): mail there is on its way out.
+pub(super) fn counts_unread(kind: FolderKind, trash_junk_unread: bool) -> bool {
+    match kind {
+        FolderKind::Sent => false,
+        FolderKind::Trash | FolderKind::Junk => trash_junk_unread,
+        _ => true,
+    }
+}
+
 impl Sidebar {
     /// Flip one tree node, restyle its caret, and re-apply visibility across
     /// the account's tree — no rebuild, so nothing flickers. Reports the new
@@ -254,15 +265,10 @@ impl Sidebar {
         }
     }
 
-    /// Whether a folder of `kind` wears an unread chip. Sent never does:
-    /// what you sent is not new mail. Trash and Junk only by choice: mail
-    /// there is on its way out.
+    /// Whether a folder of `kind` wears an unread chip (see
+    /// [`counts_unread`]).
     pub(super) fn counts_unread(&self, kind: FolderKind) -> bool {
-        match kind {
-            FolderKind::Sent => false,
-            FolderKind::Trash | FolderKind::Junk => self.trash_junk_unread,
-            _ => true,
-        }
+        counts_unread(kind, self.trash_junk_unread)
     }
 
     /// Whether the unified Tags section has anything to show.
