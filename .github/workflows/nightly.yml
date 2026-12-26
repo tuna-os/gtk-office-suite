@@ -125,7 +125,7 @@ jobs:
             target/nextest/ci/junit.xml
             oracle-inventory.json
             oracle-results.json
-          retention-days: 90
+          retention-days: 30
           if-no-files-found: warn
 
       - name: Conformance scorecard (job summary)
@@ -139,7 +139,7 @@ jobs:
         with:
           name: conformance-scorecard
           path: conformance/scorecard-latest.md
-          retention-days: 90
+          retention-days: 30
 
   coverage:
     # Nightly cost, not pull-request cost: the oracle is what the path
@@ -215,7 +215,7 @@ jobs:
           name: llvm-cov
           path: coverage/
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 30
 
   fuzz-smoke:
     name: Fuzz importer smoke tests
