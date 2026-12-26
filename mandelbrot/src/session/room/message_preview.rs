@@ -24,6 +24,7 @@ const MAX_CHARS: usize = 200;
 pub(super) async fn latest_message(
     matrix_room: &MatrixRoom,
     latest_event: &LatestEventValue,
+    is_direct: bool,
 ) -> Option<String> {
     let event = match latest_event {
         LatestEventValue::None => return Some(String::new()),
@@ -39,8 +40,6 @@ pub(super) async fn latest_message(
         Ok(Some(member)) => member.name().to_owned(),
         _ => event.sender().localpart().to_owned(),
     };
-    let is_direct = matrix_room.is_direct().await.unwrap_or_default();
-
     Some(message_preview(&event, &sender_name, !is_direct).unwrap_or_default())
 }
 
@@ -55,11 +54,15 @@ pub(super) fn message_preview(
     };
 
     let text = match message_like.original_content()? {
-        AnyMessageLikeEventContent::PollStart(content) => poll_line(
-            content.poll.question.text.find_plain()?,
-            sender_name,
-            show_sender,
-        ),
+        AnyMessageLikeEventContent::PollStart(content) => {
+            let question = &content.poll.question.text;
+
+            if question.find_html().is_some_and(html_has_spoiler) {
+                with_sender(gettext("Spoiler"), sender_name, show_sender)
+            } else {
+                poll_line(question.find_plain()?, sender_name, show_sender)
+            }
+        }
         AnyMessageLikeEventContent::UnstablePollStart(content) => poll_line(
             &content.poll_start().question.text,
             sender_name,
@@ -67,10 +70,15 @@ pub(super) fn message_preview(
         ),
         AnyMessageLikeEventContent::RoomMessage(mut content) => {
             // An edit carries a `* ` fallback, show the new content instead.
-            if let Some(Relation::Replacement(replacement)) = content.relates_to.take() {
-                content.msgtype = replacement.new_content.msgtype;
+            if let Some(Relation::Replacement(replacement)) = &content.relates_to {
+                content.msgtype = replacement.new_content.msgtype.clone();
             }
-            content.sanitize(HtmlSanitizerMode::Compat, RemoveReplyFallback::Yes);
+            // Not `content.sanitize()`, which keeps the fallback of a reply
+            // in a thread.
+            content.msgtype.sanitize(
+                HtmlSanitizerMode::Compat,
+                reply_fallback(content.relates_to.as_ref()),
+            );
 
             if has_spoiler(&content.msgtype) {
                 with_sender(gettext("Spoiler"), sender_name, show_sender)
@@ -87,6 +95,25 @@ pub(super) fn message_preview(
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     Some(line.chars().take(MAX_CHARS).collect())
 }
+
+/// Whether to remove the quote of another message, for a message with the
+/// given relation.
+fn reply_fallback<C>(relation: Option<&Relation<C>>) -> RemoveReplyFallback {
+    let is_reply = match relation {
+        Some(Relation::Reply(_)) => true,
+        // Otherwise the `in_reply_to` of a thread is only there for clients
+        // without threads, and the body quotes nothing.
+        Some(Relation::Thread(thread)) => !thread.is_falling_back && thread.in_reply_to.is_some(),
+        _ => false,
+    };
+
+    if is_reply {
+        RemoveReplyFallback::Yes
+    } else {
+        RemoveReplyFallback::No
+    }
+}
+
 /// Whether the message hides a part of its text.
 fn has_spoiler(msgtype: &MessageType) -> bool {
     let formatted = match msgtype {
@@ -97,8 +124,13 @@ fn has_spoiler(msgtype: &MessageType) -> bool {
     };
 
     formatted.is_some_and(|formatted| {
-        formatted.format == MessageFormat::Html && formatted.body.contains("data-mx-spoiler")
+        formatted.format == MessageFormat::Html && html_has_spoiler(&formatted.body)
     })
+}
+
+/// Whether the HTML hides a part of its text.
+fn html_has_spoiler(html: &str) -> bool {
+    html.contains("data-mx-spoiler")
 }
 
 /// The line for a poll with the given question.
@@ -219,6 +251,82 @@ mod tests {
         });
 
         assert_eq!(message(&content).as_deref(), Some("Ann: new"));
+    }
+
+    #[test]
+    fn replies_show_their_own_text() {
+        let body = "> <@bob:example.org> the butler did it\n\nwow";
+        let reply = json!({ "m.in_reply_to": { "event_id": "$old" } });
+        let threaded_reply = json!({
+            "rel_type": "m.thread",
+            "event_id": "$root",
+            "m.in_reply_to": { "event_id": "$old" },
+        });
+
+        for relation in [reply, threaded_reply] {
+            let content = json!({ "msgtype": "m.text", "body": body, "m.relates_to": relation });
+
+            assert_eq!(message(&content).as_deref(), Some("Ann: wow"), "{relation}");
+        }
+    }
+
+    #[test]
+    fn a_quoted_spoiler_does_not_hide_the_reply() {
+        let reply = json!({ "m.in_reply_to": { "event_id": "$old" } });
+        let threaded_reply = json!({
+            "rel_type": "m.thread",
+            "event_id": "$root",
+            "m.in_reply_to": { "event_id": "$old" },
+        });
+
+        for relation in [reply, threaded_reply] {
+            let content = json!({
+                "msgtype": "m.text",
+                "body": "> <@bob:example.org> [Spoiler]\n\nwow",
+                "format": "org.matrix.custom.html",
+                "formatted_body": "<mx-reply><blockquote><span data-mx-spoiler>the butler\
+                    </span></blockquote></mx-reply>wow",
+                "m.relates_to": relation,
+            });
+
+            assert_eq!(message(&content).as_deref(), Some("Ann: wow"), "{relation}");
+        }
+    }
+
+    #[test]
+    fn a_thread_fallback_keeps_the_quote_of_the_sender() {
+        let content = json!({
+            "msgtype": "m.text",
+            "body": "> to be\n\nor not",
+            "m.relates_to": {
+                "rel_type": "m.thread",
+                "event_id": "$root",
+                "is_falling_back": true,
+                "m.in_reply_to": { "event_id": "$old" },
+            },
+        });
+
+        assert_eq!(message(&content).as_deref(), Some("Ann: > to be or not"));
+    }
+
+    #[test]
+    fn poll_spoilers_are_not_given_away() {
+        let question = json!({ "m.text": [
+            { "mimetype": "text/html", "body": "Was it <span data-mx-spoiler>Bob</span>?" },
+            { "body": "Was it Bob?" },
+        ]});
+        let content = json!({
+            "m.text": [{ "body": "Was it Bob?" }],
+            "m.poll": {
+                "question": question,
+                "answers": [{ "m.id": "a", "m.text": [{ "body": "a" }] }],
+            },
+        });
+
+        assert_eq!(
+            preview("m.poll.start", &content, true).as_deref(),
+            Some("Ann: Spoiler")
+        );
     }
 
     #[test]

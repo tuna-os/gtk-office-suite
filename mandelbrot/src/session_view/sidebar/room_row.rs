@@ -343,15 +343,8 @@ mod imp {
                 None => name,
             };
 
-            let message = room.latest_message();
-            let name = if message.is_empty() {
-                name
-            } else {
-                format!("{name}, {message}")
-            };
-
-            if room.notification_count() > 0 {
-                let count = ngettext_f(
+            let count = (room.notification_count() > 0).then(|| {
+                ngettext_f(
                     // Translators: Do NOT translate the content between '{' and '}', this is a
                     // variable name. Presented to screen readers when a room has notifications
                     // for unread messages.
@@ -359,13 +352,27 @@ mod imp {
                     "{count} notifications",
                     room.notification_count() as u32,
                     &[("count", &room.notification_count().to_string())],
-                );
-                format!("{name} {count}")
-            } else {
-                name
-            }
+                )
+            });
+
+            compose_label(name, count, &room.latest_message())
         }
     }
+}
+
+/// The accessibility label of a row, from the name of the room, its count of
+/// notifications and the preview of its latest message.
+fn compose_label(name: String, count: Option<String>, message: &str) -> String {
+    let mut label = name;
+
+    if let Some(count) = count {
+        label = format!("{label} {count}");
+    }
+    if !message.is_empty() {
+        label = format!("{label}, {message}");
+    }
+
+    label
 }
 
 glib::wrapper! {
@@ -384,5 +391,24 @@ impl SidebarRoomRow {
 impl Default for SidebarRoomRow {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compose_label;
+
+    #[test]
+    fn the_label_reads_the_latest_message_with_the_room() {
+        let count = || Some("2 notifications".to_owned());
+        let label = |count, message| compose_label("General".to_owned(), count, message);
+
+        assert_eq!(label(None, ""), "General");
+        assert_eq!(label(None, "Ann: wow"), "General, Ann: wow");
+        assert_eq!(label(count(), ""), "General 2 notifications");
+        assert_eq!(
+            label(count(), "Ann: wow"),
+            "General 2 notifications, Ann: wow"
+        );
     }
 }
