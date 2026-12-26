@@ -1,8 +1,12 @@
 //! The one-line preview of a message, shown under the name of a room.
 
 use gettextrs::gettext;
-use matrix_sdk::{Room as MatrixRoom, latest_events::LatestEventValue};
+use matrix_sdk::{
+    Room as MatrixRoom, RoomState,
+    latest_events::{LatestEventValue, LocalLatestEventValue},
+};
 use ruma::{
+    MilliSecondsSinceUnixEpoch, UserId,
     events::{
         AnyMessageLikeEventContent, AnySyncTimelineEvent,
         room::message::{MessageFormat, MessageType, Relation},
@@ -10,40 +14,111 @@ use ruma::{
     html::{HtmlSanitizerMode, RemoveReplyFallback},
 };
 
-use crate::{
-    i18n::gettext_f,
-    session::notifications::{message_notification_body, room_message_body},
-    utils::matrix::AnySyncOrStrippedTimelineEvent,
-};
+use crate::{i18n::gettext_f, session::notifications::room_message_body};
 
 /// The most characters of a preview, which screen readers read in full.
 const MAX_CHARS: usize = 200;
 
-/// The new preview of the latest message of the room, or `None` to keep the
-/// current one.
+/// The preview of the latest message of a room.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Preview {
+    /// The line to show, empty if there is nothing to show.
+    pub(super) text: String,
+    /// The time of what is previewed, in seconds since the Unix epoch, or `0`
+    /// if there is no line or its time is not known.
+    pub(super) timestamp: u64,
+}
+
+impl Preview {
+    fn new(text: String, timestamp: Option<MilliSecondsSinceUnixEpoch>) -> Self {
+        let timestamp = timestamp
+            .filter(|_| !text.is_empty())
+            .map_or(0, |timestamp| timestamp.as_secs().into());
+
+        Self { text, timestamp }
+    }
+}
+
+/// The preview of the latest message of the room.
 pub(super) async fn latest_message(
     matrix_room: &MatrixRoom,
     latest_event: &LatestEventValue,
     is_direct: bool,
-) -> Option<String> {
-    let event = match latest_event {
-        LatestEventValue::None => return Some(String::new()),
-        LatestEventValue::Remote(event) => event,
-        // Invites and local echoes are not previewed yet.
-        _ => return None,
+) -> Preview {
+    // For an invite, the SDK's value can be missing, or be an older message or
+    // invite, so the current invite is read instead.
+    let Some(latest_event) = event_to_preview(matrix_room.state(), latest_event) else {
+        return current_invite(matrix_room).await;
     };
-    let Ok(event) = event.raw().deserialize() else {
-        return Some(String::new());
+    let show_sender = !is_direct;
+
+    let text = match latest_event {
+        // An invite value can outlive the invite.
+        LatestEventValue::None | LatestEventValue::RemoteInvite { .. } => String::new(),
+        LatestEventValue::Remote(event) => match event.raw().deserialize() {
+            Ok(event) => {
+                let sender_name = member_name(matrix_room, event.sender()).await;
+                message_preview(&event, &sender_name, show_sender).unwrap_or_default()
+            }
+            Err(_) => String::new(),
+        },
+        LatestEventValue::LocalIsSending(local)
+        | LatestEventValue::LocalHasBeenSent { value: local, .. } => {
+            let sender_name = member_name(matrix_room, matrix_room.own_user_id()).await;
+            local_preview(local, &sender_name, show_sender, false)
+        }
+        LatestEventValue::LocalCannotBeSent(local) => {
+            let sender_name = member_name(matrix_room, matrix_room.own_user_id()).await;
+            local_preview(local, &sender_name, show_sender, true)
+        }
     };
 
-    let sender_name = match matrix_room.get_member_no_sync(event.sender()).await {
-        Ok(Some(member)) => member.name().to_owned(),
-        _ => event.sender().localpart().to_owned(),
-    };
-    Some(message_preview(&event, &sender_name, !is_direct).unwrap_or_default())
+    Preview::new(text, latest_event.timestamp())
 }
 
-/// The preview of the given event, if it is a message or a poll.
+/// The SDK's value to preview for a room in the given state, or `None` to
+/// preview the current invite.
+fn event_to_preview(
+    state: RoomState,
+    latest_event: &LatestEventValue,
+) -> Option<&LatestEventValue> {
+    (state != RoomState::Invited).then_some(latest_event)
+}
+
+/// Whether an update of the room info, which finds the room in `state`, can
+/// change a preview that was made when the room was in `previewed`.
+///
+/// Any update counts for an invite, because a new one can replace it without
+/// the state changing.
+pub(super) fn changes_preview(previewed: RoomState, state: RoomState) -> bool {
+    state != previewed || state == RoomState::Invited
+}
+
+/// The preview of the invite to the room.
+async fn current_invite(matrix_room: &MatrixRoom) -> Preview {
+    let Ok(invite) = matrix_room.invite_details().await else {
+        return Preview::new(invite_preview(None), None);
+    };
+    let inviter_name = member_name(matrix_room, &invite.inviter_id).await;
+    // Unlike the SDK's value, this has no time if the event has none.
+    let timestamp = invite
+        .invitee
+        .event()
+        .timestamp()
+        .map(MilliSecondsSinceUnixEpoch);
+
+    Preview::new(invite_preview(Some(&inviter_name)), timestamp)
+}
+
+/// The name of the given user in the room.
+async fn member_name(matrix_room: &MatrixRoom, user_id: &UserId) -> String {
+    match matrix_room.get_member_no_sync(user_id).await {
+        Ok(Some(member)) => member.name().to_owned(),
+        _ => user_id.localpart().to_owned(),
+    }
+}
+
+/// The preview of the given event, if it is a message, a poll or a call.
 pub(super) fn message_preview(
     event: &AnySyncTimelineEvent,
     sender_name: &str,
@@ -53,7 +128,56 @@ pub(super) fn message_preview(
         return None;
     };
 
-    let text = match message_like.original_content()? {
+    content_preview(message_like.original_content()?, sender_name, show_sender)
+}
+
+/// The preview of a message of our own, which the server does not have yet, or
+/// did not send back yet.
+fn local_preview(
+    local: &LocalLatestEventValue,
+    sender_name: &str,
+    show_sender: bool,
+    failed: bool,
+) -> String {
+    let line = local
+        .content
+        .deserialize()
+        .ok()
+        .and_then(|content| content_preview(content, sender_name, show_sender));
+
+    match line {
+        Some(line) if failed => one_line(&gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', this
+            // is a variable name. A message of the user that could not be sent.
+            "Not sent: {message}",
+            &[("message", &line)],
+        )),
+        Some(line) => line,
+        None if failed => gettext("Not sent"),
+        None => String::new(),
+    }
+}
+
+/// The line for an invite, from the given user if they are known.
+fn invite_preview(inviter_name: Option<&str>) -> String {
+    match inviter_name {
+        Some(name) => one_line(&gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', this
+            // is a variable name.
+            "Invited by {user}",
+            &[("user", name)],
+        )),
+        None => gettext("You were invited"),
+    }
+}
+
+/// The preview of the given content, if it is a message, a poll or a call.
+fn content_preview(
+    content: AnyMessageLikeEventContent,
+    sender_name: &str,
+    show_sender: bool,
+) -> Option<String> {
+    let text = match content {
         AnyMessageLikeEventContent::PollStart(content) => {
             let question = &content.poll.question.text;
 
@@ -68,6 +192,10 @@ pub(super) fn message_preview(
             sender_name,
             show_sender,
         ),
+        AnyMessageLikeEventContent::CallInvite(_)
+        | AnyMessageLikeEventContent::RtcNotification(_) => {
+            with_sender(gettext("Call"), sender_name, show_sender)
+        }
         AnyMessageLikeEventContent::RoomMessage(mut content) => {
             // An edit carries a `* ` fallback, show the new content instead.
             if let Some(Relation::Replacement(replacement)) = &content.relates_to {
@@ -86,14 +214,20 @@ pub(super) fn message_preview(
                 room_message_body(content.msgtype, sender_name, show_sender)?
             }
         }
-        _ => {
-            let event = AnySyncOrStrippedTimelineEvent::Sync(Box::new(event.clone()));
-            message_notification_body(&event, sender_name, show_sender)?
+        AnyMessageLikeEventContent::Sticker(_) => {
+            gettext_f("{user} sent a sticker.", &[("user", sender_name)])
         }
+        AnyMessageLikeEventContent::RoomEncrypted(_) => gettext("New message"),
+        _ => return None,
     };
 
+    Some(one_line(&text))
+}
+
+/// The text on a single line, cut to the longest preview.
+fn one_line(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(line.chars().take(MAX_CHARS).collect())
+    line.chars().take(MAX_CHARS).collect()
 }
 
 /// Whether to remove the quote of another message, for a message with the
@@ -155,6 +289,9 @@ fn with_sender(line: String, sender_name: &str, show_sender: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    use matrix_sdk::deserialized_responses::TimelineEvent;
+    use matrix_sdk_base::store::SerializableEventContent;
+    use ruma::{owned_event_id, serde::Raw};
     use serde_json::{Value, json};
 
     use super::*;
@@ -327,6 +464,132 @@ mod tests {
             preview("m.poll.start", &content, true).as_deref(),
             Some("Ann: Spoiler")
         );
+    }
+
+    #[test]
+    fn calls_have_a_line() {
+        let invite = json!({
+            "call_id": "a",
+            "lifetime": 30000,
+            "version": "0",
+            "offer": { "type": "offer", "sdp": "v=0" },
+        });
+        let notification = json!({
+            "notification_type": "ring",
+            "sender_ts": 1,
+            "lifetime": 30000,
+        });
+
+        for (event_type, content) in [
+            ("m.call.invite", invite),
+            ("org.matrix.msc4075.rtc.notification", notification),
+        ] {
+            assert_eq!(
+                preview(event_type, &content, true).as_deref(),
+                Some("Ann: Call"),
+                "{event_type}"
+            );
+            assert_eq!(
+                preview(event_type, &content, false).as_deref(),
+                Some("Call"),
+                "{event_type}"
+            );
+        }
+    }
+
+    #[test]
+    fn invited_rooms_preview_the_current_invite() {
+        let remote = LatestEventValue::Remote(TimelineEvent::from_plaintext(
+            Raw::new(&json!({}))
+                .expect("content serializes")
+                .cast_unchecked(),
+        ));
+        let remote_invite = LatestEventValue::RemoteInvite {
+            event_id: None,
+            timestamp: MilliSecondsSinceUnixEpoch(1u32.into()),
+            inviter: None,
+        };
+        let content = json!({ "msgtype": "m.text", "body": "hi" });
+        let values = [
+            LatestEventValue::None,
+            remote,
+            remote_invite,
+            LatestEventValue::LocalIsSending(local(&content)),
+            LatestEventValue::LocalHasBeenSent {
+                event_id: owned_event_id!("$a"),
+                value: local(&content),
+            },
+            LatestEventValue::LocalCannotBeSent(local(&content)),
+        ];
+
+        for value in &values {
+            assert!(
+                event_to_preview(RoomState::Invited, value).is_none(),
+                "{value:?}"
+            );
+            assert!(
+                event_to_preview(RoomState::Joined, value).is_some(),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn changes_of_the_room_state_redo_the_preview() {
+        use RoomState::{Invited, Joined, Left};
+
+        // Invited again, accepted, rejected.
+        assert!(changes_preview(Left, Invited));
+        assert!(changes_preview(Invited, Joined));
+        assert!(changes_preview(Invited, Left));
+        // The inviter might have changed.
+        assert!(changes_preview(Invited, Invited));
+        assert!(!changes_preview(Joined, Joined));
+        assert!(!changes_preview(Left, Left));
+    }
+
+    #[test]
+    fn invites_name_the_inviter_if_known() {
+        assert_eq!(invite_preview(Some("Ann")), "Invited by Ann");
+        assert_eq!(invite_preview(None), "You were invited");
+    }
+
+    fn local(content: &Value) -> LocalLatestEventValue {
+        let content = Raw::new(content)
+            .expect("content serializes")
+            .cast_unchecked();
+        LocalLatestEventValue {
+            timestamp: MilliSecondsSinceUnixEpoch(1u32.into()),
+            content: SerializableEventContent::from_raw(content, "m.room.message".to_owned()),
+        }
+    }
+
+    #[test]
+    fn unsent_messages_say_so() {
+        let value = local(&json!({ "msgtype": "m.text", "body": "hi" }));
+
+        assert_eq!(local_preview(&value, "Ann", true, false), "Ann: hi");
+        assert_eq!(local_preview(&value, "Ann", false, false), "hi");
+        assert_eq!(
+            local_preview(&value, "Ann", true, true),
+            "Not sent: Ann: hi"
+        );
+    }
+
+    #[test]
+    fn unsent_spoilers_are_not_given_away() {
+        let value = local(&json!({
+            "msgtype": "m.text",
+            "body": "the butler did it",
+            "format": "org.matrix.custom.html",
+            "formatted_body": "the <span data-mx-spoiler>butler</span> did it",
+        }));
+
+        assert_eq!(
+            local_preview(&value, "Ann", false, true),
+            "Not sent: Spoiler"
+        );
+        assert_eq!(local_preview(&value, "Ann", false, false), "Spoiler");
     }
 
     #[test]

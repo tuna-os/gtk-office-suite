@@ -31,7 +31,7 @@ use crate::{
     config::{APP_ID, GETTEXT_PACKAGE, tests::BUILD_DIR},
     session::Timeline,
     session_view::{ComposerState, RelationInfo},
-    utils::LoadingState,
+    utils::{DataType, LoadingState},
 };
 
 /// The notification for the event of the timeline with the given ID.
@@ -914,6 +914,106 @@ async fn the_application_receives_unified_push_messages() {
 
     let target = ("session", test_room_id().as_str(), "$plain").to_variant();
     assert_eq!(*pushed.borrow(), [target]);
+}
+
+/// A distributor starts the application: it knows the saved registration, and
+/// what arrives before the session is ready is handled once it is. Logging out
+/// deletes the pusher while the access token is still valid.
+#[gtk::test]
+async fn unified_push_from_a_cold_start_to_the_logout() {
+    if !is_own_process_with_bus("unified_push_from_a_cold_start_to_the_logout") {
+        return;
+    }
+
+    let data_dir = DataType::Persistent.dir_path().join("test");
+    fs::create_dir_all(&data_dir).unwrap();
+    let saved = json!({
+        "token": "token",
+        "distributor": "org.unifiedpush.Distributor.missing",
+        "gateway": "https://gateway.example.org/notify",
+        "endpoint": null,
+        "pusher": null,
+    });
+    fs::write(data_dir.join("push.json"), saved.to_string()).unwrap();
+
+    let desktop = FakeDesktop::new(false);
+    let sent = SentMessages::default();
+    let session = sending_session(GROUP, Some(sent.clone())).await;
+    let app = application();
+    app.register(gio::Cancellable::NONE).unwrap();
+
+    // Without a secret service, this fails, and a window shows the error.
+    wait_until(async || app.session_list().state() > LoadingState::Loading).await;
+    for window in app.windows() {
+        window.destroy();
+    }
+    app.session_list().set_ready_for_tests();
+    app.session_list().insert(session.clone());
+    session
+        .notifications()
+        .imp()
+        .policy
+        .set_for_tests(NotificationPolicy::All);
+
+    let connection = app.dbus_connection().unwrap();
+    let message = json!({ "notification": {
+        "room_id": test_room_id(),
+        "event_id": "$plain",
+    }});
+    let message = serde_json::to_vec(&message).unwrap();
+    for (method, parameters) in [
+        (
+            "NewEndpoint",
+            ("token", "https://push.example.org/endpoint").to_variant(),
+        ),
+        ("Message", ("token", message, "id").to_variant()),
+    ] {
+        connection
+            .call_future(
+                connection.unique_name().as_deref(),
+                "/org/unifiedpush/Connector",
+                "org.unifiedpush.Connector1",
+                method,
+                Some(&parameters),
+                None,
+                gio::DBusCallFlags::NONE,
+                5000,
+            )
+            .await
+            .unwrap();
+    }
+    wait_for_nothing().await;
+    assert!(sent.lock().unwrap().is_empty());
+    assert!(desktop.take_shown().is_empty());
+
+    session.set_ready_for_tests();
+    let mut shown = Vec::new();
+    wait_until(async || !sent.lock().unwrap().is_empty()).await;
+    for _ in 0..1000 {
+        shown.extend(desktop.take_shown());
+        if !shown.is_empty() {
+            break;
+        }
+        glib::timeout_future(Duration::from_millis(10)).await;
+    }
+    assert_eq!(shown.len(), 1);
+
+    session.log_out().await.unwrap();
+
+    let sent = sent.lock().unwrap();
+    let requests: Vec<_> = sent
+        .iter()
+        .map(|(path, body)| (path.rsplit('/').next().unwrap(), body["kind"].clone()))
+        .collect();
+    assert_eq!(
+        requests,
+        [
+            ("set", json!("http")),
+            ("set", JsonValue::Null),
+            ("logout", JsonValue::Null),
+        ]
+    );
+    assert!(!data_dir.join("push.json").exists());
 }
 
 /// Push is never a reason not to start.

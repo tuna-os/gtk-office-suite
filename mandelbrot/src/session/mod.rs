@@ -505,6 +505,16 @@ impl Session {
             "The session is about to be logged out"
         );
 
+        // While the access token is still valid (#3175).
+        let app = Application::default();
+        crate::unified_push::lifecycle::disable(
+            app.dbus_connection().as_ref(),
+            app.push_registrations(),
+            &self.client(),
+            self.session_id(),
+        )
+        .await;
+
         let client = self.client();
         let handle = spawn_tokio!(async move { client.logout().await });
 

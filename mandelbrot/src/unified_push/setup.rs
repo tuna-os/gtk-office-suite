@@ -56,6 +56,8 @@ pub(crate) fn pusher(
 }
 
 /// The bus names of the distributors that run or can be started.
+// Only the tests call this until there is a UI to turn push on (#3175).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn distributors(
     connection: &gio::DBusConnection,
 ) -> Result<Vec<String>, glib::Error> {

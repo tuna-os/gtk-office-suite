@@ -210,8 +210,32 @@ and enters a gateway URL (`https` only). Registration always uses
 `/org/unifiedpush/Connector`. A `Message` with a known token and a payload that
 names an event activates `app.push-notification`. It also has the calls to a
 distributor (`org.unifiedpush.Distributor1`), the validation of the gateway URL
-and the pusher. Nothing calls them yet, so no token is known and every call to
-the connector is ignored.
+and the pusher.
+
+The registration lifecycle (`src/unified_push/lifecycle.rs`) has functions to
+enable and disable push for a session. No UI calls the first one yet, so push
+cannot be turned on.
+
+* The token, endpoint, distributor and gateway URL of a session are saved in
+  `push.json` in its data directory, readable only by its owner (0600), and
+  removed with that directory on logout. The token and endpoint are
+  capabilities, so they are in neither GSettings nor the logs.
+* The saved registrations are loaded before the connector is exported, so a
+  distributor that starts the app finds its token. Each is registered again with
+  the same token at every start. With none, nothing is called.
+* `NewEndpoint` sets the pusher, after deleting the one of a previous endpoint.
+  An endpoint over 512 bytes, the longest `pushkey`, is refused, and the pusher
+  of the previous one is deleted. What arrives before the session is ready is
+  handled once it is, within 60 seconds; a pusher missed that way is set after
+  the next start.
+* Disabling, `Unregistered`, a failed registration and logout delete the pusher.
+  A delete that cannot be done (no ready session, or a failed request) stays in
+  `push.json` with the push key, and is tried again after the next start. The
+  saved state is removed once no pusher is left.
+* Logout deletes the pusher while the access token is still valid, waits for it
+  at most 10 seconds, and then removes the saved state with the data of the
+  session. A pusher that could not be deleted by then is left to the homeserver,
+  which drops the pushers of a logged out device.
 
 This is version 1 of the interfaces, with the signatures of the introspection
 files of `KUnifiedPush`. The current specification also has version 2
@@ -222,14 +246,6 @@ tried against a real distributor.
 
 * A settings UI to pick the distributor and enter the gateway URL, off by
   default.
-
-* Persisting the token (and endpoint) per session, loading them before the
-  connector is exported, and registering again with the same token at every
-  start.
-
-* `client.pusher().set` and delete, including removal on logout and when push is
-  turned off. A `pushkey` can be at most 512 bytes, but an endpoint can be
-  1000: a longer one must be refused.
 
 * The `--talk-name` for distributors in the Flatpak manifest, explained in the
   pull request. Check also that the Flatpak exports the D-Bus service file, so
@@ -256,7 +272,8 @@ tried against a real distributor.
    resolves `(room_id, event_id)` through `NotificationClient` with
    `NotificationProcessSetup::SingleProcess { sync_service }` and the
    event-ID deduplication rule above. E2EE limits are documented in `PRIVACY.md`.
-4. In part: the core of UnifiedPush (see above); it cannot be turned on yet.
+4. In part: the core and registration lifecycle of UnifiedPush (see above); it
+   cannot be turned on yet.
 
 Step 2 and the sync-driven notification path (which shares the
 resolve/dedup rule with step 3, but does not call `app.push-notification`) are checked end to end by
