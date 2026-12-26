@@ -85,6 +85,7 @@ impl TableCell {
 /// The same bound holds a frame taller than rows that grew: past it the
 /// frame is out of date and isn't fitted.
 const FRAME_OVERSHOOT: f64 = 1.2;
+const UNIFORM_GROWTH_SPREAD: f64 = 0.05;
 
 /// A table's grid and content. Geometry is in model units; column widths
 /// and row heights are as the file states them (the drawn table scales them
@@ -362,9 +363,9 @@ impl TableData {
     /// an imported table by its rows and ignores the frame's height
     /// (LibreOffice's tdf#90403), so the status report's guideline tables,
     /// whose frames stand 20 pt taller than their rows, keep their stated
-    /// rows. When rows grew and the frame is close to their natural height,
-    /// the rows are scaled alike to the frame. A table made taller here has
-    /// its rows scaled with it (`scale_rows`).
+    /// rows. When rows grew by noticeably different amounts and the frame is
+    /// close to their natural height, the rows are scaled alike to the frame.
+    /// A table made taller here has its rows scaled with it (`scale_rows`).
     ///
     /// The scaling is an approximation, and makes some tables too tall:
     /// `docs/DECKS-TABLE-ROW-HEIGHTS.md` has the measured rows and the
@@ -389,18 +390,29 @@ impl TableData {
             }
         }
         let natural: f64 = rows.iter().sum();
-        let grew = rows.iter().zip(&stated).any(|(r, s)| *r > s + 1e-6);
-        if grew && natural < h && h <= natural * FRAME_OVERSHOOT {
+        let growth: Vec<f64> = rows.iter().zip(&stated).map(|(r, s)| r - s).collect();
+        let grew = growth.iter().any(|g| *g > 1e-6);
+        let all_grew = growth.iter().all(|g| *g > 1e-6);
+        let uniform_growth = if all_grew && growth.len() > 1 {
+            let min = growth.iter().copied().fold(f64::INFINITY, f64::min);
+            let max = growth.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            max - min <= growth.iter().sum::<f64>() / growth.len() as f64 * UNIFORM_GROWTH_SPREAD
+        } else {
+            false
+        };
+        if grew && !uniform_growth && natural < h && h <= natural * FRAME_OVERSHOOT {
             // PowerPoint stored some frames at the height their rows grew
             // to, and Impress fits the rows to them (the PMC Vanguard deck's
-            // annex tables, about 1.062 times their laid-out height). A frame
-            // far past the rows is out of date. This is a heuristic: real
-            // tables also stop short depending on their slide context.
+            // annex tables). A frame far past the rows is out of date.
             let k = h / natural;
             for row_h in &mut rows {
                 *row_h *= k;
             }
-        } else if natural > h && natural <= h * FRAME_OVERSHOOT && h > stated.iter().sum::<f64>() * (1.0 + 1e-6) {
+        } else if !uniform_growth
+            && natural > h
+            && natural <= h * FRAME_OVERSHOOT
+            && h > stated.iter().sum::<f64>() * (1.0 + 1e-6)
+        {
             // Rows a little taller than the frame are our text measuring a
             // little taller than PowerPoint's, which stored the frame at the
             // height the rows grew to: they keep their shares and the
@@ -555,7 +567,20 @@ mod tests {
     }
 
     #[test]
-    fn rows_that_all_grow_to_their_text_fit_a_nearby_frame() {
+    fn similarly_grown_rows_keep_their_natural_heights_near_a_frame() {
+        let mut t = table(false, false);
+        t.col_widths = vec![140.0];
+        t.row_heights = vec![30.0; 7];
+        t.rows = vec![vec![TableCell::default()]; 7];
+
+        for needed in [38.5, 42.0] {
+            let rows = t.laid_out_rows(140.0, 285.6, |_, _, _| Some(needed));
+            assert_eq!(rows, vec![needed; 7], "{rows:?}");
+        }
+    }
+
+    #[test]
+    fn unevenly_grown_real_copy_rows_fit_a_nearby_frame() {
         let mut t = table(false, false);
         t.col_widths = vec![1.0];
         t.row_heights = vec![20.0; 6];
@@ -570,14 +595,19 @@ mod tests {
     }
 
     #[test]
-    fn uniformly_grown_rows_fit_a_vanguard_sized_frame() {
+    fn unevenly_grown_rows_fit_a_vanguard_sized_frame() {
         let mut t = table(false, false);
         t.col_widths = vec![1.0];
         t.row_heights = vec![20.0; 4];
         t.rows = vec![vec![TableCell::default()]; 4];
-        let needs = [310.3 / 4.0; 4];
+        // Synthetic uneven requirements with the measured Vanguard 4 sum
+        // and frame; this pins the fit rule, not that deck's individual rows.
+        let needs = [40.0, 85.0, 100.0, 85.3];
         let rows = t.laid_out_rows(1.0, 331.2, |r, _, _| Some(needs[r]));
-        assert!((rows.iter().sum::<f64>() - 331.2).abs() < 1e-9, "{rows:?}");
+        let scale = 331.2 / 310.3;
+        for (row, need) in rows.iter().zip(needs) {
+            assert!((row - need * scale).abs() < 1e-9, "{rows:?}");
+        }
     }
 
     #[test]
