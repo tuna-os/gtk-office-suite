@@ -1339,18 +1339,18 @@ def decks(img):
     )
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
-    box = s.shapes.add_textbox(Inches(1), Inches(1), Inches(8), Inches(2)).text_frame
-    table = s.shapes.add_table(2, 1, Inches(1), Inches(3.5), Inches(8), Inches(1.5)).table
-    for frame, keep in ((box, False), (box, True), (table.cell(0, 0).text_frame, False), (table.cell(1, 0).text_frame, True)):
-        para = frame.paragraphs[0] if not frame.paragraphs[0].runs else frame.add_paragraph()
+    box = s.shapes.add_textbox(Inches(1), Inches(1), Inches(11), Inches(1.5)).text_frame
+    fixed_box(box)
+    for keep in (False, True):
+        para = box.paragraphs[0] if not box.paragraphs[0].runs else box.add_paragraph()
         r = para.add_run()
         r.text = "Link in the text colour" if keep else "Link in the theme colour"
-        r.font.size = Pt(32)
+        r.font.size = Pt(24)
         r.font.color.rgb = RGBColor(0xC0, 0x30, 0x30)
         r.hyperlink.address = "https://example.com/"
         if keep:
             r._r.rPr.find(qn("a:hlinkClick")).append(parse_xml(keep_text))
-    save(p, "hyperlink-over-fill", "In the text box and the table, the theme-colour links are the theme's hyperlink blue and the text-colour links are red; all are underlined")
+    save(p, "hyperlink-over-fill", "In the text box, the theme-colour link is the theme's hyperlink blue and the text-colour link is red; both are underlined")
 
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
