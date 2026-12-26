@@ -257,7 +257,7 @@ fn note_scheme_run_colour(style: &mut RunStyle, e: &quick_xml::events::BytesStar
 /// `a:schemeClr`), as Impress does. Whether it gave that colour.
 fn apply_run_link(style: &mut RunStyle, e: &quick_xml::events::BytesStart, rels: &std::collections::HashMap<String, String>, theme: &Theme) -> bool {
     style.link = run_link(e, rels);
-    style.link_paint = theme_link_paint(theme);
+    style.link_paint = if style.link.is_some() { theme_link_paint(theme) } else { None };
     let hued = style.link.is_some() && style.color.is_none();
     if hued {
         style.color = theme.slot("hlink").map(|c| c.to_hex().to_lowercase());
@@ -277,6 +277,16 @@ pub(super) fn theme_link_paint(theme: &Theme) -> Option<LinkPaint> {
 /// theme's dark blue, all but unreadable.
 fn link_keeps_text_colour(e: &quick_xml::events::BytesStart) -> bool {
     e.local_name().as_ref() == "hlinkClr" && e.attributes().filter_map(|a| a.ok()).any(|a| a.key.as_ref() == "val" && a.value.as_ref() == "tx")
+}
+
+fn apply_link_text_colour(shape: &mut PendingShape) {
+    if shape.cur_style.link.is_some() {
+        shape.cur_style.link_paint = Some(LinkPaint::Text);
+        if shape.cur_link_hued {
+            shape.cur_style.color = None;
+            shape.cur_link_hued = false;
+        }
+    }
 }
 
 /// The placeholders of a slide layout and of the master it belongs to, for
@@ -541,6 +551,11 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                 }
                 match reader.read_event_into(&mut buf) {
                     Ok(Event::Start(ref e)) => {
+                        if in_rpr && link_keeps_text_colour(e) {
+                            if let Some(shape) = current_shape.as_mut() {
+                                apply_link_text_colour(shape);
+                            }
+                        }
                         let name = e.name();
                         match name.as_ref() {
                             "p:bg" => in_bg = true,
@@ -738,11 +753,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                     Ok(Event::Empty(ref e)) => {
                         if in_rpr && link_keeps_text_colour(e) {
                             if let Some(shape) = current_shape.as_mut() {
-                                shape.cur_style.link_paint = Some(LinkPaint::Text);
-                            }
-                            if let Some(shape) = current_shape.as_mut().filter(|s| s.cur_link_hued) {
-                                shape.cur_style.color = None;
-                                shape.cur_link_hued = false;
+                                apply_link_text_colour(shape);
                             }
                         }
                         let name = e.name();

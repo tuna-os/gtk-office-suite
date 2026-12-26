@@ -59,6 +59,20 @@ impl Node {
         self.find_all(name, &mut v);
         v.into_iter().next()
     }
+    /// Finds a descendant by local name, independent of its namespace prefix.
+    pub(super) fn find_local(&self, name: &str) -> Option<&Node> {
+        let mut stack = vec![self.children.iter()];
+        while let Some(level) = stack.last_mut() {
+            match level.next() {
+                None => {
+                    stack.pop();
+                }
+                Some(c) if c.name.rsplit(':').next() == Some(name) => return Some(c),
+                Some(c) => stack.push(c.children.iter()),
+            }
+        }
+        None
+    }
 }
 
 /// Freed a level at a time: the derived drop recurses once per level of
@@ -828,7 +842,7 @@ fn runs_of(tx_body: &Node, links: &std::collections::HashMap<String, String>, th
                     .filter(|t| !t.is_empty())
                     .cloned();
                 if style.link.is_some() {
-                    let tx = click.and_then(|h| h.find("ahyp:hlinkClr")).and_then(|c| c.attr("val")) == Some("tx");
+                    let tx = click.and_then(|h| h.find_local("hlinkClr")).and_then(|c| c.attr("val")) == Some("tx");
                     style.link_paint = if tx { Some(LinkPaint::Text) } else { super::parse::theme_link_paint(theme) };
                 }
             }

@@ -194,17 +194,19 @@ fn a_link_without_an_underline_keeps_none_through_pptx() {
 /// whose `hlink` is 003764.
 fn pptx_with_filled_links(path: &std::path::Path) {
     use std::io::Write;
-    let tx = r#"<a:extLst><a:ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}"><ahyp:hlinkClr xmlns:ahyp="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" val="tx"/></a:ext></a:extLst>"#;
+    let tx = r#"<a:extLst><a:ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}"><x:hlinkClr xmlns:x="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" val="tx"></x:hlinkClr></a:ext></a:extLst>"#;
+    let tx_empty = r#"<a:extLst><a:ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}"><hlinkClr xmlns="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" val="tx"/></a:ext></a:extLst>"#;
     let run = |text: &str, inner: &str| {
         format!(r#"<a:r><a:rPr><a:solidFill><a:srgbClr val="2A2D41"/></a:solidFill><a:hlinkClick r:id="rId9">{inner}</a:hlinkClick></a:rPr><a:t>{text}</a:t></a:r>"#)
     };
     let runs = run("theme", "") + &run("text", tx);
+    let cell_runs = run("theme", "") + &run("text", tx_empty);
     let slide = format!(
         r#"<p:sld xmlns:a="a" xmlns:p="p" xmlns:r="r"><p:cSld><p:spTree>
         <p:sp><p:nvSpPr><p:cNvPr id="2" name="t"/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm></p:spPr>
         <p:txBody><a:p>{runs}</a:p></p:txBody></p:sp>
         <p:graphicFrame><p:xfrm><a:off x="0" y="1905000"/><a:ext cx="1905000" cy="381000"/></p:xfrm><a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="1905000"/></a:tblGrid>
-        <a:tr h="381000"><a:tc><a:txBody><a:p>{runs}</a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>
+        <a:tr h="381000"><a:tc><a:txBody><a:p>{cell_runs}</a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>
         </p:spTree></p:cSld></p:sld>"#
     );
     let rel = |id: &str, kind: &str, target: &str| {
@@ -273,4 +275,30 @@ fn a_link_draws_in_the_theme_hyperlink_colour_and_keeps_its_fill() {
     std::io::Read::read_to_string(&mut zip.by_name("ppt/slides/slide1.xml").unwrap(), &mut xml).unwrap();
     assert_eq!(xml.matches(r#"val="tx""#).count(), 2, "{xml}");
     check(&decks_core::engine::read_pptx(second.to_str().unwrap()).unwrap(), "reopened");
+}
+
+#[test]
+fn recolouring_a_link_keeps_the_new_colour_through_a_pptx_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let (first, second) = (dir.path().join("a.pptx"), dir.path().join("b.pptx"));
+    pptx_with_filled_links(&first);
+    let mut deck = decks_core::engine::read_pptx(first.to_str().unwrap()).unwrap();
+    let SlideObject::TextBox { runs, .. } = &mut deck.slides[0].objects[0] else { panic!("no text box") };
+    let theme_link = runs.iter_mut().find(|r| r.text == "theme").unwrap();
+    assert!(decks_core::format::edit_style(
+        &mut theme_link.style,
+        &decks_core::format::FormatEdit::TextColor(Some("c00000".into()))
+    ));
+    assert_eq!(theme_link.style.draw_color(), Some("c00000"));
+
+    decks_core::engine::write_pptx(second.to_str().unwrap(), &deck).unwrap();
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&second).unwrap()).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("ppt/slides/slide1.xml").unwrap(), &mut xml).unwrap();
+    assert!(xml.contains(r#"val="C00000""#), "{xml}");
+    let reopened = decks_core::engine::read_pptx(second.to_str().unwrap()).unwrap();
+    let SlideObject::TextBox { runs, .. } = &reopened.slides[0].objects[0] else { panic!("no reopened text box") };
+    let theme_link = runs.iter().find(|r| r.text == "theme").unwrap();
+    assert_eq!(theme_link.style.draw_color(), Some("c00000"));
+    assert_eq!(theme_link.style.link_paint, Some(decks_core::engine::LinkPaint::Text));
 }

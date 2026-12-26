@@ -4,6 +4,21 @@
 use super::*;
 use crate::engine::*;
 
+#[test]
+fn an_unresolved_click_action_does_not_set_link_paint() {
+    let mut action = quick_xml::events::BytesStart::new("a:hlinkClick");
+    action.push_attribute(("action", "ppaction://hlinkshowjump?jump=next"));
+    let mut unresolved = quick_xml::events::BytesStart::new("a:hlinkClick");
+    unresolved.push_attribute(("r:id", "missing"));
+    let rels = std::collections::HashMap::new();
+    for click in [&action, &unresolved] {
+        let mut style = RunStyle::default();
+        assert!(!apply_run_link(&mut style, click, &rels, &Theme::default()));
+        assert!(style.link.is_none());
+        assert!(style.link_paint.is_none());
+    }
+}
+
 /// Reopening a pptx reuses the picture it already unpacked instead of
 /// leaving another temp file per picture per open (#455).
 #[test]
