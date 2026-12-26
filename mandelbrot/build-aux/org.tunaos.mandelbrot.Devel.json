@@ -112,6 +112,26 @@
             ]
         },
         {
+            "name": "hunspell-en-gb",
+            "buildsystem": "simple",
+            "build-commands": [
+                "install -Dm644 en_GB.dic /app/share/hunspell/en_GB.dic",
+                "install -Dm644 en_GB.aff /app/share/hunspell/en_GB.aff"
+            ],
+            "sources": [
+                {
+                    "type": "file",
+                    "url": "https://raw.githubusercontent.com/LibreOffice/dictionaries/32b006a2c22a4ac7e8ed3f03346f7b3d85a970a4/en/en_GB.dic",
+                    "sha256": "04e90f34f5263bf26780e9c4a442e9ad16584e227af49ddd1b3b21b01df5b29c"
+                },
+                {
+                    "type": "file",
+                    "url": "https://raw.githubusercontent.com/LibreOffice/dictionaries/32b006a2c22a4ac7e8ed3f03346f7b3d85a970a4/en/en_GB.aff",
+                    "sha256": "0fd6ed120ef28957847d98ba5149b117e27116cf81b5aa36208453f6755a36fd"
+                }
+            ]
+        },
+        {
             "name": "suite-convert",
             "buildsystem": "simple",
             "build-options": {

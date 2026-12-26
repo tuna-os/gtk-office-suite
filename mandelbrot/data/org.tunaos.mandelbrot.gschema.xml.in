@@ -23,6 +23,11 @@
       <summary>Check spelling</summary>
       <description>Whether misspelled words are underlined in the message composer</description>
     </key>
+    <key name="spell-checking-language" type="s">
+      <default>""</default>
+      <summary>Spelling language</summary>
+      <description>The name of the dictionary that checks the spelling in the message composer, such as "en_GB", or empty to follow the locale</description>
+    </key>
     <key name="run-in-background" type="b">
       <default>false</default>
       <summary>Run in background</summary>
