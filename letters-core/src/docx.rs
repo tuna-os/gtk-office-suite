@@ -1516,6 +1516,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         comments: Vec::new(),
         table_columns,
         table_rows,
+        table_row_height_includes_padding: false,
         table_spans,
         table_fills,
         table_padding,
