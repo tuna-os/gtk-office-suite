@@ -25,13 +25,17 @@ comparison. Run numbers come from the run list; jobs are fetched for at most
 --max-job-requests requests, and the job-minutes are scaled from that sample.
 .github/workflows/ci-metrics.yml runs it.
 
-  scripts/ci_queue_metrics.py --repo tuna-os/gtk-office-suite \\
-      --since 2026-12-12 --until 2026-12-18 --cost-report
+--artifact-report reports how many artifacts were created per UTC day and
+their size and retention. It fetches at most --max-artifact-requests pages.
+The report is not printed if that request cap or the API rate limit is hit.
 
-The API fetching (fetch_jobs, count_org_jobs, list_runs, fetch_sampled_jobs)
-is separate from the pure functions, which work on parsed job dicts: each job carries the run's
-`event` and `workflow_name` (attached by fetch_jobs) next to the API's
-`name`, `created_at`, `started_at`, `completed_at`.
+  scripts/ci_queue_metrics.py --repo tuna-os/gtk-office-suite \\
+      --since 2026-12-12 --until 2026-12-18 --artifact-report
+
+The API fetching is separate from the pure report functions. Cost metrics work
+on parsed job dicts: each job carries the run's `event` and `workflow_name`
+(attached by fetch_jobs) next to the API's `name`, `created_at`, `started_at`,
+`completed_at`.
 """
 
 import argparse
@@ -53,6 +57,10 @@ SEARCH_LIMIT = 1000  # a run list with a `created` filter returns no more
 
 class RateLimited(Exception):
     """The API refused a request because the token's budget is spent."""
+
+
+class ArtifactRequestLimit(Exception):
+    """The artifact report needs more API pages than its configured budget."""
 
 
 def parse_ts(value):
@@ -335,6 +343,53 @@ def render_cost_report(runs, jobs_by_run, since, until, now):
     return "\n".join(lines)
 
 
+def render_artifact_report(artifacts, total_count, since, until, now):
+    """Render artifact counts and bytes for each UTC day in an inclusive window."""
+    days = {since + timedelta(days=n): {"count": 0, "bytes": 0, "expired": 0}
+            for n in range((until - since).days + 1)}
+    retention = {}
+    window_artifacts = []
+    for artifact in artifacts:
+        created_at = parse_ts(artifact["created_at"])
+        stats = days.get(created_at.astimezone(timezone.utc).date())
+        if stats is None:
+            continue
+        window_artifacts.append(artifact)
+        size = artifact["size_in_bytes"]
+        stats["count"] += 1
+        stats["bytes"] += size
+        stats["expired"] += bool(artifact.get("expired"))
+        expires = parse_ts(artifact.get("expires_at"))
+        retention_days = round((expires - created_at).total_seconds() / 86400) if expires else None
+        group = retention.setdefault(retention_days, {"count": 0, "bytes": 0})
+        group["count"] += 1
+        group["bytes"] += size
+
+    lines = [
+        f"# Artifact report: {since} to {until} (UTC)",
+        f"- Repository-wide artifacts: **{total_count:,}**",
+        f"- Generated: {now:%Y-%m-%d %H:%M UTC}",
+        "",
+        "| Created (UTC) | Artifacts | Size (bytes) | Expired |",
+        "|---|---:|---:|---:|",
+    ]
+    for day, stats in days.items():
+        lines.append(f"| {day} | {stats['count']} | {stats['bytes']} | {stats['expired']} |")
+    lines.extend(["", "## Retention", "", "| Retention (days) | Artifacts | Size (bytes) |",
+                  "|---:|---:|---:|"])
+    for retention_days, stats in sorted(retention.items(), key=lambda item: (
+            item[0] is None, item[0] if item[0] is not None else 0)):
+        days_label = "unknown" if retention_days is None else str(retention_days)
+        lines.append(f"| {days_label} | {stats['count']} | {stats['bytes']} |")
+    lines.extend(["", "## Largest artifacts", "", "| Name | Size (bytes) |", "|---|---:|"])
+    for artifact in sorted(window_artifacts, key=lambda item: item["size_in_bytes"], reverse=True)[:20]:
+        name = artifact["name"].replace("|", r"\|")
+        lines.append(f"| {name} | {artifact['size_in_bytes']} |")
+    if until >= now.date():
+        lines.append("\n- **The window ends on a day that is not over**, so the per-day numbers are incomplete.")
+    return "\n".join(lines)
+
+
 def day_slices(since, until):
     """[(first second, last second)] of each day, both dates included."""
     return [(start, start + timedelta(days=1, seconds=-1))
@@ -462,6 +517,53 @@ def cost_report(repo, since, until, max_job_requests, token):
     return render_cost_report(runs, jobs, since, until, datetime.now(timezone.utc))
 
 
+def fetch_artifacts(since, until, get_page, max_requests):
+    """Return all artifacts created in the inclusive UTC date window and its total_count.
+
+    GitHub sorts artifacts newest first. A full page before `since` proves that
+    older pages cannot contribute; hitting the page budget before that proof
+    raises instead of returning a report from incomplete data.
+    """
+    artifacts = []
+    seen_ids = set()
+    total_count = 0
+    page = 1
+    while True:
+        if page > max_requests:
+            raise ArtifactRequestLimit(f"needed more than {max_requests} artifact API requests")
+        data = get_page(page)
+        page_artifacts = data["artifacts"]
+        if page == 1:
+            total_count = data["total_count"]
+        if not page_artifacts:
+            break
+        created_days = [parse_ts(item["created_at"]).astimezone(timezone.utc).date()
+                        for item in page_artifacts]
+        for item, day in zip(page_artifacts, created_days):
+            artifact_id = item.get("id")
+            if since <= day <= until and (artifact_id is None or artifact_id not in seen_ids):
+                artifacts.append(item)
+                if artifact_id is not None:
+                    seen_ids.add(artifact_id)
+        if all(day < since for day in created_days):
+            break
+        if len(page_artifacts) < 100 or page * 100 >= data["total_count"]:
+            break
+        if page == max_requests:
+            raise ArtifactRequestLimit(f"needed more than {max_requests} artifact API requests")
+        page += 1
+    return artifacts, total_count
+
+
+def artifact_report(repo, since, until, max_requests, token):
+    def artifacts_page(page):
+        q = urllib.parse.urlencode({"per_page": 100, "page": page})
+        return _get(f"{API}/repos/{repo}/actions/artifacts?{q}", token)
+
+    artifacts, total_count = fetch_artifacts(since, until, artifacts_page, max_requests)
+    return render_artifact_report(artifacts, total_count, since, until, datetime.now(timezone.utc))
+
+
 def parse_day(value):
     return datetime.strptime(value, "%Y-%m-%d").date()
 
@@ -473,20 +575,27 @@ def main(argv=None):
     ap.add_argument("--until", required=True, help="YYYY-MM-DD")
     ap.add_argument("--org", help="also compute the repo's share of this org")
     ap.add_argument("--threshold-report", action="store_true")
-    ap.add_argument("--cost-report", action="store_true",
-                    help="print cost, failure rate and wall time per workflow and event instead")
+    reports = ap.add_mutually_exclusive_group()
+    reports.add_argument("--cost-report", action="store_true",
+                         help="print cost, failure rate and wall time per workflow and event instead")
+    reports.add_argument("--artifact-report", action="store_true",
+                         help="report created artifacts, size and retention instead")
     ap.add_argument("--max-job-requests", type=int, default=500,
                     help="job requests --cost-report may spend (default %(default)s)")
+    ap.add_argument("--max-artifact-requests", type=int, default=600,
+                    help="artifact pages --artifact-report may request (default %(default)s)")
     args = ap.parse_args(argv)
-    if args.cost_report:
+    if args.cost_report or args.artifact_report:
         try:
             since, until = parse_day(args.since), parse_day(args.until)
         except ValueError as error:
             ap.error(str(error))
         if since > until:
             ap.error("--since is after --until")
-        if args.max_job_requests < 0:
+        if args.cost_report and args.max_job_requests < 0:
             ap.error("--max-job-requests is negative")
+        if args.artifact_report and args.max_artifact_requests < 1:
+            ap.error("--max-artifact-requests must be positive")
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if not token:
         print("set GITHUB_TOKEN or GH_TOKEN", file=sys.stderr)
@@ -494,6 +603,8 @@ def main(argv=None):
     try:
         if args.cost_report:
             report = cost_report(args.repo, since, until, args.max_job_requests, token)
+        elif args.artifact_report:
+            report = artifact_report(args.repo, since, until, args.max_artifact_requests, token)
         else:
             jobs = fetch_jobs(args.repo, args.since, args.until, token)
             org_total = count_org_jobs(args.org, args.since, args.until, token) \
@@ -501,8 +612,12 @@ def main(argv=None):
             report = render_report(jobs, org_total, args.threshold_report)
     except RateLimited as error:
         print(f"stopped by the API rate limit, no report: {error}. Wait for the hourly reset; "
-              "for --cost-report a lower --max-job-requests also helps.", file=sys.stderr)
+              "lower --max-job-requests or --max-artifact-requests for the selected report also helps.",
+              file=sys.stderr)
         return 3
+    except ArtifactRequestLimit as error:
+        print(f"stopped at the artifact request cap, no report: {error}", file=sys.stderr)
+        return 4
     print(report)
     return 0
 

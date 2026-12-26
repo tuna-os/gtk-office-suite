@@ -1,8 +1,7 @@
 name: CI metrics
 
-# What CI cost over a window of days, per workflow and event: job-minutes,
-# failure rate, wall time and peak concurrency (#3135). Read-only and by hand:
-# run it once for the days before a change to CI and once for the days after.
+# CI cost (#3135) or artifact retention (#3116) over a manual UTC window.
+# Select one report per run so they do not share an API request budget.
 # How to compare: docs/CI-QUALITY-GATES.md.
 
 on:
@@ -16,6 +15,14 @@ on:
         description: Last day, YYYY-MM-DD (UTC, included)
         type: string
         required: true
+      report:
+        description: Report to generate
+        type: choice
+        options:
+          - cost
+          - artifacts
+        default: cost
+        required: true
 
 permissions:
   contents: read
@@ -23,7 +30,7 @@ permissions:
 
 jobs:
   report:
-    name: CI cost report
+    name: CI metrics report
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -36,6 +43,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SINCE: ${{ inputs.since }}
           UNTIL: ${{ inputs.until }}
+          REPORT: ${{ inputs.report }}
         # pipefail: without it, tee's success would hide a failed report.
         run: |
           set -euo pipefail
@@ -45,5 +53,18 @@ jobs:
               exit 1
             fi
           done
+          case "$REPORT" in
+            cost) report_option=--cost-report ;;
+            artifacts) report_option=--artifact-report ;;
+            *) echo "::error::report must be cost or artifacts"; exit 1 ;;
+          esac
           python3 scripts/ci_queue_metrics.py --repo "$GITHUB_REPOSITORY" \
-            --since "$SINCE" --until "$UNTIL" --cost-report | tee -a "$GITHUB_STEP_SUMMARY"
+            --since "$SINCE" --until "$UNTIL" "$report_option" > ci-metrics-report.md
+          cat ci-metrics-report.md | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Save report
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ci-metrics-report
+          path: ci-metrics-report.md
+          retention-days: 30

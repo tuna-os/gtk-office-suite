@@ -258,5 +258,95 @@ class CostReport(unittest.TestCase):
                 self.main(*extra, get=None)
 
 
+def artifact(name, created, size=1, expired=False, expires=None):
+    return {"name": name, "created_at": created, "expires_at": expires or
+            (datetime.fromisoformat(created.replace("Z", "+00:00")) + timedelta(days=7)).isoformat(),
+            "size_in_bytes": size, "expired": expired}
+
+
+class ArtifactReport(unittest.TestCase):
+    def test_artifact_day_boundaries_and_retention(self):
+        artifacts = [
+            artifact("before", "2026-12-11T23:59:59Z"),
+            artifact("first", "2026-12-12T00:00:00Z", 20, True),
+            artifact("last", "2026-12-25T23:59:59Z", 30),
+            artifact("after", "2026-12-26T00:00:00Z"),
+        ]
+        report = m.render_artifact_report(artifacts, 999, date(2026, 12, 12), date(2026, 12, 25), NOW)
+        self.assertIn("Repository-wide artifacts: **999**", report)
+        self.assertIn("| 2026-12-12 | 1 | 20 | 1 |", report)
+        self.assertIn("| 2026-12-25 | 1 | 30 | 0 |", report)
+        self.assertIn("| 7 | 2 | 50 |", report)
+        self.assertNotIn("| 2026-12-11 |", report)
+        self.assertNotIn("| 2026-12-26 |", report)
+
+    def test_fetch_includes_both_days_and_stops_after_an_old_page(self):
+        calls = []
+        pages = {
+            1: {"total_count": 250, "artifacts": [
+                artifact("until", "2026-12-13T23:59:59Z"),
+                artifact("since", "2026-12-12T00:00:00Z"),
+            ] + [artifact(f"in-range-{i}", "2026-12-13T12:00:00Z") for i in range(98)]},
+            2: {"total_count": 250, "artifacts": [
+                artifact(f"old-{i}", "2026-12-11T23:59:59Z") for i in range(100)
+            ]},
+        }
+
+        def get_page(page):
+            calls.append(page)
+            return pages[page]
+
+        found, total = m.fetch_artifacts(date(2026, 12, 12), date(2026, 12, 13), get_page, 600)
+        self.assertEqual(calls, [1, 2])
+        self.assertEqual(total, 250)
+        self.assertEqual([item["name"] for item in found[:2]], ["until", "since"])
+        self.assertEqual(len(found), 100)
+
+    def test_fetch_deduplicates_artifacts_that_shift_between_pages(self):
+        first_page = [dict(artifact("shared", "2026-12-12T00:00:00Z"), id=1)]
+        first_page.extend(dict(artifact(f"first-{i}", "2026-12-12T00:00:00Z"), id=i + 2)
+                          for i in range(99))
+        second_page = [first_page[0]]
+        second_page.extend(dict(artifact(f"second-{i}", "2026-12-12T00:00:00Z"), id=i + 101)
+                           for i in range(99))
+        pages = {
+            1: {"total_count": 200, "artifacts": first_page},
+            2: {"total_count": 200, "artifacts": second_page},
+        }
+
+        found, total = m.fetch_artifacts(
+            date(2026, 12, 12), date(2026, 12, 12), lambda page: pages[page], 2)
+        self.assertEqual(total, 200)
+        self.assertEqual(len(found), 199)
+        self.assertEqual(sum(item["name"] == "shared" for item in found), 1)
+
+    def test_fetch_fails_instead_of_returning_partial_data_at_cap(self):
+        calls = []
+
+        def get_page(page):
+            calls.append(page)
+            return {"total_count": 300, "artifacts": [
+                artifact(f"page-{page}-{i}", "2026-12-12T00:00:00Z") for i in range(100)
+            ]}
+
+        with self.assertRaises(m.ArtifactRequestLimit):
+            m.fetch_artifacts(date(2026, 12, 12), date(2026, 12, 13), get_page, 2)
+        self.assertEqual(calls, [1, 2])
+
+    def test_request_cap_exits_without_printing_partial_report(self):
+        page = {"total_count": 200, "artifacts": [
+            artifact(f"item-{i}", "2026-12-12T00:00:00Z") for i in range(100)
+        ]}
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "x"}), \
+                mock.patch.object(m.urllib.request, "urlopen", lambda req, timeout: io.BytesIO(
+                    json.dumps(page).encode())), redirect_stdout(out), redirect_stderr(err):
+            code = m.main(["--repo", "o/r", "--since", "2026-12-12", "--until", "2026-12-13",
+                           "--artifact-report", "--max-artifact-requests", "1"])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("request cap", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
