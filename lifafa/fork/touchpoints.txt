@@ -90,6 +90,7 @@ src/worker/outbox.rs
 # Lets a clicked message pass a queued chunk of tags (SetKeywordMany).
 # Provider-neutral: drafted for upstream in fork/upstream-candidates.md.
 src/worker/preempt.rs
+src/worker/preempt/reader_tests.rs
 src/worker/test_support.rs
 tools/build-appimage.sh
 tools/build-packages.sh
