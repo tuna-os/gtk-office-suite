@@ -25,8 +25,9 @@ use crate::{
     spawn,
     system_settings::SystemSettings,
     toast,
+    unified_push::{Change, lifecycle},
     utils::{
-        BoundObjectWeakRef, LoadingState, OneshotNotifier,
+        BoundObjectWeakRef, DataType, LoadingState, OneshotNotifier,
         matrix::{MatrixIdUri, remove_opened_files},
     },
 };
@@ -70,8 +71,7 @@ mod imp {
         pub(super) launcher_entry: LauncherEntry,
         intent_handler: BoundObjectWeakRef<glib::Object>,
         last_network_state: Cell<NetworkState>,
-        /// The `UnifiedPush` registrations of the sessions. Always empty until
-        /// push can be turned on.
+        /// The `UnifiedPush` registrations of the sessions that enabled push.
         pub(super) push_registrations: Rc<RefCell<crate::unified_push::Registrations>>,
         /// Keeps the application alive with no window open when background
         /// running is enabled (INTEGRATION-PLAN B5).
@@ -177,7 +177,16 @@ mod imp {
             // UnifiedPush (#3175). Here rather than in `startup`, so that the
             // object is there before we own the bus name: a distributor that
             // activates us calls it at once. Push is never a reason not to
-            // start.
+            // start. The saved registrations are loaded first, so that a call
+            // that started us finds its token.
+            self.push_registrations
+                .borrow_mut()
+                .load(&DataType::Persistent.dir_path());
+            self.push_registrations.borrow_mut().connect_changed(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |change| imp.apply_push_change(change)
+            ));
             if let Err(error) = crate::unified_push::export(
                 connection,
                 &*self.obj(),
@@ -223,6 +232,14 @@ mod imp {
             crate::search_provider::export(&self.obj(), crate::APP_ID);
 
             self.listen_for_inline_replies();
+
+            // Without a saved registration, this calls nothing.
+            if let Some(connection) = self.obj().dbus_connection() {
+                let registrations = self.push_registrations.clone();
+                spawn!(async move {
+                    crate::unified_push::lifecycle::register_all(&connection, &registrations).await;
+                });
+            }
         }
 
         fn shutdown(&self) {
@@ -1130,6 +1147,42 @@ mod imp {
             }
         }
 
+        /// Change the pusher on the homeserver after a call of a distributor.
+        fn apply_push_change(&self, change: Change) {
+            let obj = self.obj().clone();
+            // Possibly with no window, as when the distributor started us.
+            let hold = obj.hold();
+            spawn!(async move {
+                let _hold = hold;
+                let session_id = match &change {
+                    Change::Endpoint(session_id) => session_id,
+                    Change::Unregistered(registration) => &registration.session_id,
+                };
+                let imp = obj.imp();
+                let session = glib::future_with_timeout(
+                    PUSH_SESSION_TIMEOUT,
+                    imp.resolve_ready_session(session_id),
+                )
+                .await;
+                // The next start registers again, which retries this.
+                let Ok(Some(session)) = session else {
+                    warn!(session = session_id, "No ready session to set its pusher");
+                    return;
+                };
+
+                let registrations = &imp.push_registrations;
+                let client = session.client();
+                match change {
+                    Change::Endpoint(session_id) => {
+                        lifecycle::sync_pusher(registrations, &client, &session_id).await;
+                    }
+                    Change::Unregistered(registration) => {
+                        lifecycle::delete_pusher_of(registrations, &client, registration).await;
+                    }
+                }
+            });
+        }
+
         /// Handle an incoming push notification `(session_id, room_id,
         /// event_id)` without opening a window.
         pub(crate) async fn handle_push_notification(
@@ -1255,8 +1308,7 @@ impl Application {
             .build()
     }
 
-    /// The `UnifiedPush` registrations, for tests that cannot register.
-    #[cfg(test)]
+    /// The `UnifiedPush` registrations.
     pub(crate) fn push_registrations(&self) -> &RefCell<crate::unified_push::Registrations> {
         &self.imp().push_registrations
     }

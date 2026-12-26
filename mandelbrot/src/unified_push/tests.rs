@@ -1,10 +1,26 @@
-use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    fs,
+    io::{Read, Write},
+    net::TcpListener,
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    rc::Rc,
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
+};
 
 use gtk::{gio, glib};
-use serde_json::json;
+use matrix_sdk::{
+    Client, SessionMeta, SessionTokens, authentication::matrix::MatrixSession,
+    store::RoomLoadSettings,
+};
+use ruma::{owned_device_id, owned_user_id};
+use serde_json::{Value as JsonValue, json};
 
-use super::{setup::*, *};
-use crate::session::SessionBus;
+use super::{lifecycle::*, setup::*, *};
+use crate::{session::SessionBus, spawn_tokio};
 
 const ROOM: &str = "!room:example.org";
 const EVENT: &str = "$event:example.org";
@@ -312,4 +328,233 @@ fn the_registrations_do_not_show_their_secrets() {
     let mut registrations = Registrations::default();
     registrations.insert("secret-token".to_owned(), "session".to_owned());
     assert_eq!(format!("{registrations:?}"), "Registrations { .. }");
+}
+
+/// The bodies of the requests a homeserver got to set and delete pushers.
+type Pushers = Arc<Mutex<Vec<JsonValue>>>;
+
+/// A client of a homeserver that accepts and records every pusher.
+async fn homeserver() -> (Client, Pushers) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let pushers = Pushers::default();
+    let seen = pushers.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0; 4096];
+            // The body is a JSON object: read until it is whole.
+            let (path, body) = loop {
+                let n = stream.read(&mut buf).unwrap();
+                request.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&request);
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let body = serde_json::from_str::<JsonValue>(body).ok();
+                    if body.is_some() || head.starts_with("GET") || n == 0 {
+                        break (head.to_owned(), body);
+                    }
+                }
+            };
+            if path.contains("/pushers/set") {
+                seen.lock().unwrap().extend(body);
+            }
+            let body = json!({ "versions": ["v1.11"] }).to_string();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+
+    let client = spawn_tokio!(async move {
+        let client = Client::builder().homeserver_url(url).build().await.unwrap();
+        let session = MatrixSession {
+            meta: SessionMeta {
+                user_id: owned_user_id!("@user:example.org"),
+                device_id: owned_device_id!("DEVICE"),
+            },
+            tokens: SessionTokens {
+                access_token: "access".to_owned(),
+                refresh_token: None,
+            },
+        };
+        client
+            .matrix_auth()
+            .restore_session(session, RoomLoadSettings::default())
+            .await
+            .unwrap();
+        client
+    })
+    .await
+    .unwrap();
+    (client, pushers)
+}
+
+const GATEWAY: &str = "https://gateway.example.org/notify";
+const ENDPOINT: &str = "https://push.example.org/endpoint";
+
+/// Enable push for the session `session`, whose data is in `data/session`.
+async fn enable_session(f: &Fixture, client: &Client, data: &Path) -> String {
+    let dir = data.join("session");
+    fs::create_dir_all(&dir).unwrap();
+    enable(
+        &f.app,
+        &f.registrations,
+        client,
+        "session",
+        &dir,
+        DISTRIBUTOR,
+        GATEWAY,
+    )
+    .await
+    .unwrap();
+    f.registrations
+        .borrow()
+        .of_session("session")
+        .unwrap()
+        .token
+}
+
+/// Wait for the distributor to have `len` calls.
+async fn calls(f: &Fixture, len: usize) -> Vec<String> {
+    for _ in 0..100 {
+        if f.calls.borrow().len() >= len {
+            break;
+        }
+        glib::timeout_future(Duration::from_millis(10)).await;
+    }
+    f.calls.borrow().iter().map(|(m, _)| m.clone()).collect()
+}
+
+#[test]
+fn a_new_endpoint_sets_an_event_id_only_pusher_and_replaces_the_old_one() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        let (client, pushers) = homeserver().await;
+        let token = enable_session(&f, &client, data.path()).await;
+        assert_eq!(calls(&f, 1).await, ["Register"]);
+
+        for endpoint in [ENDPOINT, "https://push.example.org/other"] {
+            f.call("NewEndpoint", (&token, endpoint).to_variant()).await;
+            sync_pusher(&f.registrations, &client, "session").await;
+        }
+
+        let pushers = pushers.lock().unwrap();
+        assert_eq!(pushers.len(), 3);
+        assert_eq!(pushers[0]["pushkey"], ENDPOINT);
+        assert_eq!(pushers[0]["kind"], "http");
+        assert_eq!(
+            pushers[0]["data"],
+            json!({ "url": GATEWAY, "format": "event_id_only" })
+        );
+        // The old one is deleted before the new one is set.
+        assert_eq!(pushers[1]["pushkey"], ENDPOINT);
+        assert_eq!(pushers[1]["kind"], JsonValue::Null);
+        assert_eq!(pushers[2]["pushkey"], "https://push.example.org/other");
+    });
+}
+
+#[test]
+fn a_restart_reloads_the_registration_from_a_private_file() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        let (client, _) = homeserver().await;
+        let token = enable_session(&f, &client, data.path()).await;
+        f.call("NewEndpoint", (&token, ENDPOINT).to_variant()).await;
+
+        let file = data.path().join("session/push.json");
+        let mode = fs::metadata(file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+
+        let mut restarted = Registrations::default();
+        restarted.load(data.path());
+        assert_eq!(restarted.session_id(&token), Some("session"));
+        assert_eq!(restarted.endpoint(&token), Some(ENDPOINT));
+
+        register_all(&f.app, &RefCell::new(restarted)).await;
+        assert_eq!(calls(&f, 2).await, ["Register", "Register"]);
+        let calls = f.calls.borrow();
+        assert_eq!(calls[0].1, calls[1].1);
+    });
+}
+
+#[test]
+fn an_endpoint_that_is_too_long_is_refused() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        let (client, pushers) = homeserver().await;
+        let token = enable_session(&f, &client, data.path()).await;
+
+        let long = format!("https://push.example.org/{}", "a".repeat(512));
+        f.call("NewEndpoint", (&token, long).to_variant()).await;
+        sync_pusher(&f.registrations, &client, "session").await;
+
+        assert_eq!(f.registrations.borrow().endpoint(&token), None);
+        assert!(pushers.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn disabling_deletes_the_pusher_and_the_state_and_unregisters() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        let (client, pushers) = homeserver().await;
+        let token = enable_session(&f, &client, data.path()).await;
+        f.call("NewEndpoint", (&token, ENDPOINT).to_variant()).await;
+        sync_pusher(&f.registrations, &client, "session").await;
+
+        disable(Some(&f.app), &f.registrations, &client, "session").await;
+
+        assert_eq!(calls(&f, 2).await, ["Register", "Unregister"]);
+        assert_eq!(f.registrations.borrow().session_id(&token), None);
+        assert!(!data.path().join("session/push.json").exists());
+        let pushers = pushers.lock().unwrap();
+        assert_eq!(pushers.len(), 2);
+        assert_eq!(pushers[1]["pushkey"], ENDPOINT);
+        assert_eq!(pushers[1]["kind"], JsonValue::Null);
+    });
+}
+
+#[test]
+fn a_refused_registration_leaves_no_state() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        let (client, _) = homeserver().await;
+        let result = enable(
+            &f.app,
+            &f.registrations,
+            &client,
+            "session",
+            data.path(),
+            "org.unifiedpush.Distributor.missing",
+            GATEWAY,
+        )
+        .await;
+
+        assert!(matches!(result, Err(EnableError::Distributor(_))));
+        assert!(f.registrations.borrow().of_session("session").is_none());
+        assert!(!data.path().join("push.json").exists());
+    });
+}
+
+#[test]
+fn without_a_configuration_nothing_is_called() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        fs::create_dir(data.path().join("session")).unwrap();
+        let (client, pushers) = homeserver().await;
+        f.registrations.borrow_mut().load(data.path());
+
+        register_all(&f.app, &f.registrations).await;
+        sync_pusher(&f.registrations, &client, "session").await;
+        disable(Some(&f.app), &f.registrations, &client, "session").await;
+        glib::timeout_future(Duration::from_millis(100)).await;
+
+        assert!(f.calls.borrow().is_empty());
+        assert!(pushers.lock().unwrap().is_empty());
+    });
 }

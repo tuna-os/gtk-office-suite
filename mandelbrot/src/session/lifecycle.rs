@@ -253,6 +253,15 @@ impl Session {
             settings.delete();
         }
 
+        // Already done by `Session::log_out`. Otherwise the access token is
+        // invalid, and the homeserver drops the pusher with the device.
+        let app = Application::default();
+        crate::unified_push::lifecycle::forget(
+            app.dbus_connection().as_ref(),
+            app.push_registrations(),
+            obj.session_id(),
+        );
+
         obj.info().clone().delete().await;
 
         self.notifications.clear();
