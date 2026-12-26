@@ -103,10 +103,12 @@ Mandelbrot journeys yet.
 4. Nothing to tag: the suite's `.github/workflows/app-autorelease.yml` does it. Every day at
    09:17 UTC it checks whether `mandelbrot/Cargo.toml` on `main` names a version newer than the
    last `mandelbrot-v*` tag, or there is no such tag yet (the first release is automatic too).
-   If so, and the Mandelbrot workflow's push run passed at the newest commit that changed what it
-   tests, it tags `main`'s head `mandelbrot-vMAJOR.MINOR.PATCH` and asks
-   `publish-mandelbrot.yml` to publish it (`tools/release/app_release.py`). A version with no
-   metainfo `<release>` entry fails that run and is not tagged.
+   If so, it tags the newest commit of that version whose Mandelbrot workflow push run passed
+   `mandelbrot-vMAJOR.MINOR.PATCH`, which may be behind `main`'s head, and asks
+   `publish-mandelbrot.yml` to publish it (`tools/release/app_release.py`). It looks back over at
+   most 30 commits that changed what the workflow tests, passes over runs that are missing,
+   unfinished or cancelled, and releases nothing if it meets a failed one first. A version with no
+   metainfo `<release>` entry at the commit to be tagged fails that run and is not tagged.
 
    To release before the next run, tag the merge commit by hand, push the tag, and send
    the request above. Pushing the tag alone publishes nothing:

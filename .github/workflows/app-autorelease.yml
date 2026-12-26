@@ -12,9 +12,11 @@ name: App autorelease
 #               (mandelbrot/RELEASING.md): it carries the metainfo <release>
 #               entry the release notes are written from.
 #
-# Either only after its own CI passed: the push run of lifafa.yml or
-# mandelbrot.yml at the newest commit touching what that run tests. The tag
-# goes on main's head, which has the same files there, and the job starts the
+# Either only after its own CI passed. Lifafa: the push run of lifafa.yml at the
+# newest commit touching what that run tests; the tag goes on main's head, which
+# has the same files there. Mandelbrot: the tag goes on the newest commit of the
+# same version whose mandelbrot.yml push run passed, passing over missing,
+# unfinished and cancelled runs and stopping at a failed one. The job starts the
 # app's publish itself (a tag pushed with GITHUB_TOKEN starts no workflow):
 #
 #   lifafa      dispatches lifafa-flatpak.yml on the tag. That run only builds;
