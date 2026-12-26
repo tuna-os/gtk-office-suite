@@ -1,3 +1,4 @@
-Letters now adds top and bottom cell padding outside a DOCX table row's
-minimum height, and bottom padding outside its exact height, matching
-LibreOffice. ODT row heights continue to include their padding. (#1616)
+Letters now keeps a DOCX table row at the larger of its declared minimum
+height and its padded content height; it adds only bottom cell padding
+outside an exact height. ODT row heights continue to include their padding.
+(#1616)
