@@ -394,7 +394,7 @@ mod imp {
             let saved = app
                 .push_registrations()
                 .borrow()
-                .settings_for_session(&session_id);
+                .settings_for_session(session_id);
             self.set_push_loading(true);
             self.update_push_controls();
 
@@ -597,12 +597,12 @@ mod imp {
 
                 let data_dir = crate::utils::DataType::Persistent
                     .dir_path()
-                    .join(&session_id);
+                    .join(session_id);
                 let result = lifecycle::enable(
                     &connection,
                     registrations,
                     &client,
-                    &session_id,
+                    session_id,
                     &data_dir,
                     &distributor,
                     &gateway,
@@ -617,7 +617,7 @@ mod imp {
                 }
             } else {
                 let connection = app.dbus_connection();
-                lifecycle::disable(connection.as_ref(), registrations, &client, &session_id).await;
+                lifecycle::disable(connection.as_ref(), registrations, &client, session_id).await;
                 self.push_enabled.set(false);
                 self.push_row.set_is_active(false);
             }
