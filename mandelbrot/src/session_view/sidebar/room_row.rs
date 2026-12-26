@@ -36,8 +36,8 @@ mod imp {
         latest_message: TemplateChild<gtk::Label>,
         #[template_child]
         latest_message_time: TemplateChild<gtk::Label>,
-        /// Handler for the 12h/24h time preference.
-        settings_handler: RefCell<Option<glib::SignalHandlerId>>,
+        /// Handlers for the system settings that the time depends on.
+        settings_handlers: RefCell<Vec<glib::SignalHandlerId>>,
         #[template_child]
         notification_count: TemplateChild<gtk::Label>,
         /// The room represented by this row.
@@ -99,19 +99,28 @@ mod imp {
             self.obj().add_controller(drag);
 
             let settings = Application::default().system_settings();
-            let handler = settings.connect_clock_format_notify(clone!(
+            let clock_format_handler = settings.connect_clock_format_notify(clone!(
                 #[weak(rename_to = imp)]
                 self,
                 move |_| {
                     imp.update_latest_message();
                 }
             ));
-            self.settings_handler.replace(Some(handler));
+            let today_handler = settings.connect_today_notify(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    imp.update_latest_message();
+                }
+            ));
+            self.settings_handlers
+                .replace(vec![clock_format_handler, today_handler]);
         }
 
         fn dispose(&self) {
-            if let Some(handler) = self.settings_handler.take() {
-                Application::default().system_settings().disconnect(handler);
+            let settings = Application::default().system_settings();
+            for handler in self.settings_handlers.take() {
+                settings.disconnect(handler);
             }
         }
     }

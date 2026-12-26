@@ -45,33 +45,15 @@ pub(super) async fn latest_message(
     latest_event: &LatestEventValue,
     is_direct: bool,
 ) -> Preview {
+    // For an invite, the SDK's value can be missing, or be an older message or
+    // invite, so the current invite is read instead.
+    let Some(latest_event) = event_to_preview(matrix_room.state(), latest_event) else {
+        return current_invite(matrix_room).await;
+    };
     let show_sender = !is_direct;
-    let is_invite = matrix_room.state() == RoomState::Invited;
 
     let text = match latest_event {
-        // The SDK only computes an invite when our membership changes while it
-        // is listening to the room, which a new invite can precede.
-        LatestEventValue::None if is_invite => {
-            let Ok(invite) = matrix_room.invite_details().await else {
-                return Preview::new(invite_preview(None), None);
-            };
-            let inviter_name = member_name(matrix_room, &invite.inviter_id).await;
-            let timestamp = invite
-                .invitee
-                .event()
-                .timestamp()
-                .map(MilliSecondsSinceUnixEpoch);
-
-            return Preview::new(invite_preview(Some(&inviter_name)), timestamp);
-        }
-        // The value of an invite can outlive it, when it is rejected.
-        LatestEventValue::RemoteInvite { inviter, .. } if is_invite => {
-            let inviter_name = match inviter {
-                Some(inviter) => Some(member_name(matrix_room, inviter).await),
-                None => None,
-            };
-            invite_preview(inviter_name.as_deref())
-        }
+        // An invite value can outlive the invite.
         LatestEventValue::None | LatestEventValue::RemoteInvite { .. } => String::new(),
         LatestEventValue::Remote(event) => match event.raw().deserialize() {
             Ok(event) => {
@@ -92,6 +74,40 @@ pub(super) async fn latest_message(
     };
 
     Preview::new(text, latest_event.timestamp())
+}
+
+/// The SDK's value to preview for a room in the given state, or `None` to
+/// preview the current invite.
+fn event_to_preview(
+    state: RoomState,
+    latest_event: &LatestEventValue,
+) -> Option<&LatestEventValue> {
+    (state != RoomState::Invited).then_some(latest_event)
+}
+
+/// Whether an update of the room info, which finds the room in `state`, can
+/// change a preview that was made when the room was in `previewed`.
+///
+/// Any update counts for an invite, because a new one can replace it without
+/// the state changing.
+pub(super) fn changes_preview(previewed: RoomState, state: RoomState) -> bool {
+    state != previewed || state == RoomState::Invited
+}
+
+/// The preview of the invite to the room.
+async fn current_invite(matrix_room: &MatrixRoom) -> Preview {
+    let Ok(invite) = matrix_room.invite_details().await else {
+        return Preview::new(invite_preview(None), None);
+    };
+    let inviter_name = member_name(matrix_room, &invite.inviter_id).await;
+    // Unlike the SDK's value, this has no time if the event has none.
+    let timestamp = invite
+        .invitee
+        .event()
+        .timestamp()
+        .map(MilliSecondsSinceUnixEpoch);
+
+    Preview::new(invite_preview(Some(&inviter_name)), timestamp)
 }
 
 /// The name of the given user in the room.
@@ -273,8 +289,9 @@ fn with_sender(line: String, sender_name: &str, show_sender: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    use matrix_sdk::deserialized_responses::TimelineEvent;
     use matrix_sdk_base::store::SerializableEventContent;
-    use ruma::serde::Raw;
+    use ruma::{owned_event_id, serde::Raw};
     use serde_json::{Value, json};
 
     use super::*;
@@ -478,6 +495,57 @@ mod tests {
                 "{event_type}"
             );
         }
+    }
+
+    #[test]
+    fn invited_rooms_preview_the_current_invite() {
+        let remote = LatestEventValue::Remote(TimelineEvent::from_plaintext(
+            Raw::new(&json!({}))
+                .expect("content serializes")
+                .cast_unchecked(),
+        ));
+        let remote_invite = LatestEventValue::RemoteInvite {
+            event_id: None,
+            timestamp: MilliSecondsSinceUnixEpoch(1u32.into()),
+            inviter: None,
+        };
+        let content = json!({ "msgtype": "m.text", "body": "hi" });
+        let values = [
+            LatestEventValue::None,
+            remote,
+            remote_invite,
+            LatestEventValue::LocalIsSending(local(&content)),
+            LatestEventValue::LocalHasBeenSent {
+                event_id: owned_event_id!("$a"),
+                value: local(&content),
+            },
+            LatestEventValue::LocalCannotBeSent(local(&content)),
+        ];
+
+        for value in &values {
+            assert!(
+                event_to_preview(RoomState::Invited, value).is_none(),
+                "{value:?}"
+            );
+            assert!(
+                event_to_preview(RoomState::Joined, value).is_some(),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn changes_of_the_room_state_redo_the_preview() {
+        use RoomState::{Invited, Joined, Left};
+
+        // Invited again, accepted, rejected.
+        assert!(changes_preview(Left, Invited));
+        assert!(changes_preview(Invited, Joined));
+        assert!(changes_preview(Invited, Left));
+        // The inviter might have changed.
+        assert!(changes_preview(Invited, Invited));
+        assert!(!changes_preview(Joined, Joined));
+        assert!(!changes_preview(Left, Left));
     }
 
     #[test]

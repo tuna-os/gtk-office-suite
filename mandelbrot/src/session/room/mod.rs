@@ -532,8 +532,11 @@ mod imp {
                     }
                 };
 
+                // Changes of the room state do not always change the latest event.
+                let mut room_info = matrix_room.subscribe_info();
                 let mut latest_event = subscriber.next_now().await;
                 loop {
+                    let state = matrix_room.state();
                     let activity =
                         latest_activity::latest_activity(&matrix_room, Some(&latest_event)).await;
                     let is_direct = *preview_is_direct.borrow_and_update();
@@ -561,6 +564,18 @@ mod imp {
                         // changed. An error means the room is gone.
                         changed = preview_is_direct.changed() => {
                             if changed.is_err() {
+                                break;
+                            }
+                        }
+                        changed = async {
+                            while let Some(info) = room_info.next().await {
+                                if message_preview::changes_preview(state, info.state()) {
+                                    return true;
+                                }
+                            }
+                            false
+                        } => {
+                            if !changed {
                                 break;
                             }
                         }
