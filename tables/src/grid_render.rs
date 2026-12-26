@@ -224,8 +224,6 @@ fn draw_sort_arrow(cr: &Context, cx: f64, cy: f64, dir: SortDirection, color: (f
 /// A cell's value through its number format, in a bounded Pango layout
 /// clipped to `rect` (x, y, w, h). Clipping and ellipsizing keep long values
 /// inside their cell; the text sits at the top, as the grid always drew it.
-/// Pixels per indent level: three characters, as in Excel.
-const INDENT_PX: f64 = 21.0;
 /// Space between a cell's left edge and left-aligned text, and between
 /// right-aligned text and its right edge. Measured on Calc's print of the
 /// render lab's fixtures (tables/values, tables/fills): left-aligned text
@@ -320,6 +318,22 @@ fn draw_text_box(cr: &Context, sheet: &SheetModel, text_box: &tables_core::sheet
     cr.restore().unwrap();
 }
 
+/// A cell's indent in pixels: each level is three spaces of the workbook's
+/// default font, whatever the cell's own font, as LibreOffice draws it
+/// (10 px for Calibri 11).
+fn indent_px(cr: &Context, sheet: &SheetModel, levels: u8) -> f64 {
+    if levels == 0 {
+        return 0.0;
+    }
+    let layout = text_layout(cr);
+    let mut font = layout.context().font_description().unwrap_or_default();
+    font.set_family(&sheet.default_font_family);
+    font.set_size((sheet.default_font_size * pango::SCALE as f64) as i32);
+    layout.set_font_description(Some(&font));
+    layout.set_text("   ");
+    f64::from(levels) * layout.size().0 as f64 / pango::SCALE as f64
+}
+
 /// `auto` is the automatic text colour, for runs with a font but no colour
 /// of their own; `None` where only the layout's size matters.
 fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str, width: f64, auto: Option<(f64, f64, f64)>) -> pango::Layout {
@@ -355,7 +369,7 @@ fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str,
     let shown = if style.wrap { text } else { text.trim_end_matches(['\r', '\n']) };
     layout.set_text(shown);
     layout.set_width(
-        ((width - CELL_PAD_LEFT - CELL_PAD_RIGHT - style.indent as f64 * INDENT_PX).max(1.0) * pango::SCALE as f64) as i32,
+        ((width - CELL_PAD_LEFT - CELL_PAD_RIGHT - indent_px(cr, sheet, style.indent)).max(1.0) * pango::SCALE as f64) as i32,
     );
     if style.wrap {
         layout.set_wrap(pango::WrapMode::WordChar);
@@ -422,6 +436,7 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
     // characters too, so a postcode a hair too wide showed as "NR10 3…"
     // where Calc shows "NR10 3AQ" (render-real `norfolk-public-review`).
     // Laid out unbounded and placed by its alignment; the clip below cuts it.
+    let indent = indent_px(cr, sheet, style.indent);
     let mut placed = None;
     if !style.wrap && layout.is_ellipsized() {
         layout.set_ellipsize(EllipsizeMode::None);
@@ -430,13 +445,12 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
         placed = Some(match sheet.resolved_h_align(r, c) {
             HAlign::Center => cx + (cw - text_w) / 2.0,
             HAlign::Right => cx + cw - CELL_PAD_RIGHT - text_w,
-            _ => cx + CELL_PAD_LEFT + style.indent as f64 * INDENT_PX,
+            _ => cx + CELL_PAD_LEFT + indent,
         });
     }
     // The layout's exact logical height, not rounded up to whole pixels.
     let text_h = layout.size().1 as f64 / pango::SCALE as f64;
     let y = cell_text_top(style.v_align, cy, rh, text_h);
-    let indent = style.indent as f64 * INDENT_PX;
     let x = placed.unwrap_or(if sheet.resolved_h_align(r, c) == HAlign::Right { cx + CELL_PAD_LEFT } else { cx + CELL_PAD_LEFT + indent });
     cr.save().unwrap();
     cr.rectangle(cx + 1.0, cy + 1.0, (cw - 2.0).max(1.0), (rh - 2.0).max(1.0));
@@ -1427,6 +1441,31 @@ mod tests {
             .filter_map(|a| a.downcast_ref::<pango::AttrColor>().map(|c| (a.start_index(), a.end_index(), c.color().red())))
             .collect();
         assert_eq!(colours, [(0, 6, 0), (11, 14, 65535)]);
+    }
+
+    /// #3120: an indent level is three spaces of the workbook's default
+    /// font, whatever the cell's own size, as LibreOffice draws it. Two
+    /// levels of 10 pt Liberation Sans are 22 px; a fixed 21 px each drew
+    /// the July 2026 fiscal-risks contents list 42 px in.
+    #[test]
+    fn an_indent_level_is_three_spaces_of_the_default_font() {
+        fn ink_left(indent: u8) -> usize {
+            let mut sheet = SheetModel::new("S", 1, 1, 0);
+            sheet.default_font_family = "Liberation Sans".into();
+            sheet.default_font_size = 10.0;
+            sheet.data[0][0] = "Hxx".into();
+            sheet.styles[0][0].indent = indent;
+            sheet.styles[0][0].font_size = Some(16.0);
+            let mut surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 200, 40).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            draw_cell_text(&cr, &sheet, 0, 0, (0.0, 0.0, 200.0, 40.0), (0.0, 0.0, 0.0));
+            drop(cr);
+            let stride = surface.stride() as usize;
+            let data = surface.data().unwrap();
+            (0..200).find(|x| (0..40).any(|y| data[y * stride + x * 4 + 3] > 64)).expect("the text is drawn")
+        }
+        let shift = ink_left(2) - ink_left(0);
+        assert!((21..=24).contains(&shift), "two levels moved the text {shift} px");
     }
 
     /// An xlsx row refitted on open, as Calc does (#3232): one line of the
