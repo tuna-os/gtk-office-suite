@@ -1578,6 +1578,8 @@ fn read_sections(
     table_lens: &[usize],
     paragraphs: &[Paragraph],
 ) -> Option<(Vec<crate::model::DocSection>, Option<String>, Option<String>)> {
+    type Story = (String, Vec<crate::model::HfLine>);
+
     let n = paragraphs.len();
     let body_len = kept_before.len().checked_sub(1)?;
     // A file whose last section has no `w:sectPr` of its own (the body
@@ -1587,9 +1589,10 @@ fn read_sections(
 
     let mut zip = std::fs::File::open(path).ok().and_then(|f| zip::ZipArchive::new(f).ok());
     let rels = zip.as_mut().and_then(|z| part_text(z, "word/_rels/document.xml.rels")).unwrap_or_default();
-    let mut story = |id: Option<&String>| -> Option<String> {
+    let styles = zip.as_mut().and_then(|z| part_text(z, "word/styles.xml")).unwrap_or_default();
+    let mut story = |id: Option<&String>| -> Option<Story> {
         let part = crate::docx_fields::relationship_target(&rels, id?)?;
-        Some(crate::docx_fields::story_text(&part_text(zip.as_mut()?, &part)?))
+        Some(crate::docx_fields::story(&part_text(zip.as_mut()?, &part)?, &styles))
     };
     // Whether `para` continues the table the paragraph before it is in:
     // a section cannot start there.
@@ -1600,7 +1603,7 @@ fn read_sections(
     let mut previous = PageGeometry::default();
     let mut start = 0usize;
     // The header and footer of a section that went, for the next.
-    let mut carried: (Option<String>, Option<String>) = (None, None);
+    let mut carried: (Option<Story>, Option<Story>) = (None, None);
     for s in raw {
         let mut end = match s.para {
             Some(b) => {
@@ -1630,11 +1633,21 @@ fn read_sections(
         };
         previous = geometry;
         let (carried_header, carried_footer) = std::mem::take(&mut carried);
-        let header = story(s.header.as_ref()).or(carried_header);
-        let footer = story(s.footer.as_ref()).or(carried_footer);
+        let (header, mut header_lines) = story(s.header.as_ref())
+            .or(carried_header)
+            .map_or((None, Vec::new()), |(text, lines)| (Some(text), lines));
+        let (footer, mut footer_lines) = story(s.footer.as_ref())
+            .or(carried_footer)
+            .map_or((None, Vec::new()), |(text, lines)| (Some(text), lines));
         if end <= start {
-            carried = (header, footer);
+            carried = (header.map(|text| (text, header_lines)), footer.map(|text| (text, footer_lines)));
             continue;
+        }
+        for line in header_lines.iter_mut().chain(&mut footer_lines) {
+            if line.float_width_pt.is_some_and(|w| w >= geometry.width_pt - 1.0) {
+                line.float_width_pt = None;
+                line.float_text_alignment = Default::default();
+            }
         }
         sections.push(crate::model::DocSection {
             id: sections.len() as u32,
@@ -1642,8 +1655,8 @@ fn read_sections(
             geometry,
             header,
             footer,
-            header_lines: Vec::new(),
-            footer_lines: Vec::new(),
+            header_lines,
+            footer_lines,
         });
         start = end;
     }
@@ -1856,7 +1869,8 @@ fn section_properties_xml(refs: &str, page: &PageGeometry) -> String {
 /// parts, which its references on the body's last `w:sectPr` name) unless
 /// it has its own. A section with its own text gets a part of its own
 /// (`word/lettersSectionHeader{k}.xml`), its "{page}" and "{total}" as
-/// fields; one without continues the one before and gets no reference.
+/// fields and its header/footer lines; one without continues the one
+/// before and gets no reference.
 /// A paragraph's `w:sectPr` goes last in its properties, where the
 /// schema has it, whatever the post pass put after it.
 fn with_sections(package: &[u8], sections: &[crate::model::DocSection]) -> Result<Vec<u8>, String> {
@@ -1899,7 +1913,19 @@ fn with_sections(package: &[u8], sections: &[crate::model::DocSection]) -> Resul
                 Some(text) => {
                     let file = format!("lettersSection{kind}{k}.xml");
                     let id = format!("rIdLettersSection{kind}{k}");
-                    let (xml, _) = crate::docx_anchors::header_footer_part(is_header, text, &[], Alignment::Left, &[], 0.0);
+                    let lines = if is_header {
+                        &s.header_lines
+                    } else {
+                        &s.footer_lines
+                    };
+                    let (xml, _) = crate::docx_anchors::header_footer_part(
+                        is_header,
+                        text,
+                        &[],
+                        Alignment::Left,
+                        lines,
+                        s.geometry.width_pt,
+                    );
                     parts.push((format!("word/{file}"), crate::docx_fields::fields(&xml)));
                     new_rels.push_str(&format!("<Relationship Id=\"{id}\" Type=\"{rel_type}\" Target=\"{file}\"/>"));
                     new_types.push_str(&format!("<Override PartName=\"/word/{file}\" ContentType=\"{content_type}\"/>"));
