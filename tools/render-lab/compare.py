@@ -95,6 +95,7 @@ from compare_pixels import (  # noqa: F401
     ssim,
 )
 from compare_report import TIER_AGREE, TIERS, VERDICT_RANK, annotation, fmt, ratchet, write_report  # noqa: F401
+from edit_journeys import FEATURES  # noqa: E402
 from parallel import ordered_map
 from timing import timed
 
@@ -311,7 +312,7 @@ def text_past_window(ours, right, bottom):
     return whole_line(ink[bottom:, :right], 1) or whole_line(ink[:bottom, right:], 0)
 
 
-def window_to_page(ref, ours, scale):
+def window_to_page(ref, ours, scale, found=None):
     """Cut our capture to the part of the sheet one printed page shows.
 
     LibreOffice prints a sheet wider or longer than the paper over several
@@ -327,8 +328,10 @@ def window_to_page(ref, ours, scale):
     `scale` becomes the size ratio those words give. Only when our capture
     holds clearly more than that region (PAGE_WINDOW_OVERFLOW), or a whole
     line or column of text past it (text_past_window); otherwise,
-    or when too few words pair, the capture is scored whole, as before."""
-    found = page_in_capture(ref, ours)
+    or when too few words pair, the capture is scored whole, as before.
+    `found` is page_in_capture's answer for these two images, when the
+    caller has it already."""
+    found = found or page_in_capture(ref, ours)
     if not found:
         return ref, ours, scale
     found = snap_window_to_ink(ref, ours, found)
@@ -432,7 +435,10 @@ def align(app, lo_path, ours_path, page_window=False):
     LibreOffice's, so cells line up and every metric compares layout within
     the grid. For an unruled reference and an unclipped capture, compare
     ink bounding boxes after removing the screen's header bands; neither
-    side then has a frame defining the used range's whitespace.
+    side then has a frame defining the used range's whitespace. A ruled,
+    unheaded reference cut at the paper's edge (fewer than two long
+    verticals) is compared unresampled, unless it is one page of several
+    (`page_window`) and the words both read place it in our capture.
     """
     ref_raw = load(lo_path)
     if app != "tables":
@@ -448,6 +454,7 @@ def align(app, lo_path, ours_path, page_window=False):
     # the end of our header bands, resampled onto LibreOffice's.
     box = lo_cell_box(ref)
     ox, oy = our_cell_origin(ours)
+    found = None
     if box and 0 < ox < ours.width and 0 < oy < ours.height:
         ref = ref.crop(box)
         ours = ours.crop((ox, oy, ours.width, ours.height))
@@ -473,6 +480,9 @@ def align(app, lo_path, ours_path, page_window=False):
         ys, xs = np.nonzero(ink)
         dark = np.asarray(ref.convert("L")) < 128
         ruled = long_lines(dark, axis=1) or long_lines(dark, axis=0)
+        # A headed page the paper cuts has no box either, but keeps two
+        # long verticals: the frame and the row headings' edge.
+        headed = len(long_lines(dark, axis=0)) >= 2
         # Partial borders are not a heading frame, and a viewport cut
         # through text need not contain the printed page's whole range.
         # Neither gives us corresponding ink boxes to align.
@@ -486,7 +496,35 @@ def align(app, lo_path, ours_path, page_window=False):
         v_complete = len(ys_c) and ys_c.max() < cells.height - 1
         ref_h_clipped = len(xs_r) and xs_r.max() >= ref_raw.width - 4
         ours_h_clipped = len(xs_c) and xs_c.max() >= cells.width - 4 and ours.width >= 960
-        if complete and not ruled:
+        if ruled and not headed and ref_h_clipped and not ours_h_clipped and len(xs):
+            # A ruled sheet whose column runs off the paper (#3120). One
+            # page of several is placed by its words where they can (below):
+            # they follow rows whose heights differ a little down the page,
+            # which anchoring at the first ink does not
+            # (safeguarding-children, 0.018 turned 0.156).
+            found = page_in_capture(ref, ours) if page_window else None
+            if not found:
+                # Else compare cells with cells, from the first ink on each
+                # side (our empty column A goes with the headings). Nothing
+                # is resampled: the reference prints at 100%
+                # (lo_render.unscaled_copy), and our capture need not end at
+                # the printed page's last row. So the size of our grid is
+                # not measured. Rows only one side draws stay, against blank
+                # paper; of several pages, ours end where this one does, the
+                # rest being on later pages.
+                right = min(cells.width, xs.min() + ref.width)
+                bottom = ys.max() + 1
+                if page_window:
+                    bottom = min(bottom, ys.min() + ref.height)
+                shown = cells.crop((xs.min(), ys.min(), right, bottom))
+                size = (ref.width, max(ref.height, shown.height))
+                ours = Image.new("RGB", size, "white")
+                ours.paste(shown, (0, 0))
+                page = Image.new("RGB", size, "white")
+                page.paste(ref, (0, 0))
+                ref, scale = page, None
+                page_window = False  # already cut to the page
+        elif complete and not ruled:
             ours = cells.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
             scale = (ours.width / ref.width + ours.height / ref.height) / 2
         elif v_complete and not ruled and ref_h_clipped and ours_h_clipped:
@@ -528,7 +566,7 @@ def align(app, lo_path, ours_path, page_window=False):
                 scale = k
     if page_window:
         before = ours.size
-        ref, ours, scale = window_to_page(ref, ours, scale)
+        ref, ours, scale = window_to_page(ref, ours, scale, found)
         if ours.size == before:
             ours, scale = trim_to_page_rows(ref, ours, scale)
     edge_cut = ours.info.get("page_cut")
@@ -1112,23 +1150,51 @@ def main():
         print(f"compare: {text}", file=sys.stderr)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print(annotation("Render shard coverage", text))
-    ratchet(args, ratchet_fixtures(args.fixtures, manifest, args.app), card, agreement, printed)
+    base = {}
+    if args.baseline and os.path.exists(args.baseline):
+        base = json.load(open(args.baseline))
+    ratchet(args, ratchet_fixtures(args.fixtures, manifest, args.app, base), card, agreement, printed)
     if missed:
         sys.exit(1)
 
 
-def ratchet_fixtures(fixtures_dir, manifest, apps=None):
+def ratchet_fixtures(fixtures_dir, manifest, apps=None, base=()):
     """The fixtures the ratchet walks: the ones scored, plus the real-corpus
     documents fetch_real_corpus.py could not fetch (its `skipped.json`). A
     withdrawn document used to drop out of the run without a word, so its
     baseline verdict was never checked and its issue never moved (#2900);
-    walked with no measurement, it reports `missing` against that verdict."""
+    walked with no measurement, it reports `missing` against that verdict.
+    The same goes for an id in the baseline `base` that fixtures.py no longer
+    generates (#3022)."""
     path = os.path.join(fixtures_dir, "skipped.json")
+    if os.path.exists(path):
+        skipped = [fx for fx in json.load(open(path)) if not apps or fx["app"] in apps]
+        scored = {(fx["app"], fx["feature"]) for fx in manifest}
+        manifest = manifest + [fx for fx in skipped if (fx["app"], fx["feature"]) not in scored]
+    return manifest + unproduced(fixtures_dir, manifest, apps, base)
+
+
+def unproduced(fixtures_dir, manifest, apps, base):
+    """Entries for the baselined ids of a rendered app that have no fixture.
+    fixtures.py lists all it generates in `generated.json`, across shards (the
+    real corpus writes none). An edit journey counts only if `journeys.json`
+    says this run ran it."""
+    path = os.path.join(fixtures_dir, "generated.json")
     if not os.path.exists(path):
-        return manifest
-    skipped = [fx for fx in json.load(open(path)) if not apps or fx["app"] in apps]
-    scored = {(fx["app"], fx["feature"]) for fx in manifest}
-    return manifest + [fx for fx in skipped if (fx["app"], fx["feature"]) not in scored]
+        return []
+    generated = set(json.load(open(path)))
+    path = os.path.join(fixtures_dir, "journeys.json")
+    ran = set(json.load(open(path))) if os.path.exists(path) else set()
+    rendered = set(apps or (key.split("/")[0] for key in generated))
+    listed = {f"{fx['app']}/{fx['feature']}" for fx in manifest}
+    entries = []
+    for key in sorted(set(base) - listed):
+        app, feature = key.split("/", 1)
+        gone = key in ran if feature in FEATURES else key not in generated
+        if app in rendered and gone:
+            entries.append({"app": app, "feature": feature, "file": "",
+                            "expect": "in the baseline, but the run produced no fixture"})
+    return entries
 
 
 if __name__ == "__main__":

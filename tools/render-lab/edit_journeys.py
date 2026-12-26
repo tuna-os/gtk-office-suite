@@ -93,9 +93,14 @@ def main():
     out = os.path.join(fixtures, "edited")
     failures = 0
     journeys = journey_shard(JOURNEYS, *args.shard) if args.shard else JOURNEYS
+    if args.app:
+        journeys = [j for j in journeys if j[0] == args.app]
+    if not args.manifest_only:
+        # Written first, so a journey that fails (or takes this script down)
+        # still has its baselined verdicts reported as missing.
+        with open(os.path.join(fixtures, "journeys.json"), "w") as f:
+            json.dump([f"{app}/{feature}" for app, feature, *_ in journeys], f)
     for app, feature, journey, ext, expect in journeys:
-        if args.app and app != args.app:
-            continue
         saved = os.path.join(out, app, f"{feature}.{ext}")
         if not args.manifest_only:
             if os.path.exists(saved):
