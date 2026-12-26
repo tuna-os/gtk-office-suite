@@ -32,20 +32,38 @@ template $SidebarRoomRow: Adw.Bin {
       }
     }
 
-    Gtk.Box display_name_box {
-      spacing: 6;
+    Gtk.Box {
+      orientation: vertical;
+      valign: center;
+      hexpand: true;
 
-      Gtk.Image room_icon {
-        visible: false;
+      Gtk.Box display_name_box {
+        spacing: 6;
 
-        styles [
-          "dimmed",
-        ]
+        Gtk.Image room_icon {
+          visible: false;
+
+          styles [
+            "dimmed",
+          ]
+        }
+
+        Gtk.Label display_name {
+          ellipsize: end;
+          label: bind template.room as <$Room>.display-name;
+        }
       }
 
-      Gtk.Label display_name {
+      Gtk.Label latest_message {
+        visible: false;
         ellipsize: end;
-        label: bind template.room as <$Room>.display-name;
+        xalign: 0.0;
+        label: bind template.room as <$Room>.latest-message;
+
+        styles [
+          "caption",
+          "dimmed",
+        ]
       }
     }
 

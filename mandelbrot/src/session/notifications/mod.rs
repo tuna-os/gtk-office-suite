@@ -973,33 +973,7 @@ pub(crate) fn message_notification_body(
         AnyMessageLikeEventContent::RoomMessage(mut message) => {
             message.sanitize(HtmlSanitizerMode::Compat, RemoveReplyFallback::Yes);
 
-            let body = match message.msgtype {
-                MessageType::Audio(_) => {
-                    gettext_f("{user} sent an audio file.", &[("user", sender_name)])
-                }
-                MessageType::Emote(content) => format!("{sender_name} {}", content.body),
-                MessageType::File(_) => gettext_f("{user} sent a file.", &[("user", sender_name)]),
-                MessageType::Image(_) => {
-                    gettext_f("{user} sent an image.", &[("user", sender_name)])
-                }
-                MessageType::Location(_) => {
-                    gettext_f("{user} sent their location.", &[("user", sender_name)])
-                }
-                MessageType::Notice(content) => {
-                    text_event_body(content.body, sender_name, show_sender)
-                }
-                MessageType::ServerNotice(content) => {
-                    text_event_body(content.body, sender_name, show_sender)
-                }
-                MessageType::Text(content) => {
-                    text_event_body(content.body, sender_name, show_sender)
-                }
-                MessageType::Video(_) => {
-                    gettext_f("{user} sent a video.", &[("user", sender_name)])
-                }
-                _ => return None,
-            };
-            Some(body)
+            room_message_body(message.msgtype, sender_name, show_sender)
         }
         AnyMessageLikeEventContent::Sticker(_) => Some(gettext_f(
             "{user} sent a sticker.",
@@ -1008,6 +982,31 @@ pub(crate) fn message_notification_body(
         AnyMessageLikeEventContent::RoomEncrypted(_) => Some(gettext("New message")),
         _ => None,
     }
+}
+
+/// The body for a room message of the given type, if the type is supported.
+pub(crate) fn room_message_body(
+    msgtype: MessageType,
+    sender_name: &str,
+    show_sender: bool,
+) -> Option<String> {
+    let body = match msgtype {
+        MessageType::Audio(_) => gettext_f("{user} sent an audio file.", &[("user", sender_name)]),
+        MessageType::Emote(content) => format!("{sender_name} {}", content.body),
+        MessageType::File(_) => gettext_f("{user} sent a file.", &[("user", sender_name)]),
+        MessageType::Image(_) => gettext_f("{user} sent an image.", &[("user", sender_name)]),
+        MessageType::Location(_) => {
+            gettext_f("{user} sent their location.", &[("user", sender_name)])
+        }
+        MessageType::Notice(content) => text_event_body(content.body, sender_name, show_sender),
+        MessageType::ServerNotice(content) => {
+            text_event_body(content.body, sender_name, show_sender)
+        }
+        MessageType::Text(content) => text_event_body(content.body, sender_name, show_sender),
+        MessageType::Video(_) => gettext_f("{user} sent a video.", &[("user", sender_name)]),
+        _ => return None,
+    };
+    Some(body)
 }
 
 fn text_event_body(message: String, sender_name: &str, show_sender: bool) -> String {

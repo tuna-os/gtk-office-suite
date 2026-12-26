@@ -29,6 +29,8 @@ mod imp {
         #[template_child]
         display_name: TemplateChild<gtk::Label>,
         #[template_child]
+        latest_message: TemplateChild<gtk::Label>,
+        #[template_child]
         notification_count: TemplateChild<gtk::Label>,
         /// The room represented by this row.
         #[property(get, set = Self::set_room, explicit_notify, nullable)]
@@ -139,6 +141,13 @@ mod imp {
                         imp.update_accessibility_label();
                     }
                 ));
+                let message_handler = room.connect_latest_message_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_latest_message();
+                    }
+                ));
                 let category_handler = room.connect_category_notify(clone!(
                     #[weak(rename_to = imp)]
                     self,
@@ -156,6 +165,7 @@ mod imp {
                         notifications_count_handler,
                         category_handler,
                         bridge_handler,
+                        message_handler,
                     ],
                 );
 
@@ -163,6 +173,7 @@ mod imp {
             }
 
             self.update_display_name();
+            self.update_latest_message();
             self.update_highlight();
             self.update_room_icon();
             self.obj().notify_room();
@@ -179,6 +190,16 @@ mod imp {
             } else {
                 self.display_name.remove_css_class("dimmed");
             }
+        }
+
+        /// Show the preview of the latest message, if there is one.
+        fn update_latest_message(&self) {
+            let has_message = self
+                .room
+                .obj()
+                .is_some_and(|room| !room.latest_message().is_empty());
+            self.latest_message.set_visible(has_message);
+            self.update_accessibility_label();
         }
 
         /// Update how this row is highlighted according to the current state.
@@ -322,8 +343,8 @@ mod imp {
                 None => name,
             };
 
-            if room.notification_count() > 0 {
-                let count = ngettext_f(
+            let count = (room.notification_count() > 0).then(|| {
+                ngettext_f(
                     // Translators: Do NOT translate the content between '{' and '}', this is a
                     // variable name. Presented to screen readers when a room has notifications
                     // for unread messages.
@@ -331,13 +352,27 @@ mod imp {
                     "{count} notifications",
                     room.notification_count() as u32,
                     &[("count", &room.notification_count().to_string())],
-                );
-                format!("{name} {count}")
-            } else {
-                name
-            }
+                )
+            });
+
+            compose_label(name, count, &room.latest_message())
         }
     }
+}
+
+/// The accessibility label of a row, from the name of the room, its count of
+/// notifications and the preview of its latest message.
+fn compose_label(name: String, count: Option<String>, message: &str) -> String {
+    let mut label = name;
+
+    if let Some(count) = count {
+        label = format!("{label} {count}");
+    }
+    if !message.is_empty() {
+        label = format!("{label}, {message}");
+    }
+
+    label
 }
 
 glib::wrapper! {
@@ -356,5 +391,24 @@ impl SidebarRoomRow {
 impl Default for SidebarRoomRow {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compose_label;
+
+    #[test]
+    fn the_label_reads_the_latest_message_with_the_room() {
+        let count = || Some("2 notifications".to_owned());
+        let label = |count, message| compose_label("General".to_owned(), count, message);
+
+        assert_eq!(label(None, ""), "General");
+        assert_eq!(label(None, "Ann: wow"), "General, Ann: wow");
+        assert_eq!(label(count(), ""), "General 2 notifications");
+        assert_eq!(
+            label(count(), "Ann: wow"),
+            "General 2 notifications, Ann: wow"
+        );
     }
 }

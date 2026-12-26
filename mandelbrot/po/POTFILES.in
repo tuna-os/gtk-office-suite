@@ -123,6 +123,7 @@ src/session/notifications/mod.rs
 src/session/notifications/reply.rs
 src/session/room/imp/bridge_content.rs
 src/session/room/join_rule.rs
+src/session/room/message_preview.rs
 src/session/room/mod.rs
 src/session/room/permissions.rs
 src/session/room/timeline/event/mod.rs
