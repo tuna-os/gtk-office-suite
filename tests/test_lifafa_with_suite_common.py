@@ -202,6 +202,26 @@ class RebrandedBusIdentityTest(unittest.TestCase):
         self.assertEqual(desktop["Icon"], "org.tunaos.lifafa")
         self.assertIn('"org.tunaos.lifafa"', (self.src / "main.rs").read_text())
 
+    def test_calendar_desktop_file_uses_the_suite_name(self):
+        desktop = self.ini("org.tunaos.lifafa.Calendar.desktop")
+        self.assertEqual(desktop["Name"], "Lifafa")
+        self.assertEqual(desktop["Icon"], "org.tunaos.lifafa")
+
+    def test_rebrand_sweep_rejects_an_upstream_calendar_name(self):
+        path = self.data / "org.tunaos.lifafa.Calendar.desktop"
+        original = path.read_text()
+        path.write_text(original.replace("Name=Lifafa\n", "Name=Hylki\n", 1))
+        try:
+            result = subprocess.run(
+                ["bash", str(ROOT / "lifafa" / "fork" / "rebrand.sh"), str(path.parents[1])],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Name=Hylki", result.stderr)
+        finally:
+            path.write_text(original)
+
     def test_nothing_installed_keeps_the_old_name(self):
         for path in self.data.rglob("*"):
             self.assertNotIn("co.hyprlab.Hylki", path.name, path)
