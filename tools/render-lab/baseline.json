@@ -577,8 +577,8 @@
     "C": "green"
   },
   "tables/hyperlink-overflow-unheaded": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/hyperlink-theme-colors": {
