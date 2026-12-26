@@ -286,13 +286,19 @@ def tables(img=None):
         ws.cell(row, 1, text)
     # Much wider than column B, but ending well inside the printed page: a
     # link the page edge cuts leaves part of a word that OCR reads differently
-    # on each side.
-    url = "https://www.gov.uk/government/publications/planning"
-    c = ws.cell(11, 2, url)
-    c.hyperlink = url
-    c.font = Font(color="0563C1", underline="single")
+    # on each side. Its underline must also stay under half the printed
+    # width (G1 sets that), or compare.py takes it for a cell border and
+    # leaves our headings in the compared image.
+    ws["G1"] = "Updated"
+    url = "https://www.gov.uk/government/planning"
+    # Two rows of it: our antialiased underline leaves one link too few
+    # solid pixels for the colour check on a page this wide.
+    for row in (11, 12):
+        c = ws.cell(row, 2, url)
+        c.hyperlink = url
+        c.font = Font(color="0563C1", underline="single")
     save(wb, "hyperlink-overflow-unheaded",
-         "A long underlined hyperlink in B11, wider than column B with empty cells to its right, on an unheaded sheet",
+         "Long underlined hyperlinks in B11 and B12, wider than column B with empty cells to their right, on an unheaded sheet",
          headings=False)
 
     # Reduced from Hampshire Public Review: additional postcodes (#1347):
