@@ -833,6 +833,50 @@ fn a_table_row_takes_the_files_height() {
     assert!((rows[1].0 + rows[1].1 - foot).abs() < 1e-6, "{rows:?}");
 }
 
+#[test]
+fn a_minimum_table_row_adds_cell_padding_outside_its_height() {
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 1, 1);
+    d.table_padding.insert(
+        table,
+        CellPadding {
+            top_pt: 4.0,
+            bottom_pt: 4.0,
+            ..Default::default()
+        },
+    );
+    d.table_rows.insert(
+        table,
+        vec![Some(RowHeight {
+            pt: 40.0,
+            exact: false,
+        })],
+    );
+    let height = |d: &Document| {
+        lay(d).pages[0]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                Item::Cell { height_pt, .. } => Some(*height_pt),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(height(&d), 48.0);
+    d.table_rows.insert(
+        table,
+        vec![Some(RowHeight {
+            pt: 40.0,
+            exact: true,
+        })],
+    );
+    assert_eq!(
+        height(&d),
+        40.0,
+        "an exact height already includes the cell padding"
+    );
+}
+
 /// A table's rules take their own width in each row: a 0.75pt grid's
 /// rows stand a quarter point taller than a 0.5pt one's, as Writer draws
 /// them (render-lab `real-annex-a-annual-report-form` drifted down its

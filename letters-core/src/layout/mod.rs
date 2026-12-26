@@ -1748,7 +1748,19 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
             .get(&first.table)
             .and_then(|r| r.get(row as usize).copied().flatten())
             .filter(|h| h.pt.is_finite() && h.pt > 0.0)
-            .map(|h| crate::model::RowHeight { pt: h.pt.min(MAX_ROW_HEIGHT_PT), ..h });
+            .map(|h| {
+                // A minimum row height is its content area's minimum;
+                // top and bottom cell padding still enlarge the row.
+                let padding = if h.exact {
+                    0.0
+                } else {
+                    pad.top_pt.max(0.0) + pad.bottom_pt.max(0.0)
+                };
+                crate::model::RowHeight {
+                    pt: (h.pt + padding).min(MAX_ROW_HEIGHT_PT),
+                    ..h
+                }
+            });
         // A fixed height: the row is that tall whatever it holds (taller
         // content runs past it, as Word clips it), and moves whole.
         if let Some(h) = file_h.filter(|h| h.exact) {
