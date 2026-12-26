@@ -49,6 +49,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # docker/build-push-action uploads a build record on every build (#3116).
+  DOCKER_BUILD_RECORD_RETENTION_DAYS: 7
+
 jobs:
   # Which apps a pull request can change the rendering of: each app's crate
   # and every workspace crate it links (derived from the Cargo manifests),

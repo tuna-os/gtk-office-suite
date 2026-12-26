@@ -50,6 +50,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # docker/build-push-action uploads a build record on every build (#3116).
+  DOCKER_BUILD_RECORD_RETENTION_DAYS: 7
+
 jobs:
   # Each app's documents in two halves (fetch_real_corpus.py --shard),
   # side by side (#3121). `lab` below is the verdict.
