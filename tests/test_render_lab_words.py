@@ -4,6 +4,7 @@ reference that LibreOffice never printed is set aside
 (tools/render-lab/compare.py)."""
 
 import base64
+import functools
 import io
 import os
 import sys
@@ -13,7 +14,7 @@ from unittest import mock
 
 try:
     import numpy as np
-    from PIL import Image
+    from PIL import Image, ImageDraw, ImageFont
 except ImportError:  # pragma: no cover - the render lab's own image has them
     np = None
 
@@ -189,51 +190,156 @@ class MatchWordsTest(unittest.TestCase):
         self.assertAlmostEqual(disp, 12 * self.compare.PX_TO_PT)
 
 
+def draw_text(*texts, size=(420, 60)):
+    """A white page with each (x, y, text) drawn on it in Pillow's own font,
+    at a spreadsheet's 11 pt."""
+    img = Image.new("RGB", size, "white")
+    pen = ImageDraw.Draw(img)
+    for x, y, text in texts:
+        pen.text((x, y), text, font=ImageFont.load_default(15), fill="black")
+    return img
+
+
+def ink_box(img):
+    """(left, top, right, bottom) of `img`'s dark pixels."""
+    ys, xs = np.nonzero(np.asarray(img.convert("L")) < 160)
+    return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+
+
+def text_box(x, y, text):
+    """(left, top, width, height) of `text` as draw_text draws it."""
+    left, top, right, bottom = ImageFont.load_default(15).getbbox(text)
+    return (x + left, y + top, right - left, bottom - top)
+
+
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
 class PageCutTest(unittest.TestCase):
     """What counts as evidence that the page's edge cut our text."""
 
-    BOX = (20, 10, 80, 20)
+    LONG = "planninginspectorate"
+    NUMBER = "1,204,317.28"
 
     def setUp(self):
         import compare
 
         self.compare = compare
 
-    def draw(self, *ink):
-        img = Image.new("L", (130, 40), 255)
-        for area in ink:
-            img.paste(0, area)
-        return img
+    def rows(self, img, edge):
+        return self.compare.sliced_rows(img, edge).tolist()
 
-    def evidence(self, ref, ours):
-        rows = self.compare.sliced_rows(ours, 100)
-        return self.compare.page_cut(ref, ours.crop((0, 0, 100, 40)), 100, rows, self.BOX)
+    def a_sliced_column(self, img, after):
+        """A column at or past `after` with a glyph dark on both sides."""
+        dark = np.asarray(img.convert("L")) < 160
+        return next(c for c in range(after, img.width) if (dark[:, c - 1] & dark[:, c]).any())
 
-    TEXT = (20, 14, 90, 24)
-    GLYPH = (96, 14, 106, 16)
+    def window(self, ref, ours, found):
+        """window_to_page, with the words placing the page at `found`."""
+        with mock.patch.object(self.compare, "page_in_capture", return_value=(*found, 1.0)):
+            with mock.patch.object(self.compare, "snap_window_to_ink", side_effect=lambda r, o, f: f):
+                return self.compare.window_to_page(ref, ours, 4.0)[1]
 
-    def test_a_glyph_sliced_at_the_edge(self):
-        self.assertEqual(self.evidence(self.draw(self.TEXT), self.draw(self.TEXT, self.GLYPH)), 100)
+    def test_text_running_on_past_the_edge_is_cut(self):
+        ours = draw_text((20, 10, self.LONG))
+        self.assertTrue(self.rows(ours, self.a_sliced_column(ours, 60)))
 
-    def test_lines_across_or_along_the_edge_are_not_sliced_glyphs(self):
-        for line in ((20, 27, 130, 28), (99, 0, 101, 40)):
-            self.assertIsNone(self.evidence(self.draw(self.TEXT), self.draw(self.TEXT, line)), line)
-        self.assertIsNone(self.evidence(self.draw(self.TEXT), self.draw(self.TEXT)))
+    def test_the_last_glyph_overhanging_the_edge_is_not_a_cut(self):
+        ours = draw_text((20, 10, self.NUMBER))
+        end = ink_box(ours)[2]
+        for edge in range(end - 6, end):
+            self.assertEqual(self.rows(ours, edge), [], end - edge)
+
+    def test_the_next_columns_text_is_not_more_of_this_line(self):
+        end = ink_box(draw_text((20, 10, self.NUMBER)))[2]
+        for gap in (4, 8):
+            ours = draw_text((20, 10, self.NUMBER), (end + gap, 10, "Total"))
+            for edge in range(end - 3, end):
+                self.assertEqual(self.rows(ours, edge), [], (gap, end - edge))
+        # Nor past a border, however close its text comes.
+        ours = draw_text((20, 10, self.NUMBER), (end + 2, 10, "Total"))
+        ImageDraw.Draw(ours).line((end, 0, end, 59), fill="black")
+        self.assertEqual(self.rows(ours, end - 2), [])
+
+    def test_a_longer_line_elsewhere_does_not_vouch_for_this_one(self):
+        ours = draw_text((20, 5, self.NUMBER))
+        edge = ink_box(ours)[2] - 2
+        ImageDraw.Draw(ours).text((20, 35), self.LONG * 2, font=ImageFont.load_default(15), fill="black")
+        self.assertEqual([r for r in self.rows(ours, edge) if r < 30], [])
+
+    def test_underlines_and_borders_are_not_text(self):
+        ours = draw_text((20, 10, self.NUMBER))
+        edge = ink_box(ours)[2] - 2
+        ImageDraw.Draw(ours).line((0, 28, 419, 28), fill="black")
+        self.assertEqual(self.rows(ours, edge), [])
+        ours = draw_text()
+        ImageDraw.Draw(ours).line((99, 0, 99, 59), fill="black", width=3)
+        self.assertEqual(self.rows(ours, 99), [])
 
     def test_text_we_start_before_the_reference_does_is_not_evidence(self):
-        ref = self.draw((34, 14, 90, 24))
-        self.assertIsNone(self.evidence(ref, self.draw(self.TEXT, self.GLYPH)))
+        ours = draw_text((20, 10, self.LONG)).convert("L")
+        edge = self.a_sliced_column(ours, 60)
+        rows = self.compare.sliced_rows(ours, edge)
+        box = text_box(20, 10, self.LONG)
+        self.assertEqual(self.compare.page_cut(ours, ours, edge, rows, box), edge)
+        ref = draw_text((34, 10, self.LONG)).convert("L")
+        self.assertIsNone(self.compare.page_cut(ref, ours, edge, rows, box))
 
-    def test_the_page_window_says_where_it_sliced_our_capture(self):
-        ref = self.draw()
-        ours = Image.new("RGB", (400, 40), "white")
-        ours.paste((0, 0, 0), (96, 14, 106, 16))
-        with mock.patch.object(self.compare, "page_in_capture", return_value=(0, 0, 100, 40, 1.0)):
-            with mock.patch.object(self.compare, "snap_window_to_ink", side_effect=lambda r, o, f: f):
-                _, window, _ = self.compare.window_to_page(ref.convert("RGB"), ours, 4.0)
-        edge, rows = window.info["page_cut"]
-        self.assertEqual((edge, rows.tolist()), (100, [14, 15]))
+    def test_a_wrong_last_digit_on_an_uncut_page_stays_reported(self):
+        ref_text = "1,204,317.25"
+        ours = draw_text((20, 10, self.NUMBER))
+        box = text_box(20, 10, self.NUMBER)
+
+        def read(text):
+            return [(text, box[0] + box[2] / 2, 18, ("1", "1", "0"), box)]
+
+        for overhang in (1, 2, 3):
+            right = ink_box(ours)[2] - overhang
+            ref = draw_text((20, 10, ref_text), size=(right, 60))
+            window = self.window(ref, ours, (0, 0, right, 60))
+            cut = functools.partial(
+                self.compare.page_cut, ref.convert("L"), window.convert("L"), *window.info["page_cut"]
+            )
+            found, _, _ = self.compare.match_words(read(ref_text), read(self.NUMBER), cut=cut)
+            self.assertEqual(found, 0.0, overhang)
+
+    def test_a_cut_word_is_found_through_align_and_compare_page(self):
+        # Our capture is 1.25 times the reference's size, and the cut line is
+        # not the first: the edge and rows must be scaled with the window.
+        ours = draw_text((20, 10, "Sources"), (20, 60, self.LONG), size=(420, 100))
+        edge = self.a_sliced_column(ours, 110)
+        x0, y0, _, y1 = ink_box(ours)
+        found = (x0, y0, edge, y1, 1.25)
+        ref = ours.crop(found[:4])
+        ref = ref.resize((round(ref.width / 1.25), round(ref.height / 1.25)), Image.LANCZOS)
+        ref = ref.crop(ink_box(ref))
+        fx, fy = ref.width / (edge - x0), ref.height / (y1 - y0)
+        # The cut line's box where align puts it, past its 8 px margin.
+        left, top, _, height = text_box(20, 60, self.LONG)
+        box = (8 + (left - x0) * fx, 8 + (top - y0) * fy, (edge - left) * fx, height * fy)
+
+        def read(text):
+            return [(text, box[0] + box[2] / 2, box[1] + box[3] / 2, ("1", "1", "1"), box)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lo_path, ours_path = os.path.join(tmp, "lo.png"), os.path.join(tmp, "ours.png")
+            ref.save(lo_path)
+            ours.save(ours_path)
+            with mock.patch.object(self.compare, "page_in_capture", return_value=found):
+                with mock.patch.object(self.compare, "snap_window_to_ink", side_effect=lambda r, o, f: f):
+                    a_ref, a_ours, _ = self.compare.align("tables", lo_path, ours_path, page_window=True)
+        column, rows = a_ours.info["page_cut"]
+        self.assertAlmostEqual(column, 8 + (edge - x0) * fx)
+        self.assertTrue(rows.size)
+        self.assertTrue(((rows >= box[1] - 1) & (rows <= box[1] + box[3])).all(), rows)
+        ref_words = read("planninginspectora")
+        with mock.patch.object(self.compare, "ocr_words", return_value=read("planninginspectorat")):
+            with mock.patch.object(self.compare, "rescue_unread", return_value=None):
+                with mock.patch.object(self.compare, "same_glyphs", return_value=False):
+                    result = self.compare.compare_page("tables", a_ref, a_ours, ref_words)
+                    self.assertEqual(result["missed_words"], [])
+                    # The same reads with no cut are different words.
+                    del a_ours.info["page_cut"]
+                    result = self.compare.compare_page("tables", a_ref, a_ours, ref_words)
+                    self.assertEqual(result["missed_words"], ["planninginspectora"])
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")

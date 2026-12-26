@@ -6,7 +6,7 @@ import shutil
 import subprocess
 
 import numpy as np
-from compare_pixels import erase_rules
+from compare_pixels import erase_rules, longest_run
 from PIL import Image
 
 PX_TO_PT = 72.0 / 96.0
@@ -337,27 +337,63 @@ CUT_INK = 160
 # share of that read's length (proportional fonts).
 CUT_PLACE_TOL = 0.1
 
+# How far (capture px) our text must run on past the window's edge to count as
+# cut there. The window may be off by compare.WINDOW_SNAP_PX, and our text a
+# little wider than LibreOffice's, so an uncut last word overhangs it too:
+# twice that.
+CUT_PAST = 12
+
+# The widest blank (capture px) inside a run of text. A wider one ends it, so
+# that the next column's text is not taken for more of this one.
+CUT_GAP = 3
+
+# An unbroken run of ink this long (capture px), across or down, is a border
+# or an underline, not part of a glyph.
+CUT_RULE_PX = 18
+
 
 def sliced_rows(img, right):
-    """The rows of `img` on which cropping it at column `right` slices through
-    ink: dark on both sides of the edge. A row dark all the way across the
-    edge (an underline, a border) is a line, not a sliced glyph."""
-    reach = 6
-    if right < reach or right + reach > img.width:
-        return np.array([], dtype=int)
-    ink = np.asarray(img.crop((right - reach, 0, right + reach, img.height)).convert("L")) < CUT_INK
-    return np.flatnonzero(ink[:, reach - 1] & ink[:, reach] & ~ink.all(axis=1))
+    """The rows of `img` on which cropping it at column `right` cuts a line of
+    text: a glyph is dark on both sides of the edge, and its line runs on for
+    CUT_PAST or more past it. Ink on both sides alone proves nothing: an edge
+    a pixel or two inside the last glyph of an uncut line has that too. Each
+    line is judged by its own ink, up to the first blank wider than CUT_GAP
+    or vertical border."""
+    none = np.array([], dtype=int)
+    if right < CUT_RULE_PX or right + CUT_PAST >= img.width:
+        return none
+    area = (right - CUT_RULE_PX, 0, min(img.width, right + CUT_RULE_PX), img.height)
+    ink = np.asarray(img.crop(area).convert("L")) < CUT_INK
+    border = longest_run(ink, 0) >= CUT_RULE_PX
+    text = ink & ~border & (longest_run(ink, 1) < CUT_RULE_PX)[:, None]
+    edge = CUT_RULE_PX
+    sliced = np.flatnonzero(text[:, edge - 1] & text[:, edge])
+    # The lines of text at the edge: runs of adjacent rows with ink near it.
+    rows = np.flatnonzero(text[:, edge - CUT_GAP : edge + CUT_PAST].any(axis=1))
+    runs_on = [none]
+    for line in np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1):
+        cut = np.intersect1d(line, sliced)
+        if not cut.size:
+            continue
+        cols = text[line].any(axis=0)
+        last = edge
+        for c in range(edge + 1, text.shape[1]):
+            if border[c] or c - last > CUT_GAP + 1:
+                break
+            if cols[c]:
+                last = c
+        if last - edge >= CUT_PAST:
+            runs_on.append(cut)
+    return np.concatenate(runs_on)
 
 
 def page_cut(ref_grey, ours_grey, edge, rows, box):
     """`edge` when the evidence says the page cut the text of our read `box`
-    there, else None: our capture had a glyph sliced at that column on this
+    there, else None: our capture's text ran on past that column on this
     row (`rows`, from sliced_rows), and the reference's ink starts where ours
     does, so neither side drew more text in front."""
     left, top, _, height = (int(round(v)) for v in box)
-    sliced = np.count_nonzero((rows >= top) & (rows < top + height))
-    # On every row of the text it is a vertical border, not a glyph.
-    if not sliced or sliced >= 0.9 * height:
+    if not np.any((rows >= top) & (rows < top + height)):
         return None
     area = (max(0, left - CUT_LEFT_TOL), top, int(edge), top + height)
     starts = []
@@ -377,7 +413,8 @@ def cut_matches(ref, ours, dist, taken, cut):
     (tables/hyperlink-overflow-unheaded).
 
     `cut`, called with our read's box, returns where the edge cut that row,
-    or None (`page_cut`): without it nothing is paired here. A reference word
+    or None (`page_cut`, which asks for our text running on past the edge):
+    without it nothing is paired here. A reference word
     and one of ours must both end at that edge, in the same text once at most
     the last letter of each is dropped. The row's other unpaired reference
     words then pair with it too, left to right, each taking its own part of

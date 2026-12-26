@@ -355,7 +355,7 @@ def window_to_page(ref, ours, scale):
     else:
         window = Image.new(ours.mode, (x1 - x0, y1 - y0), "white")
         window.paste(ours.crop((left, top, right, bottom)), (left - x0, top - y0))
-    # Where the window's right edge sliced our text, for compare_page: the
+    # Where the window's right edge cut our text, for compare_page: the
     # edge's column in the window, and the rows.
     window.info["page_cut"] = (right - x0, sliced_rows(ours, right) - y0)
     return ref, window, k
