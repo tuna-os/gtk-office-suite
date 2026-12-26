@@ -33,9 +33,15 @@ use tracing::{debug, error, info, warn};
 
 use super::{
     MISSED_SYNC_DELAYS, MISSED_SYNC_OFFLINE_COUNT, SessionState, SyncMode, SyncServiceWrapper,
-    WIDGET_EVENT_TYPE, imp::Session, is_sliding_sync_unsupported_error,
+    WIDGET_EVENT_TYPE, imp::Session, is_sliding_sync_unsupported_error, presence::shared_state,
 };
 use crate::{session_list::SessionInfoExt, spawn, spawn_tokio, utils::TokioDrop};
+
+/// How often the online status is renewed with sliding sync.
+///
+/// Synapse does not count sliding sync requests as activity, and marks a user
+/// offline 30 seconds after their status was last set.
+const PRESENCE_RENEWAL_INTERVAL: Duration = Duration::from_secs(20);
 
 impl Session {
     /// Start syncing the Matrix client.
@@ -49,11 +55,126 @@ impl Session {
             return;
         }
 
+        // The presence sent with sync requests might be ignored, in particular
+        // with sliding sync, so also tell the homeserver directly.
+        if self.sync_mode.get() != SyncMode::Unknown {
+            self.apply_presence_sharing();
+        }
+
         match self.sync_mode.get() {
             SyncMode::Unknown => self.detect_sync_mode(),
             SyncMode::SlidingSync => self.sliding_sync(),
             SyncMode::Classic => self.classic_sync(),
         }
+    }
+
+    /// Tell the homeserver whether the user is online, as the settings say,
+    /// and use the same presence for the following sync requests.
+    pub(super) fn apply_presence_sharing(&self) {
+        self.update_presence_renewal();
+
+        spawn!(clone!(
+            #[weak(rename_to = imp)]
+            self,
+            async move {
+                let settings = imp.obj().settings();
+                let client = imp.client().clone();
+
+                // Change what sync sends right away, without waiting for an
+                // earlier request. This does not send anything itself.
+                let state = shared_state(settings.share_presence_enabled());
+                if let Err(error) = client.set_presence(state, None, false).await {
+                    debug!("Could not set the presence for sync: {error}");
+                }
+
+                let _guard = imp.presence_lock.lock().await;
+                imp.send_presence().await;
+            }
+        ));
+    }
+
+    /// Send the presence that the settings ask for to the homeserver.
+    ///
+    /// The caller must hold `presence_lock`.
+    async fn send_presence(&self) {
+        let client = self.client().clone();
+        // Read the setting only now, it might have changed while waiting.
+        let state = shared_state(self.obj().settings().share_presence_enabled());
+        let handle = spawn_tokio!(async move { client.set_presence(state, None, true).await });
+
+        if let Err(error) = handle.await.expect("task was not aborted") {
+            // Homeservers with presence turned off may reject this.
+            debug!(
+                session = self.obj().session_id(),
+                "Could not set the presence: {error}"
+            );
+        }
+    }
+
+    /// Start or stop renewing the online status, depending on whether it is
+    /// needed.
+    ///
+    /// An offline status does not expire, and classic sync requests keep the
+    /// user online.
+    fn update_presence_renewal(&self) {
+        let is_needed = self.state.get() >= SessionState::InitialSync
+            && self.is_homeserver_reachable.get()
+            && self.sync_mode.get() == SyncMode::SlidingSync
+            && self.obj().settings().share_presence_enabled();
+
+        if !is_needed {
+            self.stop_presence_renewal();
+            return;
+        }
+        if self.presence_renewal_source.borrow().is_some() {
+            return;
+        }
+
+        let interval = PRESENCE_RENEWAL_INTERVAL;
+        #[cfg(test)]
+        let interval = self.presence_renewal_interval.get().unwrap_or(interval);
+
+        let source = glib::timeout_add_local(
+            interval,
+            clone!(
+                #[weak(rename_to = imp)]
+                self,
+                #[upgrade_or]
+                glib::ControlFlow::Break,
+                move || {
+                    imp.renew_presence();
+                    glib::ControlFlow::Continue
+                }
+            ),
+        );
+        self.presence_renewal_source.replace(Some(source));
+    }
+
+    /// Stop renewing the online status.
+    pub(super) fn stop_presence_renewal(&self) {
+        if let Some(source) = self.presence_renewal_source.take() {
+            source.remove();
+        }
+    }
+
+    /// Set the online status again, before it expires.
+    fn renew_presence(&self) {
+        spawn!(clone!(
+            #[weak(rename_to = imp)]
+            self,
+            async move {
+                // A request that is still running makes this one unnecessary,
+                // and renewals must not pile up behind it.
+                let Some(_guard) = imp.presence_lock.try_lock() else {
+                    return;
+                };
+                // The renewal might have been stopped before this task ran.
+                if imp.presence_renewal_source.borrow().is_none() {
+                    return;
+                }
+                imp.send_presence().await;
+            }
+        ));
     }
 
     /// Detect whether the homeserver supports simplified sliding sync and

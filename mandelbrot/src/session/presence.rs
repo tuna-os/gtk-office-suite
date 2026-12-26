@@ -61,6 +61,16 @@ impl Presence {
     }
 }
 
+/// The presence to send for the user's own account, depending on whether they
+/// share it.
+pub(crate) fn shared_state(share: bool) -> PresenceState {
+    if share {
+        PresenceState::Online
+    } else {
+        PresenceState::Offline
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +116,12 @@ mod tests {
             Presence::new(&state, Some(ago(3 * 86_400))),
             Some(Presence::Offline(LastActive::Days(3)))
         );
+    }
+
+    #[test]
+    fn own_presence_follows_the_setting() {
+        assert_eq!(shared_state(true), PresenceState::Online);
+        assert_eq!(shared_state(false), PresenceState::Offline);
     }
 
     /// A server with presence turned off answers "offline" and nothing else.

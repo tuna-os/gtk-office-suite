@@ -8,7 +8,7 @@ use matrix_sdk_ui::{
     room_list_service,
     sync_service::{self, SyncService},
 };
-use ruma::api::error::ErrorKind;
+use ruma::{api::error::ErrorKind, presence::PresenceState};
 use tokio::task::AbortHandle;
 use tracing::{debug, error};
 
@@ -22,6 +22,8 @@ mod ignored_users;
 mod lifecycle;
 mod notifications;
 mod presence;
+#[cfg(test)]
+pub(crate) mod presence_sharing_tests;
 mod profile;
 mod recovery_screen;
 mod remote;
@@ -40,6 +42,8 @@ mod verification;
 
 #[cfg(test)]
 pub(crate) use self::notifications::SessionBus;
+#[cfg(test)]
+pub(crate) use self::presence_sharing_tests::client as recorded_client_for_tests;
 #[cfg(test)]
 pub(crate) use self::room::pinned_events_tests;
 pub(crate) use self::{
@@ -219,6 +223,13 @@ mod imp {
         ///
         /// Capped at `MISSED_SYNC_DELAYS.len() - 1`.
         pub(super) missed_sync_count: Cell<usize>,
+        /// Keeps the requests that set the user's presence in order.
+        pub(super) presence_lock: Mutex<()>,
+        /// The timer that renews the user's online status.
+        pub(super) presence_renewal_source: RefCell<Option<glib::SourceId>>,
+        /// A shorter interval between renewals, for tests.
+        #[cfg(test)]
+        pub(super) presence_renewal_interval: Cell<Option<std::time::Duration>>,
     }
 
     #[glib::object_subclass]
@@ -248,6 +259,7 @@ mod imp {
                 handle.abort();
             }
 
+            self.stop_presence_renewal();
             self.stop_sliding_sync();
         }
     }
@@ -272,6 +284,8 @@ mod imp {
             self.call_manager.set_session(Some(obj.clone()));
             self.user_sessions.init(&obj, obj.user_id().clone());
 
+            self.watch_presence_sharing();
+
             let monitor = gio::NetworkMonitor::default();
             let handler_id = monitor.connect_network_changed(clone!(
                 #[weak(rename_to = imp)]
@@ -285,6 +299,20 @@ mod imp {
             self.network_monitor_handler_id.replace(Some(handler_id));
         }
 
+        /// Tell the homeserver when the user changes whether they share their
+        /// presence.
+        fn watch_presence_sharing(&self) {
+            self.obj()
+                .settings()
+                .connect_share_presence_enabled_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.apply_presence_sharing();
+                    }
+                ));
+        }
+
         /// Set the Matrix client for this session, and only initialize the
         /// notifications with it.
         ///
@@ -295,6 +323,7 @@ mod imp {
                 .set(TokioDrop::new(client))
                 .expect("client should be uninitialized");
             self.notifications.set_session(Some(self.obj().clone()));
+            self.watch_presence_sharing();
         }
 
         /// The Matrix client for this session.
@@ -351,6 +380,9 @@ mod imp {
             }
 
             self.state.set(state);
+            if state == SessionState::LoggedOut {
+                self.stop_presence_renewal();
+            }
             self.obj().notify_state();
         }
 
@@ -393,20 +425,11 @@ impl Session {
 
         let stored_session_clone = stored_session.clone();
         let media_cache_limit_mib = settings.media_cache_limit_mib();
+        let own_presence = presence::shared_state(settings.share_presence_enabled());
         let client = spawn_tokio!(async move {
             let client = matrix::client_with_stored_session(stored_session_clone, tokens).await?;
 
-            // Make sure that we use the proper retention policy.
-            let media = client.media();
-            let used_media_retention_policy = media.media_retention_policy().await?;
-            let wanted_media_retention_policy =
-                storage::media_retention_policy(media_cache_limit_mib);
-
-            if used_media_retention_policy != wanted_media_retention_policy {
-                media
-                    .set_media_retention_policy(wanted_media_retention_policy)
-                    .await?;
-            }
+            set_up_client(&client, own_presence, media_cache_limit_mib).await?;
 
             Ok::<_, ClientSetupError>(client)
         })
@@ -525,6 +548,29 @@ impl Session {
             }
         })
     }
+}
+
+/// Configure a restored client, before anything syncs with it.
+async fn set_up_client(
+    client: &Client,
+    own_presence: PresenceState,
+    media_cache_limit_mib: u32,
+) -> Result<(), ClientSetupError> {
+    // The SDK defaults to online.
+    client.set_presence(own_presence, None, false).await?;
+
+    // Make sure that we use the proper retention policy.
+    let media = client.media();
+    let used_media_retention_policy = media.media_retention_policy().await?;
+    let wanted_media_retention_policy = storage::media_retention_policy(media_cache_limit_mib);
+
+    if used_media_retention_policy != wanted_media_retention_policy {
+        media
+            .set_media_retention_policy(wanted_media_retention_policy)
+            .await?;
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
