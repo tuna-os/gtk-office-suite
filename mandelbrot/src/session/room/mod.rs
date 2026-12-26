@@ -233,6 +233,10 @@ mod imp {
         /// The preview of the latest message, empty if there is none.
         #[property(get)]
         latest_message: RefCell<String>,
+        /// The time of what the preview shows, in seconds since the Unix
+        /// epoch, or `0` if it is not known.
+        #[property(get)]
+        latest_message_timestamp: Cell<u64>,
         /// Whether the room is direct, for the task that previews the latest
         /// message. It redoes the preview each time this is marked as changed.
         preview_is_direct: watch::Sender<bool>,
@@ -489,13 +493,20 @@ mod imp {
         }
 
         /// Set the preview of the latest message.
-        fn set_latest_message(&self, latest_message: String) {
-            if *self.latest_message.borrow() == latest_message {
-                return;
-            }
+        fn set_latest_message(&self, preview: message_preview::Preview) {
+            let message_changed = *self.latest_message.borrow() != preview.text;
+            let timestamp_changed = self.latest_message_timestamp.get() != preview.timestamp;
 
-            self.latest_message.replace(latest_message);
-            self.obj().notify_latest_message();
+            // Set both before notifying, so that they are read together.
+            self.latest_message.replace(preview.text);
+            self.latest_message_timestamp.set(preview.timestamp);
+
+            if message_changed {
+                self.obj().notify_latest_message();
+            }
+            if timestamp_changed {
+                self.obj().notify_latest_message_timestamp();
+            }
         }
 
         /// Follow the SDK's latest event of this room to keep the latest
@@ -526,7 +537,7 @@ mod imp {
                     let activity =
                         latest_activity::latest_activity(&matrix_room, Some(&latest_event)).await;
                     let is_direct = *preview_is_direct.borrow_and_update();
-                    let message =
+                    let preview =
                         message_preview::latest_message(&matrix_room, &latest_event, is_direct)
                             .await;
                     let room_weak = room_weak.clone();
@@ -535,9 +546,7 @@ mod imp {
                             if let Some(activity) = activity {
                                 room.imp().raise_latest_activity(activity);
                             }
-                            if let Some(message) = message {
-                                room.imp().set_latest_message(message);
-                            }
+                            room.imp().set_latest_message(preview);
                         }
                     });
 

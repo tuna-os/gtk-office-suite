@@ -52,6 +52,18 @@ template $SidebarRoomRow: Adw.Bin {
           ellipsize: end;
           label: bind template.room as <$Room>.display-name;
         }
+
+        Gtk.Label latest_message_time {
+          visible: false;
+          hexpand: true;
+          halign: end;
+
+          styles [
+            "caption",
+            "dimmed",
+            "numeric",
+          ]
+        }
       }
 
       Gtk.Label latest_message {
