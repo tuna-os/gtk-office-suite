@@ -161,6 +161,20 @@ impl SuggestionMenu {
         self.fill(&view.buffer(), iter, false, checker().as_deref());
     }
 
+    /// [`Self::fill_at_point`], then open the context menu of `view` if there
+    /// is something to offer. Returns whether it did.
+    fn open_at_point(&self, view: &gtk::TextView, x: f64, y: f64) -> bool {
+        self.fill_at_point(view, x, y);
+        let Some(start) = self.target.borrow().as_ref().map(|target| target.start) else {
+            return false;
+        };
+
+        // The view opens its menu at the cursor.
+        let buffer = view.buffer();
+        buffer.place_cursor(&buffer.iter_at_offset(start));
+        view.activate_action("menu.popup", None).is_ok()
+    }
+
     /// [`Self::fill`] for the word at the cursor of `view`.
     fn fill_at_cursor(&self, view: &gtk::TextView) {
         let buffer = view.buffer();
@@ -191,7 +205,7 @@ pub(super) fn add_suggestion_menu(view: &impl IsA<gtk::TextView>) {
     let view = view.upcast_ref::<gtk::TextView>();
     let menu = SuggestionMenu::new(view);
 
-    // These run before the view opens its menu.
+    // The click and the keys are seen before the view opens its menu for them.
     let click = gtk::GestureClick::builder()
         .button(gdk::BUTTON_SECONDARY)
         .propagation_phase(gtk::PropagationPhase::Capture)
@@ -207,6 +221,8 @@ pub(super) fn add_suggestion_menu(view: &impl IsA<gtk::TextView>) {
     ));
     view.add_controller(click);
 
+    // A text view does not open its menu on a long press, so this does, for a
+    // word with suggestions only.
     let long_press = gtk::GestureLongPress::builder()
         .touch_only(true)
         .propagation_phase(gtk::PropagationPhase::Capture)
@@ -215,8 +231,11 @@ pub(super) fn add_suggestion_menu(view: &impl IsA<gtk::TextView>) {
         #[strong]
         menu,
         move |gesture, x, y| {
-            if let Some(view) = gesture.widget().and_downcast::<gtk::TextView>() {
-                menu.fill_at_point(&view, x, y);
+            if let Some(view) = gesture.widget().and_downcast::<gtk::TextView>()
+                && menu.open_at_point(&view, x, y)
+            {
+                // The rest of the touch is not a selection or a scroll.
+                gesture.set_state(gtk::EventSequenceState::Claimed);
             }
         }
     ));
@@ -275,6 +294,8 @@ fn underline(buffer: &gtk::TextBuffer, checker: Option<&ZspellChecker>) {
 // typos:off
 #[cfg(test)]
 mod tests {
+    use futures_util::FutureExt;
+
     use super::*;
 
     #[gtk::test]
@@ -371,6 +392,65 @@ mod tests {
         assert_eq!(labels(), ["world", "Change Case"]);
         menu.fill(&buffer, None, false, Some(&checker));
         assert_eq!(labels(), ["Change Case"]);
+    }
+
+    #[gtk::test]
+    fn a_long_press_opens_the_menu_with_the_suggestions() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("en_US.dic"), "2\nhello\nworld\n").unwrap();
+        std::fs::write(dir.path().join("en_US.aff"), "SET UTF-8\n").unwrap();
+        let checker = ZspellChecker::load(&[dir.path().to_str().unwrap()], &["en_US"]).unwrap();
+        let checker = Arc::new(checker);
+        let dictionary = DICTIONARY.with(Clone::clone);
+        let loaded = checker.clone();
+        dictionary.request("test", || async { Some(loaded) });
+        dictionary.settle().now_or_never().unwrap();
+
+        let view = gtk::TextView::new();
+        let menu = SuggestionMenu::new(&view);
+        let buffer = view.buffer();
+        buffer.set_text("hello wrold");
+        underline(&buffer, Some(&checker));
+        let window = gtk::Window::builder()
+            .child(&view)
+            .default_width(400)
+            .default_height(200)
+            .build();
+        window.present();
+        let context = glib::MainContext::default();
+        while view.width() == 0 {
+            context.iteration(true);
+        }
+
+        // The middle of the character at `offset`, in the widget.
+        let point = |offset| {
+            let area = view.iter_location(&buffer.iter_at_offset(offset));
+            let (x, y) = view.buffer_to_window_coords(
+                gtk::TextWindowType::Widget,
+                area.x() + area.width() / 2,
+                area.y() + area.height() / 2,
+            );
+            (f64::from(x), f64::from(y))
+        };
+        let open_menu = || {
+            std::iter::successors(view.first_child(), gtk::Widget::next_sibling)
+                .filter_map(|child| child.downcast::<gtk::PopoverMenu>().ok())
+                .find(WidgetExt::is_visible)
+        };
+
+        // A correct word has nothing to offer.
+        let (x, y) = point(1);
+        assert!(!menu.open_at_point(&view, x, y));
+        assert!(open_menu().is_none());
+
+        let (x, y) = point(8);
+        assert!(menu.open_at_point(&view, x, y));
+        let popover = open_menu().expect("the context menu is open");
+        assert!(labels(&popover.menu_model().unwrap()).contains(&"world".to_owned()));
+        // The menu opens at the cursor.
+        assert_eq!(buffer.cursor_position(), 6);
+
+        window.destroy();
     }
 
     /// The labels of the items of `model` and of its sections, in order.

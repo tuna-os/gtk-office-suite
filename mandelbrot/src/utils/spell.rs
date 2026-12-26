@@ -83,6 +83,9 @@ impl ZspellChecker {
     /// There is no fallback to another language, even one that `locales`
     /// lists: text checked against the wrong dictionary is underlined from end
     /// to end.
+    ///
+    /// For English in a region without a dictionary, or in no region, this is
+    /// the one of the United States rather than the first by name.
     pub(crate) fn load(dirs: &[&str], locales: &[&str]) -> Option<Self> {
         // Parsing also refuses `C`, and anything that could leave the folders.
         let mut locales = locales
@@ -96,8 +99,13 @@ impl ZspellChecker {
             .find_map(|(locale, _)| {
                 let name = locale.split(['.', '@']).next()?;
 
-                dirs.iter()
-                    .find_map(|dir| Self::read(&Path::new(dir).join(name)))
+                let read = |name: &str| {
+                    dirs.iter()
+                        .find_map(|dir| Self::read(&Path::new(dir).join(name)))
+                };
+
+                read(name)
+                    .or_else(|| (name == "en").then(|| read("en_US")).flatten())
                     .or_else(|| {
                         dirs.iter()
                             .find_map(|dir| Self::read_regional(Path::new(dir), name))
@@ -574,6 +582,23 @@ mod tests {
             "en-US"
         );
         assert_eq!(language(&["C", "en_US"]).unwrap(), "en-US");
+    }
+
+    #[test]
+    fn english_without_a_region_of_its_own_is_american() {
+        let british = dictionaries(&["en_GB"]);
+        let american = dictionaries(&["en_US", "en_AU"]);
+        let british = british.path().to_str().unwrap();
+        let both = [british, american.path().to_str().unwrap()];
+        let language = |dirs: &[&str], locales: &[&str]| {
+            ZspellChecker::load(dirs, locales).map(|c| c.languages()[0].as_str().to_owned())
+        };
+
+        assert_eq!(language(&both, &["en"]).unwrap(), "en-US");
+        assert_eq!(language(&both, &["en_CA", "en"]).unwrap(), "en-US");
+        assert_eq!(language(&both, &["en_GB", "en"]).unwrap(), "en-GB");
+        // Another English is better than none.
+        assert_eq!(language(&[british], &["en_CA", "en"]).unwrap(), "en-GB");
     }
 
     #[test]
