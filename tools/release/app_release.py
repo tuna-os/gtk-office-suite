@@ -32,14 +32,21 @@ CI, its push run on main:
   lifafa      The tag goes on main's head. The run at the newest commit that
               touched any path it watches must have passed: every file it tested
               is the same at the head.
-  mandelbrot  Merges can arrive faster than the run finishes, so the tag goes on
+  mandelbrot  Merges can arrive faster than the run finishes, so the release is
               the newest commit that passed. main's commits that touch what the
               run watches are read newest first, at most MAX_COMMITS of them.
               One whose run is missing, unfinished or cancelled is passed over;
               any other result but success releases nothing, so no older build
               is released past a failure. The walk ends where Cargo.toml no
               longer names the version at the head, and the metainfo <release>
-              entry is read at the commit that is tagged.
+              entry is read at the commit that passed.
+
+              The tag goes on that commit. GITHUB_TOKEN may not tag a commit
+              whose workflow files differ from main's, so if they do, it goes
+              on the newest later commit where they match and everything the run
+              watches is unchanged (main's head, when the newest commit passed).
+              With no such commit nothing is released, and the tag is left to be
+              pushed by hand (mandelbrot/RELEASING.md).
 
 Prints `tag=…` and `commit=…` lines for $GITHUB_OUTPUT, with an empty tag
 when there is nothing to release, and the reason on stderr.
@@ -82,6 +89,7 @@ APPS = {
 MAX_COMMITS = 30
 # Run states that say nothing about the commit yet, or ever.
 NO_VERDICT = {None, "requested", "waiting", "pending", "queued", "in_progress", "cancelled"}
+WORKFLOW_DIR = ".github/workflows"
 
 LIFAFA_TAG = re.compile(r"^lifafa-v(\d+(?:\.\d+)*)-tuna(\d+)$")
 
@@ -171,13 +179,21 @@ def lifafa_commit(head: str, tag: str, repo: str, conclusion) -> str:
     return git("rev-parse", head)
 
 
+def taggable_commit(tested: str, until: str, head: str) -> str | None:
+    """`tested` if its workflow files are the head's, else the newest commit
+    after it, up to `until`, whose are; or None."""
+    later = git("rev-list", "--first-parent", f"{tested}..{until}").split()
+    return next((c for c in [tested, *later]
+                 if not git("diff", "--name-only", c, head, "--", WORKFLOW_DIR)), None)
+
+
 def mandelbrot_commit(head: str, tag: str, repo: str, conclusion) -> str:
     app = APPS["mandelbrot"]
     version = tag[len(app["prefix"]):]
     commits = git("log", "--first-parent", f"--max-count={MAX_COMMITS}", "--format=%H",
                   head, "--", *app["ci_paths"]).split()
     seen = []
-    for sha in commits:
+    for i, sha in enumerate(commits):
         # Before the version bump: an older release, or none of this app.
         if (not git("ls-tree", sha, "--", app["cargo"])
                 or cargo_version(sha, app["cargo"]) != version):
@@ -190,7 +206,15 @@ def mandelbrot_commit(head: str, tag: str, repo: str, conclusion) -> str:
                 raise Skip(f"{version} has no <release> entry in {app['metainfo']} at "
                            f"{sha[:12]}; publish-mandelbrot.yml would fail to write "
                            "its release", error=True)
-            return sha
+            # Up to the next newer change, the files the run tested are the same.
+            until = f"{commits[i - 1]}^" if i else head
+            commit = taggable_commit(sha, until, head)
+            if not commit:
+                raise Skip(f"{app['ci']} passed at {sha[:12]}, but its workflow files "
+                           "differ from main's, as do those of every later commit with "
+                           f"the same Mandelbrot files: GITHUB_TOKEN may not create {tag} "
+                           "there; push it by hand (mandelbrot/RELEASING.md)")
+            return commit
         if result not in NO_VERDICT:
             raise Skip(f"{state}: {tag} waits for a newer commit to pass")
         seen.append(state)

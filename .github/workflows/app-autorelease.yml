@@ -14,9 +14,12 @@ name: App autorelease
 #
 # Either only after its own CI passed. Lifafa: the push run of lifafa.yml at the
 # newest commit touching what that run tests; the tag goes on main's head, which
-# has the same files there. Mandelbrot: the tag goes on the newest commit of the
-# same version whose mandelbrot.yml push run passed, passing over missing,
-# unfinished and cancelled runs and stopping at a failed one. The job starts the
+# has the same files there. Mandelbrot: the newest commit of the same version
+# whose mandelbrot.yml push run passed, passing over missing, unfinished and
+# cancelled runs and stopping at a failed one. The tag goes on that commit, or,
+# if its workflow files differ from main's (GITHUB_TOKEN may not tag it then),
+# on a later commit where they match and mandelbrot.yml's paths are unchanged;
+# with none, nothing is tagged. The job starts the
 # app's publish itself (a tag pushed with GITHUB_TOKEN starts no workflow):
 #
 #   lifafa      dispatches lifafa-flatpak.yml on the tag. That run only builds;

@@ -103,18 +103,24 @@ Mandelbrot journeys yet.
 4. Nothing to tag: the suite's `.github/workflows/app-autorelease.yml` does it. Every day at
    09:17 UTC it checks whether `mandelbrot/Cargo.toml` on `main` names a version newer than the
    last `mandelbrot-v*` tag, or there is no such tag yet (the first release is automatic too).
-   If so, it tags the newest commit of that version whose Mandelbrot workflow push run passed
-   `mandelbrot-vMAJOR.MINOR.PATCH`, which may be behind `main`'s head, and asks
-   `publish-mandelbrot.yml` to publish it (`tools/release/app_release.py`). It looks back over at
-   most 30 commits that changed what the workflow tests, passes over runs that are missing,
-   unfinished or cancelled, and releases nothing if it meets a failed one first. A version with no
-   metainfo `<release>` entry at the commit to be tagged fails that run and is not tagged.
+   If so, it takes the newest commit of that version whose Mandelbrot workflow push run passed,
+   tags it `mandelbrot-vMAJOR.MINOR.PATCH` and asks `publish-mandelbrot.yml` to publish it
+   (`tools/release/app_release.py`). It looks back over at most 30 commits that changed what the
+   workflow tests, passes over runs that are missing, unfinished or cancelled, and releases
+   nothing if it meets a failed one first. A version with no metainfo `<release>` entry at the
+   commit that passed fails that run and is not tagged.
 
-   To release before the next run, tag the merge commit by hand, push the tag, and send
-   the request above. Pushing the tag alone publishes nothing:
+   The workflow's token may not tag a commit whose `.github/workflows/` differs from `main`'s. If
+   the commit that passed does, the tag goes on a later commit where they match and the files the
+   workflow tests are unchanged; when the newest Mandelbrot commit passed, that is `main`'s head.
+   If there is no such commit, nothing is tagged and the run's log names the commit that passed.
+   A later run can release a newer commit, or you can tag that one by hand, as below.
+
+   To release by hand, tag a commit on `main` whose Mandelbrot workflow run passed, push the
+   tag, and send the request above. Pushing the tag alone publishes nothing:
 
    ```sh
-   git tag mandelbrot-vMAJOR.MINOR.PATCH
+   git tag mandelbrot-vMAJOR.MINOR.PATCH <commit>
    git push origin mandelbrot-vMAJOR.MINOR.PATCH
    ```
 
