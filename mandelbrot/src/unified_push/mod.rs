@@ -58,16 +58,11 @@ const FILE_NAME: &str = "push.json";
 /// The longest push key that a homeserver accepts.
 const MAX_ENDPOINT_LEN: usize = 512;
 
-/// What the application has to do after a call of a distributor.
-pub(crate) enum Change {
-    /// The session with this ID has a new endpoint: set its pusher.
-    Endpoint(String),
-    /// The distributor dropped this registration: delete its pusher.
-    Unregistered(Registration),
-}
-
 /// The registration of a session. The token and endpoint are capabilities, so
 /// this is saved in a file that only the user can read.
+///
+/// A disabled registration is kept until its pushers are deleted, so that a
+/// delete that could not be done is tried again.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Registration {
     pub(crate) token: String,
@@ -79,11 +74,28 @@ pub(crate) struct Registration {
     /// The push gateway the user typed.
     gateway: String,
     endpoint: Option<String>,
-    /// The push key of the pusher that may be on the homeserver.
-    pub(crate) pusher: Option<String>,
+    /// The push keys of the pushers that may be on the homeserver.
+    #[serde(default)]
+    pushers: Vec<String>,
+    /// Push was turned off: only the pushers remain to be deleted.
+    #[serde(default)]
+    disabled: bool,
 }
 
 impl Registration {
+    /// The push key that the pusher of this registration should have.
+    fn target(&self) -> Option<&str> {
+        self.endpoint.as_deref().filter(|_| !self.disabled)
+    }
+
+    /// A pusher that should not be on the homeserver, but may be.
+    fn stale_pushers(&self) -> impl Iterator<Item = &String> {
+        let target = self.target();
+        self.pushers
+            .iter()
+            .filter(move |key| Some(key.as_str()) != target)
+    }
+
     fn save(&self) -> io::Result<()> {
         let Some((file, dir)) = self.file.as_deref().and_then(|f| Some((f, f.parent()?))) else {
             return Ok(());
@@ -115,11 +127,11 @@ impl Registration {
 #[derive(Default)]
 pub(crate) struct Registrations {
     by_token: HashMap<String, Registration>,
-    /// Told what a call of a distributor changed.
-    on_change: Option<Rc<dyn Fn(Change)>>,
-    /// Held while the pushers are changed, so that one change is over before
-    /// the next starts.
-    lock: Rc<Mutex<()>>,
+    /// Told the session whose pushers have to be changed.
+    on_change: Option<Rc<dyn Fn(String)>>,
+    /// Held while the pushers of a session are changed, so that one change is
+    /// over before the next starts.
+    locks: HashMap<String, Rc<Mutex<()>>>,
 }
 
 /// The tokens and endpoints are secrets: keep them out of the logs.
@@ -142,8 +154,8 @@ impl Registrations {
         self.by_token.insert(token, registration);
     }
 
-    /// Call `f` after each call of a distributor that changes a registration.
-    pub(crate) fn connect_changed(&mut self, f: impl Fn(Change) + 'static) {
+    /// Call `f` with the ID of a session when its pushers have to be changed.
+    pub(crate) fn connect_changed(&mut self, f: impl Fn(String) + 'static) {
         self.on_change = Some(Rc::new(f));
     }
 
@@ -177,17 +189,26 @@ impl Registrations {
         self.by_token.get(token)?.endpoint.as_deref()
     }
 
-    /// The session that registered `token`, if any.
+    /// The session that registered `token`, if push is enabled for it.
     fn session_id(&self, token: &str) -> Option<&str> {
-        self.by_token.get(token).map(|r| r.session_id.as_str())
+        self.by_token
+            .get(token)
+            .filter(|r| !r.disabled)
+            .map(|r| r.session_id.as_str())
     }
 
-    /// The registration of the session `session_id`, if it enabled push.
+    /// The registration of the session `session_id`, if it enabled push or
+    /// still has pushers to delete.
     pub(crate) fn of_session(&self, session_id: &str) -> Option<Registration> {
         self.by_token
             .values()
             .find(|r| r.session_id == session_id)
             .cloned()
+    }
+
+    /// The lock of the pushers of the session `session_id`.
+    fn lock(&mut self, session_id: &str) -> Rc<Mutex<()>> {
+        self.locks.entry(session_id.to_owned()).or_default().clone()
     }
 
     /// Forget the registration of `token`, and delete its file.
@@ -197,22 +218,50 @@ impl Registrations {
         Some(registration)
     }
 
-    /// Save the endpoint of `token`, and return its session.
-    fn set_endpoint(&mut self, token: &str, endpoint: String) -> Option<String> {
-        let registration = self.by_token.get_mut(token)?;
-        if endpoint.len() > MAX_ENDPOINT_LEN {
-            warn!("Ignored a push endpoint that is too long");
-            return None;
+    /// Turn push off for `token`, and return the registration if it was on.
+    /// It is forgotten once no pusher is left.
+    fn disable(&mut self, token: &str) -> Option<Registration> {
+        let registration = self.by_token.get_mut(token).filter(|r| !r.disabled)?;
+        registration.disabled = true;
+        registration.endpoint = None;
+        let disabled = registration.clone();
+        if disabled.pushers.is_empty() {
+            self.remove(token);
+        } else {
+            disabled.save_or_warn();
         }
-        registration.endpoint = Some(endpoint);
+        Some(disabled)
+    }
+
+    /// Save the endpoint of `token`, and return its session. An endpoint that
+    /// is too long replaces the previous one, but cannot be used.
+    fn set_endpoint(&mut self, token: &str, endpoint: String) -> Option<String> {
+        let registration = self.by_token.get_mut(token).filter(|r| !r.disabled)?;
+        registration.endpoint = if endpoint.len() > MAX_ENDPOINT_LEN {
+            warn!("Ignored a push endpoint that is too long");
+            None
+        } else {
+            Some(endpoint)
+        };
         registration.save_or_warn();
         Some(registration.session_id.clone())
     }
 
-    /// Save that a pusher for `endpoint` is being set for `token`.
-    fn set_pusher(&mut self, token: &str, endpoint: String) {
-        if let Some(registration) = self.by_token.get_mut(token) {
-            registration.pusher = Some(endpoint);
+    /// Change the registration of the session `session_id` and save it, or
+    /// forget it if it is disabled and no pusher is left.
+    fn update(&mut self, session_id: &str, change: impl FnOnce(&mut Registration)) {
+        let Some(registration) = self
+            .by_token
+            .values_mut()
+            .find(|r| r.session_id == session_id)
+        else {
+            return;
+        };
+        change(registration);
+        if registration.disabled && registration.pushers.is_empty() {
+            let token = registration.token.clone();
+            self.remove(&token);
+        } else {
             registration.save_or_warn();
         }
     }
@@ -239,11 +288,11 @@ fn parse_push(message: &[u8]) -> Option<(OwnedRoomId, OwnedEventId)> {
     Some((room_id, event_id))
 }
 
-fn notify(registrations: &RefCell<Registrations>, change: Change) {
+fn notify(registrations: &RefCell<Registrations>, session_id: String) {
     // Not borrowed while it runs.
     let on_change = registrations.borrow().on_change.clone();
     if let Some(on_change) = on_change {
-        on_change(change);
+        on_change(session_id);
     }
 }
 
@@ -276,15 +325,15 @@ fn handle_call(
             if let Some((token, endpoint)) = parameters.get::<(String, String)>() {
                 let session_id = registrations.borrow_mut().set_endpoint(&token, endpoint);
                 if let Some(session_id) = session_id {
-                    notify(registrations, Change::Endpoint(session_id));
+                    notify(registrations, session_id);
                 }
             }
         }
         "Unregistered" => {
             if let Some((token,)) = parameters.get::<(String,)>() {
-                let registration = registrations.borrow_mut().remove(&token);
+                let registration = registrations.borrow_mut().disable(&token);
                 if let Some(registration) = registration {
-                    notify(registrations, Change::Unregistered(registration));
+                    notify(registrations, registration.session_id);
                 }
             }
         }

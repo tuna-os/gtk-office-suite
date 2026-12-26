@@ -1,15 +1,17 @@
 //! The life of the registration of a session: enabled, kept up to date while
 //! the application runs, and removed.
 
-use std::{cell::RefCell, path::Path, time::Duration};
+use std::{cell::RefCell, collections::HashSet, path::Path, time::Duration};
 
+use futures_util::future::join_all;
 use gtk::{gio, glib};
 use matrix_sdk::Client;
 use rand::distr::{Alphanumeric, SampleString};
 use ruma::api::client::push::PusherIds;
 use tracing::warn;
+use url::Url;
 
-use super::{FILE_NAME, Registration, Registrations, setup};
+use super::{FILE_NAME, Registration, Registrations, notify, setup};
 use crate::spawn_tokio;
 
 /// The length of a registration token.
@@ -19,15 +21,13 @@ const TOKEN_LENGTH: usize = 32;
 const DELETE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Why push could not be enabled.
-#[derive(Debug)]
-// Only the tests read this until there is a UI (#3175).
-#[allow(dead_code)]
+#[derive(Debug, thiserror::Error)]
 pub(crate) enum EnableError {
-    /// The gateway is not an `https` URL.
+    #[error("the gateway is not an https URL")]
     Gateway,
-    /// The registration could not be saved.
+    #[error("the registration could not be saved")]
     Storage,
-    /// The distributor refused, for this reason.
+    #[error("the distributor refused: {0}")]
     Distributor(String),
 }
 
@@ -50,7 +50,7 @@ pub(crate) async fn enable(
     disable(Some(connection), registrations, client, session_id).await;
 
     let token = Alphanumeric.sample_string(&mut rand::rng(), TOKEN_LENGTH);
-    let registration = Registration {
+    let mut registration = Registration {
         token: token.clone(),
         session_id: session_id.to_owned(),
         file: Some(data_dir.join(FILE_NAME)),
@@ -58,7 +58,21 @@ pub(crate) async fn enable(
         gateway: gateway.into(),
         ..Default::default()
     };
+    // The pushers that could not be deleted are still to be deleted. No
+    // `await` from here until the registration is in the map.
+    let old = registrations.borrow().of_session(session_id);
+    if let Some(old) = &old {
+        registration.pushers.clone_from(&old.pushers);
+    }
+    // Over the old file, which stays if this fails.
     registration.save().map_err(|_| EnableError::Storage)?;
+    if let Some(old) = old {
+        registrations.borrow_mut().by_token.remove(&old.token);
+        // Enabled again while the old pushers were being deleted.
+        if !old.disabled {
+            unregister(Some(connection), &old.distributor, &old.token);
+        }
+    }
     // Known before we register: the endpoint may come before the reply.
     registrations
         .borrow_mut()
@@ -67,7 +81,12 @@ pub(crate) async fn enable(
 
     let result = register(connection, distributor, &token).await;
     if result.is_err() {
-        registrations.borrow_mut().remove(&token);
+        // The distributor may have completed it, and the pusher may be set.
+        // Not by session: it may have been enabled again meanwhile.
+        let disabled = turn_off(Some(connection), registrations, &token);
+        if disabled {
+            delete_pushers(registrations, client, session_id).await;
+        }
     }
     result.map_err(EnableError::Distributor)
 }
@@ -81,108 +100,156 @@ async fn register(
     setup::register(connection, distributor, app_id, token, crate::APP_NAME).await
 }
 
-/// Register again every saved registration, as the specification asks at each
-/// start. The distributor answers with the endpoint.
+/// Register again every enabled registration, as the specification asks at each
+/// start: the distributor answers with the endpoint. The pushers that are left
+/// to delete are tried again.
 pub(crate) async fn register_all(
     connection: &gio::DBusConnection,
     registrations: &RefCell<Registrations>,
 ) {
     let saved: Vec<_> = registrations.borrow().by_token.values().cloned().collect();
-    for registration in saved {
-        let result = register(connection, &registration.distributor, &registration.token).await;
-        if let Err(reason) = result {
+    for registration in &saved {
+        if registration.stale_pushers().next().is_some() {
+            notify(registrations, registration.session_id.clone());
+        }
+    }
+    // Together: a distributor that does not answer holds up no other.
+    join_all(saved.into_iter().map(|registration| async move {
+        // It may have been turned off meanwhile.
+        let token = &registration.token;
+        if registrations.borrow().session_id(token).is_none() {
+            return;
+        }
+        if let Err(reason) = register(connection, &registration.distributor, token).await {
             warn!(
                 session = registration.session_id,
                 "Could not register for push: {reason}"
             );
         }
-    }
+    }))
+    .await;
 }
 
-/// Set the pusher of the session for its saved endpoint, if it has one.
+/// Make the pushers of the session match its registration: delete those that
+/// should not be there, then set the one of its endpoint. What fails stays
+/// saved, to be tried again.
 pub(crate) async fn sync_pusher(
     registrations: &RefCell<Registrations>,
     client: &Client,
     session_id: &str,
 ) {
-    let lock = registrations.borrow().lock.clone();
+    let lock = registrations.borrow_mut().lock(session_id);
     let _guard = lock.lock().await;
-    let Some(registration) = registrations.borrow().of_session(session_id) else {
-        return;
-    };
-    let (Some(endpoint), Ok(Some(gateway))) = (
-        registration.endpoint,
-        setup::gateway_url(&registration.gateway),
-    ) else {
-        return;
-    };
+    // Each is tried once.
+    let mut deleted = HashSet::new();
+    let mut set = None;
+    // Again after each request: the registration may have changed meanwhile.
+    loop {
+        let Some(registration) = registrations.borrow().of_session(session_id) else {
+            return;
+        };
+        let stale = registration
+            .stale_pushers()
+            .find(|key| !deleted.contains(*key))
+            .cloned();
+        if let Some(key) = stale {
+            deleted.insert(key.clone());
+            if delete_pusher(client, key.clone()).await {
+                registrations
+                    .borrow_mut()
+                    .update(session_id, |r| r.pushers.retain(|k| *k != key));
+            }
+            continue;
+        }
+        let Some(endpoint) = registration.target().map(str::to_owned) else {
+            return;
+        };
+        if set.as_ref() == Some(&endpoint) {
+            return;
+        }
+        let Ok(Some(gateway)) = setup::gateway_url(&registration.gateway) else {
+            return;
+        };
+        registrations.borrow_mut().update(session_id, |r| {
+            if !r.pushers.contains(&endpoint) {
+                r.pushers.push(endpoint.clone());
+            }
+        });
+        set_pusher(client, &gateway, endpoint.clone(), session_id).await;
 
-    registrations
-        .borrow_mut()
-        .set_pusher(&registration.token, endpoint.clone());
-    if let Some(old) = registration.pusher
-        && old != endpoint
-    {
-        delete_pusher(client, old).await;
+        // Logged out while the pusher was being set.
+        if registrations.borrow().of_session(session_id).is_none() {
+            delete_pusher(client, endpoint).await;
+            return;
+        }
+        set = Some(endpoint);
     }
+}
 
+async fn set_pusher(client: &Client, gateway: &Url, endpoint: String, session_id: &str) {
     let language = glib::language_names()
         .first()
         .and_then(|name| name.split(['_', '.', '@']).next().map(str::to_owned))
         .filter(|language| language != "C")
         .unwrap_or_else(|| "en".to_owned());
     let pusher = setup::pusher(
-        &gateway,
-        endpoint.clone(),
+        gateway,
+        endpoint,
         crate::APP_ID.to_owned(),
         glib::host_name().into(),
         language,
     );
-    let pusher_client = client.clone();
-    let handle = spawn_tokio!(async move { pusher_client.pusher().set(pusher, false).await });
+    let client = client.clone();
+    let handle = spawn_tokio!(async move { client.pusher().set(pusher, false).await });
     if handle.await.expect("task was not aborted").is_err() {
         // The error could repeat the push key.
         warn!(session = session_id, "Could not set the pusher");
     }
-
-    // Disabled while the pusher was being set.
-    if registrations
-        .borrow()
-        .session_id(&registration.token)
-        .is_none()
-    {
-        delete_pusher(client, endpoint).await;
-    }
 }
 
-async fn delete_pusher(client: &Client, endpoint: String) {
+/// Delete the pusher with this push key, and return whether it was done.
+async fn delete_pusher(client: &Client, endpoint: String) -> bool {
     let ids = PusherIds::new(endpoint, crate::APP_ID.to_owned());
     let client = client.clone();
     let handle = spawn_tokio!(async move { client.pusher().delete(ids).await });
-    if handle.await.expect("task was not aborted").is_err() {
+    let deleted = handle.await.expect("task was not aborted").is_ok();
+    if !deleted {
         warn!("Could not delete the pusher");
     }
+    deleted
 }
 
-/// Delete the pusher of a registration that is already removed.
-pub(crate) async fn delete_pusher_of(
-    registrations: &RefCell<Registrations>,
-    client: &Client,
-    registration: Registration,
-) {
-    let Some(endpoint) = registration.pusher else {
-        return;
-    };
-    let lock = registrations.borrow().lock.clone();
-    let delete = async {
-        let _guard = lock.lock().await;
-        delete_pusher(client, endpoint).await;
-    };
+/// [`sync_pusher()`] for a registration that was turned off, without waiting
+/// long for the homeserver.
+async fn delete_pushers(registrations: &RefCell<Registrations>, client: &Client, session_id: &str) {
+    let delete = sync_pusher(registrations, client, session_id);
     if glib::future_with_timeout(DELETE_TIMEOUT, delete)
         .await
         .is_err()
     {
         warn!("Timed out while deleting the pusher");
+    }
+}
+
+/// Turn push off for `token` and tell its distributor. Returns whether it was
+/// on.
+fn turn_off(
+    connection: Option<&gio::DBusConnection>,
+    registrations: &RefCell<Registrations>,
+    token: &str,
+) -> bool {
+    let Some(registration) = registrations.borrow_mut().disable(token) else {
+        return false;
+    };
+    unregister(connection, &registration.distributor, token);
+    true
+}
+
+fn unregister(connection: Option<&gio::DBusConnection>, distributor: &str, token: &str) {
+    if let Some(connection) = connection
+        && let Err(error) = setup::unregister(connection, distributor, token)
+    {
+        warn!("Could not unregister from the distributor: {error}");
     }
 }
 
@@ -192,26 +259,25 @@ pub(crate) fn forget(
     connection: Option<&gio::DBusConnection>,
     registrations: &RefCell<Registrations>,
     session_id: &str,
-) -> Option<Registration> {
-    let token = registrations.borrow().of_session(session_id)?.token;
-    let registration = registrations.borrow_mut().remove(&token)?;
-    if let Some(connection) = connection
-        && let Err(error) = setup::unregister(connection, &registration.distributor, &token)
-    {
-        warn!("Could not unregister from the distributor: {error}");
-    }
-    Some(registration)
+) {
+    let Some(registration) = registrations.borrow().of_session(session_id) else {
+        return;
+    };
+    turn_off(connection, registrations, &registration.token);
+    registrations.borrow_mut().remove(&registration.token);
 }
 
 /// Disable push for a session, while its access token is still valid. A
-/// failure is only logged.
+/// failure is only logged, and the pusher is deleted later.
 pub(crate) async fn disable(
     connection: Option<&gio::DBusConnection>,
     registrations: &RefCell<Registrations>,
     client: &Client,
     session_id: &str,
 ) {
-    if let Some(registration) = forget(connection, registrations, session_id) {
-        delete_pusher_of(registrations, client, registration).await;
-    }
+    let Some(registration) = registrations.borrow().of_session(session_id) else {
+        return;
+    };
+    turn_off(connection, registrations, &registration.token);
+    delete_pushers(registrations, client, session_id).await;
 }

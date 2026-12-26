@@ -25,7 +25,7 @@ use crate::{
     spawn,
     system_settings::SystemSettings,
     toast,
-    unified_push::{Change, lifecycle},
+    unified_push::lifecycle,
     utils::{
         BoundObjectWeakRef, DataType, LoadingState, OneshotNotifier,
         matrix::{MatrixIdUri, remove_opened_files},
@@ -185,7 +185,7 @@ mod imp {
             self.push_registrations.borrow_mut().connect_changed(clone!(
                 #[weak(rename_to = imp)]
                 self,
-                move |change| imp.apply_push_change(change)
+                move |session_id| imp.sync_push(session_id)
             ));
             if let Err(error) = crate::unified_push::export(
                 connection,
@@ -1147,39 +1147,28 @@ mod imp {
             }
         }
 
-        /// Change the pusher on the homeserver after a call of a distributor.
-        fn apply_push_change(&self, change: Change) {
+        /// Change the pushers of a session on its homeserver, once it is
+        /// ready.
+        fn sync_push(&self, session_id: String) {
             let obj = self.obj().clone();
             // Possibly with no window, as when the distributor started us.
             let hold = obj.hold();
             spawn!(async move {
                 let _hold = hold;
-                let session_id = match &change {
-                    Change::Endpoint(session_id) => session_id,
-                    Change::Unregistered(registration) => &registration.session_id,
-                };
                 let imp = obj.imp();
                 let session = glib::future_with_timeout(
                     PUSH_SESSION_TIMEOUT,
-                    imp.resolve_ready_session(session_id),
+                    imp.resolve_ready_session(&session_id),
                 )
                 .await;
-                // The next start registers again, which retries this.
+                // What is left to do is saved: the next start tries again.
                 let Ok(Some(session)) = session else {
                     warn!(session = session_id, "No ready session to set its pusher");
                     return;
                 };
 
-                let registrations = &imp.push_registrations;
-                let client = session.client();
-                match change {
-                    Change::Endpoint(session_id) => {
-                        lifecycle::sync_pusher(registrations, &client, &session_id).await;
-                    }
-                    Change::Unregistered(registration) => {
-                        lifecycle::delete_pusher_of(registrations, &client, registration).await;
-                    }
-                }
+                lifecycle::sync_pusher(&imp.push_registrations, &session.client(), &session_id)
+                    .await;
             });
         }
 

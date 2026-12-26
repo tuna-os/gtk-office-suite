@@ -1,12 +1,15 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fs,
     io::{Read, Write},
     net::TcpListener,
     os::unix::fs::PermissionsExt,
     path::Path,
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -128,6 +131,8 @@ struct Fixture {
     pushed: Rc<RefCell<Vec<(String, String, String)>>>,
     /// The calls the distributor got.
     calls: Rc<RefCell<Vec<(String, glib::Variant)>>>,
+    /// Make the distributor send the endpoint, then fail the registration.
+    fail_after_endpoint: Rc<Cell<bool>>,
     _actions: gio::SimpleActionGroup,
     _bus: SessionBus,
 }
@@ -164,16 +169,22 @@ impl Fixture {
 
         let calls = Rc::new(RefCell::new(Vec::new()));
         let seen = calls.clone();
+        let fail_after_endpoint = Rc::new(Cell::new(false));
+        let failing = fail_after_endpoint.clone();
+        let connector = app.unique_name().unwrap();
+        // The calls that are never answered.
+        let unanswered = RefCell::new(Vec::new());
         let node = gio::DBusNodeInfo::for_xml(DISTRIBUTOR_XML).unwrap();
         distributor
             .register_object(
                 DISTRIBUTOR_PATH,
                 &node.lookup_interface(DISTRIBUTOR_INTERFACE).unwrap(),
             )
-            .method_call(move |_, _, _, _, method, parameters, invocation| {
-                let refused = parameters
+            .method_call(move |connection, _, _, _, method, parameters, invocation| {
+                let token = parameters
                     .get::<(String, String, String)>()
-                    .is_some_and(|(_, token, _)| token == "refused");
+                    .map(|(_, token, _)| token);
+                let refused = token.as_deref() == Some("refused");
                 seen.borrow_mut().push((method.to_owned(), parameters));
                 let reply = (method == "Register").then(|| {
                     if refused {
@@ -182,7 +193,31 @@ impl Fixture {
                         ("REGISTRATION_SUCCEEDED", "").to_variant()
                     }
                 });
-                invocation.return_value(reply.as_ref());
+                if token.as_ref().is_some_and(|t| t.starts_with("silent")) {
+                    unanswered.borrow_mut().push(invocation);
+                } else if let Some(token) = token.filter(|_| failing.get()) {
+                    let connector = connector.clone();
+                    glib::MainContext::ref_thread_default().spawn_local(async move {
+                        connection
+                            .call_future(
+                                Some(&connector),
+                                CONNECTOR_PATH,
+                                CONNECTOR_INTERFACE,
+                                "NewEndpoint",
+                                Some(&(token, ENDPOINT).to_variant()),
+                                None,
+                                gio::DBusCallFlags::NONE,
+                                5000,
+                            )
+                            .await
+                            .unwrap();
+                        glib::timeout_future(Duration::from_millis(500)).await;
+                        invocation
+                            .return_dbus_error("org.freedesktop.DBus.Error.NoReply", "No reply");
+                    });
+                } else {
+                    invocation.return_value(reply.as_ref());
+                }
             })
             .build()
             .unwrap();
@@ -208,6 +243,7 @@ impl Fixture {
             registrations,
             pushed,
             calls,
+            fail_after_endpoint,
             _actions: actions,
             _bus: bus,
         }
@@ -333,14 +369,26 @@ fn the_registrations_do_not_show_their_secrets() {
 /// The bodies of the requests a homeserver got to set and delete pushers.
 type Pushers = Arc<Mutex<Vec<JsonValue>>>;
 
+/// How the homeserver answers a request about a pusher.
+const ACCEPT: u8 = 0;
+const REFUSE: u8 = 1;
+const HANG: u8 = 2;
+
 /// A client of a homeserver that accepts and records every pusher.
 async fn homeserver() -> (Client, Pushers) {
+    homeserver_answering(Arc::default()).await
+}
+
+/// A client of a homeserver that records every pusher and answers as `answer`
+/// says.
+async fn homeserver_answering(answer: Arc<AtomicU8>) -> (Client, Pushers) {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let pushers = Pushers::default();
     let seen = pushers.clone();
     thread::spawn(move || {
+        let mut unanswered = Vec::new();
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
             let mut request = Vec::new();
@@ -357,13 +405,25 @@ async fn homeserver() -> (Client, Pushers) {
                     }
                 }
             };
+            let mut status = "200 OK";
             if path.contains("/pushers/set") {
                 seen.lock().unwrap().extend(body);
+                match answer.load(Ordering::SeqCst) {
+                    REFUSE => status = "403 Forbidden",
+                    HANG => {
+                        unanswered.push(stream);
+                        continue;
+                    }
+                    _ => {}
+                }
             }
-            let body = json!({ "versions": ["v1.11"] }).to_string();
+            let body = json!({
+                "versions": ["v1.11"], "errcode": "M_FORBIDDEN", "error": "No"
+            })
+            .to_string();
             let _ = write!(
                 stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
                  Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
@@ -399,24 +459,55 @@ const ENDPOINT: &str = "https://push.example.org/endpoint";
 
 /// Enable push for the session `session`, whose data is in `data/session`.
 async fn enable_session(f: &Fixture, client: &Client, data: &Path) -> String {
-    let dir = data.join("session");
+    enable_named(f, client, data, "session").await
+}
+
+async fn enable_named(f: &Fixture, client: &Client, data: &Path, id: &str) -> String {
+    let dir = data.join(id);
     fs::create_dir_all(&dir).unwrap();
     enable(
         &f.app,
         &f.registrations,
         client,
-        "session",
+        id,
         &dir,
         DISTRIBUTOR,
         GATEWAY,
     )
     .await
     .unwrap();
-    f.registrations
-        .borrow()
-        .of_session("session")
+    f.registrations.borrow().of_session(id).unwrap().token
+}
+
+/// Forget what is in memory, as when the application starts again.
+async fn restart(f: &Fixture, client: &Client, data: &Path) {
+    *f.registrations.borrow_mut() = Registrations::default();
+    f.registrations.borrow_mut().load(data);
+    register_all(&f.app, &f.registrations).await;
+    sync_pusher(&f.registrations, client, "session").await;
+}
+
+/// The push key of each request, and whether it set the pusher.
+fn requests(pushers: &Pushers) -> Vec<(String, bool)> {
+    pushers
+        .lock()
         .unwrap()
-        .token
+        .iter()
+        .map(|body| {
+            let key = body["pushkey"].as_str().unwrap().to_owned();
+            (key, !body["kind"].is_null())
+        })
+        .collect()
+}
+
+const OTHER_ENDPOINT: &str = "https://push.example.org/other";
+
+fn set(endpoint: &str) -> (String, bool) {
+    (endpoint.to_owned(), true)
+}
+
+fn deleted(endpoint: &str) -> (String, bool) {
+    (endpoint.to_owned(), false)
 }
 
 /// Wait for the distributor to have `len` calls.
@@ -556,5 +647,218 @@ fn without_a_configuration_nothing_is_called() {
 
         assert!(f.calls.borrow().is_empty());
         assert!(pushers.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn a_registration_that_fails_after_its_endpoint_leaves_no_pusher() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        let (client, pushers) = homeserver().await;
+        let registrations = Rc::downgrade(&f.registrations);
+        let syncing = client.clone();
+        f.registrations.borrow_mut().connect_changed(move |_| {
+            let registrations = registrations.upgrade().unwrap();
+            let client = syncing.clone();
+            glib::MainContext::ref_thread_default().spawn_local(async move {
+                sync_pusher(&registrations, &client, "session").await;
+            });
+        });
+        f.fail_after_endpoint.set(true);
+
+        let result = enable(
+            &f.app,
+            &f.registrations,
+            &client,
+            "session",
+            data.path(),
+            DISTRIBUTOR,
+            GATEWAY,
+        )
+        .await;
+
+        assert!(matches!(result, Err(EnableError::Distributor(_))));
+        assert_eq!(requests(&pushers), [set(ENDPOINT), deleted(ENDPOINT)]);
+        assert_eq!(calls(&f, 2).await, ["Register", "Unregister"]);
+        assert!(!data.path().join("push.json").exists());
+    });
+}
+
+#[test]
+fn a_distributor_that_does_not_answer_does_not_hold_up_the_others() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        for token in ["silent-1", "silent-2"] {
+            let dir = data.path().join(token);
+            fs::create_dir(&dir).unwrap();
+            let saved = json!({
+                "token": token,
+                "distributor": DISTRIBUTOR,
+                "gateway": GATEWAY,
+                "endpoint": null,
+            });
+            fs::write(dir.join("push.json"), saved.to_string()).unwrap();
+        }
+        f.registrations.borrow_mut().load(data.path());
+
+        let registrations = f.registrations.clone();
+        let app = f.app.clone();
+        glib::MainContext::ref_thread_default().spawn_local(async move {
+            register_all(&app, &registrations).await;
+        });
+
+        assert_eq!(calls(&f, 2).await, ["Register", "Register"]);
+    });
+}
+
+#[test]
+fn an_unregistered_with_no_ready_session_deletes_the_pusher_after_a_restart() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        let (client, pushers) = homeserver().await;
+        let token = enable_session(&f, &client, data.path()).await;
+        f.call("NewEndpoint", (&token, ENDPOINT).to_variant()).await;
+        sync_pusher(&f.registrations, &client, "session").await;
+
+        // Nothing syncs the pusher, as when the session is not ready.
+        f.call("Unregistered", (&token,).to_variant()).await;
+        assert_eq!(f.registrations.borrow().session_id(&token), None);
+        restart(&f, &client, data.path()).await;
+
+        assert_eq!(requests(&pushers), [set(ENDPOINT), deleted(ENDPOINT)]);
+        assert!(!data.path().join("session/push.json").exists());
+        // It is not registered again.
+        assert_eq!(calls(&f, 1).await, ["Register"]);
+    });
+}
+
+#[test]
+fn a_delete_that_failed_on_disable_is_retried() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        let answer = Arc::new(AtomicU8::new(ACCEPT));
+        let (client, pushers) = homeserver_answering(answer.clone()).await;
+        let token = enable_session(&f, &client, data.path()).await;
+        f.call("NewEndpoint", (&token, ENDPOINT).to_variant()).await;
+        sync_pusher(&f.registrations, &client, "session").await;
+
+        answer.store(REFUSE, Ordering::SeqCst);
+        disable(Some(&f.app), &f.registrations, &client, "session").await;
+        answer.store(ACCEPT, Ordering::SeqCst);
+        restart(&f, &client, data.path()).await;
+
+        assert_eq!(
+            requests(&pushers),
+            [set(ENDPOINT), deleted(ENDPOINT), deleted(ENDPOINT)]
+        );
+        assert!(!data.path().join("session/push.json").exists());
+        assert_eq!(calls(&f, 2).await, ["Register", "Unregister"]);
+    });
+}
+
+#[test]
+fn a_delete_that_failed_survives_enabling_again() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        let answer = Arc::new(AtomicU8::new(ACCEPT));
+        let (client, pushers) = homeserver_answering(answer.clone()).await;
+        let token = enable_session(&f, &client, data.path()).await;
+        f.call("NewEndpoint", (&token, ENDPOINT).to_variant()).await;
+        sync_pusher(&f.registrations, &client, "session").await;
+
+        answer.store(REFUSE, Ordering::SeqCst);
+        let token = enable_session(&f, &client, data.path()).await;
+        answer.store(ACCEPT, Ordering::SeqCst);
+        f.call("NewEndpoint", (&token, OTHER_ENDPOINT).to_variant())
+            .await;
+        sync_pusher(&f.registrations, &client, "session").await;
+
+        assert_eq!(
+            requests(&pushers),
+            [
+                set(ENDPOINT),
+                deleted(ENDPOINT),
+                deleted(ENDPOINT),
+                set(OTHER_ENDPOINT)
+            ]
+        );
+    });
+}
+
+#[test]
+fn a_delete_of_a_replaced_endpoint_that_failed_is_retried() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        let answer = Arc::new(AtomicU8::new(ACCEPT));
+        let (client, pushers) = homeserver_answering(answer.clone()).await;
+        let token = enable_session(&f, &client, data.path()).await;
+        f.call("NewEndpoint", (&token, ENDPOINT).to_variant()).await;
+        sync_pusher(&f.registrations, &client, "session").await;
+
+        answer.store(REFUSE, Ordering::SeqCst);
+        f.call("NewEndpoint", (&token, OTHER_ENDPOINT).to_variant())
+            .await;
+        sync_pusher(&f.registrations, &client, "session").await;
+        answer.store(ACCEPT, Ordering::SeqCst);
+        sync_pusher(&f.registrations, &client, "session").await;
+
+        assert_eq!(
+            requests(&pushers),
+            [
+                set(ENDPOINT),
+                deleted(ENDPOINT),
+                set(OTHER_ENDPOINT),
+                deleted(ENDPOINT),
+                set(OTHER_ENDPOINT)
+            ]
+        );
+    });
+}
+
+#[test]
+fn a_slow_homeserver_does_not_hold_up_another_session() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        let (slow, slow_pushers) = homeserver_answering(Arc::new(AtomicU8::new(HANG))).await;
+        let (client, pushers) = homeserver().await;
+        let slow_token = enable_named(&f, &slow, data.path(), "slow").await;
+        let token = enable_session(&f, &client, data.path()).await;
+        f.call("NewEndpoint", (&token, ENDPOINT).to_variant()).await;
+        sync_pusher(&f.registrations, &client, "session").await;
+
+        f.call("NewEndpoint", (&slow_token, OTHER_ENDPOINT).to_variant())
+            .await;
+        let registrations = f.registrations.clone();
+        glib::MainContext::ref_thread_default().spawn_local(async move {
+            sync_pusher(&registrations, &slow, "slow").await;
+        });
+        for _ in 0..500 {
+            if !slow_pushers.lock().unwrap().is_empty() {
+                break;
+            }
+            glib::timeout_future(Duration::from_millis(10)).await;
+        }
+
+        disable(Some(&f.app), &f.registrations, &client, "session").await;
+
+        assert_eq!(requests(&pushers), [set(ENDPOINT), deleted(ENDPOINT)]);
+    });
+}
+
+#[test]
+fn an_endpoint_that_becomes_too_long_loses_its_pusher() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        let (client, pushers) = homeserver().await;
+        let token = enable_session(&f, &client, data.path()).await;
+        f.call("NewEndpoint", (&token, ENDPOINT).to_variant()).await;
+        sync_pusher(&f.registrations, &client, "session").await;
+
+        let long = format!("https://push.example.org/{}", "a".repeat(512));
+        f.call("NewEndpoint", (&token, long).to_variant()).await;
+        sync_pusher(&f.registrations, &client, "session").await;
+
+        assert_eq!(f.registrations.borrow().endpoint(&token), None);
+        assert_eq!(requests(&pushers), [set(ENDPOINT), deleted(ENDPOINT)]);
     });
 }

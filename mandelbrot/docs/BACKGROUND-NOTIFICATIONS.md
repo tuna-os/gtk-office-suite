@@ -224,13 +224,18 @@ cannot be turned on.
   distributor that starts the app finds its token. Each is registered again with
   the same token at every start. With none, nothing is called.
 * `NewEndpoint` sets the pusher, after deleting the one of a previous endpoint.
-  An endpoint over 512 bytes, the longest `pushkey`, is refused. What arrives
-  before the session is ready is handled once it is, within 60 seconds; a
-  pusher missed that way is set after the next start.
-* Disabling, `Unregistered` and logout delete the pusher and the saved state.
-  Logout deletes the pusher while the access token is still valid, and waits for
-  it at most 10 seconds. If the access token is already invalid, only the local
-  state is removed.
+  An endpoint over 512 bytes, the longest `pushkey`, is refused, and the pusher
+  of the previous one is deleted. What arrives before the session is ready is
+  handled once it is, within 60 seconds; a pusher missed that way is set after
+  the next start.
+* Disabling, `Unregistered`, a failed registration and logout delete the pusher.
+  A delete that cannot be done (no ready session, or a failed request) stays in
+  `push.json` with the push key, and is tried again after the next start. The
+  saved state is removed once no pusher is left.
+* Logout deletes the pusher while the access token is still valid, waits for it
+  at most 10 seconds, and then removes the saved state with the data of the
+  session. A pusher that could not be deleted by then is left to the homeserver,
+  which drops the pushers of a logged out device.
 
 This is version 1 of the interfaces, with the signatures of the introspection
 files of `KUnifiedPush`. The current specification also has version 2
