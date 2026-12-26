@@ -50,21 +50,22 @@ const INTERFACES: &str = r#"<node>
 /// This does not use `gio::TestDBus`: dropping it runs a main loop, which
 /// aborts the process inside an async test, and its watcher process can keep
 /// the output of the test open.
-pub(super) struct SessionBus {
+pub(crate) struct SessionBus {
     daemon: Child,
     address: String,
 }
 
 impl SessionBus {
     /// Start a bus with its files in the given directory.
-    pub(super) fn start(dir: &Path) -> Self {
+    pub(crate) fn start(dir: &Path) -> Self {
         let config = dir.join("session-bus.conf");
         fs::write(
             &config,
             format!(
                 r#"<busconfig>
   <type>session</type>
-  <listen>unix:dir={}</listen>
+  <listen>unix:dir={0}</listen>
+  <servicedir>{0}</servicedir>
   <policy context="default">
     <allow send_destination="*" eavesdrop="true"/>
     <allow eavesdrop="true"/>
@@ -94,7 +95,7 @@ impl SessionBus {
     }
 
     /// The address of the bus.
-    pub(super) fn address(&self) -> &str {
+    pub(crate) fn address(&self) -> &str {
         &self.address
     }
 }

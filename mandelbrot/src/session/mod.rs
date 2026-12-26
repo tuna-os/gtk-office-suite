@@ -41,6 +41,8 @@ mod user_sessions_list;
 mod verification;
 
 #[cfg(test)]
+pub(crate) use self::notifications::SessionBus;
+#[cfg(test)]
 pub(crate) use self::presence_sharing_tests::client as recorded_client_for_tests;
 #[cfg(test)]
 pub(crate) use self::room::pinned_events_tests;
