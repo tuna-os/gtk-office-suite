@@ -498,6 +498,10 @@
     "B": "green",
     "C": "green"
   },
+  "tables/cell-indent": {
+    "A": "green",
+    "B": "green"
+  },
   "tables/chart": {
     "A": "green",
     "B": "green",
