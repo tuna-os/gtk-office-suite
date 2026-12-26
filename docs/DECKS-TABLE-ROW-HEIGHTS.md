@@ -131,8 +131,11 @@ Decks does not always leave the rest of the frame empty, as the issue says.
 `TableData::laid_out_rows` (`decks-core/src/engine/table.rs`) starts from A
 and then:
 
-- if a row grew for its text and the frame is up to 1.2 times
+- if only some rows grew for their text and the frame is up to 1.2 times
   (`FRAME_OVERSHOOT`) the rows' sum, it scales the rows to the frame, as B;
+- if every row grew for its text, it leaves their natural heights. This is
+  how the three synthetic sweeps above stop short of their frames in
+  LibreOffice 24.2;
 - if rows overshoot a frame taller than the stated rows by up to the same
   factor, it scales them down to it;
 - otherwise it leaves the rows alone.

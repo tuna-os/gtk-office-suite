@@ -362,8 +362,9 @@ impl TableData {
     /// an imported table by its rows and ignores the frame's height
     /// (LibreOffice's tdf#90403), so the status report's guideline tables,
     /// whose frames stand 20 pt taller than their rows, keep their stated
-    /// rows. When a row did grow, the rows are scaled alike to the frame. A table
-    /// made taller here has its rows scaled with it (`scale_rows`).
+    /// rows. When only some rows grew, the rows are scaled alike to a nearby
+    /// frame; if every row grew, their natural heights are kept. A table made
+    /// taller here has its rows scaled with it (`scale_rows`).
     ///
     /// The scaling is an approximation, and makes some tables too tall:
     /// `docs/DECKS-TABLE-ROW-HEIGHTS.md` has the measured rows and the
@@ -389,12 +390,12 @@ impl TableData {
         }
         let natural: f64 = rows.iter().sum();
         let grew = rows.iter().zip(&stated).any(|(r, s)| *r > s + 1e-6);
-        if grew && natural < h && h <= natural * FRAME_OVERSHOOT {
-            // A row grew for its text: PowerPoint stored the frame at the
-            // height its rows grew to, and Impress fits the grown rows to
-            // it, each scaled alike (the PMC Vanguard deck's annex tables,
-            // every row 1.062 times its laid-out height). A frame far past
-            // the rows is out of date, and the rows keep their heights.
+        let all_grew = rows.iter().zip(&stated).all(|(r, s)| *r > s + 1e-6);
+        if grew && !all_grew && natural < h && h <= natural * FRAME_OVERSHOOT {
+            // Some rows grew for their text: PowerPoint stored the frame at
+            // the height its rows grew to, and Impress fits them to it
+            // (the PMC Vanguard deck's annex tables, every row 1.062 times
+            // its laid-out height). A frame far past the rows is out of date.
             let k = h / natural;
             for row_h in &mut rows {
                 *row_h *= k;
@@ -551,6 +552,16 @@ mod tests {
         // The stated heights are in the columns' units.
         let rows = t.laid_out_rows(50.0, 10.0, |_, _, _| None);
         assert_eq!(rows, vec![5.0, 5.0]);
+    }
+
+    #[test]
+    fn rows_that_all_grow_to_their_text_are_not_stretched_to_the_frame() {
+        let mut t = table(false, false);
+        t.col_widths = vec![140.0];
+        t.row_heights = vec![30.0; 7];
+        t.rows = vec![vec![TableCell::default()]; 7];
+        let rows = t.laid_out_rows(140.0, 285.6, |_, _, _| Some(38.5));
+        assert_eq!(rows, vec![38.5; 7]);
     }
 
     #[test]
