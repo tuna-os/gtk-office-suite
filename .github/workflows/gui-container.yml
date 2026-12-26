@@ -27,6 +27,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # docker/build-push-action uploads a build record on every build (#3116).
+  DOCKER_BUILD_RECORD_RETENTION_DAYS: 7
+
 jobs:
   # Read-only validation, run for every trigger including pull requests.
   # It builds whatever Containerfile the PR carries, so it must never hold
