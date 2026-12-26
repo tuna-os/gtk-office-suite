@@ -1248,7 +1248,7 @@ pub fn printed_extent(sheet: &SheetModel, scroll_x: f64, scroll_y: f64) -> Optio
     })
 }
 
-/// Render the used range to a PDF at `path`: one page sized to the export
+/// Render the printed range to a PDF at `path`: one page sized to the export
 /// rect in points at the sheet's print scale — the headless `--export-pdf` hook
 /// (docs/TABLES-EXPORT-PARITY.md). The rect is the render-dump one (the far
 /// edge of [`printed_extent`] clipped to the viewport `width`/`height`), drawn

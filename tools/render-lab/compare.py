@@ -417,8 +417,8 @@ def align(app, lo_path, ours_path, page_window=False):
 
     Letters pages and Decks slides share a page box with LibreOffice's PDF,
     so ours is resampled onto the reference. A Tables capture is the header
-    band plus the used range (the app crops to it); LibreOffice's printed
-    page is cropped to its ink, which is the same headings + used range.
+    band plus the printed range (the app crops to it); LibreOffice's printed
+    page is cropped to its ink, which is the same headings and cells.
     How much bigger or smaller our grid is overall is reported as `scale`.
     Then both are cut to their cells (headings are drawn differently on
     paper and on screen, see below) and ours is resampled onto

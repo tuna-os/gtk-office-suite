@@ -43,7 +43,8 @@ pub fn attach(
         app.add_action(&act);
 
         // Render lab Tier A (docs/RENDER-PARITY-ROADMAP.md): the grid
-        // as GTK painted it, headers plus the used range. LibreOffice's
+        // as GTK painted it, headers plus the printed range (the used range
+        // and what its text overflows into). LibreOffice's
         // reference prints exactly that (headings and gridlines on), so
         // both images show the same cells.
         let (area, ctl, h, v) = (drawing_area.clone(), controller.clone(), h_adj.clone(), v_adj.clone());
@@ -102,7 +103,7 @@ pub fn attach(
         });
         app.add_action(&act);
         // Headless `--export-pdf <out>` (docs/TABLES-EXPORT-PARITY.md):
-        // the used-range rect `test-render-dump` snapshots — computed
+        // the printed-range rect `test-render-dump` snapshots — computed
         // after `restore_saved_view`, so the frozen fixture's saved
         // scroll is honoured — written as a PDF to GTK_OFFICE_EXPORT_PDF
         // through the grid path (`render_sheet_pdf` on a PDF surface).
