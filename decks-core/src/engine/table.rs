@@ -362,9 +362,9 @@ impl TableData {
     /// an imported table by its rows and ignores the frame's height
     /// (LibreOffice's tdf#90403), so the status report's guideline tables,
     /// whose frames stand 20 pt taller than their rows, keep their stated
-    /// rows. When only some rows grew, the rows are scaled alike to a nearby
-    /// frame; if every row grew, their natural heights are kept. A table made
-    /// taller here has its rows scaled with it (`scale_rows`).
+    /// rows. When rows grew and the frame is close to their natural height,
+    /// the rows are scaled alike to the frame. A table made taller here has
+    /// its rows scaled with it (`scale_rows`).
     ///
     /// The scaling is an approximation, and makes some tables too tall:
     /// `docs/DECKS-TABLE-ROW-HEIGHTS.md` has the measured rows and the
@@ -390,12 +390,12 @@ impl TableData {
         }
         let natural: f64 = rows.iter().sum();
         let grew = rows.iter().zip(&stated).any(|(r, s)| *r > s + 1e-6);
-        let all_grew = rows.iter().zip(&stated).all(|(r, s)| *r > s + 1e-6);
-        if grew && !all_grew && natural < h && h <= natural * FRAME_OVERSHOOT {
-            // Some rows grew for their text: PowerPoint stored the frame at
-            // the height its rows grew to, and Impress fits them to it
-            // (the PMC Vanguard deck's annex tables, every row 1.062 times
-            // its laid-out height). A frame far past the rows is out of date.
+        if grew && natural < h && h <= natural * FRAME_OVERSHOOT {
+            // PowerPoint stored some frames at the height their rows grew
+            // to, and Impress fits the rows to them (the PMC Vanguard deck's
+            // annex tables, about 1.062 times their laid-out height). A frame
+            // far past the rows is out of date. This is a heuristic: real
+            // tables also stop short depending on their slide context.
             let k = h / natural;
             for row_h in &mut rows {
                 *row_h *= k;
@@ -555,13 +555,29 @@ mod tests {
     }
 
     #[test]
-    fn rows_that_all_grow_to_their_text_are_not_stretched_to_the_frame() {
+    fn rows_that_all_grow_to_their_text_fit_a_nearby_frame() {
         let mut t = table(false, false);
-        t.col_widths = vec![140.0];
-        t.row_heights = vec![30.0; 7];
-        t.rows = vec![vec![TableCell::default()]; 7];
-        let rows = t.laid_out_rows(140.0, 285.6, |_, _, _| Some(38.5));
-        assert_eq!(rows, vec![38.5; 7]);
+        t.col_widths = vec![1.0];
+        t.row_heights = vec![20.0; 6];
+        t.rows = vec![vec![TableCell::default()]; 6];
+        let needs = [64.5, 26.52, 26.52, 26.52, 26.52, 26.52];
+        let rows = t.laid_out_rows(1.0, 208.8, |r, _, _| Some(needs[r]));
+        let scale = 208.8 / 197.1;
+        for (row, need) in rows.iter().zip(needs) {
+            assert!((row - need * scale).abs() < 1e-9, "{rows:?}");
+        }
+        assert!((rows.iter().sum::<f64>() - 208.8).abs() < 1e-9, "{rows:?}");
+    }
+
+    #[test]
+    fn uniformly_grown_rows_fit_a_vanguard_sized_frame() {
+        let mut t = table(false, false);
+        t.col_widths = vec![1.0];
+        t.row_heights = vec![20.0; 4];
+        t.rows = vec![vec![TableCell::default()]; 4];
+        let needs = [310.3 / 4.0; 4];
+        let rows = t.laid_out_rows(1.0, 331.2, |r, _, _| Some(needs[r]));
+        assert!((rows.iter().sum::<f64>() - 331.2).abs() < 1e-9, "{rows:?}");
     }
 
     #[test]
