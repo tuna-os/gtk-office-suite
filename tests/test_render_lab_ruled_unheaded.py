@@ -64,6 +64,41 @@ class RuledUnheadedTest(unittest.TestCase):
         self.assertTrue((ours[78:86, 28:98] == 0).all())
         self.assertTrue((ref[78:86, 28:98] == 255).all())
 
+    def test_headed_reference_cut_by_the_paper_keeps_its_old_path(self):
+        import compare
+
+        # Calc boxes the headings; the paper ends inside column A, so there
+        # is no right frame and lo_cell_box finds no box
+        # (wrap-wide-default-font). In the second case the page also ends above
+        # the frame's bottom.
+        for bottom_frame in (True, False):
+            with self.subTest(bottom_frame=bottom_frame):
+                printed = np.full((100, 190, 3), 255, dtype=np.uint8)
+                printed[0] = printed[17] = 0
+                printed[:, 0] = printed[:, 38] = 0
+                printed[58, :39] = 0  # between row numbers 1 and 2
+                printed[30:38, 45:145] = 0
+                if bottom_frame:
+                    printed[-1] = 0
+                else:
+                    printed[80:, 185:] = 0  # text to the page's last row
+                ref = Image.new("RGB", (220, 280), "white")
+                ref.paste(Image.fromarray(printed), (30, 40))
+                ours = Image.new("RGB", (340, 117), "white")
+                ours.paste((240, 240, 240), (0, 0, 340, 20))
+                ours.paste((240, 240, 240), (0, 0, 40, 117))
+                ours.paste((0, 0, 0), (45, 33, 145, 41))
+                with tempfile.TemporaryDirectory() as directory:
+                    rp, op = os.path.join(directory, "ref.png"), os.path.join(directory, "ours.png")
+                    ref.save(rp)
+                    ours.save(op)
+                    r, o, scale = compare.align("tables", rp, op)
+                # Both keep their headings: the whole capture on the page.
+                whole = np.asarray(ours.resize((190, 100), Image.LANCZOS))
+                np.testing.assert_array_equal(np.asarray(o)[8:-8, 8:-8], whole)
+                np.testing.assert_array_equal(np.asarray(r)[8:-8, 8:-8], printed)
+                self.assertAlmostEqual(scale, (340 / 190 + 117 / 100) / 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -427,7 +427,8 @@ def align(app, lo_path, ours_path, page_window=False):
     the grid. For an unruled reference and an unclipped capture, compare
     ink bounding boxes after removing the screen's header bands; neither
     side then has a frame defining the used range's whitespace. A ruled,
-    unheaded reference cut at the paper's edge is compared unresampled.
+    unheaded reference cut at the paper's edge (fewer than two long
+    verticals) is compared unresampled.
     """
     ref_raw = load(lo_path)
     if app != "tables":
@@ -468,6 +469,9 @@ def align(app, lo_path, ours_path, page_window=False):
         ys, xs = np.nonzero(ink)
         dark = np.asarray(ref.convert("L")) < 128
         ruled = long_lines(dark, axis=1) or long_lines(dark, axis=0)
+        # A headed page the paper cuts has no box either, but keeps two
+        # long verticals: the frame and the row headings' edge.
+        headed = len(long_lines(dark, axis=0)) >= 2
         # Partial borders are not a heading frame, and a viewport cut
         # through text need not contain the printed page's whole range.
         # Neither gives us corresponding ink boxes to align.
@@ -481,7 +485,7 @@ def align(app, lo_path, ours_path, page_window=False):
         v_complete = len(ys_c) and ys_c.max() < cells.height - 1
         ref_h_clipped = len(xs_r) and xs_r.max() >= ref_raw.width - 4
         ours_h_clipped = len(xs_c) and xs_c.max() >= cells.width - 4 and ours.width >= 960
-        if ruled and ref_h_clipped and not ours_h_clipped and len(xs):
+        if ruled and not headed and ref_h_clipped and not ours_h_clipped and len(xs):
             # A ruled sheet whose column runs off the paper (#3120): compare
             # cells with cells, from the first ink on each side (our empty
             # column A goes with the headings). Nothing is resampled: the
