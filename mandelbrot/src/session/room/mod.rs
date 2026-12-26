@@ -52,6 +52,7 @@ mod join_rule;
 mod latest_activity;
 mod member;
 mod member_list;
+mod message_preview;
 mod moderation;
 mod permissions;
 #[cfg(test)]
@@ -229,6 +230,9 @@ mod imp {
         /// If it is not known, it will return `0`.
         #[property(get)]
         latest_activity: Cell<u64>,
+        /// The preview of the latest message, empty if there is none.
+        #[property(get)]
+        latest_message: RefCell<String>,
         /// The task following the SDK's latest event of this room.
         latest_event_handle: OnceCell<AbortHandle>,
         /// Whether this room is marked as unread.
@@ -481,8 +485,18 @@ mod imp {
             }
         }
 
+        /// Set the preview of the latest message.
+        fn set_latest_message(&self, latest_message: String) {
+            if *self.latest_message.borrow() == latest_message {
+                return;
+            }
+
+            self.latest_message.replace(latest_message);
+            self.obj().notify_latest_message();
+        }
+
         /// Follow the SDK's latest event of this room to keep the latest
-        /// activity up to date.
+        /// activity and message up to date.
         fn watch_latest_event(&self) {
             let matrix_room = self.matrix_room().clone();
             let room_weak = glib::SendWeakRef::from(self.obj().downgrade());
@@ -507,14 +521,19 @@ mod imp {
                 loop {
                     let activity =
                         latest_activity::latest_activity(&matrix_room, Some(&latest_event)).await;
-                    if let Some(activity) = activity {
-                        let room_weak = room_weak.clone();
-                        glib::MainContext::default().spawn(async move {
-                            if let Some(room) = room_weak.upgrade() {
+                    let message =
+                        message_preview::latest_message(&matrix_room, &latest_event).await;
+                    let room_weak = room_weak.clone();
+                    glib::MainContext::default().spawn(async move {
+                        if let Some(room) = room_weak.upgrade() {
+                            if let Some(activity) = activity {
                                 room.imp().raise_latest_activity(activity);
                             }
-                        });
-                    }
+                            if let Some(message) = message {
+                                room.imp().set_latest_message(message);
+                            }
+                        }
+                    });
 
                     let Some(next) = subscriber.next().await else {
                         break;

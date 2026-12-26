@@ -29,6 +29,8 @@ mod imp {
         #[template_child]
         display_name: TemplateChild<gtk::Label>,
         #[template_child]
+        latest_message: TemplateChild<gtk::Label>,
+        #[template_child]
         notification_count: TemplateChild<gtk::Label>,
         /// The room represented by this row.
         #[property(get, set = Self::set_room, explicit_notify, nullable)]
@@ -139,6 +141,13 @@ mod imp {
                         imp.update_accessibility_label();
                     }
                 ));
+                let message_handler = room.connect_latest_message_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_latest_message();
+                    }
+                ));
                 let category_handler = room.connect_category_notify(clone!(
                     #[weak(rename_to = imp)]
                     self,
@@ -156,6 +165,7 @@ mod imp {
                         notifications_count_handler,
                         category_handler,
                         bridge_handler,
+                        message_handler,
                     ],
                 );
 
@@ -163,6 +173,7 @@ mod imp {
             }
 
             self.update_display_name();
+            self.update_latest_message();
             self.update_highlight();
             self.update_room_icon();
             self.obj().notify_room();
@@ -179,6 +190,16 @@ mod imp {
             } else {
                 self.display_name.remove_css_class("dimmed");
             }
+        }
+
+        /// Show the preview of the latest message, if there is one.
+        fn update_latest_message(&self) {
+            let has_message = self
+                .room
+                .obj()
+                .is_some_and(|room| !room.latest_message().is_empty());
+            self.latest_message.set_visible(has_message);
+            self.update_accessibility_label();
         }
 
         /// Update how this row is highlighted according to the current state.
@@ -320,6 +341,13 @@ mod imp {
                     &[("name", &name), ("network", &bridge.network_name())],
                 ),
                 None => name,
+            };
+
+            let message = room.latest_message();
+            let name = if message.is_empty() {
+                name
+            } else {
+                format!("{name}, {message}")
             };
 
             if room.notification_count() > 0 {
