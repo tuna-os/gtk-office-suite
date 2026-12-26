@@ -59,6 +59,20 @@ impl Node {
         self.find_all(name, &mut v);
         v.into_iter().next()
     }
+    /// Finds a descendant by local name, independent of its namespace prefix.
+    pub(super) fn find_local(&self, name: &str) -> Option<&Node> {
+        let mut stack = vec![self.children.iter()];
+        while let Some(level) = stack.last_mut() {
+            match level.next() {
+                None => {
+                    stack.pop();
+                }
+                Some(c) if c.name.rsplit(':').next() == Some(name) => return Some(c),
+                Some(c) => stack.push(c.children.iter()),
+            }
+        }
+        None
+    }
 }
 
 /// Freed a level at a time: the derived drop recurses once per level of
@@ -774,7 +788,7 @@ pub(crate) struct FrameTable {
 /// A table cell's runs. `links` are the part's external hyperlink
 /// relationships, for an `a:hlinkClick` on a run (#1998).
 fn runs_of(tx_body: &Node, links: &std::collections::HashMap<String, String>, theme: &Theme) -> Vec<suite_common_core::document::Run> {
-    use suite_common_core::document::{Run, RunStyle};
+    use suite_common_core::document::{LinkPaint, Run, RunStyle};
     let mut runs = Vec::new();
     for (pi, p) in tx_body.children_named("a:p").enumerate() {
         if pi > 0 {
@@ -820,13 +834,17 @@ fn runs_of(tx_body: &Node, links: &std::collections::HashMap<String, String>, th
                 // table set in Arial on a Calibri theme was drawn in the
                 // theme's face.
                 style.font_family = rpr.child("a:latin").and_then(|l| l.attr("typeface")).and_then(|t| theme.typeface(t));
-                style.link = rpr
-                    .child("a:hlinkClick")
+                let click = rpr.child("a:hlinkClick");
+                style.link = click
                     .filter(|h| h.attr("action").is_none_or(str::is_empty))
                     .and_then(|h| h.attr("r:id"))
                     .and_then(|id| links.get(id))
                     .filter(|t| !t.is_empty())
                     .cloned();
+                if style.link.is_some() {
+                    let tx = click.and_then(|h| h.find_local("hlinkClr")).and_then(|c| c.attr("val")) == Some("tx");
+                    style.link_paint = if tx { Some(LinkPaint::Text) } else { super::parse::theme_link_paint(theme) };
+                }
             }
             let text: String = r.children_named("a:t").map(|t| t.text.as_str()).collect();
             if !text.is_empty() {

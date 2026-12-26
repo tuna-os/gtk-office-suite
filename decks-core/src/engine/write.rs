@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 use zip::write::SimpleFileOptions;
 use quick_xml::events::{Event, BytesStart, BytesEnd, BytesDecl, BytesText};
 use quick_xml::Writer;
-use suite_common_core::document::{Run, RunStyle};
+use suite_common_core::document::{LinkPaint, Run, RunStyle};
 use super::text_body::{Anchor, Bullet, Insets, MarkerSize, ParaAlign, ParaStyle, Spacing, TextBody};
 
 /// A slide's text hyperlinks: each link target's relationship id
@@ -428,7 +428,13 @@ fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: 
         if let Some(rel) = link {
             let mut click = BytesStart::new("a:hlinkClick");
             click.push_attribute(("r:id", rel.as_str()));
-            writer.write_event(Event::Empty(click))?;
+            if style.link_paint == Some(LinkPaint::Text) {
+                writer.write_event(Event::Start(click))?;
+                write_keep_text_colour(writer)?;
+                writer.write_event(Event::End(BytesEnd::new("a:hlinkClick")))?;
+            } else {
+                writer.write_event(Event::Empty(click))?;
+            }
         }
         writer.write_event(Event::End(BytesEnd::new("a:rPr")))?;
     } else {
@@ -439,6 +445,21 @@ fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: 
     writer.write_event(Event::Text(BytesText::new(&escaped)))?;
     writer.write_event(Event::End(BytesEnd::new("a:t")))?;
     writer.write_event(Event::End(BytesEnd::new("a:r")))?;
+    Ok(())
+}
+
+/// The `a:extLst` of a link drawn in its text's colour.
+fn write_keep_text_colour<W: std::io::Write>(writer: &mut Writer<W>) -> Result<(), quick_xml::Error> {
+    writer.write_event(Event::Start(BytesStart::new("a:extLst")))?;
+    let mut ext = BytesStart::new("a:ext");
+    ext.push_attribute(("uri", "{A12FA001-AC4F-418D-AE19-62706E023703}"));
+    writer.write_event(Event::Start(ext))?;
+    let mut clr = BytesStart::new("ahyp:hlinkClr");
+    clr.push_attribute(("xmlns:ahyp", "http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor"));
+    clr.push_attribute(("val", "tx"));
+    writer.write_event(Event::Empty(clr))?;
+    writer.write_event(Event::End(BytesEnd::new("a:ext")))?;
+    writer.write_event(Event::End(BytesEnd::new("a:extLst")))?;
     Ok(())
 }
 
