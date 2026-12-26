@@ -82,6 +82,8 @@ fn marker_run_style(
         bold: false,
         italic: false,
         underline: false,
+        link: None,
+        link_paint: None,
         font_family: marker_font.or(first.font_family.clone()),
         color: ms.color.clone().or(first.color.clone()),
         ..first.clone()
@@ -1832,13 +1834,28 @@ mod tests {
     /// dashboard's captions, #1407) is 4.92 pt, not the half point 5.
     #[test]
     fn marker_size_keeps_hundredths_of_a_point() {
-        use decks_core::engine::{MarkerSize, MarkerStyle, RunStyle};
-        let first = RunStyle { font_size_hp: Some(13), font_size_cpt: Some(656), ..Default::default() };
-        let ms = MarkerStyle { size: Some(MarkerSize::Relative(0.75)), ..Default::default() };
+        use decks_core::engine::{LinkPaint, MarkerSize, MarkerStyle, RunStyle};
+        let first = RunStyle {
+            font_size_hp: Some(13),
+            font_size_cpt: Some(656),
+            link: Some("https://example.org".into()),
+            link_paint: Some(LinkPaint::Theme("003764".into())),
+            color: Some("2a2d41".into()),
+            underline: true,
+            ..Default::default()
+        };
+        let ms = MarkerStyle {
+            size: Some(MarkerSize::Relative(0.75)),
+            color: Some("c00000".into()),
+            ..Default::default()
+        };
         let style = marker_run_style(&first, &ms, None, first.size_pt().unwrap());
         assert!((style.size_pt().unwrap() - 4.92).abs() < 1e-9, "{:?}", style.size_pt());
+        assert!(style.link.is_none() && style.link_paint.is_none());
+        assert_eq!(style.color.as_deref(), Some("c00000"));
         let plain = marker_run_style(&first, &MarkerStyle::default(), None, 6.56);
         assert_eq!(plain.size_pt(), Some(6.56));
+        assert!(plain.link.is_none() && plain.link_paint.is_none());
     }
 
     /// The overpayment dashboard's three-column caption (#1407), its box

@@ -593,7 +593,8 @@ pub fn set_styled_text(
         // a:rPr solidFill, odp fo:color) and the writers write it back,
         // but nothing drew it: every run took the canvas text colour
         // (render lab decks/text-styles: red and blue text drawn black).
-        if let Some((r, g, b)) = run.style.color.as_deref().and_then(hex_rgb16) {
+        // A link takes the theme's hyperlink colour over it.
+        if let Some((r, g, b)) = run.style.draw_color().and_then(hex_rgb16) {
             add(pango::AttrColor::new_foreground(r, g, b).into());
         }
         // pptx `a:highlight`: a band behind the run's own glyphs.
@@ -2551,6 +2552,55 @@ mod font_tests {
         assert_eq!((c.red(), c.green(), c.blue()), (0xB2 * 257, 0xE0 * 257, 0xF1 * 257));
         assert_eq!((bg[0].start_index(), bg[0].end_index()), (4, 7));
         assert!(!attrs.iter().any(|a| a.type_() == pango::AttrType::Foreground));
+    }
+
+    #[test]
+    fn a_link_uses_its_link_paint_or_falls_back_to_its_text_colour() {
+        use decks_core::engine::{LinkPaint, RunStyle};
+
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let runs = [
+            Run {
+                text: "theme".into(),
+                style: RunStyle {
+                    link: Some("https://example.org/theme".into()),
+                    link_paint: Some(LinkPaint::Theme("003764".into())),
+                    color: Some("2a2d41".into()),
+                    ..Default::default()
+                },
+            },
+            Run {
+                text: " text".into(),
+                style: RunStyle {
+                    link: Some("https://example.org/text".into()),
+                    link_paint: Some(LinkPaint::Text),
+                    color: Some("c00000".into()),
+                    ..Default::default()
+                },
+            },
+        ];
+        set_styled_text(&layout, "theme text", &runs, 1.0);
+        let mut foreground: Vec<_> = layout
+            .attributes()
+            .expect("attributes set")
+            .attributes()
+            .into_iter()
+            .filter(|a| a.type_() == pango::AttrType::Foreground)
+            .map(|a| {
+                let c = a.downcast_ref::<pango::AttrColor>().unwrap().color();
+                (a.start_index(), a.end_index(), (c.red(), c.green(), c.blue()))
+            })
+            .collect();
+        foreground.sort_by_key(|a| a.0);
+        assert_eq!(
+            foreground,
+            [
+                (0, 5, (0, 0x37 * 257, 0x64 * 257)),
+                (5, 10, (0xC0 * 257, 0, 0)),
+            ]
+        );
     }
 
     /// A run's typeface reaches the layout as a family attribute over

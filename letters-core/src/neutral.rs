@@ -32,6 +32,7 @@ impl From<&RunStyle> for neutral::RunStyle {
             highlight_color: None,
             code: s.code,
             link: s.link.clone(),
+            link_paint: None,
             font_family: s.font_family.clone(),
             font_size_hp: s.font_size_hp,
             // Letters keeps sizes in half points.
