@@ -188,3 +188,39 @@ def test_align_starts_both_at_the_filled_cell_when_both_reach_the_edge(tmp_path)
 
     assert abs(int(dark(ref_aligned).min()) - int(dark(ours_aligned).min())) <= 2
     assert compare.ssim(ref_aligned, ours_aligned) >= 0.9
+
+
+def test_align_ignores_ink_past_the_compared_width_for_the_height(tmp_path):
+    """Both sides reach the edge, and our capture takes in the columns text
+    overflows into (#1620), past where the page is cut. Ink there is never
+    compared, so it must not set our height: a descender past the page's edge
+    squeezed planning-inspectorate's whole page by 1% (SSIM 0.85 to 0.73)."""
+    import numpy as np
+    from PIL import Image
+
+    compare = _load_module("render_compare", "tools/render-lab/compare.py")
+
+    # The page: lines from the margin to the paper's edge. Ours, same size:
+    # the same lines running on to 1100 px, and one mark past the page that
+    # hangs 6 px below the last line.
+    ref_img = np.full((1123, 794, 3), 255, dtype=np.uint8)
+    ours_img = np.full((250, 1100, 3), 255, dtype=np.uint8)
+    ours_img[:20, :] = 242
+    ours_img[:, :40] = 242
+    for row in range(5):
+        for x in range(0, 1060, 25):
+            ours_img[26 + row * 40 : 38 + row * 40, 40 + x : 55 + x] = 20
+            if 68 + x < 794:
+                ref_img[80 + row * 40 : 92 + row * 40, 68 + x : min(794, 83 + x)] = 20
+        ref_img[80 + row * 40 : 92 + row * 40, 791:794] = 20
+        ours_img[26 + row * 40 : 38 + row * 40, 1097:1100] = 20
+    ours_img[198:204, 900:910] = 20
+
+    ref_path = tmp_path / "lo-overflow.png"
+    ours_path = tmp_path / "A-overflow.png"
+    Image.fromarray(ref_img).save(ref_path)
+    Image.fromarray(ours_img).save(ours_path)
+
+    ref_aligned, ours_aligned, scale = compare.align("tables", str(ref_path), str(ours_path))
+    assert scale == 1.0
+    assert compare.ssim(ref_aligned, ours_aligned) >= 0.99

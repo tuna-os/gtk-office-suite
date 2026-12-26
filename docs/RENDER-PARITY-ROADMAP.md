@@ -128,7 +128,7 @@ How the reference lines up with each app:
 |---|---|---|---|
 | Letters | page N of the page view at 100% | PDF page N | Exact: same page box, same DPI |
 | Decks | slide canvas scaled to the slide size | PDF page = slide | Exact: same aspect, resampled |
-| Tables | column/row headers plus the used range, as drawn at 100% zoom with "Show gridlines" off | PDF of the sheet with headings on and gridlines off, cropped to its ink (the same headers + used range) | The size ratio of the two is reported as `scale`. Then both are cut to their cells: Calc prints headings boxed in black and we shade them, so headings are left out. Ours is resampled onto LibreOffice's cells. Gridlines are off on both sides because they are view furniture (Calc prints them black, screens draw them faint) and a printed gridline hides a thin cell border. |
+| Tables | column/row headers plus the used range and the empty columns its text overflows into, as drawn at 100% zoom with "Show gridlines" off | PDF of the sheet with headings on and gridlines off, cropped to its ink (the same headers and cells) | The size ratio of the two is reported as `scale`. Then both are cut to their cells: Calc prints headings boxed in black and we shade them, so headings are left out. Ours is resampled onto LibreOffice's cells. Gridlines are off on both sides because they are view furniture (Calc prints them black, screens draw them faint) and a printed gridline hides a thin cell border. |
 
 ### Second reference: the Craft engines
 
@@ -209,7 +209,7 @@ fixture reports four numbers instead, and the budget is set per fixture:
 4. **SSIM**: structural similarity on grayscale images downsampled 4×. A
    single overall "looks like it" number, used for trend lines and not
    gated alone.
-5. **Scale** (Tables only): the size of our headers + used range relative
+5. **Scale** (Tables only): the size of our headers and captured cells relative
    to LibreOffice's for the same cells. More than ±10% off is not green.
 
 Every fixture gets a verdict: **red** (ink = 0, or words found < 50%),

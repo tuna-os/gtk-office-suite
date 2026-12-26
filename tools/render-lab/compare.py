@@ -417,8 +417,8 @@ def align(app, lo_path, ours_path, page_window=False):
 
     Letters pages and Decks slides share a page box with LibreOffice's PDF,
     so ours is resampled onto the reference. A Tables capture is the header
-    band plus the used range (the app crops to it); LibreOffice's printed
-    page is cropped to its ink, which is the same headings + used range.
+    band plus the printed range (the app crops to it); LibreOffice's printed
+    page is cropped to its ink, which is the same headings and cells.
     How much bigger or smaller our grid is overall is reported as `scale`.
     Then both are cut to their cells (headings are drawn differently on
     paper and on screen, see below) and ours is resampled onto
@@ -488,10 +488,21 @@ def align(app, lo_path, ours_path, page_window=False):
             # first text, inside a filled band LibreOffice's box starts at
             # (#1949: every word 42 px off). Only the left edge: on screen,
             # the top row can hold light chrome that is not the sheet's.
-            ours_ink = cells.crop((min(xs.min(), xs_c.min()), ys_c.min(), xs_c.max() + 1, ys_c.max() + 1))
-            shared_w = min(ref.width, ours_ink.width)
+            left = min(xs.min(), xs_c.min())
+            shared_w = min(ref.width, xs_c.max() + 1 - left)
+            # A line with ink in that width is as tall as that ink: past
+            # it, text overflowing our columns is never compared, and a
+            # descender there squeezed the whole page (planning-inspectorate,
+            # #1620). A line wholly past it still counts: the page shows a
+            # right-aligned heading that ends further right on screen.
+            rows = np.unique(ys_c)
+            shown = ys_c[(xs_c >= left) & (xs_c < left + shared_w)]
+            lines = np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1)
+            top, bottom = (np.intersect1d(line, shown) for line in (lines[0], lines[-1]))
+            top = top.min() if top.size else lines[0].min()
+            bottom = bottom.max() if bottom.size else lines[-1].max()
             ref = ref.crop((0, 0, shared_w, ref.height))
-            ours = ours_ink.crop((0, 0, shared_w, ours_ink.height))
+            ours = cells.crop((left, top, left + shared_w, bottom + 1))
             scale = ours.height / ref.height
         elif v_complete and not ruled and ref_h_clipped and not ours_h_clipped:
             # A column wider than the paper is printed cut at the page's

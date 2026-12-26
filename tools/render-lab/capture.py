@@ -39,7 +39,7 @@ WINDOW = (1100, 1700)
 # ~6 px tall and OCR could not read it (decks/table B words 0.33-0.67 on
 # text drawn correctly). A landscape window shows the slide at about the
 # size Tier A renders it.
-# Tables is taller: Tier A dumps the used range only as far as the window
+# Tables is taller: Tier A dumps the printed range only as far as the window
 # shows it, and a sheet of 87 rows (bics-sectoral-consumption-estimates,
 # #2724: 1621 px of grid against ~1520 in the 1700 px window) lost its last
 # rows and their words, where Calc prints them all.
