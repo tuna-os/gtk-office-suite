@@ -5,7 +5,7 @@ Lifafa and Mandelbrot are released from this repository with their own tags
 (`lifafa-v*`, `mandelbrot-v*`), apart from the suite's `v*` tags that
 autorelease.yml cuts for Letters, Tables and Decks. app-autorelease.yml runs
 this once a day for each of them and, when it prints a tag, pushes that tag
-on main's head and starts the app's publish.
+on the commit it prints and starts the app's publish.
 
 When an app is released:
 
@@ -26,10 +26,27 @@ repository (docs/CUTOVER-LIFAFA-MANDELBROT.md, step 3). Mandelbrot's first
 release is planned like any later one: it ships as downloads on its GitHub
 Release and pushes nothing to GHCR.
 
-The tag goes on main's head: the publish workflows refuse a commit not on main.
-The evidence is the app's own CI: its push run on main at the newest commit
-that touched any path that run watches must have passed. Every file that run
-tested is the same at the head, by the choice of that commit.
+The publish workflows refuse a commit not on main. The evidence is the app's own
+CI, its push run on main:
+
+  lifafa      The tag goes on main's head. The run at the newest commit that
+              touched any path it watches must have passed: every file it tested
+              is the same at the head.
+  mandelbrot  Merges can arrive faster than the run finishes, so the release is
+              the newest commit that passed. main's commits that touch what the
+              run watches are read newest first, at most MAX_COMMITS of them.
+              One whose run is missing, unfinished or cancelled is passed over;
+              any other result but success releases nothing, so no older build
+              is released past a failure. The walk ends where Cargo.toml no
+              longer names the version at the head, and the metainfo <release>
+              entry is read at the commit that passed.
+
+              The tag goes on that commit. GITHUB_TOKEN may not tag a commit
+              whose workflow files differ from main's, so if they do, it goes
+              on the newest later commit where they match and everything the run
+              watches is unchanged (main's head, when the newest commit passed).
+              With no such commit nothing is released, and the tag is left to be
+              pushed by hand (mandelbrot/RELEASING.md).
 
 Prints `tag=…` and `commit=…` lines for $GITHUB_OUTPUT, with an empty tag
 when there is nothing to release, and the reason on stderr.
@@ -67,6 +84,12 @@ APPS = {
         "ci_paths": ["mandelbrot/", ".github/workflows/mandelbrot.yml"],
     },
 }
+
+# How far back a release looks for a commit its CI passed.
+MAX_COMMITS = 30
+# Run states that say nothing about the commit yet, or ever.
+NO_VERDICT = {None, "requested", "waiting", "pending", "queued", "in_progress", "cancelled"}
+WORKFLOW_DIR = ".github/workflows"
 
 LIFAFA_TAG = re.compile(r"^lifafa-v(\d+(?:\.\d+)*)-tuna(\d+)$")
 
@@ -128,10 +151,6 @@ def plan_mandelbrot(head: str) -> str:
     last = max(known, key=lambda t: version_key(t[len(app["prefix"]):]), default=None)
     if last and version_key(version) <= version_key(last[len(app["prefix"]):]):
         raise Skip(f"mandelbrot/Cargo.toml names {version}, not newer than {last}")
-    metainfo = git("show", f"{head}:{app['metainfo']}")
-    if f'<release version="{version}"' not in metainfo:
-        raise Skip(f"{version} has no <release> entry in {app['metainfo']}; "
-                   "publish-mandelbrot.yml would fail to write its release", error=True)
     return tag
 
 
@@ -150,18 +169,67 @@ def ci_conclusion(repo: str, workflow: str, sha: str) -> str | None:
     return runs[0]["conclusion"] or runs[0]["status"]
 
 
-def plan(app_name: str, head: str, repo: str, conclusion=ci_conclusion) -> tuple:
-    """(tag, commit) to release, or raise Skip."""
-    tag = PLANS[app_name](head)
-    if git("tag", "--list", tag):
-        raise Skip(f"{tag} already exists", error=True)
-    app = APPS[app_name]
+def lifafa_commit(head: str, tag: str, repo: str, conclusion) -> str:
+    app = APPS["lifafa"]
     tested = newest_commit(head, app["ci_paths"])
     result = conclusion(repo, app["ci"], tested)
     if result != "success":
         raise Skip(f"{app['ci']} at {tested[:12]} is {result or 'missing'}: "
                    f"{tag} waits for it to pass")
-    return tag, git("rev-parse", head)
+    return git("rev-parse", head)
+
+
+def taggable_commit(tested: str, until: str, head: str) -> str | None:
+    """`tested` if its workflow files are the head's, else the newest commit
+    after it, up to `until`, whose are; or None."""
+    later = git("rev-list", "--first-parent", f"{tested}..{until}").split()
+    return next((c for c in [tested, *later]
+                 if not git("diff", "--name-only", c, head, "--", WORKFLOW_DIR)), None)
+
+
+def mandelbrot_commit(head: str, tag: str, repo: str, conclusion) -> str:
+    app = APPS["mandelbrot"]
+    version = tag[len(app["prefix"]):]
+    commits = git("log", "--first-parent", f"--max-count={MAX_COMMITS}", "--format=%H",
+                  head, "--", *app["ci_paths"]).split()
+    seen = []
+    for i, sha in enumerate(commits):
+        # Before the version bump: an older release, or none of this app.
+        if (not git("ls-tree", sha, "--", app["cargo"])
+                or cargo_version(sha, app["cargo"]) != version):
+            break
+        result = conclusion(repo, app["ci"], sha)
+        state = f"{app['ci']} at {sha[:12]} is {result or 'missing'}"
+        if result == "success":
+            metainfo = git("show", f"{sha}:{app['metainfo']}")
+            if f'<release version="{version}"' not in metainfo:
+                raise Skip(f"{version} has no <release> entry in {app['metainfo']} at "
+                           f"{sha[:12]}; publish-mandelbrot.yml would fail to write "
+                           "its release", error=True)
+            # Up to the next newer change, the files the run tested are the same.
+            until = f"{commits[i - 1]}^" if i else head
+            commit = taggable_commit(sha, until, head)
+            if not commit:
+                raise Skip(f"{app['ci']} passed at {sha[:12]}, but its workflow files "
+                           "differ from main's, as do those of every later commit with "
+                           f"the same Mandelbrot files: GITHUB_TOKEN may not create {tag} "
+                           "there; push it by hand (mandelbrot/RELEASING.md)")
+            return commit
+        if result not in NO_VERDICT:
+            raise Skip(f"{state}: {tag} waits for a newer commit to pass")
+        seen.append(state)
+    raise Skip(f"{'; '.join(seen) or 'no commit to test'}: {tag} waits for it to pass")
+
+
+COMMITS = {"lifafa": lifafa_commit, "mandelbrot": mandelbrot_commit}
+
+
+def plan(app_name: str, head: str, repo: str, conclusion=ci_conclusion) -> tuple:
+    """(tag, commit) to release, or raise Skip."""
+    tag = PLANS[app_name](head)
+    if git("tag", "--list", tag):
+        raise Skip(f"{tag} already exists", error=True)
+    return tag, COMMITS[app_name](head, tag, repo, conclusion)
 
 
 def main(argv=None) -> int:
