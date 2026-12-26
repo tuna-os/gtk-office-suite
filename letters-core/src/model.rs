@@ -904,8 +904,8 @@ pub struct Document {
     /// row that sizes to its content), as the file gave them.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub table_rows: std::collections::BTreeMap<u32, Vec<Option<RowHeight>>>,
-    /// Whether a row's declared height already includes its cell padding,
-    /// as ODF's `style:min-row-height` does (unlike OOXML's `w:trHeight`).
+    /// Whether exact row heights already include cell padding, as ODF's
+    /// `style:row-height` does (unlike OOXML's `w:trHeight`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub table_row_height_includes_padding: bool,
     /// Each table's merged cells, by table id: a cell that spans more than

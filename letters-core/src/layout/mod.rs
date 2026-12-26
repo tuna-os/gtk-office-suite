@@ -1749,10 +1749,9 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
             .and_then(|r| r.get(row as usize).copied().flatten())
             .filter(|h| h.pt.is_finite() && h.pt > 0.0)
             .map(|h| {
-                // ODF's declared height already includes cell padding.
-                // OOXML's exact height only leaves bottom padding outside
-                // the fixed height. Minimum heights are compared with the
-                // cell content below, whose slices include both paddings.
+                // ODF exact heights include cell padding; OOXML exact
+                // heights add bottom padding outside the declared height.
+                // Minimum heights are compared with padded cell content.
                 let padding = if doc.table_row_height_includes_padding {
                     0.0
                 } else if h.exact {

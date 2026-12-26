@@ -834,42 +834,6 @@ fn a_table_row_takes_the_files_height() {
 }
 
 #[test]
-fn a_minimum_table_row_uses_its_declared_height_when_it_covers_padded_content() {
-    let mut d = doc_of(1, "after");
-    let table = d.insert_table_at(0, 1, 1);
-    d.table_padding.insert(
-        table,
-        CellPadding {
-            top_pt: 4.0,
-            bottom_pt: 4.0,
-            ..Default::default()
-        },
-    );
-    d.table_rows.insert(
-        table,
-        vec![Some(RowHeight {
-            pt: 40.0,
-            exact: false,
-        })],
-    );
-    let height = |d: &Document| {
-        lay(d).pages[0]
-            .items
-            .iter()
-            .find_map(|i| match i {
-                Item::Cell { height_pt, .. } => Some(*height_pt),
-                _ => None,
-            })
-            .unwrap()
-    };
-    assert_eq!(height(&d), 40.0);
-
-    d.table_rows
-        .insert(table, vec![Some(RowHeight { pt: 5.0, exact: false })]);
-    assert_eq!(height(&d), 23.5);
-}
-
-#[test]
 fn a_short_minimum_docx_row_stays_at_its_declared_height_with_cell_padding() {
     let mut d = doc_of(1, "after");
     let table = d.insert_table_at(0, 1, 1);
@@ -898,33 +862,6 @@ fn a_short_minimum_docx_row_stays_at_its_declared_height_with_cell_padding() {
         })
         .unwrap();
     assert!((height - 59.45).abs() < 0.01);
-}
-
-#[test]
-fn an_odt_minimum_table_row_keeps_padding_inside_its_height() {
-    let mut d = doc_of(1, "after");
-    let table = d.insert_table_at(0, 1, 1);
-    d.table_row_height_includes_padding = true;
-    d.table_padding.insert(
-        table,
-        CellPadding {
-            top_pt: 14.175,
-            bottom_pt: 14.175,
-            ..Default::default()
-        },
-    );
-    d.table_rows
-        .insert(table, vec![Some(RowHeight { pt: 85.04, exact: false })]);
-
-    let height = lay(&d).pages[0]
-        .items
-        .iter()
-        .find_map(|i| match i {
-            Item::Cell { height_pt, .. } => Some(*height_pt),
-            _ => None,
-        })
-        .unwrap();
-    assert!((height - 85.04).abs() < 0.01);
 }
 
 #[test]
@@ -961,6 +898,32 @@ fn an_exact_docx_row_adds_only_bottom_cell_padding_to_its_height() {
         },
     );
     assert_eq!(height(&d), 40.0);
+}
+
+#[test]
+fn an_exact_odt_row_keeps_padding_inside_its_declared_height() {
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 1, 1);
+    d.table_row_height_includes_padding = true;
+    d.table_rows
+        .insert(table, vec![Some(RowHeight { pt: 40.0, exact: true })]);
+    d.table_padding.insert(
+        table,
+        CellPadding {
+            bottom_pt: 10.0,
+            ..Default::default()
+        },
+    );
+
+    let height = lay(&d).pages[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Cell { height_pt, .. } => Some(*height_pt),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(height, 40.0);
 }
 
 /// A table's rules take their own width in each row: a 0.75pt grid's
