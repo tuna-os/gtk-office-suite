@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 try:
     import numpy as np
@@ -63,6 +64,49 @@ class RuledUnheadedTest(unittest.TestCase):
         ref, ours, _ = self.aligned(extra=True)
         self.assertTrue((ours[78:86, 28:98] == 0).all())
         self.assertTrue((ref[78:86, 28:98] == 255).all())
+
+    def paged(self, found, page_window=True):
+        """A 100 px page of a sheet whose column goes on for 400 px."""
+        import compare
+
+        sheet = cells(400)
+        sheet[250:258, 20:90] = 0  # a later page's text
+        ref = Image.new("RGB", (220, 280), "white")
+        ref.paste(Image.fromarray(sheet).crop((0, 0, 190, 100)), (30, 40))
+        ours = Image.new("RGB", (400, 440), "white")
+        ours.paste((240, 240, 240), (0, 0, 400, 20))
+        ours.paste((240, 240, 240), (0, 0, 40, 440))
+        ours.paste(Image.fromarray(sheet), (100, 40))
+        with tempfile.TemporaryDirectory() as directory:
+            rp, op = os.path.join(directory, "ref.png"), os.path.join(directory, "ours.png")
+            ref.save(rp)
+            ours.save(op)
+            with mock.patch.object(compare, "page_in_capture", return_value=found) as words:
+                r, o, scale = compare.align("tables", rp, op, page_window)
+        return np.asarray(r), np.asarray(o), scale, words.call_count
+
+    def test_words_place_the_page_when_they_can(self):
+        # A window a little off our first ink, as row heights that differ
+        # leave it: it is what gets compared, at the scale the words give.
+        ref, ours, scale, calls = self.paged((100.0, 42.0, 290.0, 142.0, 1.0))
+        np.testing.assert_array_equal(ours[8:-8, 8:-8], cells(400)[2:102, :190])
+        self.assertEqual(ref.shape, ours.shape)
+        self.assertEqual(scale, 1.0)
+        self.assertEqual(calls, 1)
+
+    def test_later_pages_rows_do_not_count_against_this_page(self):
+        ref, ours, scale, calls = self.paged(None)
+        self.assertEqual(ref.shape[:2], (116, 206))
+        np.testing.assert_array_equal(ref, ours)
+        self.assertIsNone(scale)
+        self.assertEqual(calls, 1)
+
+    def test_single_page_print_keeps_the_rows_only_we_draw(self):
+        ref, ours, _, calls = self.paged(None, page_window=False)
+        self.assertEqual(ours.shape[0], 416)
+        self.assertTrue((ours[258:266, 28:98] == 0).all())
+        self.assertTrue((ref[258:266, 28:98] == 255).all())
+        self.assertEqual(calls, 0)
 
     def test_headed_reference_cut_by_the_paper_keeps_its_old_path(self):
         import compare
