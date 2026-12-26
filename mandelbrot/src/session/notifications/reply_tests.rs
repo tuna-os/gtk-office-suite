@@ -1,9 +1,11 @@
-//! Tests of the replies from notifications, with a minimal homeserver.
+//! Tests of the replies from notifications, and of the pushes that show them,
+//! with a minimal homeserver.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     env, fs,
     process::{self, Command},
+    rc::Rc,
     thread,
 };
 
@@ -862,6 +864,171 @@ fn application_waits_for_the_reply() {
     app.run_with_args::<&str>(&[]);
 
     assert_eq!(sent.lock().unwrap().len(), 1);
+}
+
+/// Call `Message` on the `UnifiedPush` connector of the application, as a
+/// distributor does, and check the targets that `push-notification` gets.
+///
+/// The application is what exports the connector, so this goes through its
+/// registration on the bus.
+#[gtk::test]
+async fn the_application_receives_unified_push_messages() {
+    if !is_own_process_with_bus("the_application_receives_unified_push_messages") {
+        return;
+    }
+
+    let app = application();
+    app.register(gio::Cancellable::NONE).unwrap();
+    app.push_registrations()
+        .borrow_mut()
+        .insert("token".to_owned(), "session".to_owned());
+
+    let pushed = Rc::new(RefCell::new(Vec::new()));
+    let seen = pushed.clone();
+    app.lookup_action("push-notification")
+        .and_downcast::<gio::SimpleAction>()
+        .unwrap()
+        .connect_activate(move |_, target| {
+            seen.borrow_mut().extend(target.cloned());
+        });
+
+    let message = json!({ "notification": {
+        "room_id": test_room_id(),
+        "event_id": "$plain",
+    }});
+    let message = serde_json::to_vec(&message).unwrap();
+    let connection = app.dbus_connection().unwrap();
+    connection
+        .call_future(
+            connection.unique_name().as_deref(),
+            "/org/unifiedpush/Connector",
+            "org.unifiedpush.Connector1",
+            "Message",
+            Some(&("token", message, "id").to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            5000,
+        )
+        .await
+        .unwrap();
+
+    let target = ("session", test_room_id().as_str(), "$plain").to_variant();
+    assert_eq!(*pushed.borrow(), [target]);
+}
+
+/// Push is never a reason not to start.
+#[gtk::test]
+fn application_starts_when_the_connector_cannot_be_exported() {
+    if !is_own_process_with_bus("application_starts_when_the_connector_cannot_be_exported") {
+        return;
+    }
+
+    // Take the place of the connector on the connection of the application.
+    let node = gio::DBusNodeInfo::for_xml(
+        r#"<node><interface name="org.unifiedpush.Connector1"/></node>"#,
+    )
+    .unwrap();
+    // GIO only holds a shared connection weakly: keep it, or the application
+    // gets a new one, where the place is free.
+    let connection = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
+    let _taken = connection
+        .register_object(
+            "/org/unifiedpush/Connector",
+            &node.lookup_interface("org.unifiedpush.Connector1").unwrap(),
+        )
+        .build()
+        .unwrap();
+
+    let app = application();
+    app.register(gio::Cancellable::NONE).unwrap();
+    assert_eq!(app.dbus_connection(), Some(connection));
+}
+
+/// Run the application until it ends by itself, with a push for the given
+/// session, and return whether the push was handled by then.
+///
+/// `meanwhile` runs while the push is handled. It has to close the windows, so
+/// that nothing but the push keeps the application alive.
+fn run_with_push(
+    session: Session,
+    meanwhile: impl AsyncFnOnce(Application) + Clone + 'static,
+) -> bool {
+    let app = application();
+    let handled = Rc::new(Cell::new(false));
+
+    let done = handled.clone();
+    app.connect_activate(move |app| {
+        let session = session.clone();
+        let meanwhile = meanwhile.clone();
+        let done = done.clone();
+        spawn!(clone!(
+            #[strong]
+            app,
+            async move {
+                // Without a secret service, this fails.
+                wait_until(async || app.session_list().state() > LoadingState::Loading).await;
+                app.session_list().set_ready_for_tests();
+                app.session_list().insert(session.clone());
+
+                let push = async {
+                    app.imp()
+                        .handle_push_notification(
+                            session.session_id().to_owned(),
+                            test_room_id().to_owned(),
+                            event_id!("$plain").to_owned(),
+                        )
+                        .await;
+                    done.set(true);
+                };
+                // The push is polled first, so it started when the windows are
+                // closed.
+                join(push, meanwhile(app.clone())).await;
+            }
+        ));
+    });
+    app.run_with_args::<&str>(&[]);
+
+    handled.get()
+}
+
+fn close_windows(app: &Application) {
+    for window in app.windows() {
+        window.destroy();
+    }
+}
+
+/// Without a window, the application does not end while a push is resolved.
+#[gtk::test]
+fn application_waits_for_the_push() {
+    if !is_own_process("application_waits_for_the_push") {
+        return;
+    }
+
+    // The `NotificationClient` gets the event with a sliding sync.
+    let gate = Gate::new("simplified_msc3575/sync");
+    let session =
+        glib::MainContext::default().block_on(session_with(GROUP, Some(gate.clone()), None));
+    session.set_ready_for_tests();
+
+    assert!(run_with_push(session, async move |app| {
+        gate.requested.notified().await;
+        close_windows(&app);
+        glib::timeout_future(Duration::from_millis(500)).await;
+        gate.released.notify_one();
+    }));
+}
+
+/// A push does not keep the application alive forever when its session never
+/// becomes ready.
+#[gtk::test]
+fn application_gives_up_on_a_push_whose_session_is_not_ready() {
+    if !is_own_process("application_gives_up_on_a_push_whose_session_is_not_ready") {
+        return;
+    }
+
+    let session = glib::MainContext::default().block_on(sending_session(GROUP, None));
+
+    assert!(run_with_push(session, async |app| close_windows(&app)));
 }
 
 /// Start the application with the given session, and return its window.
