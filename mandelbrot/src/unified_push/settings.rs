@@ -57,11 +57,11 @@ pub(crate) fn restore(
 
     DisplaySettings {
         available_distributors,
-        distributor_found,
         distributors,
         selected_distributor,
         gateway,
         enabled,
+        distributor_found,
     }
 }
 

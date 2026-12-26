@@ -395,6 +395,7 @@ mod imp {
                 .borrow()
                 .settings_for_session(&session_id);
             self.set_push_loading(true);
+            self.update_push_controls();
 
             let distributors = if let Some(connection) = app.dbus_connection() {
                 match setup::distributors(&connection).await {
@@ -471,14 +472,6 @@ mod imp {
         }
 
         #[template_callback]
-        fn save_push_gateway(&self) {
-            if self.push_gateway_row.has_focus() {
-                return;
-            }
-
-            self.save_push_settings();
-        }
-
         fn save_push_settings(&self) {
             if self.push_loading.get() || self.push_enabled.get() {
                 return;
@@ -543,6 +536,7 @@ mod imp {
         #[template_callback]
         async fn set_push_enabled(&self) {
             if self.push_loading.get() {
+                self.push_row.set_is_active(self.push_enabled.get());
                 return;
             }
 
@@ -566,9 +560,8 @@ mod imp {
             let session_id = session.session_id();
             let client = session.client();
             let registrations = app.push_registrations();
-            self.set_push_loading(true);
 
-            if enabled {
+            let push_target = if enabled {
                 let distributor = self.selected_push_distributor();
                 let gateway = self.push_gateway_row.text();
                 let Some(distributor) = distributor.filter(|distributor| {
@@ -582,6 +575,16 @@ mod imp {
                     self.update_push_controls();
                     return;
                 };
+                self.save_push_settings();
+                Some((distributor, gateway))
+            } else {
+                None
+            };
+
+            self.set_push_loading(true);
+            self.update_push_controls();
+
+            if let Some((distributor, gateway)) = push_target {
                 let Some(connection) = app.dbus_connection() else {
                     toast!(self.obj(), gettext("Could not enable push notifications"));
                     self.push_enabled.set(false);
@@ -615,6 +618,7 @@ mod imp {
                 let connection = app.dbus_connection();
                 lifecycle::disable(connection.as_ref(), registrations, &client, &session_id).await;
                 self.push_enabled.set(false);
+                self.push_row.set_is_active(false);
             }
 
             self.set_push_loading(false);

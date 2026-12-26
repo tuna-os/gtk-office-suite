@@ -49,7 +49,11 @@ template $NotificationsPage: Adw.PreferencesPage {
     Adw.EntryRow push_gateway_row {
       title: _("Push Gateway URL");
       changed => $update_push_controls() swapped;
-      notify::has-focus => $save_push_gateway() swapped;
+      entry-activated => $save_push_settings() swapped;
+
+      Gtk.EventControllerFocus {
+        leave => $save_push_settings() swapped;
+      }
     }
 
     $SwitchLoadingRow push_row {
