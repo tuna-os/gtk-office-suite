@@ -104,19 +104,19 @@ The questions those answer:
   (`build-aux/release-notes.py`). Since #2294 the GHCR push is off: the
   workflow pushes no image, and a release is its GitHub Release downloads,
   without image digests, so it no longer waits on step 3's GHCR grant.
-- [ ] Lifafa: a publish job that runs `fork/rebrand.sh`, builds the manifest,
-  and publishes to the channel decided in step 0 (both, during the
-  transition). `.github/workflows/lifafa-flatpak.yml` builds both
-  architectures (`lifafa/fork/with-suite-common.py` brings `../suite-common`
-  and `../suite-common-core` into the tree first, since flatpak-builder
-  copies only `lifafa/` into the sandbox). It holds no write scope. For a run on a
-  `lifafa-v*` tag whose commit is on `main`, `lifafa-release.yml` then pushes
-  the images to `ghcr.io/tuna-os/lifafa` (no index: the TunaOS remote is
-  retired) and attaches the bundles and `lifafa-<arch>.tar.gz`
-  for FlatPark to the tag's release. None of it needs a signing key, only the
-  GHCR grant in step 3. Decided 2026-12-17: there is no Pages OSTree
-  repository any more, so nothing waits on the `lifafa-release` environment's
-  approval.
+- [x] Lifafa: `.github/workflows/lifafa-flatpak.yml` builds both architectures
+  (`lifafa/fork/with-suite-common.py` brings `../suite-common` and
+  `../suite-common-core` into the tree first, since flatpak-builder copies
+  only `lifafa/` into the sandbox). It holds no write scope.
+  `.github/workflows/lifafa-release.yml` pushes a verified build to
+  `ghcr.io/tuna-os/lifafa` (no index: the TunaOS remote is retired) and
+  attaches the bundles and `lifafa-<arch>.tar.gz` files to the tag's release.
+  The first release from here, `lifafa-v2.0.0-tuna1`, was published. Later
+  tags were built but their `workflow_run` did not start the publisher; a
+  scheduled catch-up sweep now selects and publishes the newest tag. None of
+  this needs a signing key, only the GHCR grant in step 3. Decided
+  2026-12-17: there is no Pages OSTree repository any more, so nothing waits
+  on the `lifafa-release` environment's approval.
 - [x] Neither app's release becomes this repository's `releases/latest`,
   which FlatPark's Letters, Tables and Decks resolvers read their tarballs
   from (#2836). Each release is a draft until its downloads are on it and

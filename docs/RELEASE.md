@@ -87,7 +87,11 @@ Add `-F "client_payload[force]=true"` to release an unchanged `main`. A run:
    `v*` release. `.github/workflows/app-autorelease.yml` tags those two
    every day at 09:17 UTC: Lifafa when `lifafa/` changed since its last tag,
    Mandelbrot when its version was raised, each after its own CI passed
-   (`tools/release/app_release.py`).
+   (`tools/release/app_release.py`). Lifafa's first release here was
+   `lifafa-v2.0.0-tuna1`; the later tags were built but the publisher's
+   `workflow_run` trigger did not fire. `lifafa-release.yml` now also runs a
+   scheduled catch-up sweep several times daily and publishes the newest
+   eligible Lifafa tag, including its bundles and app tarballs.
 
 Merges arrive faster than a release takes (the lanes run for a while), so the
 workflow's concurrency group keeps one run going and one waiting: a burst of
