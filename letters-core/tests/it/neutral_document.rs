@@ -83,6 +83,7 @@ fn converting_keeps_every_neutral_field_and_drops_only_letters_own() {
     assert_eq!(n.style.alignment, neutral::Alignment::Justify);
     assert_eq!(n.style.named_style.as_deref(), Some("Subtitle"));
     assert_eq!(n.runs[0].style.color.as_deref(), Some("336699"));
+    assert!(n.runs[0].style.link_paint.is_none());
     assert_eq!(n.text(), "Shared text");
 
     let back: Paragraph = n.clone().into();
