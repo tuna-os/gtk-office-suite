@@ -106,14 +106,21 @@ class MatchWordsTest(unittest.TestCase):
         found, _, _ = self.compare.match_words(ref, ours)
         self.assertEqual(found, 0.0)
 
-    def test_a_word_the_page_edge_cut_matches_our_sliver_past_it(self):
-        # tables/hyperlink-overflow-unheaded: the page cuts the link after
-        # "-a" (CI's build: "-ad"); our capture, cut to the same window, keeps
-        # a sliver of the next letter, read as "c".
-        def at(text, left, width):
-            return (text, left + width / 2, 200, ("1", "1", "0"), (left, 195, width, 10))
+    # tables/hyperlink-overflow-unheaded: the page cuts the link after "-a"
+    # (CI's build: "-ad"); our capture, cut to the same window, keeps a
+    # sliver of the next letter, read as "c".
+    LINK = "httpswwwgovukgovernmentpublicationsplanninginspectorateac"
 
-        ours = [at("httpswwwgovukgovernmentpublicationsplanninginspectorateac", 188, 455)]
+    @staticmethod
+    def span(text, left, width):
+        return (text, left + width / 2, 200, ("1", "1", "0"), (left, 195, width, 10))
+
+    def match_cut(self, ref, ours, edge=643):
+        return self.compare.match_words(ref, ours, cut=lambda box: edge)
+
+    def test_a_word_the_page_edge_cut_matches_our_sliver_past_it(self):
+        at = self.span
+        ours = [at(self.LINK, 188, 455)]
         for tail in ("planninginspectoratea", "planninginspectoratead"):
             ref = [
                 at("https", 188, 35),
@@ -121,16 +128,58 @@ class MatchWordsTest(unittest.TestCase):
                 at("publications", 390, 80),
                 at(tail, 478, 164),
             ]
-            found, _, lost = self.compare.match_words(ref, ours)
+            found, _, lost = self.match_cut(ref, ours)
             self.assertEqual((found, lost), (1.0, 0), tail)
         # The page's first words were not read at all.
         ref = [at("publications", 390, 80), at("planninginspectoratea", 478, 164)]
-        self.assertEqual(self.compare.match_words(ref, ours)[0], 1.0)
+        self.assertEqual(self.match_cut(ref, ours)[0], 1.0)
         # Text that ends short of where ours does was not cut there, and a
         # different ending is different text.
         for short in (at("planninginspectoratea", 440, 164), at("planninginspectorxy", 478, 164)):
-            found, _, _ = self.compare.match_words([short], ours)
+            found, _, _ = self.match_cut([short], ours)
             self.assertEqual(found, 0.0, short[0])
+
+    def test_without_evidence_of_a_cut_the_last_word_must_be_the_same(self):
+        at = self.span
+        for printed, drawn in (
+            ("202612345", "202612346"),
+            ("123456789", "12345678"),
+            ("12345678", "123456789"),
+            ("12345678", "9912345678"),
+        ):
+            ref, ours = [at(printed, 500, 90)], [at(drawn, 500, 90)]
+            for kwargs in ({}, {"cut": lambda box: None}):
+                found, _, _ = self.compare.match_words(ref, ours, **kwargs)
+                self.assertEqual(found, 0.0, (printed, drawn))
+        # A cut elsewhere than where these words end is not evidence either.
+        found, _, _ = self.match_cut([at("202612345", 500, 90)], [at("202612346", 500, 90)], edge=800)
+        self.assertEqual(found, 0.0)
+
+    def test_extra_leading_text_at_a_cut_is_not_the_same_text(self):
+        # Our box starts where the reference's does but holds two more
+        # digits.
+        found, _, _ = self.match_cut([self.span("12345678", 500, 143)], [self.span("9912345678", 500, 143)])
+        self.assertEqual(found, 0.0)
+
+    def test_words_of_a_cut_line_each_take_their_own_part_in_order(self):
+        at = self.span
+        tail = at("planninginspectoratea", 478, 164)
+        ours = [at("theaplanninginspectorateac", 442, 201)]
+        for printed, missed in (
+            # We drew "the" once, not twice.
+            (("the", "the", "a"), ["the"]),
+            # We drew "the a", not "a the".
+            (("a", "the"), ["a"]),
+        ):
+            ref = [at(t, 442 + 13 * i, 10) for i, t in enumerate(printed)] + [tail]
+            detail = {}
+            self.compare.match_words(ref, ours, cut=lambda box: 643, detail=detail)
+            self.assertEqual(detail["missed_words"], missed, printed)
+        # A short word found only far from where it stands is not it.
+        detail = {}
+        ref = [at("a", 200, 10), tail]
+        self.compare.match_words(ref, [at(self.LINK, 188, 455)], cut=lambda box: 643, detail=detail)
+        self.assertEqual(detail["missed_words"], ["a"])
 
     def test_a_shifted_page_still_reports_its_shift(self):
         ref = [word("alpha", 100, 100), word("beta", 200, 100)]
@@ -138,6 +187,53 @@ class MatchWordsTest(unittest.TestCase):
         found, disp, _ = self.compare.match_words(ref, ours)
         self.assertEqual(found, 1.0)
         self.assertAlmostEqual(disp, 12 * self.compare.PX_TO_PT)
+
+
+@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
+class PageCutTest(unittest.TestCase):
+    """What counts as evidence that the page's edge cut our text."""
+
+    BOX = (20, 10, 80, 20)
+
+    def setUp(self):
+        import compare
+
+        self.compare = compare
+
+    def draw(self, *ink):
+        img = Image.new("L", (130, 40), 255)
+        for area in ink:
+            img.paste(0, area)
+        return img
+
+    def evidence(self, ref, ours):
+        rows = self.compare.sliced_rows(ours, 100)
+        return self.compare.page_cut(ref, ours.crop((0, 0, 100, 40)), 100, rows, self.BOX)
+
+    TEXT = (20, 14, 90, 24)
+    GLYPH = (96, 14, 106, 16)
+
+    def test_a_glyph_sliced_at_the_edge(self):
+        self.assertEqual(self.evidence(self.draw(self.TEXT), self.draw(self.TEXT, self.GLYPH)), 100)
+
+    def test_lines_across_or_along_the_edge_are_not_sliced_glyphs(self):
+        for line in ((20, 27, 130, 28), (99, 0, 101, 40)):
+            self.assertIsNone(self.evidence(self.draw(self.TEXT), self.draw(self.TEXT, line)), line)
+        self.assertIsNone(self.evidence(self.draw(self.TEXT), self.draw(self.TEXT)))
+
+    def test_text_we_start_before_the_reference_does_is_not_evidence(self):
+        ref = self.draw((34, 14, 90, 24))
+        self.assertIsNone(self.evidence(ref, self.draw(self.TEXT, self.GLYPH)))
+
+    def test_the_page_window_says_where_it_sliced_our_capture(self):
+        ref = self.draw()
+        ours = Image.new("RGB", (400, 40), "white")
+        ours.paste((0, 0, 0), (96, 14, 106, 16))
+        with mock.patch.object(self.compare, "page_in_capture", return_value=(0, 0, 100, 40, 1.0)):
+            with mock.patch.object(self.compare, "snap_window_to_ink", side_effect=lambda r, o, f: f):
+                _, window, _ = self.compare.window_to_page(ref.convert("RGB"), ours, 4.0)
+        edge, rows = window.info["page_cut"]
+        self.assertEqual((edge, rows.tolist()), (100, [14, 15]))
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")

@@ -1,1 +1,1 @@
-- The render lab counts a word that LibreOffice's page edge cut through as found when our text is cut at the same place but keeps a different sliver of the next letter.
+- The render lab counts the words of a line LibreOffice's page edge cut through, when our capture shows that line sliced at the same edge. Without a proven cut, the words must match as before.

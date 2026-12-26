@@ -70,9 +70,11 @@ from compare_ocr import (  # noqa: F401  (re-exported: tests and export_compare 
     ocr_crop_text,
     ocr_pass,
     ocr_words,
+    page_cut,
     printed_words,
     rescue_unread,
     same_glyphs,
+    sliced_rows,
     union_words,
 )
 from compare_pixels import (  # noqa: F401
@@ -349,9 +351,13 @@ def window_to_page(ref, ours, scale):
     x0, y0 = int(round(found[0])), int(round(found[1]))
     x1, y1 = int(round(found[2])), int(round(found[3]))
     if (x0, y0, x1, y1) == (left, top, right, bottom):
-        return ref, ours.crop((left, top, right, bottom)), k
-    window = Image.new(ours.mode, (x1 - x0, y1 - y0), "white")
-    window.paste(ours.crop((left, top, right, bottom)), (left - x0, top - y0))
+        window = ours.crop((left, top, right, bottom))
+    else:
+        window = Image.new(ours.mode, (x1 - x0, y1 - y0), "white")
+        window.paste(ours.crop((left, top, right, bottom)), (left - x0, top - y0))
+    # Where the window's right edge sliced our text, for compare_page: the
+    # edge's column in the window, and the rows.
+    window.info["page_cut"] = (right - x0, sliced_rows(ours, right) - y0)
     return ref, window, k
 
 
@@ -525,12 +531,19 @@ def align(app, lo_path, ours_path, page_window=False):
         ref, ours, scale = window_to_page(ref, ours, scale)
         if ours.size == before:
             ours, scale = trim_to_page_rows(ref, ours, scale)
+    edge_cut = ours.info.get("page_cut")
+    fx, fy = ref.width / ours.width, ref.height / ours.height
     ours = ours.resize(ref.size, Image.LANCZOS)
     # A white margin, wider than background()'s 4 px inset, so the
     # background is read from the page and not from a cell's fill or
     # border at the crop's edge.
     pad = lambda im: ImageOps.expand(im, border=8, fill=(255, 255, 255))
-    return pad(ref), pad(ours), scale
+    ref, ours = pad(ref), pad(ours)
+    ours.info.pop("page_cut", None)
+    if edge_cut:
+        edge, rows = edge_cut
+        ours.info["page_cut"] = (8 + edge * fx, np.round(8 + rows * fy).astype(int))
+    return ref, ours, scale
 
 
 def trim_to_page_rows(ref, ours, scale):
@@ -559,13 +572,15 @@ def compare_page(app, ref, ours, ref_words):
     ref_ink = ink_mask(np.asarray(ref)).sum()
     ink = float(ink_mask(np.asarray(ours)).sum() / ref_ink) if ref_ink else None
     ours_words = ocr_words(ours, app == "tables") if ref_words is not None else None
-    reread = glyphs_agree = None
+    reread = glyphs_agree = cut = None
     if ref_words is not None and ours_words is not None:
         greys = ref.convert("L"), ours.convert("L")
         reread = functools.partial(rescue_unread, *greys)
         glyphs_agree = functools.partial(same_glyphs, *greys)
+        if "page_cut" in ours.info:
+            cut = functools.partial(page_cut, *greys, *ours.info["page_cut"])
     detail = {}
-    words, disp, lost = match_words(ref_words, ours_words, reread=reread, detail=detail, glyphs_agree=glyphs_agree)
+    words, disp, lost = match_words(ref_words, ours_words, reread=reread, detail=detail, glyphs_agree=glyphs_agree, cut=cut)
     return {
         "missed_words": detail.get("missed_words", [])[:MISSED_WORDS_CAP],
         "lost_line_words": detail.get("lost_line_words", []),
