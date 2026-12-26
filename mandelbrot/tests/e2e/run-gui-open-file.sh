@@ -108,7 +108,9 @@ report_failure() { # exit_code
 
 cleanup() {
     local status=$?
-    python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 5 dump >/dev/null 2>&1
+    # Not after the app has quit: the driver would wait 60 s for it.
+    [ -n "$APP_PID" ] && kill -0 "$APP_PID" 2>/dev/null &&
+        python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 5 dump >/dev/null 2>&1
     stop_app
     stop_compositor
     stack_down

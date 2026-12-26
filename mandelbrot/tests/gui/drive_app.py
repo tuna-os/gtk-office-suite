@@ -607,7 +607,10 @@ def step_choose_app(driver, args):
             continue
         log(f"the portal shows an app chooser: {app.get_name()}")
         chooser.dump("app-chooser")
-        select_row(chooser, found[0])
+        # The app's name may also show outside the list, in a title for example.
+        if not any(select_row(chooser, node) for node in found):
+            chooser.dump("missing-app-row")
+            raise SystemExit(f"the chooser has no row for {args.name!r}")
         confirm = chooser.wait_for(
             "chooser-confirm",
             lambda node: (
@@ -621,18 +624,22 @@ def step_choose_app(driver, args):
 
 
 def select_row(driver, node):
-    """Select the list row that holds `node`."""
+    """Select the list row that holds `node`; False if no row does.
+
+    Only an action that activates is pressed: a label has actions of its own
+    (clipboard.copy and so on), and pressing one selects nothing.
+    """
     while node is not None and node.get_role_name() not in TOP_LEVEL:
         parent = node.get_parent()
         selection = parent.get_selection_iface() if parent is not None else None
-        if selection is not None:
-            selection.select_child(node.get_index_in_parent())
-        if action_names(node):
+        selected = selection is not None and selection.select_child(node.get_index_in_parent())
+        if any(name in ("click", "activate", "press") for name in action_names(node)):
             driver.press(node, "app row")
-            return
-        if selection is not None:
-            return
+            return True
+        if selected:
+            return True
         node = parent
+    return False
 
 
 def main():
