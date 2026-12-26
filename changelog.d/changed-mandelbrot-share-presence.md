@@ -1,0 +1,1 @@
+- Mandelbrot: a new "Share Online Status" switch in the safety settings controls whether others see you online. Sharing is now off by default (#3272).
