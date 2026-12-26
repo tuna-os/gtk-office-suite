@@ -1715,14 +1715,16 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
                 let fit = if spills && fit > 0 { fit } else { slices.len() };
                 let at = flow.page_len();
                 place_slices(flow, doc, &paras, &slices[..fit], cx + pad.left_pt, top);
+                let placed = flow.page_len() - at;
                 let bottom = top + slices[..fit].iter().map(Slice::height).sum::<f64>() + rule_pt;
                 let carry = (fit < slices.len()).then(|| (paras, slices[fit..].to_vec()));
+                let share = valign(col).filter(|_| carry.is_none()).map_or(0.0, crate::model::VAlign::share);
                 // Its box down to where its content breaks here, as Writer
                 // ends the split row there (#2655); the next page draws the rest.
                 if carry.is_some() {
                     flow.insert(at, Item::Cell { table: first.table, row, col, x_pt: cx, y_pt: top, width_pt: width, height_pt: bottom - top, fill: fill(col), ruled, open: open(col) });
                 }
-                tall.push(Tall { row, col, width, last_row, top, page: flow.pages.len(), column: flow.column, bottom, fill: fill(col), at, carry });
+                tall.push(Tall { row, col, width, last_row, top, page: flow.pages.len(), column: flow.column, bottom, fill: fill(col), at, placed, share, carry });
             }
         };
         // The height is the file's number, and a row taller than the page
@@ -2068,6 +2070,11 @@ struct Tall {
     /// its text (the Crime Supervisor form's grey "Minimum/ Maximum hours
     /// allowed" heading drew as an empty box on pages 4 and 5).
     at: usize,
+    /// How many items its content is, from `at`.
+    placed: usize,
+    /// How much of the box's spare height goes above that content
+    /// (`VAlign::share`), known only once its last row is placed.
+    share: f64,
     /// What did not fit above the foot of its first page: its paragraphs
     /// and the slices still to place, at the top of its next row piece on
     /// a later page (`resume_tall`).
@@ -2099,6 +2106,8 @@ fn resume_tall(flow: &mut Flow, doc: &Document, table: u32, tall: &mut [Tall], p
         t.column = column;
         t.at = flow.page_len();
         t.bottom = top;
+        t.placed = 0;
+        t.share = 0.0;
     }
     for t in tall.iter_mut().filter(|t| t.carry.is_some() && (t.page, t.column) != (page, column)) {
         let Some((paras, rest)) = t.carry.take() else { continue };
@@ -2109,6 +2118,9 @@ fn resume_tall(flow: &mut Flow, doc: &Document, table: u32, tall: &mut [Tall], p
         t.top = top;
         t.page = page;
         t.column = column;
+        // A cell split across pages fills each from the top.
+        t.placed = 0;
+        t.share = 0.0;
         t.bottom = top + lead + rest.iter().map(Slice::height).sum::<f64>() + rule_pt;
     }
     tall.iter().filter(|t| t.last_row == row && (t.page, t.column) == (page, column)).map(|t| t.bottom - top).fold(0.0, f64::max)
@@ -2121,7 +2133,7 @@ fn open_edges(doc: &Document, table: u32, row: u32, col: u32) -> crate::model::O
 
 /// Draw the box of each merged cell whose last row is `row`, now placed:
 /// from its first row's top to here, when both are in this column of this
-/// page. One that crossed a page keeps its content and loses its box.
+/// page, and set its content in it where the cell says. One that crossed a page keeps its content and loses its box.
 fn close_tall(flow: &mut Flow, doc: &Document, tall: &mut Vec<Tall>, table: u32, row: u32, col_x: &[f64], left_pad: f64) {
     let ruled = !doc.table_unruled.contains(&table);
     let (page, column, y, x0) = (flow.pages.len(), flow.column, flow.y, flow.column_x());
@@ -2132,6 +2144,16 @@ fn close_tall(flow: &mut Flow, doc: &Document, tall: &mut Vec<Tall>, table: u32,
     ending.sort_by_key(|t| std::cmp::Reverse(t.at));
     for t in ending {
         let cx = x0 - left_pad + col_x[t.col as usize];
+        let drop = (y - t.bottom).max(0.0) * t.share;
+        if let Some(items) = flow.pages.last_mut().and_then(|p| p.items.get_mut(t.at..t.at + t.placed)) {
+            for item in items {
+                shift_item(item, 0.0, drop);
+            }
+        }
+        // The box goes in before the content of cells still open.
+        for open in tall.iter_mut().filter(|o| (o.page, o.column) == (page, column) && o.at >= t.at) {
+            open.at += 1;
+        }
         flow.insert(t.at, Item::Cell { table, row: t.row, col: t.col, x_pt: cx, y_pt: t.top, width_pt: t.width, height_pt: y - t.top, fill: t.fill.clone(), ruled, open: open_edges(doc, table, t.row, t.col) });
     }
 }

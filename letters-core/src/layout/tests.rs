@@ -284,6 +284,41 @@ fn a_cells_content_sits_where_the_cell_says() {
     assert!(mid > top + 30.0 && bottom > mid + 30.0, "{top} {mid} {bottom}");
 }
 
+/// A merged cell's content sits where the cell says too, in the whole of
+/// its box. The social housing data dictionary's "Sales to sitting
+/// tenants", merged down six rows, is centred there by LibreOffice and was
+/// drawn at the top (#1616). The merged cells here end in different rows.
+#[test]
+fn a_merged_cells_content_sits_where_the_cell_says() {
+    use crate::model::{CellSpan, CellVAlign, VAlign};
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 3, 3);
+    d.table_rows.insert(table, vec![Some(RowHeight { pt: 50.0, exact: false }); 3]);
+    d.table_spans.insert(table, vec![CellSpan { row: 0, col: 0, rows: 2, cols: 1 }, CellSpan { row: 0, col: 1, rows: 3, cols: 1 }]);
+    d.table_valign.insert(table, vec![CellVAlign { row: 0, col: 0, align: VAlign::Center }, CellVAlign { row: 0, col: 1, align: VAlign::Bottom }]);
+    for p in d.paragraphs.iter_mut().filter(|p| p.style.table_cell.is_some()) {
+        p.runs = vec![Run::plain("x")];
+    }
+    let t = lay(&d);
+    // The space above and below a merged cell's line, inside its box.
+    let gaps = |col: u32| {
+        let i = d.paragraphs.iter().position(|p| p.style.table_cell == Some(TableCell { table, row: 0, col })).unwrap();
+        let (top, height) = t.pages[0].items.iter().find_map(|it| match it {
+            Item::Cell { row: 0, col: c, y_pt, height_pt, .. } if *c == col => Some((*y_pt, *height_pt)),
+            _ => None,
+        }).unwrap();
+        let (y, h) = t.pages[0].items.iter().find_map(|it| match it {
+            Item::Line { source: Source::Paragraph(q), top_pt, height_pt, .. } if *q == i => Some((*top_pt, *height_pt)),
+            _ => None,
+        }).unwrap();
+        (y - top, top + height - y - h)
+    };
+    let (above, below) = gaps(0);
+    assert!(above > 30.0 && (above - below).abs() < 1.0, "centred: {above} {below}");
+    let (above, below) = gaps(1);
+    assert!(above > 100.0 && below < 2.0, "at the bottom: {above} {below}");
+}
+
 /// A list item's marker hangs as far before its text as the file says,
 /// else `HANGING_PT`; the text stays where it was.
 #[test]
