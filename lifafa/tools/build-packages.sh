@@ -123,6 +123,7 @@ stage_payload() {
     fi
     cp "$ROOT/LICENSE"                          "$stage/LICENSE"
     msgfmt --desktop --template="$ROOT/data/$APP_ID.desktop" -d "$ROOT/po" -o "$stage/$APP_ID.desktop"
+    cp "$ROOT/data/$APP_ID.Calendar.desktop" "$stage/$APP_ID.Calendar.desktop"
     msgfmt --xml --template="$ROOT/data/$APP_ID.metainfo.xml" -d "$ROOT/po" -o "$stage/$APP_ID.metainfo.xml"
     for po in "$ROOT"/po/*.po; do
         [ -e "$po" ] || continue
@@ -236,6 +237,7 @@ build_deb() {
         binaries+=("$pkg/usr/bin/hylki-proton")
     fi
     install -Dm644 "$stage/$APP_ID.desktop" "$pkg/usr/share/applications/$APP_ID.desktop"
+    install -Dm644 "$stage/$APP_ID.Calendar.desktop" "$pkg/usr/share/applications/$APP_ID.Calendar.desktop"
     install -Dm644 "$stage/$APP_ID.metainfo.xml" "$pkg/usr/share/metainfo/$APP_ID.metainfo.xml"
     for size in 256x256 512x512 scalable symbolic; do
         for f in "$stage/icons/$size"/*; do
