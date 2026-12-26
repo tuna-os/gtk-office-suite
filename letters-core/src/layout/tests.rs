@@ -368,6 +368,48 @@ fn a_continued_merged_cell_and_an_aligned_one_end_together() {
     assert!(((y - top) - (top + height - y - h)).abs() < 1.0, "centred: {y} {h} in {top} {height}");
 }
 
+/// A merged cell running on from the first column has its box there put in
+/// when its rows go on in the second, on the same page: the merged cells
+/// already started in the second column still move their own text. Exact
+/// rows resume nothing, so one can start there before that box goes in.
+#[test]
+fn a_box_put_in_the_first_column_leaves_the_second_columns_cells_their_text() {
+    use crate::model::{CellSpan, CellVAlign, VAlign};
+    let lines = |exact: u32, first: u32, align: Option<VAlign>| {
+        let mut d = doc_of(1, "after");
+        d.page = Some(PageGeometry { columns: 2, column_gap_pt: 18.0, ..PageGeometry::default() });
+        let table = d.insert_table_at(0, 20, 3);
+        let rows = (0..20).map(|r| Some(RowHeight { pt: 50.0, exact: r < exact })).collect();
+        d.table_rows.insert(table, rows);
+        for p in &mut d.paragraphs {
+            if let Some(c) = p.style.table_cell {
+                p.runs = vec![Run::plain(format!("{},{}", c.row, c.col))];
+            }
+        }
+        d.table_spans.insert(table, vec![CellSpan { row: 0, col: 0, rows: 20, cols: 1 }, CellSpan { row: first, col: 1, rows: 3, cols: 1 }]);
+        d.table_valign.insert(table, align.map(|align| CellVAlign { row: first, col: 1, align }).into_iter().collect());
+        lay(&d).pages[0]
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Line { text, top_pt, .. } => Some((text.clone(), *top_pt)),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    // Row 13 is the first of the second column.
+    for (exact, first) in [(14, 13), (15, 14), (16, 15), (20, 14), (0, 13)] {
+        let top = lines(exact, first, None);
+        let centred = lines(exact, first, Some(VAlign::Center));
+        let merged = format!("{first},1");
+        for (text, y) in &centred {
+            // Three 50pt rows and their rules, less one line, halved.
+            let drop = if *text == merged { (150.0 - LINE) / 2.0 } else { 0.0 };
+            assert!((y - top[text] - drop).abs() < 2.0, "{exact} {first}: {text} at {y}, {} unaligned", top[text]);
+        }
+    }
+}
+
 /// A picture or text box in a merged cell moves with its text only when it
 /// hangs from the text, and then stays on the page; one placed from the page
 /// or its margins stays where the file puts it.
@@ -412,6 +454,11 @@ fn a_floating_object_in_an_aligned_merged_cell_moves_only_with_the_text() {
     // 36pt tall, hanging far enough down that the drop would take it off.
     let (_, low, page) = ys(AnchorFrame::Text, 650, Some(VAlign::Bottom));
     assert_eq!(low, vec![page - 36.0; 2], "kept on the page");
+    // Anchored 100pt above its text: off the page from the undropped line,
+    // on it from the centred one.
+    let (line, above, _) = ys(AnchorFrame::Text, -100, Some(VAlign::Center));
+    assert!(line > 100.0);
+    assert_eq!(above, vec![line - 100.0; 2], "as far above the text as the file says");
 }
 
 /// A list item's marker hangs as far before its text as the file says,
