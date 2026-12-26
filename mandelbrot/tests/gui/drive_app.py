@@ -22,6 +22,12 @@ Steps:
   press       press the button with the given name
   choose-room  search a room in the Share to Chat dialog and choose it
   close-window  press Close buttons until the main window is hidden
+  open-file   press "Open File" in the message of the file with the given name
+  answer-warning  press Cancel or "Open Anyway" in the warning before a file
+              is opened
+  absent      fail if something with the given name is showing
+  choose-app  choose an app in the portal's app chooser, if it is showing
+              (exit status 3 if it is not)
 """
 
 import argparse
@@ -549,6 +555,86 @@ def step_close_window(driver, args):
     raise SystemExit("could not close the main window (no Close button or Ctrl+W hid it)")
 
 
+def step_open_file(driver, args):
+    """Press "Open File" of one file: every file message has such a button."""
+    row = driver.wait_for(args.name, named(f"File: {args.name}"), args.timeout)
+    is_open = named("Open File", roles=BUTTON)
+    button = next(
+        (
+            node
+            for node, _ in walk(row)
+            if is_open(node) and is_showing(node) and action_names(node)
+        ),
+        None,
+    )
+    if button is None:
+        driver.dump("missing-open-file-button")
+        raise SystemExit(f"the message of {args.name} has no Open File button")
+    driver.press(button, f"Open File ({args.name})")
+
+
+def step_answer_warning(driver, args):
+    open_anyway = named("Open Anyway", roles=BUTTON)
+    button = driver.wait_for("open-anyway", open_anyway, args.timeout)
+    if args.answer == "cancel":
+        button = nearest_button(button, "Cancel")
+        if button is None:
+            driver.dump("missing-warning-cancel")
+            raise SystemExit("the warning has no Cancel button")
+    driver.press(button, args.answer)
+    driver.wait_gone("warning", open_anyway, args.timeout)
+
+
+def step_absent(driver, args):
+    if driver.find_all(named(args.name)):
+        driver.dump("unexpected")
+        raise SystemExit(f"{args.name!r} is showing")
+
+
+def step_choose_app(driver, args):
+    """Choose the app called `name` in the chooser of the desktop portal.
+
+    The chooser is a window of the portal's backend, not of Mandelbrot. Looks
+    once, as the portal may as well open the default app without asking.
+    """
+    wanted = name_contains(args.name)
+    for app in children(Atspi.get_desktop(0)):
+        if "portal" not in (app.get_name() or "").lower():
+            continue
+        chooser = Driver(app, args.dump_dir)
+        found = chooser.find_all(wanted)
+        if not found:
+            continue
+        log(f"the portal shows an app chooser: {app.get_name()}")
+        chooser.dump("app-chooser")
+        select_row(chooser, found[0])
+        confirm = chooser.wait_for(
+            "chooser-confirm",
+            lambda node: (
+                named("Open", "Select", "Choose", roles=BUTTON)(node) and is_sensitive(node)
+            ),
+            args.timeout,
+        )
+        chooser.press(confirm, "confirm the app")
+        return 0
+    return 3
+
+
+def select_row(driver, node):
+    """Select the list row that holds `node`."""
+    while node is not None and node.get_role_name() not in TOP_LEVEL:
+        parent = node.get_parent()
+        selection = parent.get_selection_iface() if parent is not None else None
+        if selection is not None:
+            selection.select_child(node.get_index_in_parent())
+        if action_names(node):
+            driver.press(node, "app row")
+            return
+        if selection is not None:
+            return
+        node = parent
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -582,6 +668,14 @@ def main():
     choose_room = sub.add_parser("choose-room")
     choose_room.add_argument("name")
     sub.add_parser("close-window")
+    open_file = sub.add_parser("open-file")
+    open_file.add_argument("name")
+    answer_warning = sub.add_parser("answer-warning")
+    answer_warning.add_argument("answer", choices=("cancel", "open"))
+    absent = sub.add_parser("absent")
+    absent.add_argument("name")
+    choose_app = sub.add_parser("choose-app")
+    choose_app.add_argument("name")
     sub.add_parser("dump")
     args = parser.parse_args()
 
@@ -606,6 +700,14 @@ def main():
         step_choose_room(driver, args)
     elif args.step == "close-window":
         step_close_window(driver, args)
+    elif args.step == "open-file":
+        step_open_file(driver, args)
+    elif args.step == "answer-warning":
+        step_answer_warning(driver, args)
+    elif args.step == "absent":
+        step_absent(driver, args)
+    elif args.step == "choose-app":
+        return step_choose_app(driver, args)
     elif args.step == "dump":
         driver.dump("requested")
     return 0
