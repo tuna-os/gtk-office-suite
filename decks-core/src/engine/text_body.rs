@@ -145,6 +145,49 @@ pub struct ParaStyle {
     /// the file states one; `None` is one inch of the model slide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab_size: Option<f64>,
+    /// Explicit tab stops (`a:pPr/a:tabLst/a:tab`), in file order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tab_stops: Vec<TabStop>,
+}
+
+/// One explicit tab stop (`a:tabLst/a:tab`): position in model units
+/// from the paragraph text area, and how text reaching it aligns.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct TabStop {
+    pub pos: f64,
+    pub align: TabAlign,
+}
+
+/// How text at a tab stop aligns (`a:tab algn`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum TabAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+    Decimal,
+}
+
+impl TabAlign {
+    pub fn from_drawingml(v: &str) -> Option<Self> {
+        Some(match v {
+            "l" => TabAlign::Left,
+            "ctr" => TabAlign::Center,
+            "r" => TabAlign::Right,
+            "dec" => TabAlign::Decimal,
+            _ => return None,
+        })
+    }
+    pub fn to_drawingml(self) -> &'static str {
+        match self {
+            TabAlign::Left => "l",
+            TabAlign::Center => "ctr",
+            TabAlign::Right => "r",
+            TabAlign::Decimal => "dec",
+        }
+    }
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -183,6 +226,25 @@ impl ParaStyle {
             Some(size) if size > 0.0 => size.max(Self::MIN_TAB),
             _ => Self::DEFAULT_TAB * file.get(),
         }
+    }
+
+    /// The tab stops a layout sets, in model units up to `width`: the
+    /// paragraph's explicit stops in ascending order, then default stops
+    /// one interval apart after the last of them. With no explicit stop
+    /// this is empty (a layout repeats its single default stop itself).
+    pub fn effective_tab_stops(&self, width: f64) -> Vec<TabStop> {
+        let mut stops = self.tab_stops.clone();
+        stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+        if stops.is_empty() {
+            return stops;
+        }
+        let interval = self.tab_interval();
+        let mut pos = stops.last().expect("non-empty").pos + interval;
+        while pos <= width && stops.len() < 4096 {
+            stops.push(TabStop { pos, align: TabAlign::Left });
+            pos += interval;
+        }
+        stops
     }
 }
 
@@ -803,6 +865,25 @@ mod tests {
         assert_eq!(tab(Some(10.0 / 9525.0)), ParaStyle::MIN_TAB);
         assert_eq!(tab(Some(0.0)), ParaStyle::DEFAULT_TAB);
         assert_eq!(tab(Some(f64::NAN)), ParaStyle::DEFAULT_TAB);
+    }
+
+    /// Explicit stops come first, in order; default stops continue one
+    /// interval apart after the last of them, up to the width given.
+    #[test]
+    fn explicit_tab_stops_are_followed_by_default_stops() {
+        let st = ParaStyle {
+            tab_size: Some(48.0),
+            tab_stops: vec![
+                TabStop { pos: 200.0, align: TabAlign::Right },
+                TabStop { pos: 100.0, align: TabAlign::Left },
+            ],
+            ..Default::default()
+        };
+        let got = st.effective_tab_stops(300.0);
+        let pos: Vec<f64> = got.iter().map(|t| t.pos).collect();
+        assert_eq!(pos, vec![100.0, 200.0, 248.0, 296.0]);
+        assert_eq!(got[1].align, TabAlign::Right);
+        assert!(ParaStyle::default().effective_tab_stops(300.0).is_empty());
     }
 
     #[test]

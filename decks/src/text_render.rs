@@ -8,8 +8,8 @@
 //! marker, and the anchor needs the block's height before anything is drawn.
 
 use crate::canvas::set_styled_text;
-use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs};
-use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, Run, TextBody};
+use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs, FileTextFactor};
+use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, ParaStyle, Run, TabAlign, TextBody};
 use gtk4::{cairo, pango};
 
 /// A layout for slide text on `cr`, its glyphs at their fractional
@@ -25,14 +25,34 @@ fn text_layout(cr: &cairo::Context) -> pango::Layout {
     layout
 }
 
-/// Tab stops every `interval` pixels, as PowerPoint and Impress set them
-/// (`defTabSz`): Pango's own are eight spaces apart.
-fn set_default_tabs(layout: &pango::Layout, interval: f64) {
-    if interval > 0.0 {
+/// Tab stops for a paragraph: its explicit stops (`a:tabLst`, #2992), then
+/// defaults every `defTabSz` interval after the last of them, listed up
+/// to the text width because Pango repeats a TabArray's last gap. With
+/// no explicit stop one default stop repeats, as PowerPoint sets them
+/// (`defTabSz`); Pango's own are eight spaces apart.
+fn set_tabs(layout: &pango::Layout, st: &ParaStyle, scale: f64, width_px: f64, file_factor: FileTextFactor) {
+    let interval = st.tab_interval_in(file_factor) * scale;
+    if interval <= 0.0 {
+        return;
+    }
+    let stops = st.effective_tab_stops(width_px / scale);
+    if stops.is_empty() {
         let mut tabs = pango::TabArray::new(1, false);
         tabs.set_tab(0, pango::TabAlign::Left, (interval * pango::SCALE as f64) as i32);
         layout.set_tabs(Some(&tabs));
+        return;
     }
+    let mut tabs = pango::TabArray::new(stops.len() as i32, false);
+    for (i, stop) in stops.iter().enumerate() {
+        let align = match stop.align {
+            TabAlign::Left => pango::TabAlign::Left,
+            TabAlign::Center => pango::TabAlign::Center,
+            TabAlign::Right => pango::TabAlign::Right,
+            TabAlign::Decimal => pango::TabAlign::Decimal,
+        };
+        tabs.set_tab(i as i32, align, (stop.pos * scale * pango::SCALE as f64) as i32);
+    }
+    layout.set_tabs(Some(&tabs));
 }
 
 /// Whether OpenSymbol is installed and draws `c`: Impress's stand-in for
@@ -758,7 +778,7 @@ fn place_inner(
         layout.set_width((g.text_width / ratio * pango::SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
         layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
-        set_default_tabs(&layout, st.tab_interval_in(body.text_factor) * scale);
+        set_tabs(&layout, st, scale, g.text_width * scale, body.text_factor);
         // The paragraph's own line spacing is set below, once the line's
         // own height is known.
         let fraction = match st.line_spacing {

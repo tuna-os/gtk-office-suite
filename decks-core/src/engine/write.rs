@@ -303,6 +303,17 @@ fn write_para_pr<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, plac
             writer.write_event(Event::Empty(e))?;
         }
     }
+    // CT_TextParagraphProperties order: tabLst follows the bullet.
+    if !st.tab_stops.is_empty() {
+        writer.write_event(Event::Start(BytesStart::new("a:tabLst")))?;
+        for stop in &st.tab_stops {
+            let mut e = BytesStart::new("a:tab");
+            e.push_attribute(("pos", emu(stop.pos).as_str()));
+            e.push_attribute(("algn", stop.align.to_drawingml()));
+            writer.write_event(Event::Empty(e))?;
+        }
+        writer.write_event(Event::End(BytesEnd::new("a:tabLst")))?;
+    }
     writer.write_event(Event::End(BytesEnd::new("a:pPr")))?;
     Ok(())
 }
