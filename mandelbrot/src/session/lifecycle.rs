@@ -109,6 +109,7 @@ impl Session {
                 });
             }
 
+            self.stop_presence_renewal();
             self.set_offline(true);
         }
 
