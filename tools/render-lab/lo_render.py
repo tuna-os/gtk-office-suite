@@ -160,13 +160,16 @@ def to_pdf(src, outdir, profile, app=None, unscale=True):
 
 
 def print_version():
-    """Say in the job log which LibreOffice draws the references. Not a
-    lo-*.txt: those are page text layers."""
+    """Say in the job log which LibreOffice draws the references, and return
+    that line for each fixture's lo-version.log, which the render artifact
+    keeps. Not a lo-*.txt: those are page text layers."""
     try:
         run = subprocess.run([soffice(), "--version"], check=True, capture_output=True, text=True, timeout=60)
-        print(f"lo  {run.stdout.strip()}", flush=True)
+        line = run.stdout.strip()
     except (OSError, subprocess.SubprocessError) as e:
-        print(f"lo  LibreOffice version unknown: {e}", flush=True)
+        line = f"LibreOffice version unknown: {e}"
+    print(f"lo  {line}", flush=True)
+    return line
 
 
 def rasterize(pdf, dest_dir, prefix="lo"):
@@ -206,7 +209,7 @@ def main():
         help="print Tables files at their own print scale and fit (the export lab's printouts), not unscaled",
     )
     args = ap.parse_args()
-    print_version()
+    version = print_version()
 
     manifest = json.load(open(os.path.join(args.fixtures, "manifest.json")))
     profile = tempfile.mkdtemp(prefix="render-lab-lo-")
@@ -216,6 +219,9 @@ def main():
             if args.app and fx["app"] != args.app:
                 continue
             dest = os.path.join(args.out, fx["app"], fx["feature"])
+            os.makedirs(dest, exist_ok=True)
+            with open(os.path.join(dest, "lo-version.log"), "w") as log:
+                log.write(version + "\n")
             try:
                 with timed(args.out, f"{fx['app']}/{fx['feature']}", "reference"):
                     pdf = to_pdf(os.path.join(args.fixtures, fx["file"]), tmp, profile, fx["app"], unscale=not args.keep_print_scale)

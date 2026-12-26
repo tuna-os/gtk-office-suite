@@ -921,13 +921,18 @@ def decks(img):
 
     p = deck()
     p.slide_width, p.slide_height = Emu(12192000), Emu(6858000)
-    for variant in ("exact", "table-alone", "one-column", "plain-style", "rows-grow"):
+    for variant in ("exact", "table-alone", "one-column", "plain-style", "rows-grow",
+                    "title-only", "subtitle-only", "footer-only"):
         s = p.slides.add_slide(p.slide_layouts[6])
         shapes = real_copy()
         table = shapes[2]
         frame = table.find(qn("p:xfrm")).find(qn("a:ext"))
         tbl = next(table.iter(qn("a:tbl")))
-        if variant == "table-alone":
+        # One other shape a slide, in slide 1's order around the table.
+        beside = {"title-only": 0, "subtitle-only": 1, "footer-only": 3}
+        if variant in beside:
+            shapes = [shape for i, shape in enumerate(shapes) if i in (beside[variant], 2)]
+        elif variant == "table-alone":
             shapes = [table]
         elif variant == "one-column":
             for extra in tbl.find(qn("a:tblGrid"))[1:]:
@@ -956,7 +961,9 @@ def decks(img):
          "Slide 2: the table alone. Slide 3: its first column only, the frame as wide. "
          "Slide 4: the 'No Style, Table Grid' style, no header or bands, no cell borders or fills "
          "(so the white header and label text does not show). "
-         "Slide 5: every row stated at 20pt and grown to its text, the frame at the grown height")
+         "Slide 5: every row stated at 20pt and grown to its text, the frame at the grown height. "
+         "Slides 6 to 8: slide 1's table with one other shape: the title, the 'Risk Severity Matrix' "
+         "text box, the footer text box")
 
     # The HR-to-Pay deck's annex tables (#1398): Arial 14pt cells that wrap
     # to two or more lines, with no a:lnSpc of their own. LibreOffice 26.2
