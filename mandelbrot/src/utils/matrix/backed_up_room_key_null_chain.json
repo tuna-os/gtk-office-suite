@@ -1,0 +1,9 @@
+{
+  "algorithm": "m.megolm.v1.aes-sha2",
+  "forwarding_curve25519_key_chain": null,
+  "sender_claimed_keys": {
+    "ed25519": "Qd9UPKgkUHW0oqVnSp3KAKQNvVLxz45A/NSxyl30pKo"
+  },
+  "sender_key": "FlV8Q7vPzDXEPDpPjHbS6oCb1xgbiCVVIJbd4TG4jgc",
+  "session_key": "AQAAAABJRUgAtNFbjKvf0puO9J15n41Y5jdsAg3fjgdS4iWz6JGwF4zC+wnPyaeMraGaLmuwoxdsNX7CBx55UnXhTt8+NBbEwmOYTBxS3blOuMLEeEwzP/xbvvBrg3VfI4QUpVd7/Ae/OL0Bxi4FY7ickZodnMyyqXaUV5P02syjXi7IJnZFSNrchMgfpAWbx0SsE0ePVikqcuEb3DOP/9G+s5Uz"
+}

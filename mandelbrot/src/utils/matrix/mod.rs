@@ -28,6 +28,8 @@ use ruma::{
 };
 use thiserror::Error;
 
+#[cfg(test)]
+mod backed_up_room_key;
 pub(crate) mod ext_traits;
 mod media_message;
 pub(crate) mod utd;
