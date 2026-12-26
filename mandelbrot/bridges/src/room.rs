@@ -389,9 +389,6 @@ pub struct FileFeatures {
     /// limit).
     #[serde(default)]
     pub max_duration: Option<u64>,
-    /// File feature fields not yet used by the UI.
-    #[serde(flatten)]
-    pub other: BTreeMap<String, serde_json::Value>,
 }
 
 impl FileFeatures {
