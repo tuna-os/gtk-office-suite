@@ -813,6 +813,8 @@ fn runs_of(tx_body: &Node, links: &std::collections::HashMap<String, String>, th
                 style.letter_spacing_cpt = rpr.attr("spc").and_then(|v| v.parse().ok()).filter(|s| *s != 0);
                 // The run's own colour: over the style's header white.
                 style.color = rpr.child("a:solidFill").and_then(|f| first_color(f, theme, None)).map(|c| c.to_hex().to_lowercase());
+                style.highlight_color = rpr.child("a:highlight").and_then(|h| first_color(h, theme, None)).map(|c| c.to_hex().to_lowercase());
+                style.highlight = style.highlight_color.is_some();
                 if let Some(sz) = rpr.attr("sz").and_then(|v| v.parse::<u32>().ok()) {
                     style.font_size_hp = Some((sz / 50) as u16);
                 }

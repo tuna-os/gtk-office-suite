@@ -596,6 +596,10 @@ pub fn set_styled_text(
         if let Some((r, g, b)) = run.style.color.as_deref().and_then(hex_rgb16) {
             add(pango::AttrColor::new_foreground(r, g, b).into());
         }
+        // pptx `a:highlight`: a band behind the run's own glyphs.
+        if let Some((r, g, b)) = run.style.highlight_color.as_deref().and_then(hex_rgb16) {
+            add(pango::AttrColor::new_background(r, g, b).into());
+        }
     }
     hang_trailing_spaces(&attrs, &buf);
     layout.set_text(&buf);
@@ -2530,6 +2534,23 @@ mod font_tests {
         assert_eq!((fg[0].start_index(), fg[0].end_index()), (6, 9), "only the red run");
         assert_eq!(hex_rgb16("#0000c8"), Some((0, 0, 0xC8 * 257)));
         assert_eq!(hex_rgb16("bad"), None);
+    }
+
+    #[test]
+    fn a_highlighted_run_alone_gets_a_background() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let marked = RunStyle { highlight: true, highlight_color: Some("b2e0f1".into()), ..Default::default() };
+        let runs = vec![Run::plain("one "), Run { text: "two".into(), style: marked }, Run::plain(" three")];
+        set_styled_text(&layout, "one two three", &runs, 1.0);
+        let attrs = layout.attributes().expect("attributes set").attributes();
+        let bg: Vec<_> = attrs.iter().filter(|a| a.type_() == pango::AttrType::Background).collect();
+        assert_eq!(bg.len(), 1);
+        let c = bg[0].downcast_ref::<pango::AttrColor>().unwrap().color();
+        assert_eq!((c.red(), c.green(), c.blue()), (0xB2 * 257, 0xE0 * 257, 0xF1 * 257));
+        assert_eq!((bg[0].start_index(), bg[0].end_index()), (4, 7));
+        assert!(!attrs.iter().any(|a| a.type_() == pango::AttrType::Foreground));
     }
 
     /// A run's typeface reaches the layout as a family attribute over

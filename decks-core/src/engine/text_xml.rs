@@ -50,6 +50,8 @@ pub(crate) struct RunProps {
     strike: Option<bool>,
     /// `RRGGBB`, lower case.
     color: Option<String>,
+    /// `a:highlight`, `RRGGBB`, lower case.
+    highlight: Option<String>,
     /// The Latin typeface, theme references resolved.
     latin: Option<String>,
     /// `cap`: "all", "small" or "none".
@@ -64,7 +66,7 @@ pub(crate) struct RunProps {
 impl RunProps {
     fn over(&mut self, top: &RunProps) {
         macro_rules! take { ($($f:ident),*) => { $( if top.$f.is_some() { self.$f = top.$f.clone(); } )* } }
-        take!(sz, b, i, u, strike, color, latin, cap, baseline, spc);
+        take!(sz, b, i, u, strike, color, highlight, latin, cap, baseline, spc);
     }
 
     fn of(rpr: &Node, theme: &Theme) -> RunProps {
@@ -79,6 +81,7 @@ impl RunProps {
                 .child("a:solidFill")
                 .and_then(|f| first_color(f, theme, None))
                 .map(|c| c.to_hex().to_lowercase()),
+            highlight: rpr.child("a:highlight").and_then(|h| first_color(h, theme, None)).map(|c| c.to_hex().to_lowercase()),
             latin: rpr.child("a:latin").and_then(|l| l.attr("typeface")).and_then(|t| theme.typeface(t)),
             cap: rpr.attr("cap").map(str::to_string),
             baseline: rpr.attr("baseline").and_then(|v| v.parse().ok()),
@@ -103,6 +106,8 @@ impl RunProps {
             // rounding that to 20 pt first read it back as 18.14 pt.
             font_size_cpt: self.sz.filter(|s| !s.is_multiple_of(50)),
             color: self.color.clone(),
+            highlight: self.highlight.is_some(),
+            highlight_color: self.highlight.clone(),
             font_family: self.latin.clone(),
             caps: self.cap.as_deref() == Some("all"),
             small_caps: self.cap.as_deref() == Some("small"),
@@ -831,6 +836,17 @@ mod tests {
         let (x, y) = (got[0].runs[0].style(), got[0].runs[1].style());
         assert_eq!((x.font_size_hp, x.bold, x.color.as_deref()), (Some(20), true, Some("c80000")));
         assert_eq!((y.font_size_hp, y.bold), (Some(64), false), "the next run is back to the level's defaults");
+    }
+
+    #[test]
+    fn a_highlight_colours_its_own_run_only() {
+        let got = resolve(&sp(
+            "",
+            r#"<a:p><a:r><a:t>a </a:t></a:r><a:r><a:rPr><a:highlight><a:srgbClr val="B2E0F1"/></a:highlight></a:rPr><a:t>b</a:t></a:r><a:r><a:t> c</a:t></a:r></a:p>"#,
+        ));
+        let looks: Vec<_> = got[0].runs.iter().map(|r| (r.style().highlight, r.style().highlight_color)).collect();
+        assert_eq!(looks, [(false, None), (true, Some("b2e0f1".into())), (false, None)]);
+        assert_eq!(got[0].runs[1].style().color, got[0].runs[0].style().color, "the text colour is unchanged");
     }
 
     /// Office's themes set body text at 90% (`a:lnSpc`), which every
