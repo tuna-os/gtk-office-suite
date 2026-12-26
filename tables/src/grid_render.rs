@@ -221,9 +221,6 @@ fn draw_sort_arrow(cr: &Context, cx: f64, cy: f64, dir: SortDirection, color: (f
 }
 
 
-/// A cell's value through its number format, in a bounded Pango layout
-/// clipped to `rect` (x, y, w, h). Clipping and ellipsizing keep long values
-/// inside their cell; the text sits at the top, as the grid always drew it.
 /// Space between a cell's left edge and left-aligned text, and between
 /// right-aligned text and its right edge. Measured on Calc's print of the
 /// render lab's fixtures (tables/values, tables/fills): left-aligned text
@@ -1258,7 +1255,7 @@ pub fn printed_extent(sheet: &SheetModel, scroll_x: f64, scroll_y: f64) -> Optio
         layout.set_ellipsize(EllipsizeMode::None);
         layout.set_width(-1);
         let text_w = layout.size().0 as f64 / pango::SCALE as f64;
-        CELL_PAD_LEFT + sheet.styles[r][c].indent as f64 * INDENT_PX + text_w
+        CELL_PAD_LEFT + indent_px(&cr, sheet, sheet.styles[r][c].indent) + text_w
     })
 }
 
