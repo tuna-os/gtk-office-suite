@@ -1,8 +1,9 @@
 //! The Planning Inspectorate hyperlink reduction (#1328): a long underlined
 //! link in B11, wider than column B, with empty cells to its right. Pins the
 //! reader and `Sheet::overflow_span` so the text spills instead of clipping.
-//! The fixture is hand-written to match
-//! `tables/hyperlink-overflow-unheaded` (widths 24/18, labels in A1/A4/A7/A10).
+//! The checked-in xlsx is the original, longer-link reduction (widths 24/18,
+//! labels in A1/A4/A7/A10). It no longer mirrors the render-lab fixture
+//! `tables/hyperlink-overflow-unheaded`.
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
