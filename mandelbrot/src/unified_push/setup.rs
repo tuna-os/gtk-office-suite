@@ -33,6 +33,11 @@ pub(crate) fn gateway_url(input: &str) -> Result<Option<Url>, InvalidGateway> {
         .ok_or(InvalidGateway)
 }
 
+/// Whether the user has selected a distributor and an HTTPS gateway.
+pub(crate) fn can_enable_push(distributor: Option<&str>, gateway: &str) -> bool {
+    distributor.is_some() && gateway_url(gateway).is_ok_and(|url| url.is_some())
+}
+
 /// The HTTP pusher that makes the homeserver send pushes to `endpoint` through
 /// `gateway`, with event IDs only: never the content of a message.
 pub(crate) fn pusher(
@@ -56,8 +61,6 @@ pub(crate) fn pusher(
 }
 
 /// The bus names of the distributors that run or can be started.
-// Only the tests call this until there is a UI to turn push on (#3175).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn distributors(
     connection: &gio::DBusConnection,
 ) -> Result<Vec<String>, glib::Error> {

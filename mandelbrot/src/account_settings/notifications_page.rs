@@ -12,6 +12,7 @@ use crate::{
         NotificationsSettings, is_shared, shared_settings,
     },
     spawn, toast,
+    unified_push::{lifecycle, setup},
     utils::{BoundObjectWeakRef, PlaceholderObject, SingleItemListModel},
 };
 
@@ -84,6 +85,14 @@ mod imp {
         #[template_child]
         background_row: TemplateChild<SwitchLoadingRow>,
         #[template_child]
+        push_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        push_distributor_row: TemplateChild<adw::ComboRow>,
+        #[template_child]
+        push_gateway_row: TemplateChild<adw::EntryRow>,
+        #[template_child]
+        push_row: TemplateChild<SwitchLoadingRow>,
+        #[template_child]
         global: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
         policy_group: TemplateChild<adw::PreferencesGroup>,
@@ -108,6 +117,9 @@ mod imp {
         /// Whether the background section is busy.
         #[property(get)]
         background_loading: Cell<bool>,
+        /// Whether the push section is busy.
+        #[property(get)]
+        push_loading: Cell<bool>,
         /// Whether the global section is busy.
         #[property(get)]
         global_loading: Cell<bool>,
@@ -115,6 +127,11 @@ mod imp {
         #[property(get = Self::global_setting, set = Self::set_global_setting)]
         global_setting: PhantomData<String>,
         background_setting_handler: RefCell<Option<glib::SignalHandlerId>>,
+        push_distributors: RefCell<Vec<String>>,
+        available_push_distributors: RefCell<Vec<String>>,
+        push_distributor_found: Cell<bool>,
+        push_enabled: Cell<bool>,
+        push_load_generation: Cell<u64>,
     }
 
     #[glib::object_subclass]
@@ -149,6 +166,7 @@ mod imp {
             );
 
             self.update_background();
+            self.update_push_controls();
             let handler = Application::default().settings().connect_changed(
                 Some(SETTINGS_KEY_RUN_IN_BACKGROUND),
                 clone!(
@@ -252,6 +270,30 @@ mod imp {
             }
 
             self.update_account();
+            if notifications_settings.is_some() {
+                let generation = self.push_load_generation.get().wrapping_add(1);
+                self.push_load_generation.set(generation);
+                spawn!(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    async move {
+                        imp.load_push_settings(generation).await;
+                    }
+                ));
+            } else {
+                self.push_load_generation
+                    .set(self.push_load_generation.get().wrapping_add(1));
+                self.push_enabled.set(false);
+                self.push_row.set_is_active(false);
+                self.push_gateway_row.set_text("");
+                self.push_distributors.replace(Vec::new());
+                self.available_push_distributors.replace(Vec::new());
+                self.push_distributor_found.set(false);
+                self.push_distributor_row
+                    .set_model(Some(&gtk::StringList::new(&[] as &[&str])));
+                self.set_push_loading(false);
+                self.update_push_controls();
+            }
             self.obj().notify_notifications_settings();
         }
 
@@ -334,6 +376,237 @@ mod imp {
             self.background_row.set_is_active(enabled);
             self.background_row
                 .set_sensitive(!self.background_loading.get());
+        }
+
+        /// Load the saved state and the distributors available on the bus.
+        async fn load_push_settings(&self, generation: u64) {
+            let Some(settings) = self.notifications_settings.obj() else {
+                return;
+            };
+            let Some(session) = settings.session() else {
+                return;
+            };
+            let session_id = session.session_id();
+            let app = Application::default();
+            let (preferred_distributor, preferred_gateway) =
+                session.settings().unified_push_settings();
+            let saved = app
+                .push_registrations()
+                .borrow()
+                .settings_for_session(&session_id);
+            self.set_push_loading(true);
+
+            let mut distributors = if let Some(connection) = app.dbus_connection() {
+                match setup::distributors(&connection).await {
+                    Ok(distributors) => distributors,
+                    Err(error) => {
+                        warn!("Could not find UnifiedPush distributors: {error}");
+                        Vec::new()
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+            if generation != self.push_load_generation.get() {
+                return;
+            }
+            self.restore_push_settings(
+                distributors,
+                preferred_distributor,
+                preferred_gateway,
+                saved,
+            );
+            self.set_push_loading(false);
+            self.update_push_controls();
+        }
+
+        fn restore_push_settings(
+            &self,
+            mut distributors: Vec<String>,
+            preferred_distributor: String,
+            preferred_gateway: String,
+            saved: Option<crate::unified_push::PushSettings>,
+        ) {
+            self.push_distributor_found.set(!distributors.is_empty());
+            self.available_push_distributors
+                .replace(distributors.clone());
+
+            let selected_distributor = saved
+                .as_ref()
+                .map(|saved| saved.distributor.as_str())
+                .or_else(|| {
+                    (!preferred_distributor.is_empty()).then_some(preferred_distributor.as_str())
+                });
+            let saved_distributor = saved
+                .as_ref()
+                .map(|saved| saved.distributor.as_str())
+                .unwrap_or(&preferred_distributor);
+            if !saved_distributor.is_empty()
+                && !distributors.iter().any(|name| name == saved_distributor)
+            {
+                distributors.push(saved_distributor.to_owned());
+            }
+
+            let labels: Vec<_> = distributors.iter().map(String::as_str).collect();
+            self.push_distributor_row
+                .set_model(Some(&gtk::StringList::new(&labels)));
+            self.push_distributors.replace(distributors);
+            let selected = selected_distributor
+                .and_then(|name| {
+                    self.push_distributors
+                        .borrow()
+                        .iter()
+                        .position(|distributor| distributor == name)
+                })
+                .and_then(|position| u32::try_from(position).ok())
+                .unwrap_or(u32::MAX);
+            self.push_distributor_row.set_selected(selected);
+            self.push_gateway_row.set_text(
+                saved
+                    .as_ref()
+                    .map_or(preferred_gateway.as_str(), |saved| saved.gateway.as_str()),
+            );
+            let enabled = saved.as_ref().is_some_and(|saved| saved.enabled);
+            self.push_enabled.set(enabled);
+            self.push_row.set_is_active(enabled);
+
+            let description = if self.push_distributor_found.get() {
+                gettext(
+                    "Push is off by default. Choose a distributor and an HTTPS gateway to enable it.",
+                )
+            } else {
+                gettext(
+                    "No UnifiedPush distributor was found. Start or install one to enable push notifications.",
+                )
+            };
+            self.push_group.set_description(Some(&description));
+        }
+
+        /// Update push control sensitivity after a selection or URL change.
+        #[template_callback]
+        fn update_push_controls(&self) {
+            let enabled = self.push_enabled.get();
+            let loading = self.push_loading.get();
+            let distributor = self.selected_push_distributor();
+            let distributor_available = distributor.as_ref().is_some_and(|distributor| {
+                self.available_push_distributors
+                    .borrow()
+                    .contains(distributor)
+            });
+            if !loading
+                && !enabled
+                && let Some(settings) = self.notifications_settings.obj()
+                && let Some(session) = settings.session()
+            {
+                session.settings().set_unified_push_settings(
+                    distributor.clone().unwrap_or_default(),
+                    self.push_gateway_row.text().to_string(),
+                );
+            }
+            let can_enable = distributor_available
+                && setup::can_enable_push(distributor.as_deref(), &self.push_gateway_row.text());
+            self.push_distributor_row
+                .set_sensitive(!loading && !enabled && self.push_distributor_found.get());
+            self.push_gateway_row.set_sensitive(!loading && !enabled);
+            self.push_row
+                .set_sensitive(!loading && (enabled || can_enable));
+        }
+
+        fn selected_push_distributor(&self) -> Option<String> {
+            let position = usize::try_from(self.push_distributor_row.selected()).ok()?;
+            self.push_distributors.borrow().get(position).cloned()
+        }
+
+        fn set_push_loading(&self, loading: bool) {
+            self.push_loading.set(loading);
+            self.obj().notify_push_loading();
+        }
+
+        fn reset_push_after_failure(&self) {
+            self.push_enabled.set(false);
+            self.push_row.set_is_active(false);
+        }
+
+        /// Enable or disable push for the current session.
+        #[template_callback]
+        async fn set_push_enabled(&self) {
+            if self.push_loading.get() {
+                return;
+            }
+
+            let enabled = self.push_row.is_active();
+            if enabled == self.push_enabled.get() {
+                return;
+            }
+
+            let Some(settings) = self.notifications_settings.obj() else {
+                self.push_row.set_is_active(false);
+                self.update_push_controls();
+                return;
+            };
+            let Some(session) = settings.session() else {
+                self.push_row.set_is_active(false);
+                self.update_push_controls();
+                return;
+            };
+
+            let app = Application::default();
+            let session_id = session.session_id();
+            let client = session.client();
+            let registrations = app.push_registrations();
+            self.set_push_loading(true);
+
+            if enabled {
+                let distributor = self.selected_push_distributor();
+                let gateway = self.push_gateway_row.text();
+                let Some(distributor) = distributor.filter(|distributor| {
+                    self.available_push_distributors
+                        .borrow()
+                        .contains(distributor)
+                        && setup::can_enable_push(Some(distributor), &gateway)
+                }) else {
+                    self.push_row.set_is_active(false);
+                    self.set_push_loading(false);
+                    self.update_push_controls();
+                    return;
+                };
+                let Some(connection) = app.dbus_connection() else {
+                    toast!(self.obj(), gettext("Could not enable push notifications"));
+                    self.reset_push_after_failure();
+                    self.set_push_loading(false);
+                    self.update_push_controls();
+                    return;
+                };
+
+                let data_dir = crate::utils::DataType::Persistent
+                    .dir_path()
+                    .join(&session_id);
+                if lifecycle::enable(
+                    &connection,
+                    registrations,
+                    &client,
+                    &session_id,
+                    &data_dir,
+                    &distributor,
+                    &gateway,
+                )
+                .await
+                .is_err()
+                {
+                    warn!("Could not enable UnifiedPush for this session");
+                    toast!(self.obj(), gettext("Could not enable push notifications"));
+                    self.reset_push_after_failure();
+                } else {
+                    self.push_enabled.set(true);
+                }
+            } else {
+                let connection = app.dbus_connection();
+                lifecycle::disable(connection.as_ref(), registrations, &client, &session_id).await;
+                self.push_enabled.set(false);
+            }
+
+            self.set_push_loading(false);
+            self.update_push_controls();
         }
 
         /// Set the loading state of the background row.
@@ -678,5 +951,82 @@ mod tests {
     fn policy_row_is_hidden_without_the_schema() {
         let (group, _row) = policy_row(None);
         assert!(!group.get_visible());
+    }
+
+    #[gtk::test]
+    fn failed_push_enable_returns_the_switch_to_off() {
+        let settings = glib::Object::builder::<NotificationsSettings>().build();
+        let page = NotificationsPage::new(&settings);
+        page.imp().set_push_loading(true);
+        page.imp().push_enabled.set(true);
+        page.imp().push_row.set_is_active(true);
+
+        page.imp().reset_push_after_failure();
+
+        assert!(!page.imp().push_row.is_active());
+        assert!(!page.imp().push_enabled.get());
+    }
+
+    #[gtk::test]
+    fn push_switch_is_insensitive_without_a_distributor() {
+        let settings = glib::Object::builder::<NotificationsSettings>().build();
+        let page = NotificationsPage::new(&settings);
+        page.imp().set_push_loading(true);
+        page.imp()
+            .restore_push_settings(Vec::new(), String::new(), String::new(), None);
+        page.imp().set_push_loading(false);
+        page.imp().update_push_controls();
+
+        assert!(!page.imp().push_row.is_sensitive());
+        assert_eq!(
+            page.imp().push_group.description().unwrap(),
+            gettext(
+                "No UnifiedPush distributor was found. Start or install one to enable push notifications."
+            )
+        );
+    }
+
+    #[gtk::test]
+    fn push_switch_is_insensitive_with_an_invalid_gateway() {
+        let settings = glib::Object::builder::<NotificationsSettings>().build();
+        let page = NotificationsPage::new(&settings);
+        page.imp().set_push_loading(true);
+        page.imp().restore_push_settings(
+            vec!["org.unifiedpush.Distributor.test".to_owned()],
+            "org.unifiedpush.Distributor.test".to_owned(),
+            "http://gateway.example.org".to_owned(),
+            None,
+        );
+        page.imp().set_push_loading(false);
+        page.imp().update_push_controls();
+
+        assert!(!page.imp().push_row.is_sensitive());
+    }
+
+    #[gtk::test]
+    fn saved_push_settings_are_shown_when_the_page_opens() {
+        let settings = glib::Object::builder::<NotificationsSettings>().build();
+        let page = NotificationsPage::new(&settings);
+        page.imp().set_push_loading(true);
+
+        page.imp().restore_push_settings(
+            vec!["org.unifiedpush.Distributor.test".to_owned()],
+            String::new(),
+            String::new(),
+            Some(crate::unified_push::PushSettings {
+                enabled: true,
+                distributor: "org.unifiedpush.Distributor.test".to_owned(),
+                gateway: "https://gateway.example.org".to_owned(),
+            }),
+        );
+        page.imp().set_push_loading(false);
+        page.imp().update_push_controls();
+
+        assert!(page.imp().push_row.is_active());
+        assert_eq!(page.imp().push_distributor_row.selected(), 0);
+        assert_eq!(
+            page.imp().push_gateway_row.text(),
+            "https://gateway.example.org"
+        );
     }
 }

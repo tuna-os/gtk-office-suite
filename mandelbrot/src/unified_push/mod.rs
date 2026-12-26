@@ -82,6 +82,14 @@ pub(crate) struct Registration {
     disabled: bool,
 }
 
+/// The saved registration details needed by Account Settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PushSettings {
+    pub(crate) enabled: bool,
+    pub(crate) distributor: String,
+    pub(crate) gateway: String,
+}
+
 impl Registration {
     /// The push key that the pusher of this registration should have.
     fn target(&self) -> Option<&str> {
@@ -204,6 +212,20 @@ impl Registrations {
             .values()
             .find(|r| r.session_id == session_id)
             .cloned()
+    }
+
+    /// Settings for the session, including a disabled registration whose
+    /// pusher still needs deleting.
+    pub(crate) fn settings_for_session(&self, session_id: &str) -> Option<PushSettings> {
+        let registration = self
+            .by_token
+            .values()
+            .find(|registration| registration.session_id == session_id)?;
+        Some(PushSettings {
+            enabled: !registration.disabled,
+            distributor: registration.distributor.clone(),
+            gateway: registration.gateway.clone(),
+        })
     }
 
     /// The lock of the pushers of the session `session_id`.
