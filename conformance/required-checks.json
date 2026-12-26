@@ -126,6 +126,8 @@
      "reason": "Path-filtered like the rest of collab-apps.yml (RFC-0005 option B); it reports nothing on other pull requests, so requiring it would block them forever. Compiles matrix-sdk and rustls in the sidecar's own workspace, and runs `cargo deny check advisories licenses` on collab/Cargo.lock, which the product's `advisories` job does not read."},
     {"workflow": ".github/workflows/collab-apps.yml", "job": "advisories", "policy": "optional",
      "reason": "Runs only on the daily schedule, so a new advisory against collab/Cargo.lock or collab/headless/Cargo.lock shows without a change here; on a pull request it is skipped, and the `sidecar` job runs the same two `cargo deny check advisories licenses` steps when a collab path changed."},
+    {"workflow": ".github/workflows/chat-share-flatpak.yml", "job": "hand-over", "policy": "optional",
+     "reason": "Path-filtered to the Share to Chat hand-over, the manifests it takes permissions from, its script and its own workflow (#3279); it reports nothing on other pull requests, so requiring it would block them forever. Runs stand-in Flatpaks and a real Documents portal in a privileged container."},
     {"workflow": ".github/workflows/lifafa.yml", "job": "build", "policy": "optional",
      "reason": "Path-filtered to lifafa/, deny.toml and its own workflow (#1986): Lifafa is its own cargo workspace and lock, so it reports nothing on other pull requests and requiring it would block them forever."},
     {"workflow": ".github/workflows/lifafa.yml", "job": "advisories", "policy": "optional",
