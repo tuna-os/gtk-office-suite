@@ -100,9 +100,37 @@ prefixes to keep.
 two chunks of 500, on the IMAP worker. A keyword change cannot alter what a
 body fetch returns. The fix is one line:
 `| MailRequest::SetKeywordMany { .. }` beside `SetKeyword`, with a test that
-`reorder_reader_loads` puts a `LoadBody` ahead of a queued chunk.
+`reorder_reader_loads` puts a `LoadBody` ahead of a queued chunk. The line is
+in `lifafa/src/worker/preempt.rs`; the test
+`a_body_overtakes_a_sweeps_tag_chunks` is in
+`lifafa/src/worker/preempt/reader_tests.rs`.
 
-- **Touchpoints it would remove:** `src/worker/preempt.rs`.
+- **Touchpoints it would remove:** `src/worker/preempt.rs`,
+  `src/worker/preempt/reader_tests.rs`.
+
+Body:
+
+> A body load can pass a queued `SetKeywordMany` chunk because keyword changes
+> do not change message contents. The regression test
+> `a_body_overtakes_a_sweeps_tag_chunks` verifies that the body load moves
+> ahead while the queued chunks keep their order.
+>
+> Verified: `rustfmt --check --edition 2021
+> src/worker/preempt/reader_tests.rs` passes. The focused test did not run
+> because this environment lacks the `poppler-glib` development files needed
+> to build.
+>
+> Not verified: test execution or behavior against a live mail server.
+
+To carry only these changes from the suite checkout to an upstream clone, use
+the diff command, keep only the `SetKeywordMany` hunk and the new test in
+`/tmp/set-keyword-many.patch`, then apply that selected patch in the upstream
+checkout:
+
+```sh
+git diff --relative=lifafa 58225a35^ -- lifafa/src/worker/preempt.rs lifafa/src/worker/preempt/reader_tests.rs > /tmp/set-keyword-many.diff
+git apply /tmp/set-keyword-many.patch
+```
 
 ## Opened
 
