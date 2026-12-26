@@ -74,6 +74,8 @@ fn the_pusher_sends_event_ids_only() {
 
 const DISTRIBUTOR: &str = "org.unifiedpush.Distributor.test";
 const ACTIVATABLE_DISTRIBUTOR: &str = "org.unifiedpush.Distributor.activatable";
+/// A distributor that runs, but that the bus cannot start.
+const RUNNING_DISTRIBUTOR: &str = "org.unifiedpush.Distributor.running";
 
 const DISTRIBUTOR_XML: &str = r#"<node>
   <interface name="org.unifiedpush.Distributor1">
@@ -116,8 +118,8 @@ struct Fixture {
 
 impl Fixture {
     fn new(dir: &Path) -> Self {
-        // Distributors that the bus can start: one that does not run, and the
-        // one that does.
+        // Distributors that the bus can start: one that does not run, and one
+        // that does.
         for name in [ACTIVATABLE_DISTRIBUTOR, DISTRIBUTOR] {
             std::fs::write(
                 dir.join(format!("{name}.service")),
@@ -168,19 +170,21 @@ impl Fixture {
             })
             .build()
             .unwrap();
-        distributor
-            .call_sync(
-                Some("org.freedesktop.DBus"),
-                "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
-                "RequestName",
-                Some(&(DISTRIBUTOR, 0u32).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            )
-            .unwrap();
+        for name in [DISTRIBUTOR, RUNNING_DISTRIBUTOR] {
+            distributor
+                .call_sync(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    "org.freedesktop.DBus",
+                    "RequestName",
+                    Some(&(name, 0u32).to_variant()),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    -1,
+                    gio::Cancellable::NONE,
+                )
+                .unwrap();
+        }
 
         Self {
             app,
@@ -270,7 +274,7 @@ fn a_distributor_is_found_by_name_and_gets_register_and_unregister() {
     run(async |f| {
         assert_eq!(
             distributors(&f.app).await.unwrap(),
-            [ACTIVATABLE_DISTRIBUTOR, DISTRIBUTOR]
+            [ACTIVATABLE_DISTRIBUTOR, RUNNING_DISTRIBUTOR, DISTRIBUTOR]
         );
 
         register(&f.app, DISTRIBUTOR, "org.example.App", "token", "Account")

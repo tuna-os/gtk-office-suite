@@ -867,7 +867,7 @@ fn application_waits_for_the_reply() {
 }
 
 /// Call `Message` on the `UnifiedPush` connector of the application, as a
-/// distributor does, and return the targets `push-notification` got.
+/// distributor does, and check the targets that `push-notification` gets.
 ///
 /// The application is what exports the connector, so this goes through its
 /// registration on the bus.
@@ -928,8 +928,10 @@ fn application_starts_when_the_connector_cannot_be_exported() {
         r#"<node><interface name="org.unifiedpush.Connector1"/></node>"#,
     )
     .unwrap();
-    let _taken = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
-        .unwrap()
+    // GIO only holds a shared connection weakly: keep it, or the application
+    // gets a new one, where the place is free.
+    let connection = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
+    let _taken = connection
         .register_object(
             "/org/unifiedpush/Connector",
             &node.lookup_interface("org.unifiedpush.Connector1").unwrap(),
@@ -937,7 +939,9 @@ fn application_starts_when_the_connector_cannot_be_exported() {
         .build()
         .unwrap();
 
-    application().register(gio::Cancellable::NONE).unwrap();
+    let app = application();
+    app.register(gio::Cancellable::NONE).unwrap();
+    assert_eq!(app.dbus_connection(), Some(connection));
 }
 
 /// Run the application until it ends by itself, with a push for the given
