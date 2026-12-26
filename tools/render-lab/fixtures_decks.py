@@ -1042,11 +1042,11 @@ def decks(img):
 
     # Reduced from the adults' People and Nature Survey infographic
     # (https://www.gov.uk/government/statistics/the-people-and-nature-survey-for-england-data-tables-and-publications-from-adults-survey-year-3-april-2022-march-2023-official-statistics,
-    # decks/real-infographic-for-the-adults-people-and-nature-sur): 18 of its
-    # charts are thin doughnuts (holeSize 87, no labels or legend) whose
-    # slices take theme colours, one with a lumMod (bg2 at 85%), on no chart
-    # background. A static read of the file found nothing else unsupported,
-    # so this is the feature most likely behind its ink and colour gap.
+    # decks/real-infographic-for-the-adults-people-and-nature-sur): its
+    # doughnuts use holeSize 87, but LibreOffice 26.2 draws a 50% hole whatever
+    # the file says, while Decks follows the file. This fixture uses 50% to
+    # compare ring size, arc and colours. The slices have no labels or legend,
+    # take theme colours (one with a lumMod, bg2 at 85%), and no chart background.
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     data = CategoryChartData()
@@ -1065,9 +1065,9 @@ def decks(img):
     pts[1].format.fill.fore_color.theme_color = MSO_THEME_COLOR.BACKGROUND_2
     pts[1].format.fill.fore_color.brightness = -0.15
     hole = chart._chartSpace.xpath(".//c:holeSize")[0]
-    hole.set("val", "87")
+    hole.set("val", "50")
     save(p, "chart-doughnut-thin-theme-colours",
-         "A thin doughnut ring (hole 87%): a 65% accent-colour arc from 12 o'clock clockwise, the other 35% the theme's background-2 colour darkened 15%, no labels or legend")
+         "A doughnut ring (hole 50%): a 65% accent-colour arc from 12 o'clock clockwise, the other 35% the theme's background-2 colour darkened 15%, no labels or legend")
 
     # Deep shrink-to-fit (#1401): slide 12 of a real deck has two side by
     # side normAutofit boxes of long paragraphs stored at fontScale 47.5%,

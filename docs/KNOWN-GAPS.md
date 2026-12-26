@@ -105,5 +105,8 @@ not listed above:
   in every tier) looked like the same kind but is not: the title runs beside
   a logo that Word wraps tightly to its outline (#2507 reads ODF contour
   wrap; Word's tight-wrap polygons are #2513).
+- Decks draws a doughnut's hole at the file's `c:holeSize`, while LibreOffice
+  26.2 draws a 50% hole. The `decks/chart-doughnut-thin-theme-colours` fixture
+  uses a 50% hole to compare ring size, arc and colours; the real deck uses 87%.
 - A Tier C capture is a window, not a page: Tables shows the grid on screen
   where LibreOffice prints a page (`compare.py` `window_to_page`).
