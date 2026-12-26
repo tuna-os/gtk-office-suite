@@ -23,11 +23,11 @@ pub(crate) struct StoredSessionSettings {
     #[serde(default, skip_serializing_if = "IndexSet::is_empty")]
     explore_custom_servers: IndexSet<OwnedServerName>,
 
-    /// The user's UnifiedPush distributor choice, even while push is off.
+    /// The user's `UnifiedPush` distributor choice, even while push is off.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     unified_push_distributor: String,
 
-    /// The user's UnifiedPush gateway choice, even while push is off.
+    /// The user's `UnifiedPush` gateway choice, even while push is off.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     unified_push_gateway: String,
 
@@ -380,7 +380,7 @@ impl SessionSettings {
         session_list_settings().save();
     }
 
-    /// The saved UnifiedPush distributor and gateway choices.
+    /// The saved `UnifiedPush` distributor and gateway choices.
     pub(crate) fn unified_push_settings(&self) -> (String, String) {
         let settings = self.imp().stored_settings.borrow();
         (
@@ -389,7 +389,7 @@ impl SessionSettings {
         )
     }
 
-    /// Save the UnifiedPush distributor and gateway choices.
+    /// Save the `UnifiedPush` distributor and gateway choices.
     pub(crate) fn set_unified_push_settings(&self, distributor: String, gateway: String) {
         let mut settings = self.imp().stored_settings.borrow_mut();
         if settings.unified_push_distributor == distributor
@@ -567,8 +567,8 @@ mod tests {
     fn unified_push_choices_are_empty_by_default_and_survive_restore() {
         let defaults: StoredSessionSettings =
             serde_json::from_str(r#"{"version":1}"#).expect("settings are valid");
-        assert!(defaults.unified_push_distributor.is_empty());
-        assert!(defaults.unified_push_gateway.is_empty());
+        assert_eq!(defaults.unified_push_distributor, "");
+        assert_eq!(defaults.unified_push_gateway, "");
 
         let settings = StoredSessionSettings {
             unified_push_distributor: "org.unifiedpush.Distributor.test".to_owned(),
