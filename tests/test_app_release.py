@@ -3,7 +3,9 @@ tools/release/app_release.py).
 
 Each app is tagged when what it ships changed (Lifafa) or its version was
 raised (Mandelbrot, its first version included; Lifafa never before its first
-hand-made tag), and only once its own CI passed on everything the tagged head ships.
+hand-made tag), and only once its own CI passed on what is tagged: Lifafa on
+main's head, Mandelbrot on the newest commit of main that its CI passed, or a
+later one with the same files where only that has main's workflow files.
 """
 
 import os
@@ -155,19 +157,99 @@ class Mandelbrot(Repo):
                                '<release version="14.3.0" type="stable"/>\n')
         return self.commit(f"release(mandelbrot): {version}", **files)
 
-    def test_the_first_version_is_tagged_on_the_head_once_ci_passed(self):
+    def test_the_first_version_is_tagged_on_the_commit_ci_passed(self):
         tested = self.touch("mandelbrot/main.rs")
+        self.touch("letters/main.rs")
+        self.assertEqual(self.plan("mandelbrot"), ("mandelbrot-v14.3.0", tested))
+        self.assertEqual(self.asked, [("mandelbrot.yml", tested)])
+
+    def test_an_unfinished_newest_run_releases_the_older_green_commit(self):
+        green = self.touch("mandelbrot/main.rs")
+        newest = self.touch("mandelbrot/main.rs")
+        for state in (None, "queued", "pending", "waiting", "requested", "in_progress",
+                      "cancelled"):
+            with self.subTest(state=state):
+                self.ci[newest] = state
+                self.assertEqual(self.plan("mandelbrot"), ("mandelbrot-v14.3.0", green))
+
+    def test_a_failure_newer_than_a_green_run_releases_nothing(self):
+        self.touch("mandelbrot/main.rs")
+        failed = self.touch("mandelbrot/main.rs")
+        newest = self.touch("mandelbrot/main.rs")
+        self.ci[newest] = "in_progress"
+        for state in ("failure", "timed_out", "startup_failure", "action_required"):
+            with self.subTest(state=state):
+                self.ci[failed] = state
+                self.asked = []
+                reason = self.skip("mandelbrot")
+                self.assertFalse(reason.error)
+                self.assertIn(f"{failed[:12]} is {state}", str(reason))
+                self.assertEqual([sha for _, sha in self.asked], [newest, failed])
+
+    def test_it_does_not_walk_back_to_the_older_version(self):
+        self.git("tag", "mandelbrot-v14.3.0")
+        older = self.touch("mandelbrot/main.rs")
+        bumped = self.bump("14.4.0")
+        self.ci[bumped] = "in_progress"
+        reason = self.skip("mandelbrot")
+        self.assertFalse(reason.error)
+        self.assertIn("mandelbrot-v14.4.0 waits", str(reason))
+        self.assertNotIn(older, [sha for _, sha in self.asked])
+
+    def test_nothing_green_releases_nothing(self):
+        for sha in (self.git("rev-parse", "HEAD"), self.touch("mandelbrot/main.rs")):
+            self.ci[sha] = "cancelled"
+        reason = self.skip("mandelbrot")
+        self.assertFalse(reason.error)
+        self.assertIn("waits for it to pass", str(reason))
+
+    # GITHUB_TOKEN may not tag a commit whose workflow files differ from main's.
+    OTHER = ".github/workflows/ci.yml"
+
+    def test_a_workflow_change_after_the_green_commit_moves_the_tag_to_head(self):
+        tested = self.touch("mandelbrot/main.rs")
+        self.touch(self.OTHER)
         head = self.touch("letters/main.rs")
         self.assertEqual(self.plan("mandelbrot"), ("mandelbrot-v14.3.0", head))
         self.assertEqual(self.asked, [("mandelbrot.yml", tested)])
 
-    def test_the_first_version_waits_for_ci(self):
-        head = self.touch("mandelbrot/main.rs")
-        for state in ("failure", "in_progress", None):
-            self.ci[head] = state
-            reason = self.skip("mandelbrot")
-            self.assertFalse(reason.error)
-            self.assertIn("waits for it to pass", str(reason))
+    def test_a_removed_workflow_counts_as_a_difference(self):
+        self.touch(self.OTHER)
+        self.touch("mandelbrot/main.rs")
+        os.remove(self.OTHER)
+        head = self.commit("drop a workflow")
+        self.assertEqual(self.plan("mandelbrot"), ("mandelbrot-v14.3.0", head))
+
+    def test_an_older_green_commit_gets_the_tag_on_a_taggable_successor(self):
+        self.touch("mandelbrot/main.rs")
+        self.touch(self.OTHER)
+        same_app = self.touch("letters/main.rs")
+        newest = self.touch("mandelbrot/main.rs")
+        self.touch("letters/main.rs")
+        self.ci[newest] = "in_progress"
+        self.assertEqual(self.plan("mandelbrot"), ("mandelbrot-v14.3.0", same_app))
+
+    def test_no_taggable_commit_with_the_tested_files_is_a_clear_skip(self):
+        for changed in (self.OTHER, ".github/workflows/mandelbrot.yml"):
+            with self.subTest(changed=changed):
+                green = self.touch("mandelbrot/main.rs")
+                newest = self.touch("mandelbrot/main.rs")
+                self.ci[newest] = "in_progress"
+                if changed == self.OTHER:
+                    self.touch(changed)
+                else:
+                    # Part of what the run tests, so a commit of its own to try.
+                    self.ci[self.touch(changed)] = "queued"
+                reason = self.skip("mandelbrot")
+                self.assertFalse(reason.error)
+                self.assertIn(green[:12], str(reason))
+                self.assertIn("workflow files differ from main's", str(reason))
+
+    def test_it_looks_no_further_than_thirty_commits(self):
+        for _ in range(30):
+            self.ci[self.touch("mandelbrot/main.rs")] = None
+        self.assertIn("waits for it to pass", str(self.skip("mandelbrot")))
+        self.assertEqual(len(self.asked), 30)
 
     def test_a_first_version_without_release_notes_is_an_error(self):
         self.commit("drop the notes", **{METAINFO: "<releases/>\n"})
@@ -180,11 +262,11 @@ class Mandelbrot(Repo):
         self.touch("mandelbrot/main.rs")
         self.assertIn("exists", str(self.skip("mandelbrot")))
 
-    def test_a_raised_version_is_tagged_on_the_head(self):
+    def test_a_raised_version_is_tagged_where_ci_passed(self):
         self.git("tag", "mandelbrot-v14.3.0")
         tested = self.bump("14.4.0")
-        head = self.touch("letters/main.rs")
-        self.assertEqual(self.plan("mandelbrot"), ("mandelbrot-v14.4.0", head))
+        self.touch("letters/main.rs")
+        self.assertEqual(self.plan("mandelbrot"), ("mandelbrot-v14.4.0", tested))
         self.assertEqual(self.asked, [("mandelbrot.yml", tested)])
 
     def test_a_version_without_release_notes_is_an_error(self):
