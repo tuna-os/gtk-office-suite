@@ -1,0 +1,70 @@
+name: Share to Chat between Flatpaks
+
+# The hand-over of Share to Chat (#3279) between real Flatpak sandboxes, through
+# a real Documents portal. tests/flatpak/chat_share_portal.py installs stand-ins
+# with the real manifests' permissions; no app is built.
+
+on:
+  pull_request:
+    paths:
+      - 'tests/flatpak/chat_share_portal.py'
+      - '.github/workflows/chat-share-flatpak.yml'
+      - 'suite-common*/**/chat_share.rs'
+      - 'lifafa/src/desktop/chat_share.rs'
+      - 'flatpak/org.tunaos.letters.json'
+      - 'lifafa/co.hyprlab.Hylki.yml'
+      - 'mandelbrot/org.tunaos.mandelbrot.json'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/flatpak/chat_share_portal.py'
+      - '.github/workflows/chat-share-flatpak.yml'
+      - 'suite-common*/**/chat_share.rs'
+      - 'lifafa/src/desktop/chat_share.rs'
+      - 'flatpak/org.tunaos.letters.json'
+      - 'lifafa/co.hyprlab.Hylki.yml'
+      - 'mandelbrot/org.tunaos.mandelbrot.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  hand-over:
+    name: Share to Chat hand-over
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50@sha256:1de59efef01a946d9f28f1ec3458bf6f61dcee3507d7fecdd473f8134da4ec77
+      # FUSE, for the Documents portal, and nested sandboxes.
+      options: --privileged
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the portal and a session bus
+        run: dnf install -y --setopt=install_weak_deps=False xdg-desktop-portal dbus-daemon fuse3 glib2 python3
+
+      - name: Install the runtimes of the three manifests
+        run: |
+          set -euo pipefail
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          for ref in $(python3 tests/flatpak/chat_share_portal.py --runtimes); do
+            for attempt in 1 2 3; do
+              flatpak install --user -y --noninteractive --no-static-deltas flathub "$ref" && break
+              [ "$attempt" = 3 ] && exit 1
+              sleep 30
+            done
+          done
+
+      - name: Hand a file between sandboxes
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          timeout 900 dbus-run-session -- python3 tests/flatpak/chat_share_portal.py
