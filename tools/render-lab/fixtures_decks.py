@@ -1333,3 +1333,21 @@ def decks(img):
     sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(5), Inches(2.5), Inches(3), Inches(2))
     sh.rotation = 30
     save(p, "rotation", "A rectangle rotated 30 degrees clockwise")
+
+    # Reduced from slide 7 of the real deck in #1382 (#2964): phrases marked
+    # with `a:highlight`, which Impress draws on a pale-blue band.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    tf = s.shapes.add_textbox(Inches(1), Inches(2), Inches(11), Inches(1)).text_frame
+    fixed_box(tf)
+    for text in ("Plain text before, ", "a highlighted phrase", ", then plain again."):
+        r = tf.paragraphs[0].add_run()
+        r.text = text
+        r.font.size, r.font.name = Pt(28), "Arial"
+        r.font.color.rgb = RGBColor(0, 0, 0)
+    rpr = tf.paragraphs[0].runs[1]._r.get_or_add_rPr()
+    mark = rpr.makeelement(qn("a:highlight"), {})
+    mark.append(mark.makeelement(qn("a:srgbClr"), {"val": "B2E0F1"}))
+    # CT_TextCharacterProperties order: the fill, the highlight, the fonts.
+    rpr.find(qn("a:latin")).addprevious(mark)
+    save(p, "text-run-highlight", "A pale-blue band behind 'a highlighted phrase' only; all the text is black and the runs beside it have no background")

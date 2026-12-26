@@ -67,6 +67,10 @@ pub struct RunStyle {
     pub no_underline: bool,
     pub strikethrough: bool,
     pub highlight: bool,
+    /// The highlight's own colour as RRGGBB hex, no '#', where the file
+    /// names one (DrawingML `a:highlight`); Decks draws it behind the run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub highlight_color: Option<String>,
     /// Inline code (monospace).
     pub code: bool,
     /// Hyperlink target.

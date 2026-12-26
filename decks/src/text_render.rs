@@ -774,12 +774,14 @@ fn place_inner(
         // An empty paragraph still has its runs' height: give it a space,
         // in the run its break was written in.
         if para_text.is_empty() {
-            let style = st
+            let mut style = st
                 .end_run
                 .clone()
                 .or_else(|| para.first().map(|r| r.style.clone()))
                 .or_else(|| lead.get(i).cloned().flatten())
                 .unwrap_or_default();
+            // Impress highlights nothing on an empty line.
+            (style.highlight, style.highlight_color) = (false, None);
             set_styled_text(&layout, " ", &[Run { text: " ".into(), style }], text_scale);
         } else if para_text.ends_with(decks_core::engine::LINE_BREAK) {
             // A break that ends the paragraph starts a line of its own,
@@ -877,7 +879,11 @@ fn place_inner(
             let ms = &st.marker;
             let (label, marker_font) = marker_glyph(ms.font.as_deref(), label);
             let label = &label;
-            let style = marker_run_style(&first, ms, marker_font, text_pt);
+            let mut style = marker_run_style(&first, ms, marker_font, text_pt);
+            // Impress highlights a number with its first run, not a bullet.
+            if matches!(st.bullet, decks_core::engine::Bullet::Char(_)) {
+                (style.highlight, style.highlight_color) = (false, None);
+            }
             set_styled_text(&ml, label, &[Run { text: label.clone(), style }], text_scale);
             // A marker wider than the room it hangs in pushes the first
             // line past it, as LibreOffice lays it out: a bullet with no
@@ -947,6 +953,85 @@ pub fn text_body_height(
     place_inner(cr, text, runs, body, (0.0, 0.0, w, 0.0), scale, desc, None, Pitch::Font).1 + t + b
 }
 
+/// Draw `layout` at `(x, y)`, its highlights painted here. Pango's own
+/// background fills a line's whole pitch, so spaced lines ran into one
+/// block where Impress paints each as tall as its font.
+fn show_highlighted(cr: &cairo::Context, layout: &pango::Layout, x: f64, y: f64) {
+    cr.move_to(x, y);
+    let Some(attrs) = layout.attributes().and_then(|a| a.copy()) else {
+        return pangocairo::functions::show_layout(cr, layout);
+    };
+    let Some(backgrounds) = attrs.filter(|a| a.type_() == pango::AttrType::Background) else {
+        return pangocairo::functions::show_layout(cr, layout);
+    };
+    let _ = cr.save();
+    for ((bx, by, bw, bh), c) in highlight_rects(layout, &backgrounds.attributes()) {
+        cr.set_source_rgb(f64::from(c.red()) / 65535.0, f64::from(c.green()) / 65535.0, f64::from(c.blue()) / 65535.0);
+        cr.rectangle(x + bx, y + by, bw, bh);
+        let _ = cr.fill();
+    }
+    let _ = cr.restore();
+    let plain = layout.copy();
+    plain.set_attributes(Some(&attrs));
+    cr.move_to(x, y);
+    pangocairo::functions::show_layout(cr, &plain);
+}
+
+/// The bands `backgrounds` paint on `layout`, relative to its origin: one
+/// for each highlighted run on each line, from its font's ascent to its
+/// descent about its (raised or lowered) baseline.
+fn highlight_rects(layout: &pango::Layout, backgrounds: &[pango::Attribute]) -> Vec<((f64, f64, f64, f64), pango::Color)> {
+    use pango::prelude::FontExt;
+    let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+    let colour_at = |at: usize| {
+        let covers = |a: &&pango::Attribute| (a.start_index() as usize..a.end_index() as usize).contains(&at);
+        backgrounds.iter().find(covers).and_then(|a| a.downcast_ref::<pango::AttrColor>()).map(|a| a.color())
+    };
+    let rises: Vec<_> = layout.attributes().map(|a| a.attributes()).unwrap_or_default().into_iter().filter(|a| a.type_() == pango::AttrType::Rise).collect();
+    let text = layout.text();
+    let text = text.as_str();
+    // The spaces that end a paragraph hang with no width
+    // (`hang_trailing_spaces`); Impress highlights them all the same.
+    let kept = text.trim_end_matches([' ', '\t', '\u{a0}']).len();
+    let hung: String = text[kept..].chars().filter(|c| *c != '\t').collect();
+    let mut rects = Vec::new();
+    let mut iter = layout.iter();
+    loop {
+        if let Some(run) = iter.run_readonly() {
+            let item = run.item();
+            let (start, end) = (item.offset() as usize, (item.offset() + item.length()) as usize);
+            let logical = iter.run_extents().1;
+            let after = colour_at(kept).filter(|_| end == kept && !hung.is_empty());
+            // A hidden opener or a hung space takes no room to speak of.
+            if logical.width() > 1 && (colour_at(start).is_some() || after.is_some()) {
+                let font = item.analysis().font();
+                let metrics = font.metrics(None);
+                let rise = rises
+                    .iter()
+                    .find(|a| (a.start_index() as usize..a.end_index() as usize).contains(&start))
+                    .and_then(|a| a.downcast_ref::<pango::AttrInt>())
+                    .map_or(0, |a| a.value());
+                let top = px(iter.baseline() - rise - metrics.ascent());
+                let height = px(metrics.ascent() + metrics.descent());
+                if let Some(colour) = colour_at(start) {
+                    rects.push(((px(logical.x()), top, px(logical.width()), height), colour));
+                }
+                if let Some(colour) = after {
+                    let space = pango::Layout::new(&layout.context());
+                    space.set_font_description(Some(&font.describe_with_absolute_size()));
+                    space.set_text(&hung);
+                    let left = px(logical.x() + logical.width());
+                    rects.push(((left, top, px(space.extents().1.width()), height), colour));
+                }
+            }
+        }
+        if !iter.next_run() {
+            break;
+        }
+    }
+    rects
+}
+
 /// Draw a text box whose `body` carries paragraph styles, in the current
 /// source colour for runs that name none.
 #[allow(clippy::too_many_arguments)]
@@ -962,11 +1047,9 @@ pub fn draw_text_body(
 ) {
     for p in place_with(cr, (text, runs), body, rect, scale, desc, pitch) {
         if let Some(m) = &p.marker {
-            cr.move_to(m.x, p.y + m.dy);
-            pangocairo::functions::show_layout(cr, &m.layout);
+            show_highlighted(cr, &m.layout, m.x, p.y + m.dy);
         }
-        cr.move_to(p.x, p.y);
-        pangocairo::functions::show_layout(cr, &p.layout);
+        show_highlighted(cr, &p.layout, p.x, p.y);
     }
 }
 
@@ -1384,6 +1467,85 @@ mod tests {
         let line = plain[0].layout.pixel_size().1 as f64;
         assert_eq!(with[0].layout.line_count(), 2, "the break's empty line");
         assert!((plain[0].y - with[0].y - line / 2.0).abs() < 1.0, "half a line higher: {} vs {}", plain[0].y, with[0].y);
+    }
+
+    fn marked(text: &str) -> Run {
+        let style = RunStyle { highlight: true, highlight_color: Some("b2e0f1".into()), font_size_hp: Some(40), ..Default::default() };
+        Run { text: text.into(), style }
+    }
+
+    /// Draw `runs` on white and return, for each pixel row, how many pixels
+    /// are exactly the highlight's colour.
+    fn band_rows(runs: &[Run], body: &TextBody, w: f64) -> Vec<usize> {
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 600, 600).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            cr.set_source_rgb(1.0, 1.0, 1.0);
+            cr.paint().unwrap();
+            cr.set_source_rgb(0.0, 0.0, 0.0);
+            let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+            draw_text_body(&cr, &text, runs, body, (10.0, 10.0, w, 580.0), 1.0, &desc(), Pitch::Slide);
+        }
+        surface.flush();
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        let want = 0xFFB2_E0F1u32.to_ne_bytes();
+        (0..600).map(|y| data[y * stride..y * stride + 2400].chunks(4).filter(|p| *p == want).count()).collect()
+    }
+
+    /// The heights of the separate bands in `rows`.
+    fn bands(rows: &[usize]) -> Vec<usize> {
+        rows.split(|n| *n == 0).filter(|b| !b.is_empty()).map(<[usize]>::len).collect()
+    }
+
+    /// Impress paints a highlight as tall as its font, not as the line's
+    /// pitch: at double or exact spacing, white stays between the lines.
+    #[test]
+    fn a_highlight_leaves_the_line_spacing_unpainted() {
+        use decks_core::engine::Spacing;
+        let text = ["alpha", "bravo", "charlie"].join(&decks_core::engine::LINE_BREAK.to_string());
+        for spacing in [Spacing::Lines(1.5), Spacing::Lines(2.0), Spacing::Units(60.0)] {
+            let body = TextBody { paras: vec![ParaStyle { line_spacing: Some(spacing), ..Default::default() }], ..Default::default() };
+            let got = bands(&band_rows(&[marked(&text)], &body, 500.0));
+            // 20 pt type is 26.7 px, its font at most 1.4 of that tall.
+            assert_eq!(got.len(), 3, "{spacing:?}: {got:?}");
+            assert!(got.iter().all(|h| (24..=38).contains(h)), "{spacing:?}: {got:?}");
+        }
+    }
+
+    /// Impress paints behind the spaces that end a paragraph too.
+    #[test]
+    fn a_highlight_covers_the_spaces_that_end_a_paragraph() {
+        let width = |t: &str| band_rows(&[marked(t)], &TextBody::default(), 500.0).into_iter().max().unwrap();
+        assert!(width("alpha    ") > width("alpha") + 10, "{} {}", width("alpha    "), width("alpha"));
+    }
+
+    /// An empty paragraph draws nothing behind it in Impress, wherever its
+    /// look comes from: its end mark, its own run or the run before it.
+    #[test]
+    fn an_empty_paragraph_has_no_highlight() {
+        let end = marked("").style;
+        let body = TextBody { paras: vec![ParaStyle { end_run: Some(end), ..Default::default() }; 2], ..Default::default() };
+        let plain = Run::plain("a\n\nb");
+        assert_eq!(bands(&band_rows(&[plain], &body, 500.0)), Vec::<usize>::new(), "end mark");
+        let got = bands(&band_rows(&[marked("a"), Run::plain("\n\nb")], &TextBody::default(), 500.0));
+        assert_eq!(got.len(), 1, "the run before: {got:?}");
+        let got = bands(&band_rows(&[Run::plain("a\n"), marked(""), Run::plain("\nb")], &TextBody::default(), 500.0));
+        assert_eq!(got, Vec::<usize>::new(), "its own run");
+    }
+
+    /// As Impress: an automatic number takes the first run's highlight, a
+    /// character bullet does not.
+    #[test]
+    fn only_a_number_takes_the_runs_highlight() {
+        let auto = Bullet::AutoNum { scheme: "arabicPeriod".into(), start: 1 };
+        for (bullet, want) in [(Bullet::Char("•".into()), false), (auto, true)] {
+            let para = ParaStyle { margin_left: 30.0, indent: -30.0, bullet: bullet.clone(), ..Default::default() };
+            let body = TextBody { paras: vec![para], ..Default::default() };
+            let placed = place(&ctx(), "One", &[marked("One")], &body, (0.0, 0.0, 300.0, 100.0), 1.0, &desc());
+            let attrs = placed[0].marker.as_ref().expect("a marker").layout.attributes().unwrap().attributes();
+            assert_eq!(attrs.iter().any(|a| a.type_() == pango::AttrType::Background), want, "{bullet:?}");
+        }
     }
 
     #[test]

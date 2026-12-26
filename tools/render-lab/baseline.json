@@ -205,6 +205,9 @@
     "A": "green",
     "B": "green"
   },
+  "decks/text-run-highlight": {
+    "A": "green"
+  },
   "decks/text-styles": {
     "A": "green",
     "B": "green",
