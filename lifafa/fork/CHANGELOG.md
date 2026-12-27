@@ -12,8 +12,10 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
   the account for import and forwards its mail operations through `goa-daemon`
   over D-Bus without reading credentials or a keyring session. Streaming
   `watch` is not exposed on that interface, so GOA-backed Tuta accounts fall
-  back to the existing polling cadence; Tuta accounts added directly in Lifafa
-  and environments without the interface behave unchanged.
+  back to the existing polling cadence. One D-Bus connection serves the
+  account's requests, and a call `goa-daemon` never answers fails with
+  `timeout` after the helper's 100 s limit. Tuta accounts added directly in
+  Lifafa and environments without the interface behave unchanged.
 
 - **Fix: a message clicked while many are being tagged** opens ahead of the
   queued chunks, and a Tuta account takes each chunk's labels in batches of

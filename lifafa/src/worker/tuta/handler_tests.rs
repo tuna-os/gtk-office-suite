@@ -1279,7 +1279,7 @@ async fn goa_tuta_watch_falls_back_to_polling_without_keyring_session() {
     let client =
         HelperClient::without_session(super::SPEC, svc.transport.clone(), &goa_account.email);
     let (direct_tx, mut direct_rx) = mpsc::unbounded_channel();
-    spawn_tuta_push(client, None, direct_tx);
+    super::push::spawn_tuta_push(client, None, direct_tx);
     let mut got_ended = false;
     let deadline = Instant::now() + std::time::Duration::from_secs(5);
     while Instant::now() < deadline {
@@ -1332,6 +1332,12 @@ async fn goa_tuta_watch_falls_back_to_polling_without_keyring_session() {
     local
         .run_until(async {
             let handle = tokio::task::spawn_local(w.run());
+            // Let the worker create its interval, consume the first tick and
+            // reach its select before the clock moves: an interval made after
+            // the advance would first fire a full period later.
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
             tokio::time::advance(std::time::Duration::from_secs(poll_secs - 1)).await;
             tokio::task::yield_now().await;
             assert!(
@@ -1353,9 +1359,14 @@ async fn goa_tuta_watch_falls_back_to_polling_without_keyring_session() {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
 
-            let calls = svc.calls.lock().unwrap();
-            assert_eq!(calls.len(), 1);
-            assert_eq!(calls[0].0, "sync");
+            let ops: Vec<String> = svc
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(op, _)| op.clone())
+                .collect();
+            assert_eq!(ops, ["sync"]);
             assert!(events.borrow().iter().any(|e| {
                 matches!(
                     e,

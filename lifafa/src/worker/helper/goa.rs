@@ -10,14 +10,14 @@
 //! (`login`, `revoke`), process control (`serve`), and streaming (`watch`) are
 //! refused with `unsupported_operation` so `TutaWorker` falls back to polling.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
 use crate::dbus::Connection;
 use crate::services::goa::{account_path, GOA_DEST, IFACE_TUNA_TUTA};
-use crate::worker::helper::{HelperError, Object, Transport, PROTOCOL_VERSION};
-use crate::worker::tuta::wire::ERROR_CODES;
+use crate::worker::helper::{HelperError, Object, Transport, HELPER_TIMEOUT, PROTOCOL_VERSION};
+use crate::worker::tuta::SPEC;
 
 /// Helper operations Lifafa may send over `org.gnome.OnlineAccounts.TunaTuta.Call`.
 ///
@@ -56,17 +56,24 @@ pub(in crate::worker) fn goa_transport(goa_id: &str) -> Transport {
     goa_transport_with(
         Some(GOA_DEST.to_string()),
         account_path(goa_id),
-        Arc::new(Connection::session),
+        Arc::new(|| Connection::session_with_timeout(HELPER_TIMEOUT)),
     )
 }
 
 /// Build a GOA transport against a custom destination, object path, and
 /// connection factory (used on a private peer bus in tests).
+///
+/// The connection is opened on the first request and reused, since a
+/// `mutate_rows` batch sends many requests in a row. A failure other than an
+/// error reply from the service drops it, so the next request reconnects. The
+/// factory's connection must give up on a call that is never answered (see
+/// [`Connection::session_with_timeout`]); the failure maps to `timeout`.
 pub(super) fn goa_transport_with(
     dest: Option<String>,
     path: String,
     connect: ConnectFn,
 ) -> Transport {
+    let cached: Mutex<Option<Connection>> = Mutex::new(None);
     Arc::new(move |request: &Value| {
         let Some(obj) = request.as_object() else {
             return Err(HelperError::new("invalid_request"));
@@ -92,7 +99,17 @@ pub(super) fn goa_transport_with(
         let params_json = serde_json::to_string(&Value::Object(params))
             .map_err(|_| HelperError::new("invalid_request"))?;
 
-        let conn = connect().map_err(|e| map_dbus_error(&e))?;
+        // The lock is held only to read or replace the cached connection,
+        // never across the call.
+        let held = cached.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let conn = match held {
+            Some(conn) => conn,
+            None => {
+                let conn = connect().map_err(|e| map_dbus_error(&e))?;
+                *cached.lock().unwrap_or_else(|e| e.into_inner()) = Some(conn.clone());
+                conn
+            }
+        };
         let reply = conn
             .call_method(
                 dest.as_deref(),
@@ -101,7 +118,12 @@ pub(super) fn goa_transport_with(
                 "Call",
                 &(op, params_json.as_str()),
             )
-            .map_err(|e| map_dbus_error(&e))?;
+            .map_err(|e| {
+                if !matches!(e, zbus::Error::MethodError(..) | zbus::Error::FDO(_)) {
+                    *cached.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                }
+                map_dbus_error(&e)
+            })?;
         let (reply_json,): (String,) = reply
             .body()
             .deserialize()
@@ -128,7 +150,7 @@ fn parse_call_reply(reply_json: &str) -> Result<Object, HelperError> {
 }
 
 fn known_code(candidate: &str) -> Option<&'static str> {
-    ERROR_CODES.iter().copied().find(|&code| code == candidate)
+    SPEC.codes.iter().copied().find(|&code| code == candidate)
 }
 
 fn known_code_in(text: &str) -> Option<&'static str> {
@@ -260,9 +282,11 @@ pub(in crate::worker) mod test_support {
 
     pub(in crate::worker) type CallLog = Arc<Mutex<Vec<(String, Value)>>>;
 
+    type Handler = Arc<dyn Fn(&str, &Value) -> Result<String, FakeCallError> + Send + Sync>;
+
     struct FakeTunaTuta {
         log: CallLog,
-        handler: Arc<dyn Fn(&str, &Value) -> Result<String, FakeCallError> + Send + Sync>,
+        handler: Handler,
     }
 
     #[zbus::interface(name = "org.gnome.OnlineAccounts.TunaTuta")]
@@ -279,10 +303,59 @@ pub(in crate::worker) mod test_support {
         }
     }
 
+    /// A `TunaTuta` that takes every call and never answers.
+    struct HangingTunaTuta;
+
+    #[zbus::interface(name = "org.gnome.OnlineAccounts.TunaTuta")]
+    impl HangingTunaTuta {
+        async fn call(&self, _op: &str, _params_json: &str) -> String {
+            std::future::pending().await
+        }
+    }
+
+    /// A service that never answers `Call`, reached through a connection
+    /// that gives up after `timeout`.
+    pub(in crate::worker) fn hanging_transport(
+        timeout: std::time::Duration,
+    ) -> (
+        zbus::Connection,
+        Transport,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let path = account_path("account_tuta_1");
+        let (p0, p1) = std::os::unix::net::UnixStream::pair().expect("unix pair");
+        let guid = zbus::Guid::generate();
+        let (server, client) = zbus::block_on(async {
+            let server_builder = zbus::connection::Builder::unix_stream(p0)
+                .server(guid)
+                .p2p()
+                .serve_at(path.as_str(), HangingTunaTuta);
+            let client_builder = zbus::connection::Builder::unix_stream(p1)
+                .p2p()
+                .method_timeout(timeout);
+            futures::try_join!(server_builder.build(), client_builder.build())
+                .expect("p2p hanging TunaTuta connection")
+        });
+        let conn = Connection::from_zbus(client);
+        let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = opened.clone();
+        let transport = goa_transport_with(
+            None,
+            path,
+            Arc::new(move || {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(conn.clone())
+            }),
+        );
+        (server, transport, opened)
+    }
+
     /// An in-process fake `org.gnome.OnlineAccounts.TunaTuta` D-Bus service on
     /// a private peer-to-peer Unix socket pair.
     pub(in crate::worker) struct FakeGoaTutaService {
         _server: zbus::Connection,
+        /// The client side of the peer connection.
+        pub(in crate::worker) connection: Connection,
         pub(in crate::worker) transport: Transport,
         pub(in crate::worker) calls: CallLog,
     }
@@ -310,9 +383,11 @@ pub(in crate::worker) mod test_support {
                     .expect("p2p TunaTuta connection")
             });
             let conn = Connection::from_zbus(client);
-            let transport = goa_transport_with(None, path, Arc::new(move || Ok(conn.clone())));
+            let shared = conn.clone();
+            let transport = goa_transport_with(None, path, Arc::new(move || Ok(shared.clone())));
             FakeGoaTutaService {
                 _server: server,
+                connection: conn,
                 transport,
                 calls,
             }
@@ -324,12 +399,22 @@ pub(in crate::worker) mod test_support {
 mod tests {
     use std::path::Path;
 
-    use serde_json::{json, Value};
+    use serde_json::json;
 
     use super::test_support::{FakeCallError, FakeGoaTutaService};
     use super::*;
     use crate::worker::helper::{request, HelperClient, HelperError};
-    use crate::worker::tuta::wire::{sync, SPEC};
+
+    /// One `sync` request, as `wire::sync` sends it.
+    fn sync(client: &HelperClient, limit: u64) -> Result<Object, HelperError> {
+        let mut params = Object::new();
+        params.insert("folder".into(), Value::Null);
+        params.insert("limit".into(), limit.into());
+        params.insert("offset".into(), 0.into());
+        client.request("sync", params)
+    }
+
+    type ErrorCase = (&'static str, fn() -> FakeCallError, &'static str);
 
     #[test]
     fn call_round_trip_sends_params_without_session_and_parses_result_json() {
@@ -353,10 +438,9 @@ mod tests {
         });
 
         let client = HelperClient::without_session(SPEC, svc.transport.clone(), "me@tuta.com");
-        let page = sync(&client, None, 25, 0).expect("sync over TunaTuta.Call");
-        assert_eq!(page.folder, "f/inbox");
-        assert_eq!(page.folders.len(), 1);
-        assert_eq!(page.folders[0].id, "f/inbox");
+        let page = sync(&client, 25).expect("sync over TunaTuta.Call");
+        assert_eq!(page["folder"], "f/inbox");
+        assert_eq!(page["folders"][0]["id"], "f/inbox");
         assert_eq!(svc.calls.lock().unwrap().len(), 1);
     }
 
@@ -377,16 +461,53 @@ mod tests {
     }
 
     #[test]
+    fn a_call_that_is_never_answered_times_out() {
+        let (_server, transport, opened) =
+            test_support::hanging_transport(std::time::Duration::from_millis(200));
+        let client = HelperClient::without_session(SPEC, transport, "me@tuta.com");
+        let started = std::time::Instant::now();
+        let err = sync(&client, 1).unwrap_err();
+        assert_eq!(err.code, "timeout");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        // A timeout drops the cached connection: the next request reconnects.
+        assert_eq!(sync(&client, 1).unwrap_err().code, "timeout");
+        assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn requests_share_one_connection() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let svc = FakeGoaTutaService::start("account_tuta_1", |_, _| Ok("{}".to_string()));
+        let conn = svc.connection.clone();
+        let opened = Arc::new(AtomicUsize::new(0));
+        let count = opened.clone();
+        let transport = goa_transport_with(
+            None,
+            crate::services::goa::account_path("account_tuta_1"),
+            Arc::new(move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                Ok(conn.clone())
+            }),
+        );
+        let client = HelperClient::without_session(SPEC, transport, "me@tuta.com");
+        for _ in 0..3 {
+            sync(&client, 1).expect("sync");
+        }
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+        assert_eq!(svc.calls.lock().unwrap().len(), 3);
+    }
+
+    #[test]
     fn call_round_trip_handles_invalid_json_replies() {
         let svc = FakeGoaTutaService::start("account_tuta_1", |_, _| Ok("not json".to_string()));
         let client = HelperClient::without_session(SPEC, svc.transport.clone(), "me@tuta.com");
-        let err = sync(&client, None, 1, 0).unwrap_err();
+        let err = sync(&client, 1).unwrap_err();
         assert_eq!(err.code, "invalid_response");
     }
 
     #[test]
     fn dbus_errors_from_call_map_to_fixed_helper_error_codes() {
-        let cases: &[(&str, fn() -> FakeCallError, &str)] = &[
+        let cases: &[ErrorCase] = &[
             (
                 "not_authorized",
                 || FakeCallError::Custom {
@@ -448,7 +569,7 @@ mod tests {
             let make_err = *make_err;
             let svc = FakeGoaTutaService::start("account_tuta_1", move |_, _| Err(make_err()));
             let client = HelperClient::without_session(SPEC, svc.transport.clone(), "me@tuta.com");
-            let err = sync(&client, None, 1, 0).unwrap_err();
+            let err = sync(&client, 1).unwrap_err();
             assert_eq!(err.code, *expected, "case {label}");
             assert!(!err.message().contains("secret internal backend trace"));
         }
