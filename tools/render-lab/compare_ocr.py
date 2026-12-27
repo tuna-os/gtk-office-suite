@@ -202,7 +202,9 @@ def rescue_unread(ref_grey, ours_grey, box):
 
     When both crops are dark-filled (light text on a dark band) and the
     uninverted read does not agree, invert both so the background lifts to
-    white and retry."""
+    white and retry. When light-background crops still disagree on OCR
+    (e.g. a digit pair misread on one side) and the reference crop reads
+    a word, confirm at the pixel level via `same_glyphs`."""
     l, t, w, h = box
     area = (
         max(0, int(l - RESCUE_PAD)),
@@ -210,12 +212,16 @@ def rescue_unread(ref_grey, ours_grey, box):
         min(ref_grey.width, int(l + w + RESCUE_PAD)),
         min(ref_grey.height, int(t + h + RESCUE_PAD)),
     )
+    ref_reads = []
+
     def agree(r, o):
         r, o = blank_rules(r), blank_rules(o)
         for read in (ocr_crop_text, ocr_line_text):
             text = read(r)
-            if text and read(o) == text:
-                return text
+            if text:
+                ref_reads.append(text)
+                if read(o) == text:
+                    return text
         return None
 
     ref_crop = ref_grey.crop(area)
@@ -225,9 +231,11 @@ def rescue_unread(ref_grey, ours_grey, box):
         return matched
     ref_inv = invert_dark_fill(ref_crop)
     ours_inv = invert_dark_fill(ours_crop)
-    if ref_inv is None or ours_inv is None:
-        return None
-    return agree(ref_inv, ours_inv)
+    if ref_inv is not None and ours_inv is not None:
+        return agree(ref_inv, ours_inv)
+    if ref_inv is None and ours_inv is None and ref_reads and same_glyphs(ref_grey, ours_grey, box):
+        return ref_reads[0]
+    return None
 
 
 # How many neighbouring reads may join to one read on the other side, how

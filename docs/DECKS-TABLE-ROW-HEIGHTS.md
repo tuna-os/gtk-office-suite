@@ -227,6 +227,12 @@ something else in those decks. The sweep does not say what. It also cannot
 rule out that the real decks were drawn by a different LibreOffice from this
 run, since neither artifact names a version.
 
+After `#3473` kept uniformly grown rows at their natural heights, Decks' own
+Tier A render (`1280 × 720`, 0.75 pt a pixel) of `table-height-sweep` draws
+T13 to T18 at `296.25`, `319.50`, `342.00`, `365.25`, `387.75` and `411.00` pt
+(`22.79` to `22.83` pt a row), stopping short of each 1.2× frame within
+`0.12` pt a row of CI's LibreOffice 24.2.7.2 reference (`298.5` to `413.3` pt).
+
 ## The real copy
 
 The `table-height-real-copy` fixture is a deck that copies Monthly slide 16,
