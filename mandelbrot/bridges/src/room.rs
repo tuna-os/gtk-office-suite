@@ -443,6 +443,9 @@ pub struct RoomFeatures {
     /// Whether duplicate poll answers are accepted.
     #[serde(default)]
     pub poll_duplicate_options: SupportLevel,
+    /// Whether poll votes can stay hidden until the poll ends.
+    #[serde(default)]
+    pub poll_hidden_votes: SupportLevel,
     /// Threads.
     #[serde(default)]
     pub thread: SupportLevel,

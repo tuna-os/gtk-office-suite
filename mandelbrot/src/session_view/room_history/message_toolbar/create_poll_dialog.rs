@@ -48,6 +48,16 @@ fn has_duplicate_answers(answers: &[String]) -> bool {
         .any(|answer| !seen.insert(answer))
 }
 
+/// The [`PollKind`] to send given `disclosed_switch` and whether the network
+/// accepts polls with hidden votes (`poll_hidden_votes`).
+fn poll_kind(disclosed_switch: bool, hidden_allowed: bool) -> PollKind {
+    if disclosed_switch || !hidden_allowed {
+        PollKind::Disclosed
+    } else {
+        PollKind::Undisclosed
+    }
+}
+
 mod imp {
     use std::cell::{Cell, OnceCell, RefCell};
 
@@ -78,6 +88,8 @@ mod imp {
         max_answer_length: Cell<Option<u32>>,
         /// Whether the network accepts duplicate answers, if bridged.
         allow_duplicate_answers: Cell<Option<bool>>,
+        /// Whether the network accepts polls with hidden votes, if bridged.
+        allow_hidden_votes: Cell<Option<bool>>,
         /// The notifier to send the response.
         notifier: OnceCell<OneshotNotifier<Option<NewUnstablePollStartEventContent>>>,
     }
@@ -134,11 +146,24 @@ mod imp {
             max_answers: Option<u32>,
             max_answer_length: Option<u32>,
             allow_duplicate_answers: bool,
+            allow_hidden_votes: bool,
         ) {
             self.network_max_answers.set(max_answers);
             self.max_answer_length.set(max_answer_length);
             self.allow_duplicate_answers
                 .set(Some(allow_duplicate_answers));
+            self.allow_hidden_votes.set(Some(allow_hidden_votes));
+            if allow_hidden_votes {
+                self.disclosed_row.set_sensitive(true);
+                self.disclosed_row.set_subtitle(&gettext(
+                    "Voters can see the current results before the poll ends",
+                ));
+            } else {
+                self.disclosed_row.set_active(true);
+                self.disclosed_row.set_sensitive(false);
+                self.disclosed_row
+                    .set_subtitle(&gettext("This chat's network always shows results"));
+            }
             self.update_answer_rows();
         }
 
@@ -331,9 +356,10 @@ mod imp {
             };
 
             let mut poll_start = UnstablePollStartContentBlock::new(question, poll_answers);
-            if self.disclosed_row.is_active() {
-                poll_start.kind = PollKind::Disclosed;
-            }
+            poll_start.kind = poll_kind(
+                self.disclosed_row.is_active(),
+                self.allow_hidden_votes.get().unwrap_or(true),
+            );
 
             let content = NewUnstablePollStartEventContent::plain_text(fallback_text, poll_start);
 
@@ -371,17 +397,23 @@ impl CreatePollDialog {
     }
 
     /// Apply the network's poll limits in a bridged room: the most answers
-    /// (`poll_max_options`) and the longest answer, in characters
-    /// (`poll_option_max_length`), and whether duplicate answers are allowed.
-    /// `None` means no limit for numeric fields.
+    /// (`poll_max_options`), the longest answer, in characters
+    /// (`poll_option_max_length`), whether duplicate answers are allowed
+    /// (`poll_duplicate_options`), and whether hidden votes are allowed
+    /// (`poll_hidden_votes`). `None` means no limit for numeric fields.
     pub(crate) fn set_limits(
         &self,
         max_answers: Option<u32>,
         max_answer_length: Option<u32>,
         allow_duplicate_answers: bool,
+        allow_hidden_votes: bool,
     ) {
-        self.imp()
-            .set_limits(max_answers, max_answer_length, allow_duplicate_answers);
+        self.imp().set_limits(
+            max_answers,
+            max_answer_length,
+            allow_duplicate_answers,
+            allow_hidden_votes,
+        );
     }
 
     /// Present the dialog and wait for the poll created by the user.
@@ -437,5 +469,13 @@ mod tests {
             String::new(),
             "answer".to_owned(),
         ]));
+    }
+
+    #[test]
+    fn poll_kind_always_discloses_when_hidden_votes_are_not_allowed() {
+        assert_eq!(poll_kind(false, true), PollKind::Undisclosed);
+        assert_eq!(poll_kind(true, true), PollKind::Disclosed);
+        assert_eq!(poll_kind(false, false), PollKind::Disclosed);
+        assert_eq!(poll_kind(true, false), PollKind::Disclosed);
     }
 }
