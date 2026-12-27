@@ -230,8 +230,12 @@ run, since neither artifact names a version.
 After `#3473` kept uniformly grown rows at their natural heights, Decks' own
 Tier A render (`1280 × 720`, 0.75 pt a pixel) of `table-height-sweep` draws
 T13 to T18 at `296.25`, `319.50`, `342.00`, `365.25`, `387.75` and `411.00` pt
-(`22.79` to `22.83` pt a row), stopping short of each 1.2× frame within
-`0.12` pt a row of CI's LibreOffice 24.2.7.2 reference (`298.5` to `413.3` pt).
+(`22.79` to `22.83` pt a row). These are measured on a locally generated
+`table-height-sweep.pptx` rendered by Decks here, not taken from a CI
+artifact, so the repo alone does not reproduce them. Each table stops short
+of its 1.2× frame and sits `0.12` to `0.17` pt a row under CI's LibreOffice
+24.2.7.2 reference (`298.5`, `321.4`, `344.6`, `367.1`, `390.4` and `413.3`
+pt).
 
 ## The real copy
 

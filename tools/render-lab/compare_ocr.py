@@ -194,17 +194,21 @@ def invert_dark_fill(grey):
 
 
 def rescue_unread(ref_grey, ours_grey, box):
-    """The magnified crop of `box` (in either image's pixels) reads as the
-    same non-empty word on both sides, or None. The box comes from the
-    reference's own word, so both crops show the same location: agreement
-    means both renderings draw the same text there, read closely. It only
+    """The word the magnified crop of `box` (in either image's pixels) shows
+    on the reference when our page shows it too, or None. The box comes from
+    the reference's own word, so both crops show the same location. It only
     ever adds a match the page-wide pass missed; no budget changes.
 
-    When both crops are dark-filled (light text on a dark band) and the
-    uninverted read does not agree, invert both so the background lifts to
-    white and retry. When light-background crops still disagree on OCR
-    (e.g. a digit pair misread on one side) and the reference crop reads
-    a word, confirm at the pixel level via `same_glyphs`."""
+    A non-None result does not always mean OCR agreed on both sides. It is
+    returned in two cases:
+
+    - Both crops read the same non-empty word. When both are dark-filled
+      (light text on a dark band) and the uninverted read does not agree,
+      both are inverted so the background lifts to white and read again.
+    - Neither crop is dark-filled, OCR read a word on the reference crop but
+      a different word or nothing on ours, and `same_glyphs` finds the pixels
+      of both crops the same. The result is then the reference's read. This
+      fallback never applies when either crop is dark-filled."""
     l, t, w, h = box
     area = (
         max(0, int(l - RESCUE_PAD)),
@@ -469,7 +473,9 @@ def match_words(ref, ours, reread=None, detail=None, glyphs_agree=None):
     it (`alternate_read`) and the glyphs agree, at that read's distance.
 
     `reread`, when given, is called with a still unmatched reference word's box
-    and returns the word both sides read there on a closer look, or None;
+    and returns a word when our page shows the same text there on a closer
+    look, or None. The word is the one both sides read, or the reference's
+    read when only the glyphs agree (see `rescue_unread`);
     a rescued word counts as found where it stands (displacement 0).
 
     `detail`, when a dict, is filled with `missed_words` (the text of each
