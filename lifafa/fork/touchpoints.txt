@@ -394,6 +394,7 @@ src/mail/pgp/v6.rs
 src/mail/pgp/v6/store.rs
 src/mail/pgp/v6/tests.rs
 src/mail/pgp/v6/verify.rs
+src/ui/pgp_fingerprint.rs
 
 # Unread chips on Trash and Junk: the rule is a free function so that a test
 # can reach it, and the upstream sync that brought it has no test of it. Drop
