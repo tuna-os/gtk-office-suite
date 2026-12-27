@@ -1159,7 +1159,7 @@ pub fn draw_object(
                 // An export's frame can be the deck's own shape.
                 body.to_mut().text_factor = body.text_factor.in_frame((slide_w, slide_h));
             }
-            crate::text_render::draw_text_body(cr, text, runs, &body, (sx, sy, sw, sh), scale, &desc, crate::text_render::Pitch::Slide);
+            crate::text_render::draw_text_body(cr, text, runs, &body, (sx, sy, sw, sh), (scale, slide_h / 540.0), &desc, crate::text_render::Pitch::Slide);
         }
         SlideObject::Rect { .. } => {
             cr.set_source_rgb(0.3, 0.5, 0.9);
@@ -1171,7 +1171,7 @@ pub fn draw_object(
         }
         SlideObject::Table { table, .. } => {
             let desc = document_font_description(master, 18.0 * slide_w / 960.0);
-            draw_table(cr, table, (sx, sy, sw, sh), slide_w / 960.0, &desc);
+            draw_table(cr, table, (sx, sy, sw, sh), (slide_w / 960.0, slide_h / 540.0), &desc);
         }
         // Drawn by Tables' renderer in the slide's own units (its text is
         // 10 pt of a 960-wide slide) and scaled with the slide, so it
@@ -1758,9 +1758,10 @@ pub fn draw_table(
     cr: &cairo::Context,
     table: &decks_core::engine::table::TableData,
     (x, y, w, h): (f64, f64, f64, f64),
-    scale: f64,
+    scale: impl Into<crate::text_render::Scale>,
     font: &pango::FontDescription,
 ) {
+    let scale = scale.into();
     let (cols, _) = table.fitted(w, h);
     let (mx, my) = table.margins();
     // A merged cell is drawn once, over every column and row it spans; a
@@ -1835,7 +1836,7 @@ pub fn draw_table(
     // At least half a pixel, as a shape's outline is: a whole pixel drew
     // a large slide's thin rules (a 22 in dashboard's 0.75 pt grey, 0.34
     // pt on the model) three times as heavy as Impress does.
-    let width = |pt: f64| rule_width(cr, (pt * 960.0 / 720.0 * scale).max(0.5));
+    let width = |pt: f64| rule_width(cr, (pt * 960.0 / 720.0 * scale.x).max(0.5));
     let col_x: Vec<f64> = std::iter::once(x).chain(cols.iter().scan(x, |at, cw| { *at += cw; Some(*at) })).collect();
     let row_y: Vec<f64> = std::iter::once(y).chain(rows.iter().scan(y, |at, rh| { *at += rh; Some(*at) })).collect();
     // Square ends, so the rules meeting at a corner fill it.
@@ -2083,6 +2084,79 @@ mod table_tests {
     #[test]
     fn a_rotated_tables_rules_are_not_moved_to_pixels() {
         assert!(rules_across(0.05).iter().any(|(alpha, _)| *alpha < 255));
+    }
+
+    /// A 960x720 (4:3) slide's table stores its top and bottom cell margins
+    /// in the model's Y units (`scale.y`), so an export at the deck's own
+    /// shape (`Chrome::Export`) must scale them by `slide_h / 540.0`, not
+    /// `slide_w / 960.0` (render lab `decks/table-height-sweep-tall-slide`:
+    /// 21.0 pt/row instead of 22.8 pt/row, 46 pt short over 24 rows).
+    #[test]
+    fn a_tall_slides_table_keeps_its_vertical_cell_margins() {
+        use decks_core::engine::text_body::FileTextFactor;
+        use decks_core::engine::{Deck, RunStyle, SlideObject};
+
+        let render_table_px = |slide_h_pt: f64| -> usize {
+            let (cx, cy) = (960.0 * 12700.0, slide_h_pt * 12700.0);
+            let sx = 960.0 / cx;
+            let sy = 540.0 / cy;
+            let rows = 15usize;
+            let table = TableData {
+                col_widths: vec![140.0 * 12700.0],
+                row_heights: vec![20.0 * 12700.0; rows],
+                rows: (0..rows)
+                    .map(|r| {
+                        vec![TableCell {
+                            runs: vec![Run {
+                                text: format!("T{rows} r{}", r + 1),
+                                style: RunStyle {
+                                    font_size_hp: Some(21),
+                                    font_family: Some("Arial".into()),
+                                    ..Default::default()
+                                },
+                            }],
+                            ..Default::default()
+                        }]
+                    })
+                    .collect(),
+                cell_margins: Some((91440.0 * sx, 45720.0 * sy)),
+                style_id: Some("{5940675A-B579-460E-94D1-54222C63F5DA}".into()),
+                text_factor: FileTextFactor {
+                    type_size: Some(FileTextFactor::thousandths(sx * 9525.0)),
+                    stretch: Some(FileTextFactor::thousandths(sx / sy)),
+                },
+                ..Default::default()
+            };
+            let mut deck = Deck::new();
+            deck.page_size = Some((cx, cy));
+            deck.slides[0].objects.push(SlideObject::Table {
+                x: 35.0 * 12700.0 * sx,
+                y: 36.0 * 12700.0 * sy,
+                w: 140.0 * 12700.0 * sx,
+                h: (rows as f64) * 24.0 * 12700.0 * sy,
+                rotation: 0.0,
+                table,
+            });
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("A-1.png");
+            super::render_slide_png(&deck, 0, &path).unwrap();
+            let mut png = cairo::ImageSurface::create_from_png(&mut std::fs::File::open(&path).unwrap()).unwrap();
+            let height = png.height() as usize;
+            let stride = png.stride() as usize;
+            let data = png.data().unwrap();
+            let x = (135.0_f64 * 4.0 / 3.0).round() as usize;
+            let is_rule = |y: usize| data[y * stride + x * 4] < 200;
+            let top = (0..height).find(|&y| is_rule(y)).unwrap();
+            let bot = (0..height).rev().find(|&y| is_rule(y)).unwrap();
+            bot - top
+        };
+
+        let wide_h = render_table_px(540.0);
+        let tall_h = render_table_px(720.0);
+        assert!(
+            wide_h.abs_diff(tall_h) <= 1,
+            "15-row table height on 720pt slide ({tall_h}px) should match 540pt slide ({wide_h}px)"
+        );
     }
 }
 
