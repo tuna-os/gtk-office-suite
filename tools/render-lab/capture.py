@@ -350,9 +350,11 @@ def app_argv(app, doc):
 # (GTK_OFFICE_RENDER_PAGES). Multi-sheet and scaled workbooks still keep the
 # single-image dump while Tables dumps only the first printed sheet.
 # Real documents join only once a render-real run shows the paged score is no
-# worse than the single image (#2765). hampshire, hmt, insolvency and norfolk
-# are on trial: each stays only if its render-real verdict is no worse than in
-# baseline-real.json.
+# worse than the single image (#2765). hampshire and norfolk are on trial:
+# each stays only if its render-real verdict is no worse than in
+# baseline-real.json. hmt and insolvency stay on the single image for now.
+# They were taken out after the trial's first render-real run of all four
+# failed (#2922).
 PAGED_DUMP = {
     "tables/paginated",
     "tables/paginated-columns",
@@ -363,8 +365,6 @@ PAGED_DUMP = {
     "tables/paginated-ods-header-margin",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
     "tables/real-hampshire-public-review-additional-postcodes",
-    "tables/real-hmt-annual-report-and-accounts-core-tables-2025",
-    "tables/real-insolvency-service-transactions-april-2026",
     "tables/real-norfolk-public-review-annex-c-additional-postcod",
 }
 
