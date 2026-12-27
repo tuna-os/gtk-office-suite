@@ -124,6 +124,16 @@ pub(crate) enum MailRequest {
         keyword: String,
         add: bool,
     },
+    /// [`MailRequest::SetKeyword`] for many messages of a folder: one chunk
+    /// of a sweep. `message_ids` go with `uids`, place for place. Answered
+    /// with [`WorkerEvent::TagsSettled`].
+    SetKeywordMany {
+        path: String,
+        uids: Vec<u32>,
+        message_ids: Vec<String>,
+        keyword: String,
+        add: bool,
+    },
     /// Move a message to another mailbox (archive / trash).
     MoveMessage {
         path: String,
@@ -444,6 +454,9 @@ pub(crate) struct OutgoingMessage {
     /// Hylki (Autocrypt, gossip, WKD): (address, fingerprint in Hylki's own
     /// keyring), as the composer showed them. Read only to encrypt.
     pub(crate) peer_keys: Vec<(String, String)>,
+    /// The OpenPGP key chosen for this message in the composer (#759), by
+    /// fingerprint, over the account's own choice.
+    pub(crate) pgp_key: Option<String>,
 }
 
 /// The calendar half of an outgoing message (#223).
@@ -650,6 +663,13 @@ pub(crate) enum WorkerEvent {
         uid: u32,
         keyword: String,
     },
+    /// A `SetKeywordMany` chunk has been stored, or failed (`ok` false).
+    TagsSettled {
+        path: String,
+        uids: Vec<u32>,
+        keyword: String,
+        ok: bool,
+    },
     /// The answer to [`MailRequest::Settle`]: whatever took these messages
     /// out of `path` has been done or has failed.
     MovesSettled {
@@ -783,6 +803,13 @@ pub(crate) enum WorkerEvent {
     /// A bulk MoveMessages request finished (success or failure) — drives the
     /// bulk-action spinner in the UI.
     BulkComplete,
+    /// A `MoveMessages`, `MarkHamMany` or `PurgeMessages` has run, or failed
+    /// (`ok` false): what a big move's next chunk waits for.
+    BulkSettled {
+        path: String,
+        uids: Vec<u32>,
+        ok: bool,
+    },
     Status(String),
     /// How a read of the account's password from the keyring went, when
     /// that is news for the user (#573).

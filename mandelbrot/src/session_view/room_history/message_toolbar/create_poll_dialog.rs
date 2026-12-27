@@ -38,6 +38,26 @@ fn is_too_long(answer: &str, max_length: Option<u32>) -> bool {
     })
 }
 
+/// Whether any non-empty answers are duplicates after trimming.
+fn has_duplicate_answers(answers: &[String]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    answers
+        .iter()
+        .map(|answer| answer.trim())
+        .filter(|answer| !answer.is_empty())
+        .any(|answer| !seen.insert(answer))
+}
+
+/// The [`PollKind`] to send given `disclosed_switch` and whether the network
+/// accepts polls with hidden votes (`poll_hidden_votes`).
+fn poll_kind(disclosed_switch: bool, hidden_allowed: bool) -> PollKind {
+    if disclosed_switch || !hidden_allowed {
+        PollKind::Disclosed
+    } else {
+        PollKind::Undisclosed
+    }
+}
+
 mod imp {
     use std::cell::{Cell, OnceCell, RefCell};
 
@@ -66,6 +86,10 @@ mod imp {
         network_max_answers: Cell<Option<u32>>,
         /// The network's limit on the length of an answer, in a bridged room.
         max_answer_length: Cell<Option<u32>>,
+        /// Whether the network accepts duplicate answers, if bridged.
+        allow_duplicate_answers: Cell<Option<bool>>,
+        /// Whether the network accepts polls with hidden votes, if bridged.
+        allow_hidden_votes: Cell<Option<bool>>,
         /// The notifier to send the response.
         notifier: OnceCell<OneshotNotifier<Option<NewUnstablePollStartEventContent>>>,
     }
@@ -117,9 +141,29 @@ mod imp {
         }
 
         /// Apply the network's poll limits, in a bridged room.
-        pub(super) fn set_limits(&self, max_answers: Option<u32>, max_answer_length: Option<u32>) {
+        pub(super) fn set_limits(
+            &self,
+            max_answers: Option<u32>,
+            max_answer_length: Option<u32>,
+            allow_duplicate_answers: bool,
+            allow_hidden_votes: bool,
+        ) {
             self.network_max_answers.set(max_answers);
             self.max_answer_length.set(max_answer_length);
+            self.allow_duplicate_answers
+                .set(Some(allow_duplicate_answers));
+            self.allow_hidden_votes.set(Some(allow_hidden_votes));
+            if allow_hidden_votes {
+                self.disclosed_row.set_sensitive(true);
+                self.disclosed_row.set_subtitle(&gettext(
+                    "Voters can see the current results before the poll ends",
+                ));
+            } else {
+                self.disclosed_row.set_active(true);
+                self.disclosed_row.set_sensitive(false);
+                self.disclosed_row
+                    .set_subtitle(&gettext("This chat's network always shows results"));
+            }
             self.update_answer_rows();
         }
 
@@ -217,13 +261,24 @@ mod imp {
                 .collect()
         }
 
-        /// Mark the answers that are too long for the network, and return
-        /// whether there are any.
-        fn mark_too_long_answers(&self) -> bool {
+        /// Mark answers the network does not accept, and return whether any
+        /// are invalid.
+        fn mark_invalid_answers(&self) -> bool {
             let max_length = self.max_answer_length.get();
+            let answers = self.answers();
+            let allow_duplicate_answers = self.allow_duplicate_answers.get().unwrap_or(true);
             let mut any = false;
             for (entry, _) in self.answer_rows.borrow().iter() {
-                let too_long = is_too_long(&entry.text(), max_length);
+                let answer = entry.text();
+                let too_long = is_too_long(&answer, max_length);
+                let trimmed_answer = answer.trim();
+                let duplicate = !allow_duplicate_answers
+                    && !trimmed_answer.is_empty()
+                    && answers
+                        .iter()
+                        .filter(|candidate| candidate.as_str() == trimmed_answer)
+                        .count()
+                        > 1;
                 if too_long {
                     entry.add_css_class("error");
                     let max = max_length.unwrap_or_default();
@@ -235,11 +290,16 @@ mod imp {
                         max,
                         &[("max", &max.to_string())],
                     )));
+                } else if duplicate {
+                    entry.add_css_class("error");
+                    entry.set_tooltip_text(Some(&gettext(
+                        "Duplicate answers are not allowed by the network",
+                    )));
                 } else {
                     entry.remove_css_class("error");
                     entry.set_tooltip_text(None);
                 }
-                any |= too_long;
+                any |= too_long || duplicate;
             }
             any
         }
@@ -247,8 +307,8 @@ mod imp {
         /// Validate the current state of the poll and update the create button.
         #[template_callback]
         fn validate(&self) {
-            let too_long = self.mark_too_long_answers();
-            let is_valid = !too_long
+            let has_invalid_answers = self.mark_invalid_answers();
+            let is_valid = !has_invalid_answers
                 && !self.question_entry.text().trim().is_empty()
                 && self.answers().len() >= MIN_ANSWERS;
             self.create_button.set_sensitive(is_valid);
@@ -261,10 +321,12 @@ mod imp {
             let answers = self.answers();
 
             let max_length = self.max_answer_length.get();
+            let allow_duplicate_answers = self.allow_duplicate_answers.get().unwrap_or(true);
             if question.is_empty()
                 || answers.len() < MIN_ANSWERS
                 || answers.len() > self.max_answers()
                 || answers.iter().any(|answer| is_too_long(answer, max_length))
+                || (!allow_duplicate_answers && has_duplicate_answers(&answers))
             {
                 return;
             }
@@ -294,9 +356,10 @@ mod imp {
             };
 
             let mut poll_start = UnstablePollStartContentBlock::new(question, poll_answers);
-            if self.disclosed_row.is_active() {
-                poll_start.kind = PollKind::Disclosed;
-            }
+            poll_start.kind = poll_kind(
+                self.disclosed_row.is_active(),
+                self.allow_hidden_votes.get().unwrap_or(true),
+            );
 
             let content = NewUnstablePollStartEventContent::plain_text(fallback_text, poll_start);
 
@@ -334,10 +397,23 @@ impl CreatePollDialog {
     }
 
     /// Apply the network's poll limits in a bridged room: the most answers
-    /// (`poll_max_options`) and the longest answer, in characters
-    /// (`poll_option_max_length`). `None` means no limit.
-    pub(crate) fn set_limits(&self, max_answers: Option<u32>, max_answer_length: Option<u32>) {
-        self.imp().set_limits(max_answers, max_answer_length);
+    /// (`poll_max_options`), the longest answer, in characters
+    /// (`poll_option_max_length`), whether duplicate answers are allowed
+    /// (`poll_duplicate_options`), and whether hidden votes are allowed
+    /// (`poll_hidden_votes`). `None` means no limit for numeric fields.
+    pub(crate) fn set_limits(
+        &self,
+        max_answers: Option<u32>,
+        max_answer_length: Option<u32>,
+        allow_duplicate_answers: bool,
+        allow_hidden_votes: bool,
+    ) {
+        self.imp().set_limits(
+            max_answers,
+            max_answer_length,
+            allow_duplicate_answers,
+            allow_hidden_votes,
+        );
     }
 
     /// Present the dialog and wait for the poll created by the user.
@@ -376,5 +452,30 @@ mod tests {
         assert!(is_too_long("fives", Some(4)));
         // Characters, not bytes.
         assert!(!is_too_long("ñañá", Some(4)));
+    }
+
+    #[test]
+    fn duplicate_answers_compare_trimmed_text_case_sensitively() {
+        assert!(has_duplicate_answers(&[
+            " answer ".to_owned(),
+            "answer".to_owned(),
+        ]));
+        assert!(!has_duplicate_answers(&[
+            "Answer".to_owned(),
+            "answer".to_owned(),
+        ]));
+        assert!(!has_duplicate_answers(&[
+            " ".to_owned(),
+            String::new(),
+            "answer".to_owned(),
+        ]));
+    }
+
+    #[test]
+    fn poll_kind_always_discloses_when_hidden_votes_are_not_allowed() {
+        assert_eq!(poll_kind(false, true), PollKind::Undisclosed);
+        assert_eq!(poll_kind(true, true), PollKind::Disclosed);
+        assert_eq!(poll_kind(false, false), PollKind::Disclosed);
+        assert_eq!(poll_kind(true, false), PollKind::Disclosed);
     }
 }

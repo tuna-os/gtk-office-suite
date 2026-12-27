@@ -19,10 +19,23 @@ Usage (token from GITHUB_TOKEN or GH_TOKEN; stdlib only):
   scripts/ci_queue_metrics.py --repo tuna-os/gtk-office-suite \\
       --since 2026-12-12 --until 2026-12-19 --org tuna-os --threshold-report
 
-The API fetching (fetch_jobs, count_org_jobs) is separate from the pure
-functions below, which work on parsed job dicts: each job carries the run's
-`event` and `workflow_name` (attached by fetch_jobs) next to the API's
-`name`, `created_at`, `started_at`, `completed_at`.
+--cost-report prints another report instead (issue #3135): what each workflow
+costs per event over the window (both days included), for a before/after
+comparison. Run numbers come from the run list; jobs are fetched for at most
+--max-job-requests requests, and the job-minutes are scaled from that sample.
+.github/workflows/ci-metrics.yml runs it.
+
+--artifact-report reports how many artifacts were created per UTC day and
+their size and retention. It fetches at most --max-artifact-requests pages.
+The report is not printed if that request cap or the API rate limit is hit.
+
+  scripts/ci_queue_metrics.py --repo tuna-os/gtk-office-suite \\
+      --since 2026-12-12 --until 2026-12-18 --artifact-report
+
+The API fetching is separate from the pure report functions. Cost metrics work
+on parsed job dicts: each job carries the run's `event` and `workflow_name`
+(attached by fetch_jobs) next to the API's `name`, `created_at`, `started_at`,
+`completed_at`.
 """
 
 import argparse
@@ -30,14 +43,24 @@ import json
 import os
 import statistics
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 
 WAIT_JOBS = ("test", "Mandelbrot gate")
 RENDER_WORKFLOWS = ("render-parity", "render-real")
 THRESHOLD_MIN = 10.0
 API = "https://api.github.com"
+SEARCH_LIMIT = 1000  # a run list with a `created` filter returns no more
+
+
+class RateLimited(Exception):
+    """The API refused a request because the token's budget is spent."""
+
+
+class ArtifactRequestLimit(Exception):
+    """The artifact report needs more API pages than its configured budget."""
 
 
 def parse_ts(value):
@@ -130,7 +153,305 @@ def render_report(jobs, org_total=None, threshold_report=False):
     return "\n".join(lines)
 
 
+# ---- Cost report (issue #3135) --------------------------------------------
+
+def workflow_name(run):
+    path = (run.get("path") or "").split("@")[0]
+    return path.rsplit("/", 1)[-1].rsplit(".", 1)[0] or run.get("name")
+
+
+def run_group(run):
+    return workflow_name(run), run["event"]
+
+
+def run_interval(run, now):
+    """(start, end) of the run's latest attempt; one still running ends now."""
+    start = parse_ts(run.get("run_started_at") or run["created_at"])
+    end = parse_ts(run["updated_at"]) if run["status"] == "completed" else now
+    return start, max(start, end)
+
+
+def run_intervals(runs, now):
+    return [run_interval(r, now) for r in runs]
+
+
+def outcomes(runs):
+    """Counts by conclusion. A cancelled or skipped run gave no verdict, so
+    neither is in the failure rate's numerator or denominator."""
+    done = [r["conclusion"] for r in runs if r["status"] == "completed"]
+    cancelled, skipped = done.count("cancelled"), done.count("skipped")
+    failed = done.count("failure") + done.count("timed_out")
+    counted = len(done) - cancelled - skipped
+    return {"failed": failed, "counted": counted, "cancelled": cancelled, "skipped": skipped,
+            "unfinished": len(runs) - len(done), "failure_rate": failed / counted if counted else None}
+
+
+def run_walls(runs):
+    """Seconds from start to end of every run that ran to a verdict."""
+    return [(end - start).total_seconds()
+            for r in runs if r["status"] == "completed" and r["conclusion"] not in ("cancelled", "skipped")
+            for start, end in [run_interval(r, None)]]
+
+
+def critical_paths(runs):
+    """{pull-request head SHA: seconds from its first run's creation to its
+    last run's completion}, without SHAs that still have a run going."""
+    by_sha = {}
+    for r in runs:
+        if r["event"] == "pull_request":
+            by_sha.setdefault(r["head_sha"], []).append(r)
+    return {sha: (max(parse_ts(r["updated_at"]) for r in group)
+                  - min(parse_ts(r["created_at"]) for r in group)).total_seconds()
+            for sha, group in by_sha.items() if all(r["status"] == "completed" for r in group)}
+
+
+def peak_overlap(intervals):
+    """Most intervals open at one instant; one ending as another starts do not overlap."""
+    edges = sorted(edge for start, end in intervals if end > start
+                   for edge in ((start, 1), (end, -1)))
+    peak = level = 0
+    for _, step in edges:
+        level += step
+        peak = max(peak, level)
+    return peak
+
+
+def grouped(runs):
+    groups = {}
+    for r in runs:
+        groups.setdefault(run_group(r), []).append(r)
+    return groups
+
+
+def sample_runs(runs, budget):
+    """At most `budget` runs, the same ones for the same input: one per
+    (workflow, event) first, largest groups first, the rest in proportion to
+    the group's size, and evenly spaced in time within each group."""
+    groups = sorted(grouped(runs).items(), key=lambda kv: (-len(kv[1]), kv[0]))
+    budget = min(budget, len(runs))
+    quota = {key: int(i < budget) for i, (key, _) in enumerate(groups)}
+    left, more = budget - sum(quota.values()), len(runs) - len(groups)
+    if left:
+        shares = {key: divmod(left * (len(group) - 1), more) for key, group in groups}
+        for key, (whole, _) in shares.items():
+            quota[key] += whole
+        short = budget - sum(quota.values())
+        for key in sorted(shares, key=lambda k: (-shares[k][1], k))[:short]:
+            quota[key] += 1
+    picked = []
+    for key, group in groups:
+        ordered = sorted(group, key=lambda r: (r["created_at"], r["id"]))
+        picked += [ordered[(2 * i + 1) * len(ordered) // (2 * quota[key])] for i in range(quota[key])]
+    return picked
+
+
+def used_runner(job):
+    """Skipped jobs, and jobs cancelled while queued, never held a runner."""
+    return job.get("conclusion") != "skipped" and not (
+        job.get("conclusion") == "cancelled" and not job.get("runner_id"))
+
+
+def cost_summary(runs, jobs_by_run, days, now):
+    """The report's numbers for `runs`. `jobs_by_run` is what
+    fetch_sampled_jobs returned. Job numbers are scaled within each
+    (workflow, event) group, and None when a group has no sampled run."""
+    minutes = job_count = 0.0
+    sampled, intervals, scalable, whole = 0, [], True, True
+    for group in grouped(runs).values():
+        fetched = [jobs_by_run[r["id"]] for r in group if r["id"] in jobs_by_run]
+        sampled += len(fetched)
+        whole = whole and len(fetched) == len(group)
+        if not fetched:
+            scalable = False
+            continue
+        for item in fetched:
+            whole = whole and len(item["jobs"]) >= item["total"]
+            ran = [j for j in item["jobs"] if used_runner(j)]
+            scale = len(group) / len(fetched) * max(item["total"] / max(len(item["jobs"]), 1), 1)
+            minutes += scale * sum(run_seconds(j) or 0 for j in ran) / 60
+            job_count += scale * len(ran)
+            intervals += [(parse_ts(j["started_at"]), parse_ts(j.get("completed_at")) or now)
+                          for j in ran if j.get("started_at")]
+    walls = run_walls(runs)
+    return {**outcomes(runs), "runs": len(runs), "sampled": sampled,
+            "minutes_per_day": minutes / days if scalable else None,
+            "jobs_per_run": job_count / len(runs) if scalable and runs else None,
+            "wall_median": statistics.median(walls) if walls else None, "wall_p90": percentile(walls, 90),
+            "peak_runs": peak_overlap(run_intervals(runs, now)),
+            "peak_jobs": peak_overlap(intervals) if whole else None}
+
+
+def _fmt_num(value):
+    return "n/a" if value is None else f"{value:.1f}"
+
+
+def _cost_row(workflow, event, s):
+    rate = "n/a" if s["failure_rate"] is None else f"{100 * s['failure_rate']:.1f}%"
+    peak_jobs = "n/a (sampled)" if s["peak_jobs"] is None else s["peak_jobs"]
+    cells = (workflow, event, s["runs"], _fmt_num(s["minutes_per_day"]), _fmt_num(s["jobs_per_run"]),
+             f"{rate} ({s['failed']}/{s['counted']})", s["cancelled"], s["skipped"], s["unfinished"],
+             f"{_fmt_min(s['wall_median'])} / {_fmt_min(s['wall_p90'])}", s["peak_runs"], peak_jobs,
+             f"{s['sampled']}/{s['runs']}")
+    return "| " + " | ".join(str(c) for c in cells) + " |"
+
+
+def render_cost_report(runs, jobs_by_run, since, until, now):
+    days = (until - since).days + 1
+    header = ("Workflow", "Event", "Runs", "Job-min/day", "Jobs/run", "Failure rate", "Cancelled", "Skipped",
+              "Unfinished", "Wall median / p90 (min)", "Peak runs", "Peak jobs", "Runs sampled for jobs")
+    lines = [f"## CI cost, {since} to {until} ({days} days, UTC, both included)", "",
+             "| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
+
+    def add(workflow, event, chosen):
+        lines.append(_cost_row(workflow, event, cost_summary(chosen, jobs_by_run, days, now)))
+
+    by_workflow = {}
+    for (workflow, event), group in sorted(grouped(runs).items()):
+        by_workflow.setdefault(workflow, {})[event] = group
+    for workflow, events in by_workflow.items():
+        for event, group in events.items():
+            add(f"`{workflow}`", event, group)
+        if len(events) > 1:
+            add(f"`{workflow}`", "**all**", [r for group in events.values() for r in group])
+    for event in sorted({r["event"] for r in runs}):
+        add("**all**", event, [r for r in runs if r["event"] == event])
+    add("**all**", "**all**", runs)
+
+    lines += ["", "| Pull-request head SHAs | SHAs | Critical path median / p90 (min) |", "| --- | --- | --- |"]
+    paths = critical_paths(runs)
+    cut = {r["head_sha"] for r in runs if r["event"] == "pull_request" and r["conclusion"] == "cancelled"}
+    for label, values in (("every run completed", list(paths.values())),
+                          ("of these, no run cancelled", [v for sha, v in paths.items() if sha not in cut])):
+        median = statistics.median(values) if values else None
+        lines.append(f"| {label} | {len(values)} | {_fmt_min(median)} / {_fmt_min(percentile(values, 90))} |")
+
+    sampled = sum(r["id"] in jobs_by_run for r in runs)
+    share = f" ({100 * sampled / len(runs):.1f}%)" if runs else ""
+    lines += ["",
+              f"- Jobs were fetched for {sampled} of {len(runs)} runs{share}. Job-min/day and jobs/run are scaled "
+              "from that sample per workflow and event; n/a means a group had no sampled run.",
+              "- Pipelines-as-Code checks (`.tekton/`) are not Actions runs and are not included.",
+              "- Failure rate: failure and timed_out over completed runs, without cancelled and skipped ones. "
+              "Wall time leaves out the same two.",
+              "- A run lasts from the start of its latest attempt to its last update, time in the queue included. "
+              "Peak runs counts overlapping runs created in the window.",
+              "- Critical path: first run created to last run completed for one SHA, so a later re-run, or a draft "
+              "marked ready on the same SHA, lengthens it.",
+              "- Jobs that never held a runner (skipped, or cancelled while queued) are not counted."]
+    if until >= now.date():
+        lines.append("- **The window ends on a day that is not over**, so the per-day numbers are too low.")
+    return "\n".join(lines)
+
+
+def render_artifact_report(artifacts, total_count, since, until, now):
+    """Render artifact counts and bytes for each UTC day in an inclusive window."""
+    days = {since + timedelta(days=n): {"count": 0, "bytes": 0, "expired": 0}
+            for n in range((until - since).days + 1)}
+    retention = {}
+    window_artifacts = []
+    for artifact in artifacts:
+        created_at = parse_ts(artifact["created_at"])
+        stats = days.get(created_at.astimezone(timezone.utc).date())
+        if stats is None:
+            continue
+        window_artifacts.append(artifact)
+        size = artifact["size_in_bytes"]
+        stats["count"] += 1
+        stats["bytes"] += size
+        stats["expired"] += bool(artifact.get("expired"))
+        expires = parse_ts(artifact.get("expires_at"))
+        retention_days = round((expires - created_at).total_seconds() / 86400) if expires else None
+        group = retention.setdefault(retention_days, {"count": 0, "bytes": 0})
+        group["count"] += 1
+        group["bytes"] += size
+
+    lines = [
+        f"# Artifact report: {since} to {until} (UTC)",
+        f"- Repository-wide artifacts: **{total_count:,}**",
+        f"- Generated: {now:%Y-%m-%d %H:%M UTC}",
+        "",
+        "| Created (UTC) | Artifacts | Size (bytes) | Expired |",
+        "|---|---:|---:|---:|",
+    ]
+    for day, stats in days.items():
+        lines.append(f"| {day} | {stats['count']} | {stats['bytes']} | {stats['expired']} |")
+    lines.extend(["", "## Retention", "", "| Retention (days) | Artifacts | Size (bytes) |",
+                  "|---:|---:|---:|"])
+    for retention_days, stats in sorted(retention.items(), key=lambda item: (
+            item[0] is None, item[0] if item[0] is not None else 0)):
+        days_label = "unknown" if retention_days is None else str(retention_days)
+        lines.append(f"| {days_label} | {stats['count']} | {stats['bytes']} |")
+    lines.extend(["", "## Largest artifacts", "", "| Name | Size (bytes) |", "|---|---:|"])
+    for artifact in sorted(window_artifacts, key=lambda item: item["size_in_bytes"], reverse=True)[:20]:
+        name = artifact["name"].replace("|", r"\|")
+        lines.append(f"| {name} | {artifact['size_in_bytes']} |")
+    if until >= now.date():
+        lines.append("\n- **The window ends on a day that is not over**, so the per-day numbers are incomplete.")
+    return "\n".join(lines)
+
+
+def day_slices(since, until):
+    """[(first second, last second)] of each day, both dates included."""
+    return [(start, start + timedelta(days=1, seconds=-1))
+            for n in range((until - since).days + 1)
+            for start in [datetime.combine(since + timedelta(days=n), time(), timezone.utc)]]
+
+
+def split_window(start, end):
+    """Two halves of an inclusive window, to the second."""
+    seconds = int((end - start).total_seconds())
+    if seconds < 1:
+        raise ValueError(f"{SEARCH_LIMIT} or more runs created in one second ({start}); cannot list them all")
+    middle = start + timedelta(seconds=seconds // 2)
+    return (start, middle), (middle + timedelta(seconds=1), end)
+
+
+def list_runs(slices, get_page):
+    """Every run created in the slices, once each. `get_page(start, end, page)`
+    returns the API's answer; a slice at the search limit is split."""
+    runs, todo = {}, list(slices)
+    while todo:
+        start, end = todo.pop()
+        data, page = get_page(start, end, 1), 1
+        if data["total_count"] >= SEARCH_LIMIT:
+            todo += split_window(start, end)
+            continue
+        while data["workflow_runs"]:
+            runs.update((r["id"], r) for r in data["workflow_runs"])
+            if page * 100 >= data["total_count"]:
+                break
+            page += 1
+            data = get_page(start, end, page)
+    return sorted(runs.values(), key=lambda r: (r["created_at"], r["id"]))
+
+
+def fetch_sampled_jobs(sample, get_page, max_requests):
+    """{run id: {"jobs": [...], "total": n}} in at most max_requests requests
+    (the sample is no larger). A run with over 100 jobs takes its further
+    pages from the requests to spare; `total` tells when they ran out."""
+    spare, out = max_requests - len(sample), {}
+    for run in sample:
+        data, page = get_page(run["id"], 1), 1
+        jobs = list(data["jobs"])
+        while len(jobs) < data["total_count"] and spare > 0:
+            page, spare = page + 1, spare - 1
+            more = get_page(run["id"], page)["jobs"]
+            if not more:
+                break
+            jobs += more
+        out[run["id"]] = {"jobs": jobs, "total": data["total_count"]}
+    return out
+
+
 # ---- API fetching ---------------------------------------------------------
+
+def _is_rate_limit(error):
+    if error.code not in (403, 429):
+        return False
+    if error.code == 429 or error.headers.get("x-ratelimit-remaining") == "0" or error.headers.get("retry-after"):
+        return True
+    return b"rate limit" in error.read().lower()
+
 
 def _get(url, token):
     req = urllib.request.Request(url, headers={
@@ -138,8 +459,13 @@ def _get(url, token):
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return json.load(resp)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as error:
+        if _is_rate_limit(error):
+            raise RateLimited(f"HTTP {error.code} from {url}") from error
+        raise
 
 
 def _paginate(path, params, key, token):
@@ -163,8 +489,7 @@ def fetch_jobs(repo, since, until, token):
         for job in _paginate(f"/repos/{repo}/actions/runs/{run['id']}/jobs",
                              {"filter": "all"}, "jobs", token):
             job["event"] = run.get("event")
-            job["workflow_name"] = (run.get("path") or "").rsplit("/", 1)[-1] \
-                .rsplit(".", 1)[0] or run.get("name")
+            job["workflow_name"] = workflow_name(run)
             jobs.append(job)
     return jobs
 
@@ -176,6 +501,73 @@ def count_org_jobs(org, since, until, token):
     return total
 
 
+def cost_report(repo, since, until, max_job_requests, token):
+    def runs_page(start, end, page):
+        window = f"{start:%Y-%m-%dT%H:%M:%SZ}..{end:%Y-%m-%dT%H:%M:%SZ}"
+        q = urllib.parse.urlencode({"created": window, "per_page": 100, "page": page})
+        return _get(f"{API}/repos/{repo}/actions/runs?{q}", token)
+
+    def jobs_page(run_id, page):
+        # filter=all: a re-run's earlier attempts cost minutes too.
+        q = urllib.parse.urlencode({"filter": "all", "per_page": 100, "page": page})
+        return _get(f"{API}/repos/{repo}/actions/runs/{run_id}/jobs?{q}", token)
+
+    runs = list_runs(day_slices(since, until), runs_page)
+    jobs = fetch_sampled_jobs(sample_runs(runs, max_job_requests), jobs_page, max_job_requests)
+    return render_cost_report(runs, jobs, since, until, datetime.now(timezone.utc))
+
+
+def fetch_artifacts(since, until, get_page, max_requests):
+    """Return all artifacts created in the inclusive UTC date window and its total_count.
+
+    GitHub sorts artifacts newest first. A full page before `since` proves that
+    older pages cannot contribute; hitting the page budget before that proof
+    raises instead of returning a report from incomplete data.
+    """
+    artifacts = []
+    seen_ids = set()
+    total_count = 0
+    page = 1
+    while True:
+        if page > max_requests:
+            raise ArtifactRequestLimit(f"needed more than {max_requests} artifact API requests")
+        data = get_page(page)
+        page_artifacts = data["artifacts"]
+        if page == 1:
+            total_count = data["total_count"]
+        if not page_artifacts:
+            break
+        created_days = [parse_ts(item["created_at"]).astimezone(timezone.utc).date()
+                        for item in page_artifacts]
+        for item, day in zip(page_artifacts, created_days):
+            artifact_id = item.get("id")
+            if since <= day <= until and (artifact_id is None or artifact_id not in seen_ids):
+                artifacts.append(item)
+                if artifact_id is not None:
+                    seen_ids.add(artifact_id)
+        if all(day < since for day in created_days):
+            break
+        if len(page_artifacts) < 100 or page * 100 >= data["total_count"]:
+            break
+        if page == max_requests:
+            raise ArtifactRequestLimit(f"needed more than {max_requests} artifact API requests")
+        page += 1
+    return artifacts, total_count
+
+
+def artifact_report(repo, since, until, max_requests, token):
+    def artifacts_page(page):
+        q = urllib.parse.urlencode({"per_page": 100, "page": page})
+        return _get(f"{API}/repos/{repo}/actions/artifacts?{q}", token)
+
+    artifacts, total_count = fetch_artifacts(since, until, artifacts_page, max_requests)
+    return render_artifact_report(artifacts, total_count, since, until, datetime.now(timezone.utc))
+
+
+def parse_day(value):
+    return datetime.strptime(value, "%Y-%m-%d").date()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--repo", required=True, help="owner/name")
@@ -183,15 +575,50 @@ def main(argv=None):
     ap.add_argument("--until", required=True, help="YYYY-MM-DD")
     ap.add_argument("--org", help="also compute the repo's share of this org")
     ap.add_argument("--threshold-report", action="store_true")
+    reports = ap.add_mutually_exclusive_group()
+    reports.add_argument("--cost-report", action="store_true",
+                         help="print cost, failure rate and wall time per workflow and event instead")
+    reports.add_argument("--artifact-report", action="store_true",
+                         help="report created artifacts, size and retention instead")
+    ap.add_argument("--max-job-requests", type=int, default=500,
+                    help="job requests --cost-report may spend (default %(default)s)")
+    ap.add_argument("--max-artifact-requests", type=int, default=600,
+                    help="artifact pages --artifact-report may request (default %(default)s)")
     args = ap.parse_args(argv)
+    if args.cost_report or args.artifact_report:
+        try:
+            since, until = parse_day(args.since), parse_day(args.until)
+        except ValueError as error:
+            ap.error(str(error))
+        if since > until:
+            ap.error("--since is after --until")
+        if args.cost_report and args.max_job_requests < 0:
+            ap.error("--max-job-requests is negative")
+        if args.artifact_report and args.max_artifact_requests < 1:
+            ap.error("--max-artifact-requests must be positive")
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if not token:
         print("set GITHUB_TOKEN or GH_TOKEN", file=sys.stderr)
         return 2
-    jobs = fetch_jobs(args.repo, args.since, args.until, token)
-    org_total = count_org_jobs(args.org, args.since, args.until, token) \
-        if args.org else None
-    print(render_report(jobs, org_total, args.threshold_report))
+    try:
+        if args.cost_report:
+            report = cost_report(args.repo, since, until, args.max_job_requests, token)
+        elif args.artifact_report:
+            report = artifact_report(args.repo, since, until, args.max_artifact_requests, token)
+        else:
+            jobs = fetch_jobs(args.repo, args.since, args.until, token)
+            org_total = count_org_jobs(args.org, args.since, args.until, token) \
+                if args.org else None
+            report = render_report(jobs, org_total, args.threshold_report)
+    except RateLimited as error:
+        print(f"stopped by the API rate limit, no report: {error}. Wait for the hourly reset; "
+              "lower --max-job-requests or --max-artifact-requests for the selected report also helps.",
+              file=sys.stderr)
+        return 3
+    except ArtifactRequestLimit as error:
+        print(f"stopped at the artifact request cap, no report: {error}", file=sys.stderr)
+        return 4
+    print(report)
     return 0
 
 

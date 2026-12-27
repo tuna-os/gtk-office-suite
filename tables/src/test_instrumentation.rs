@@ -43,7 +43,8 @@ pub fn attach(
         app.add_action(&act);
 
         // Render lab Tier A (docs/RENDER-PARITY-ROADMAP.md): the grid
-        // as GTK painted it, headers plus the used range. LibreOffice's
+        // as GTK painted it, headers plus the printed range (the used range
+        // and what its text overflows into). LibreOffice's
         // reference prints exactly that (headings and gridlines on), so
         // both images show the same cells.
         let (area, ctl, h, v) = (drawing_area.clone(), controller.clone(), h_adj.clone(), v_adj.clone());
@@ -54,12 +55,12 @@ pub fn attach(
             let (aw, ah) = (area.width() as f64, area.height() as f64);
             let state = ctl.borrow().state.clone();
             crate::grid_render::restore_saved_view(&state, &h, &v);
-            // To the used range's far edge as it is on screen: past a
+            // To the printed range's far edge as it is on screen: past a
             // frozen pane and the scroll the file's view asked for.
             let used = {
                 let state = state.borrow();
                 let sheet = state.sheet();
-                sheet.used_extent().map(|(r, c)| {
+                crate::grid_render::printed_extent(&sheet, h.value(), v.value()).map(|(r, c)| {
                     (
                         tables_core::sheet::col_x(c, h.value(), &sheet) + sheet.col_width(c),
                         tables_core::sheet::row_y(r, v.value(), &sheet) + sheet.row_height(r),
@@ -102,7 +103,7 @@ pub fn attach(
         });
         app.add_action(&act);
         // Headless `--export-pdf <out>` (docs/TABLES-EXPORT-PARITY.md):
-        // the used-range rect `test-render-dump` snapshots — computed
+        // the printed-range rect `test-render-dump` snapshots — computed
         // after `restore_saved_view`, so the frozen fixture's saved
         // scroll is honoured — written as a PDF to GTK_OFFICE_EXPORT_PDF
         // through the grid path (`render_sheet_pdf` on a PDF surface).

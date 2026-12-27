@@ -75,6 +75,12 @@ pub struct ChartData {
     /// The chart's text size in hundredths of a point (`a:defRPr sz`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_size: Option<u32>,
+    /// The room a pie with nothing beside it leaves on each side of its
+    /// frame, in model units, where the file's slide isn't the model's 10in
+    /// one; `None` is [`ChartData::PIE_INSET`]. Set by the PPTX reader and
+    /// not written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pie_inset: Option<f64>,
     /// Each series' own colour as RGB (`c:ser/c:spPr`), the first included,
     /// where the file sets one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -149,6 +155,10 @@ impl ChartData {
         ChartData::one(kind, "Sales", points)
     }
 
+    /// A bare pie's inset on a 10in slide: 13px at 96 DPI, as LibreOffice
+    /// 26.2 draws it whatever the frame's size.
+    pub const PIE_INSET: f64 = 13.0;
+
     /// A chart of one series and no options.
     pub fn one(kind: ChartKind, series: impl Into<String>, points: Vec<(String, f64)>) -> Self {
         ChartData {
@@ -168,6 +178,7 @@ impl ChartData {
             percent: false,
             text_color: None,
             text_size: None,
+            pie_inset: None,
             series_colors: Vec::new(),
             gap: None,
             hide_category_axis: false,
@@ -987,6 +998,7 @@ pub fn parse_chart_space(xml: &str) -> Option<ChartData> {
         percent,
         text_color,
         text_size,
+        pie_inset: None,
         series_colors: {
             // A series' colour: its points' own, when every point states the
             // same one (a one-category stacked bar colours each segment so),
@@ -1424,6 +1436,7 @@ pub fn parse_odf_chart(xml: &str) -> Option<ChartData> {
         percent: false,
         text_color: None,
         text_size: None,
+        pie_inset: None,
         series_colors: Vec::new(),
         gap: None,
         hide_category_axis: false,

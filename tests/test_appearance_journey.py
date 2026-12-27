@@ -197,6 +197,17 @@ class AppearanceJourneyWiring(unittest.TestCase):
         start its bubblewrap sandbox and aborts Lifafa before its window shows."""
         self.assertEqual(self._journey_env().get("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"), "1")
 
+    def test_ci_workflow_builds_mandelbrot_within_the_runners_memory(self):
+        """Mandelbrot's release profile asks for full debug info and a single
+        codegen unit. The runner killed rustc on the fractal crate with those,
+        and the journey needs neither."""
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["appearance"]["steps"]
+        env = next(s for s in steps if s.get("name") == "Build Mandelbrot").get("env", {})
+        self.assertEqual(env.get("CARGO_PROFILE_RELEASE_LTO"), "off")
+        self.assertEqual(env.get("CARGO_PROFILE_RELEASE_DEBUG"), "false")
+        self.assertEqual(env.get("CARGO_PROFILE_RELEASE_CODEGEN_UNITS"), "16")
+
     def _scope_of_pull_request(self, changed: str) -> str:
         """What the workflow's own 'Trust the checkout' and scope scripts write
         to GITHUB_OUTPUT on the merge commit of a pull request changing `changed`."""

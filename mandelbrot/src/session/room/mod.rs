@@ -1,6 +1,7 @@
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashSet},
+    sync::Arc,
 };
 
 use futures_util::StreamExt;
@@ -12,7 +13,7 @@ use gtk::{
     subclass::prelude::*,
 };
 use matrix_sdk::{
-    Result as MatrixResult, RoomDisplayName, RoomMemberships, RoomState,
+    EncryptionState, Result as MatrixResult, RoomDisplayName, RoomMemberships, RoomState,
     deserialized_responses::{AmbiguityChange, RawAnySyncOrStrippedState, RawSyncOrStrippedState},
     event_handler::EventHandlerDropGuard,
     room::Room as MatrixRoom,
@@ -31,12 +32,15 @@ use ruma::{
             guest_access::GuestAccess,
             history_visibility::HistoryVisibility,
             member::{MembershipState, RoomMemberEventContent, SyncRoomMemberEvent},
+            pinned_events::RoomPinnedEventsEventContent,
+            power_levels::PowerLevelAction,
         },
     },
     room_version_rules::RoomVersionRules,
     serde::Raw,
 };
 use serde::Deserialize;
+use tokio::{sync::watch, task::AbortHandle};
 use tokio_stream::wrappers::BroadcastStream;
 use tracing::{debug, error, warn};
 
@@ -45,10 +49,14 @@ mod bridge;
 mod category;
 mod highlight_flags;
 mod join_rule;
+mod latest_activity;
 mod member;
 mod member_list;
+mod message_preview;
 mod moderation;
 mod permissions;
+#[cfg(test)]
+pub(crate) mod pinned_events_tests;
 mod timeline;
 mod typing_list;
 mod widgets;
@@ -71,8 +79,10 @@ use super::{
     room_list::RoomMetainfo,
 };
 use crate::{
+    Application,
     components::{AtRoom, AvatarImage, AvatarUriSource, PillSource},
     gettext_f,
+    launcher_entry::RoomUploads,
     prelude::*,
     spawn, spawn_tokio,
     utils::{BoundObjectWeakRef, string::linkify},
@@ -180,6 +190,17 @@ mod imp {
         /// homeserver.
         #[property(get)]
         joined_members_count: Cell<u64>,
+        /// The IDs of the pinned events of this room, in the order of the room
+        /// state.
+        pub(super) pinned_event_ids: RefCell<Vec<OwnedEventId>>,
+        /// Whether this room has pinned events.
+        #[property(get = Self::has_pinned_events)]
+        has_pinned_events: PhantomData<bool>,
+        /// Lock for changing the pinned events.
+        ///
+        /// A change replaces the whole list, so two at the same time would lose
+        /// one of them.
+        pub(super) pinned_events_lock: Arc<tokio::sync::Mutex<()>>,
         /// The member corresponding to our own user.
         #[property(get)]
         own_member: OnceCell<Member>,
@@ -209,6 +230,18 @@ mod imp {
         /// If it is not known, it will return `0`.
         #[property(get)]
         latest_activity: Cell<u64>,
+        /// The preview of the latest message, empty if there is none.
+        #[property(get)]
+        latest_message: RefCell<String>,
+        /// The time of what the preview shows, in seconds since the Unix
+        /// epoch, or `0` if it is not known.
+        #[property(get)]
+        latest_message_timestamp: Cell<u64>,
+        /// Whether the room is direct, for the task that previews the latest
+        /// message. It redoes the preview each time this is marked as changed.
+        preview_is_direct: watch::Sender<bool>,
+        /// The task following the SDK's latest event of this room.
+        latest_event_handle: OnceCell<AbortHandle>,
         /// Whether this room is marked as unread.
         #[property(get)]
         is_marked_unread: Cell<bool>,
@@ -227,6 +260,12 @@ mod imp {
         /// Whether this room is encrypted.
         #[property(get)]
         is_encrypted: Cell<bool>,
+        /// Whether this room is known not to be encrypted.
+        ///
+        /// This is not the opposite of `is-encrypted`: both are `false` while
+        /// the encryption state is unknown.
+        #[property(get)]
+        is_unencrypted: Cell<bool>,
         /// The join rule of this room.
         #[property(get)]
         join_rule: JoinRule,
@@ -340,12 +379,20 @@ mod imp {
     #[glib::derived_properties]
     impl ObjectImpl for Room {
         fn signals() -> &'static [Signal] {
-            static SIGNALS: LazyLock<Vec<Signal>> =
-                LazyLock::new(|| vec![Signal::builder("room-forgotten").build()]);
+            static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
+                vec![
+                    Signal::builder("room-forgotten").build(),
+                    Signal::builder("pinned-events-changed").build(),
+                ]
+            });
             SIGNALS.as_ref()
         }
 
         fn dispose(&self) {
+            if let Some(handle) = self.latest_event_handle.get() {
+                handle.abort();
+            }
+
             if let Some(member) = self.direct_member.borrow().as_ref()
                 && let Some(handler) = self.direct_member_bridge_bot_handler.take()
             {
@@ -385,6 +432,7 @@ mod imp {
             self.watch_send_queue();
             self.watch_bridge_state();
             self.watch_network_mute();
+            self.watch_latest_event();
 
             spawn!(
                 glib::Priority::DEFAULT_IDLE,
@@ -442,6 +490,102 @@ mod imp {
 
                 self.update_highlight();
             }
+        }
+
+        /// Set the preview of the latest message.
+        fn set_latest_message(&self, preview: message_preview::Preview) {
+            let message_changed = *self.latest_message.borrow() != preview.text;
+            let timestamp_changed = self.latest_message_timestamp.get() != preview.timestamp;
+
+            // Set both before notifying, so that they are read together.
+            self.latest_message.replace(preview.text);
+            self.latest_message_timestamp.set(preview.timestamp);
+
+            if message_changed {
+                self.obj().notify_latest_message();
+            }
+            if timestamp_changed {
+                self.obj().notify_latest_message_timestamp();
+            }
+        }
+
+        /// Follow the SDK's latest event of this room to keep the latest
+        /// activity and message up to date.
+        fn watch_latest_event(&self) {
+            let matrix_room = self.matrix_room().clone();
+            let room_weak = glib::SendWeakRef::from(self.obj().downgrade());
+            let mut preview_is_direct = self.preview_is_direct.subscribe();
+            let handle = spawn_tokio!(async move {
+                let client = matrix_room.client();
+                let Some(latest_events) = client.latest_events().await else {
+                    return;
+                };
+                let mut subscriber = match latest_events
+                    .listen_and_subscribe_to_room(matrix_room.room_id())
+                    .await
+                {
+                    Ok(Some(subscriber)) => subscriber,
+                    Ok(None) => return,
+                    Err(error) => {
+                        warn!("Could not listen to the latest event of a room: {error}");
+                        return;
+                    }
+                };
+
+                // Changes of the room state do not always change the latest event.
+                let mut room_info = matrix_room.subscribe_info();
+                let mut latest_event = subscriber.next_now().await;
+                loop {
+                    let state = matrix_room.state();
+                    let activity =
+                        latest_activity::latest_activity(&matrix_room, Some(&latest_event)).await;
+                    let is_direct = *preview_is_direct.borrow_and_update();
+                    let preview =
+                        message_preview::latest_message(&matrix_room, &latest_event, is_direct)
+                            .await;
+                    let room_weak = room_weak.clone();
+                    glib::MainContext::default().spawn(async move {
+                        if let Some(room) = room_weak.upgrade() {
+                            if let Some(activity) = activity {
+                                room.imp().raise_latest_activity(activity);
+                            }
+                            room.imp().set_latest_message(preview);
+                        }
+                    });
+
+                    tokio::select! {
+                        next = subscriber.next() => {
+                            let Some(next) = next else {
+                                break;
+                            };
+                            latest_event = next;
+                        }
+                        // The sender's name or whether to show it might have
+                        // changed. An error means the room is gone.
+                        changed = preview_is_direct.changed() => {
+                            if changed.is_err() {
+                                break;
+                            }
+                        }
+                        changed = async {
+                            while let Some(info) = room_info.next().await {
+                                if message_preview::changes_preview(state, info.state()) {
+                                    return true;
+                                }
+                            }
+                            false
+                        } => {
+                            if !changed {
+                                break;
+                            }
+                        }
+                    }
+                }
+            })
+            .abort_handle();
+            self.latest_event_handle
+                .set(handle)
+                .expect("latest event is watched once");
         }
 
         /// The room API of the SDK.
@@ -889,6 +1033,7 @@ mod imp {
 
             self.is_direct.set(is_direct);
             self.obj().notify_is_direct();
+            self.preview_is_direct.send_replace(is_direct);
 
             self.update_direct_member().await;
         }
@@ -961,6 +1106,9 @@ mod imp {
         /// Handle a member event received via sync
         fn handle_member_event(&self, event: &SyncRoomMemberEvent) {
             let user_id = event.state_key();
+
+            // The sender of the latest message might have a new name.
+            self.preview_is_direct.send_modify(|_| {});
 
             if let Some(members) = self.members.upgrade() {
                 members.update_member(user_id.clone());
@@ -1384,11 +1532,38 @@ mod imp {
             ));
         }
 
+        /// Whether this room has pinned events.
+        fn has_pinned_events(&self) -> bool {
+            !self.pinned_event_ids.borrow().is_empty()
+        }
+
+        /// Set the IDs of the pinned events of this room.
+        fn set_pinned_event_ids(&self, event_ids: Vec<OwnedEventId>) {
+            if *self.pinned_event_ids.borrow() == event_ids {
+                return;
+            }
+
+            let had_pinned_events = self.has_pinned_events();
+            self.pinned_event_ids.replace(event_ids);
+
+            let obj = self.obj();
+            obj.emit_by_name::<()>("pinned-events-changed", &[]);
+            if self.has_pinned_events() != had_pinned_events {
+                obj.notify_has_pinned_events();
+            }
+        }
+
         /// The live timeline of this room.
         fn live_timeline(&self) -> &Timeline {
             self.live_timeline
                 .get()
                 .expect("live timeline is initialized")
+        }
+
+        /// Move the latest activity of the room forward to the given
+        /// timestamp, if it is newer.
+        pub(super) fn raise_latest_activity(&self, activity: u64) {
+            self.set_latest_activity(self.latest_activity.get().max(activity));
         }
 
         /// Set the timestamp of the room's latest possibly unread event.
@@ -1533,6 +1708,14 @@ mod imp {
             self.notification_count.set(count);
             self.set_has_notifications(count > 0);
             self.obj().notify_notification_count();
+
+            if let Some(session) = self.session.upgrade() {
+                Application::default().launcher_entry().set_unread(
+                    session.session_id(),
+                    self.matrix_room().room_id(),
+                    count,
+                );
+            }
         }
 
         /// Set whether this room has unread notifications.
@@ -1572,6 +1755,12 @@ mod imp {
                         error!("Could not load room encryption state: {error}");
                     }
                 }
+            }
+
+            let is_unencrypted = matrix_room.encryption_state() == EncryptionState::NotEncrypted;
+            if self.is_unencrypted.get() != is_unencrypted {
+                self.is_unencrypted.set(is_unencrypted);
+                self.obj().notify_is_unencrypted();
             }
         }
 
@@ -1719,80 +1908,104 @@ mod imp {
             }
         }
 
-        /// Watch errors in the send queue to try to handle them.
+        /// Watch the send queue to try to handle its errors, and to show the
+        /// progress of the uploads on the dock icon.
         fn watch_send_queue(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
+            let session_id = session.session_id().to_owned();
             let matrix_room = self.matrix_room().clone();
 
             let room_weak = glib::SendWeakRef::from(self.obj().downgrade());
             spawn_tokio!(async move {
                 let send_queue = matrix_room.send_queue();
-                let subscriber = match send_queue.subscribe().await {
-                    Ok((_, subscriber)) => BroadcastStream::new(subscriber),
+                let (echoes, mut subscriber) = match send_queue.subscribe().await {
+                    Ok((echoes, subscriber)) => (echoes, BroadcastStream::new(subscriber)),
                     Err(error) => {
                         warn!("Failed to listen to room send queue: {error}");
                         return;
                     }
                 };
 
-                subscriber
-                    .for_each(move |update| {
-                        let room_weak = room_weak.clone();
-                        async move {
-                            let Ok(RoomSendQueueUpdate::SendError {
-                                error,
-                                is_recoverable: true,
-                                ..
-                            }) = update
-                            else {
+                let mut uploads = RoomUploads::default();
+                uploads.sync(&echoes);
+                let mut running_uploads = Vec::new();
+
+                while let Some(update) = subscriber.next().await {
+                    if let Ok(update) = &update {
+                        uploads.update(update);
+                    } else if let Ok((echoes, _)) = send_queue.subscribe().await {
+                        // We missed some updates, start again from the content of the queue.
+                        uploads.sync(&echoes);
+                    }
+
+                    let running = uploads.running();
+                    if running != running_uploads {
+                        running_uploads.clone_from(&running);
+                        let session_id = session_id.clone();
+                        let room_id = matrix_room.room_id().to_owned();
+                        glib::MainContext::default().spawn(async move {
+                            Application::default().launcher_entry().set_uploads(
+                                &session_id,
+                                &room_id,
+                                running,
+                            );
+                        });
+                    }
+
+                    let Ok(RoomSendQueueUpdate::SendError {
+                        error,
+                        is_recoverable: true,
+                        ..
+                    }) = update
+                    else {
+                        continue;
+                    };
+
+                    let room_weak = room_weak.clone();
+                    let ctx = glib::MainContext::default();
+                    ctx.spawn(async move {
+                        spawn!(async move {
+                            let Some(obj) = room_weak.upgrade() else {
+                                return;
+                            };
+                            let Some(session) = obj.session() else {
                                 return;
                             };
 
-                            let ctx = glib::MainContext::default();
-                            ctx.spawn(async move {
-                                spawn!(async move {
-                                    let Some(obj) = room_weak.upgrade() else {
-                                        return;
-                                    };
-                                    let Some(session) = obj.session() else {
-                                        return;
-                                    };
+                            if session.is_offline() {
+                                // The queue will be restarted when the session is back
+                                // online.
+                                return;
+                            }
 
-                                    if session.is_offline() {
-                                        // The queue will be restarted when the session is back
-                                        // online.
-                                        return;
+                            let duration = match error.client_api_error_kind() {
+                                Some(ErrorKind::LimitExceeded(LimitExceededErrorData {
+                                    retry_after: Some(retry_after),
+                                    ..
+                                })) => match retry_after {
+                                    RetryAfter::Delay(duration) => Some(*duration),
+                                    RetryAfter::DateTime(time) => {
+                                        time.duration_since(SystemTime::now()).ok()
                                     }
+                                },
+                                _ => None,
+                            };
+                            let retry_after = duration
+                                .and_then(|d| d.as_secs().try_into().ok())
+                                .unwrap_or(DEFAULT_RETRY_AFTER);
 
-                                    let duration = match error.client_api_error_kind() {
-                                        Some(ErrorKind::LimitExceeded(
-                                            LimitExceededErrorData {
-                                                retry_after: Some(retry_after),
-                                                ..
-                                            },
-                                        )) => match retry_after {
-                                            RetryAfter::Delay(duration) => Some(*duration),
-                                            RetryAfter::DateTime(time) => {
-                                                time.duration_since(SystemTime::now()).ok()
-                                            }
-                                        },
-                                        _ => None,
-                                    };
-                                    let retry_after = duration
-                                        .and_then(|d| d.as_secs().try_into().ok())
-                                        .unwrap_or(DEFAULT_RETRY_AFTER);
-
-                                    glib::timeout_add_seconds_local_once(retry_after, move || {
-                                        let matrix_room = obj.matrix_room().clone();
-                                        // Getting a room's send queue requires a tokio executor.
-                                        spawn_tokio!(async move {
-                                            matrix_room.send_queue().set_enabled(true);
-                                        });
-                                    });
+                            glib::timeout_add_seconds_local_once(retry_after, move || {
+                                let matrix_room = obj.matrix_room().clone();
+                                // Getting a room's send queue requires a tokio executor.
+                                spawn_tokio!(async move {
+                                    matrix_room.send_queue().set_enabled(true);
                                 });
                             });
-                        }
-                    })
-                    .await;
+                        });
+                    });
+                }
             });
         }
 
@@ -2098,6 +2311,72 @@ impl Room {
             })
     }
 
+    /// Whether the event with the given ID is pinned in this room.
+    pub(crate) fn is_pinned(&self, event_id: &EventId) -> bool {
+        self.imp()
+            .pinned_event_ids
+            .borrow()
+            .iter()
+            .any(|id| id == event_id)
+    }
+
+    /// Whether our own user is allowed to change the pinned events of this
+    /// room.
+    pub(crate) fn can_pin(&self) -> bool {
+        self.permissions()
+            .is_allowed_to(PowerLevelAction::SendState(
+                StateEventType::RoomPinnedEvents,
+            ))
+    }
+
+    /// Pin or unpin the event with the given ID.
+    pub(crate) async fn set_pinned(&self, event_id: OwnedEventId, pinned: bool) -> Result<(), ()> {
+        let matrix_room = self.matrix_room().clone();
+        let lock = self.imp().pinned_events_lock.clone();
+        let handle = spawn_tokio!(async move {
+            let _guard = lock.lock().await;
+
+            // Change the list that the homeserver has now: the one we got from
+            // sync might miss the latest change, and sending it would undo it.
+            let mut event_ids = matrix_room.load_pinned_events().await?.unwrap_or_default();
+            if event_ids.contains(&event_id) == pinned {
+                return Ok(());
+            }
+
+            if pinned {
+                event_ids.push(event_id);
+            } else {
+                event_ids.retain(|id| *id != event_id);
+            }
+
+            matrix_room
+                .send_state_event(RoomPinnedEventsEventContent::new(event_ids))
+                .await
+                .map(|_| ())
+        });
+
+        handle
+            .await
+            .expect("task was not aborted")
+            .map_err(|error: matrix_sdk::Error| {
+                error!("Could not change pinned events: {error}");
+            })
+    }
+
+    /// Connect to the signal emitted when the pinned events changed.
+    pub(crate) fn connect_pinned_events_changed<F: Fn(&Self) + 'static>(
+        &self,
+        f: F,
+    ) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "pinned-events-changed",
+            true,
+            closure_local!(move |obj: Self| {
+                f(&obj);
+            }),
+        )
+    }
+
     /// Send a threaded read receipt for the given thread timeline.
     ///
     /// The thread of the receipt is inferred by the SDK from the timeline's
@@ -2328,20 +2607,21 @@ impl Room {
         self.imp().handle_ambiguity_changes(changes);
     }
 
-    /// Update the latest activity of the room with the given events.
-    ///
-    /// The events must be in reverse chronological order.
-    fn update_latest_activity<'a>(&self, events: impl Iterator<Item = &'a Event>) {
-        let own_user_id = self.imp().own_member().user_id();
-        let mut latest_activity = self.latest_activity();
+    /// Update the latest activity of the room from the events in the event
+    /// cache.
+    pub(crate) async fn update_latest_activity(&self) {
+        let matrix_room = self.matrix_room().clone();
+        let handle =
+            spawn_tokio!(async move { latest_activity::latest_activity(&matrix_room, None).await });
 
-        for event in events {
-            if event.counts_as_activity(own_user_id) {
-                latest_activity = latest_activity.max(event.origin_server_ts().get().into());
-                break;
-            }
+        if let Some(activity) = handle.await.expect("task was not aborted") {
+            self.imp().raise_latest_activity(activity);
         }
+    }
 
+    /// Set the latest activity of the room, for tests that sort rooms.
+    #[cfg(test)]
+    pub(crate) fn set_latest_activity_for_tests(&self, latest_activity: u64) {
         self.imp().set_latest_activity(latest_activity);
     }
 

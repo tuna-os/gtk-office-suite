@@ -128,7 +128,7 @@ How the reference lines up with each app:
 |---|---|---|---|
 | Letters | page N of the page view at 100% | PDF page N | Exact: same page box, same DPI |
 | Decks | slide canvas scaled to the slide size | PDF page = slide | Exact: same aspect, resampled |
-| Tables | column/row headers plus the used range, as drawn at 100% zoom with "Show gridlines" off | PDF of the sheet with headings on and gridlines off, cropped to its ink (the same headers + used range) | The size ratio of the two is reported as `scale`. Then both are cut to their cells: Calc prints headings boxed in black and we shade them, so headings are left out. Ours is resampled onto LibreOffice's cells. Gridlines are off on both sides because they are view furniture (Calc prints them black, screens draw them faint) and a printed gridline hides a thin cell border. |
+| Tables | column/row headers plus the used range and the empty columns its text overflows into, as drawn at 100% zoom with "Show gridlines" off | PDF of the sheet with headings on and gridlines off, cropped to its ink (the same headers and cells) | The size ratio of the two is reported as `scale`. Then both are cut to their cells: Calc prints headings boxed in black and we shade them, so headings are left out. Ours is resampled onto LibreOffice's cells. Gridlines are off on both sides because they are view furniture (Calc prints them black, screens draw them faint) and a printed gridline hides a thin cell border. |
 
 ### Second reference: the Craft engines
 
@@ -209,7 +209,7 @@ fixture reports four numbers instead, and the budget is set per fixture:
 4. **SSIM**: structural similarity on grayscale images downsampled 4×. A
    single overall "looks like it" number, used for trend lines and not
    gated alone.
-5. **Scale** (Tables only): the size of our headers + used range relative
+5. **Scale** (Tables only): the size of our headers and captured cells relative
    to LibreOffice's for the same cells. More than ±10% off is not green.
 
 Every fixture gets a verdict: **red** (ink = 0, or words found < 50%),
@@ -220,7 +220,7 @@ The same rule applies to the existing oracle corpora.
 
 #### Known metric artifacts (left amber on purpose)
 
-Two scoring rules keep tesseract's misreads out of the word score without
+Three scoring rules keep tesseract's misreads out of the word score without
 loosening any budget (`compare.match_words`, `compare.reference_words`):
 
 - Same-text words pair nearest first over the whole page. Pairing in
@@ -234,6 +234,12 @@ loosening any budget (`compare.match_words`, `compare.reference_words`):
   text inside a picture (a deck's "Government of Canada" logo) is in no
   text layer but is on both pages. A misread of ours still counts against
   us.
+- A printed word also counts as found when ours matched an *alternate read*
+  of it: an unprinted reference read of the same length over the same box
+  (the 4x and 6x passes can read one cell as both "r9c2" and "ric2"), paired
+  within 6 px, where the pixels of both pages show the same glyphs
+  (`same_glyphs`). Text alone cannot tell a shared misread from a page of
+  ours that really shows "ric2" (`tables/fit-to-width`, #1937).
 
 That turned `letters/font-sizes` and `tables/number-formats` (render), and
 `letters/nested-list`, `letters/super-subscript` and `tables/chart-pie`
@@ -393,7 +399,7 @@ PR made rendering better or worse.
 
 The verdicts above lean on OCR, which misreads small or unhinted text on
 either side (see "Known metric artifacts"). The pixel scoreboard
-(`tools/render-lab/pixel_diff.py`) does not read anything: it compares each
+(`tools/render-lab/pixel_diff.py`) scores no words: it compares each
 page with LibreOffice's pixel by pixel and ranks every document, worst
 first.
 
@@ -406,6 +412,16 @@ first.
   high on pixel miss but low here is drifting (spacing, line heights,
   borders); one high on both differs inside its lines (fonts, wrapping,
   indents, tables).
+- **Tables is compared on aligned cells.** Its capture is the grid on
+  screen, not a printed page, so both sides are first cut to their cells
+  and ours is resampled onto LibreOffice's, by the same code as the tier
+  verdicts (`compare.align`). Headings are left out. An overall size
+  difference is not in this number but in the tier verdict's `scale`
+  metric. When LibreOffice printed several pages and we captured one
+  image, only the page that shows our sheet is scored (found with OCR, as
+  for the verdicts); the fixtures Tables writes page by page (`PAGED_DUMP`
+  in `capture.py`) still count each missing or extra page 1.0. A sheet
+  that cannot be aligned scores 1.0 and is named in the log.
 - Each page gets `pixel-N.png` beside its captures: red where only
   LibreOffice has ink, blue where only we do.
 
@@ -429,8 +445,8 @@ development from CI output alone, without anyone looking at screenshots.
 | Job summary + sticky PR comment | every PR | what this PR made better or worse, with a link to the side-by-side report |
 | **Ratchet** (`compare.py --baseline tools/render-lab/baseline.json`) | every PR, gating | fails if any fixture's verdict gets worse (**regressed**), or gets better or is new without the baseline being updated in the same PR (**stale**). Every gain is locked in by the PR that made it. |
 | **One issue per non-green fixture** (`sync_issues.py`) | every push to main and nightly | labels `render-parity`, `app:<app>`, and `blocked` when the fixture needs a Phase 1 architecture item. The acceptance criterion is "CI reports this fixture green". Deduplicated by a hidden marker; closes itself when the fixture turns green on main. |
-| Real-document ratchet (`render-real.yml`, `baseline-real.json`) | nightly, manual dispatch, every PR (an app the change cannot reach passes without rendering, and so does every app on a draft PR without the `render-ci` label) | the same verdicts over about 30 published documents per app; on main one `render-real` issue per document that is not green, closing when it turns green. Each cause is reduced to a single-feature fixture to fix it. |
-| Tier C VM report | nightly + manual dispatch | shipped Flatpak on a real GNOME Wayland session. Non-gating until it has run green for a week. |
+| Real-document ratchet (`render-real.yml`, `baseline-real.json`) | nightly, by request on main (`gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=render-real`), every PR (an app the change cannot reach passes without rendering, and so does every app on a draft PR without the `render-ci` label) | the same verdicts over about 30 published documents per app; on main one `render-real` issue per document that is not green, closing when it turns green. Each cause is reduced to a single-feature fixture to fix it. |
+| Tier C VM report | nightly, or by request on main (`gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=render-parity -F "client_payload[vm]=true"`) | shipped Flatpak on a real GNOME Wayland session. Non-gating until it has run green for a week. |
 
 The baseline stores verdicts only (green/amber/red/missing), not raw
 metrics, so it is stable across runs and diffs cleanly in review.

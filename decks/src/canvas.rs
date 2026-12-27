@@ -593,8 +593,13 @@ pub fn set_styled_text(
         // a:rPr solidFill, odp fo:color) and the writers write it back,
         // but nothing drew it: every run took the canvas text colour
         // (render lab decks/text-styles: red and blue text drawn black).
-        if let Some((r, g, b)) = run.style.color.as_deref().and_then(hex_rgb16) {
+        // A link takes the theme's hyperlink colour over it.
+        if let Some((r, g, b)) = run.style.draw_color().and_then(hex_rgb16) {
             add(pango::AttrColor::new_foreground(r, g, b).into());
+        }
+        // pptx `a:highlight`: a band behind the run's own glyphs.
+        if let Some((r, g, b)) = run.style.highlight_color.as_deref().and_then(hex_rgb16) {
+            add(pango::AttrColor::new_background(r, g, b).into());
         }
     }
     hang_trailing_spaces(&attrs, &buf);
@@ -1088,6 +1093,7 @@ fn draw_chart_object(
             label_texts: &chart.label_texts,
             legend_color: chart.legend_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
             legend_below: chart.legend_below,
+            pie_inset: Some(chart.pie_inset.unwrap_or(decks_core::engine::chart::ChartData::PIE_INSET)),
             plot: chart.plot,
             plot_outer: chart.plot_outer,
             unlabelled: &chart.unlabelled,
@@ -1153,7 +1159,7 @@ pub fn draw_object(
                 // An export's frame can be the deck's own shape.
                 body.to_mut().text_factor = body.text_factor.in_frame((slide_w, slide_h));
             }
-            crate::text_render::draw_text_body(cr, text, runs, &body, (sx, sy, sw, sh), scale, &desc, crate::text_render::Pitch::Slide);
+            crate::text_render::draw_text_body(cr, text, runs, &body, (sx, sy, sw, sh), (scale, slide_h / 540.0), &desc, crate::text_render::Pitch::Slide);
         }
         SlideObject::Rect { .. } => {
             cr.set_source_rgb(0.3, 0.5, 0.9);
@@ -1165,7 +1171,7 @@ pub fn draw_object(
         }
         SlideObject::Table { table, .. } => {
             let desc = document_font_description(master, 18.0 * slide_w / 960.0);
-            draw_table(cr, table, (sx, sy, sw, sh), slide_w / 960.0, &desc);
+            draw_table(cr, table, (sx, sy, sw, sh), (slide_w / 960.0, slide_h / 540.0), &desc);
         }
         // Drawn by Tables' renderer in the slide's own units (its text is
         // 10 pt of a 960-wide slide) and scaled with the slide, so it
@@ -1706,6 +1712,44 @@ fn trace_freeform(cr: &cairo::Context, path: &decks_core::engine::freeform::Free
     }
 }
 
+/// Whether lines along the axes can be put on whole pixels: not in a PDF,
+/// which has none, nor under a rotation.
+fn has_pixel_rows(cr: &cairo::Context) -> bool {
+    let m = cr.matrix();
+    cr.target().type_() != cairo::SurfaceType::Pdf && m.xy().abs() < 1e-9 && m.yx().abs() < 1e-9
+}
+
+/// A table rule's width: a whole number of pixels, so both its sides are
+/// sharp. One thinner than a pixel stays thin.
+fn rule_width(cr: &cairo::Context, width: f64) -> f64 {
+    let px = cr.matrix().xx().abs();
+    if width * px < 1.0 || !has_pixel_rows(cr) {
+        return width;
+    }
+    (width * px).round() / px
+}
+
+/// Add a table rule along an axis to the path, moved onto whole pixels for
+/// the line width set (`rule_width`): between two, a one-pixel rule is a
+/// pale band two pixels wide.
+fn add_rule(cr: &cairo::Context, (x0, y0): (f64, f64), (x1, y1): (f64, f64)) {
+    let (mut from, mut to) = ((x0, y0), (x1, y1));
+    if has_pixel_rows(cr) {
+        let px = (cr.line_width() * cr.matrix().xx().abs()).round() as i64;
+        // An even width straddles a pixel's edge; any other sits in a pixel.
+        let on_pixel = |v: f64| if px > 0 && px % 2 == 0 { v.round() } else { v.floor() + 0.5 };
+        let (dx, dy) = cr.user_to_device(x0, y0);
+        let (sx, sy) = cr.device_to_user(on_pixel(dx), on_pixel(dy)).unwrap_or((x0, y0));
+        if x0 == x1 {
+            (from.0, to.0) = (sx, sx);
+        } else {
+            (from.1, to.1) = (sy, sy);
+        }
+    }
+    cr.move_to(from.0, from.1);
+    cr.line_to(to.0, to.1);
+}
+
 /// Draw a table in the box `(x, y, w, h)` (canvas pixels): each cell's
 /// fill from the table style, its text at DrawingML's default cell margins
 /// (0.1 in across, 0.05 in down), then the style's white 1 pt rules.
@@ -1714,9 +1758,10 @@ pub fn draw_table(
     cr: &cairo::Context,
     table: &decks_core::engine::table::TableData,
     (x, y, w, h): (f64, f64, f64, f64),
-    scale: f64,
+    scale: impl Into<crate::text_render::Scale>,
     font: &pango::FontDescription,
 ) {
+    let scale = scale.into();
     let (cols, _) = table.fitted(w, h);
     let (mx, my) = table.margins();
     // A merged cell is drawn once, over every column and row it spans; a
@@ -1791,9 +1836,12 @@ pub fn draw_table(
     // At least half a pixel, as a shape's outline is: a whole pixel drew
     // a large slide's thin rules (a 22 in dashboard's 0.75 pt grey, 0.34
     // pt on the model) three times as heavy as Impress does.
-    let width = |pt: f64| (pt * 960.0 / 720.0 * scale).max(0.5);
+    let width = |pt: f64| rule_width(cr, (pt * 960.0 / 720.0 * scale.x).max(0.5));
     let col_x: Vec<f64> = std::iter::once(x).chain(cols.iter().scan(x, |at, cw| { *at += cw; Some(*at) })).collect();
     let row_y: Vec<f64> = std::iter::once(y).chain(rows.iter().scan(y, |at, rh| { *at += rh; Some(*at) })).collect();
+    // Square ends, so the rules meeting at a corner fill it.
+    cr.save().unwrap();
+    cr.set_line_cap(cairo::LineCap::Square);
     if let Some(rules) = table.rules() {
         draw_table_rules(cr, &rules, &col_x, &row_y, &owner, width);
     }
@@ -1814,12 +1862,12 @@ pub fn draw_table(
                 let (er, eg, eb) = color.to_f64();
                 cr.set_source_rgb(er, eg, eb);
                 cr.set_line_width(width(*width_pt));
-                cr.move_to(from.0, from.1);
-                cr.line_to(to.0, to.1);
+                add_rule(cr, from, to);
                 cr.stroke().unwrap();
             }
         }
     }
+    cr.restore().unwrap();
 }
 
 /// A table style's rules ("Medium Style 2": white 1 pt rules inside),
@@ -1841,49 +1889,61 @@ fn draw_table_rules(
     for r in 0..rows {
         for c in 0..cols {
             if rules.inside_v && c + 1 < cols && owner(r, c) != owner(r, c + 1) {
-                cr.move_to(col_x[c + 1], row_y[r]);
-                cr.line_to(col_x[c + 1], row_y[r + 1]);
+                add_rule(cr, (col_x[c + 1], row_y[r]), (col_x[c + 1], row_y[r + 1]));
             }
             if rules.inside_h && r + 1 < rows && owner(r, c) != owner(r + 1, c) {
-                cr.move_to(col_x[c], row_y[r + 1]);
-                cr.line_to(col_x[c + 1], row_y[r + 1]);
+                add_rule(cr, (col_x[c], row_y[r + 1]), (col_x[c + 1], row_y[r + 1]));
             }
         }
     }
+    if rules.outer || rules.top_bottom {
+        add_rule(cr, (x, y), (right, y));
+        add_rule(cr, (x, bottom), (right, bottom));
+    }
     if rules.outer {
-        cr.rectangle(x, y, right - x, bottom - y);
-    } else if rules.top_bottom {
-        cr.move_to(x, y);
-        cr.line_to(right, y);
-        cr.move_to(x, bottom);
-        cr.line_to(right, bottom);
+        add_rule(cr, (x, y), (x, bottom));
+        add_rule(cr, (right, y), (right, bottom));
     }
     cr.stroke().unwrap();
     if let (Some(pt), Some(&under)) = (rules.header, row_y.get(1)) {
         cr.set_line_width(width(pt));
-        cr.move_to(x, under);
-        cr.line_to(right, under);
+        add_rule(cr, (x, under), (right, under));
         cr.stroke().unwrap();
     }
 }
 
-/// Render slide `index` at `width` pixels wide (height follows 16:9), its
-/// objects drawn by the same `draw_object` the editor canvas and a show
-/// use, without the editor's own marks. Used by the render lab's Tier A
-/// capture (`test-render-dump`): what we compare against LibreOffice is
-/// the slide the user sees, not the badge and border the editor puts
+/// The narrowest a slide is captured, in pixels: a 13.33 in widescreen
+/// page at 96 dpi.
+const CAPTURE_MIN_WIDTH: f64 = 1280.0;
+
+/// The size in pixels `deck`'s slides are captured at (`render_slide_png`):
+/// its own page at 96 dpi, the size of LibreOffice's reference, or a
+/// smaller page's shape `CAPTURE_MIN_WIDTH` wide. Drawn 1280 x 720 whatever
+/// the page, the overpayment dashboard's 14 x 8.5 in slide was enlarged and
+/// stretched 8% taller onto its reference, and its 6.56 pt captions could
+/// not be read (#3340).
+fn capture_size(deck: &decks_core::engine::Deck) -> (i32, i32) {
+    const EMU_PER_PX: f64 = 914_400.0 / 96.0;
+    let (page_w, page_h) = deck.page_emu();
+    let width = (page_w / EMU_PER_PX).round().max(CAPTURE_MIN_WIDTH);
+    (width as i32, (width * page_h / page_w).round().max(1.0) as i32)
+}
+
+/// Render slide `index` of `deck`, its objects drawn by the same
+/// `draw_object` the editor canvas and a show use, without the editor's own
+/// marks, on the deck's own page (`capture_size`). Used by the render lab's
+/// Tier A capture (`test-render-dump`): what we compare against LibreOffice
+/// is the slide the user sees, not the badge and border the editor puts
 /// around it.
-pub fn render_slide_png(
-    slides: &[Slide], masters: &[MasterSlide], index: usize, width: i32, path: &std::path::Path,
-) -> Result<(), String> {
-    let height = width * 540 / 960;
+pub fn render_slide_png(deck: &decks_core::engine::Deck, index: usize, path: &std::path::Path) -> Result<(), String> {
+    let (width, height) = capture_size(deck);
     // The slide alone, as an export draws it: no editor badge (the slide's
     // number, drawn top right in every capture), border or placeholder
     // prompt, none of which is in the document or in LibreOffice's page.
     let out = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).map_err(|e| e.to_string())?;
     {
         let cr = cairo::Context::new(&out).map_err(|e| e.to_string())?;
-        draw_slide_in(&cr, width as f64, height as f64, slides, index, masters, Chrome::Export);
+        draw_slide_in(&cr, width as f64, height as f64, &deck.slides, index, &deck.masters, Chrome::Export);
     }
     let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
     out.write_to_png(&mut file).map_err(|e| e.to_string())
@@ -1932,6 +1992,33 @@ pub fn render_slides_pdf(
 }
 
 #[cfg(test)]
+mod capture_tests {
+    use decks_core::engine::Deck;
+
+    /// A capture is the deck's own page at 96 dpi, as LibreOffice's
+    /// reference is, and no narrower than 1280 px (#3340).
+    #[test]
+    fn a_slide_is_captured_on_the_decks_own_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("A-1.png");
+        for (page, size) in [
+            (Some((12_801_600.0, 7_772_400.0)), (1344, 816)),
+            // PowerPoint's 13.33 in widescreen, also as python-pptx rounds it.
+            (Some((12_192_000.0, 6_858_000.0)), (1280, 720)),
+            (Some((12_191_695.0, 6_858_000.0)), (1280, 720)),
+            (Some((9_144_000.0, 6_858_000.0)), (1280, 960)),
+            (None, (1280, 720)),
+        ] {
+            let mut deck = Deck::new();
+            deck.page_size = page;
+            super::render_slide_png(&deck, 0, &path).unwrap();
+            let png = cairo::ImageSurface::create_from_png(&mut std::fs::File::open(&path).unwrap()).unwrap();
+            assert_eq!((png.width(), png.height()), size, "{page:?}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod table_tests {
     use decks_core::engine::table::{TableCell, TableData};
     use decks_core::engine::Run;
@@ -1959,6 +2046,117 @@ mod table_tests {
         // 20 units.
         let lowest = (0..200).rev().find(|&y| data[y * stride + 10 * 4 + 3] > 0).unwrap();
         assert!(lowest > 45, "the rule ends at y = {lowest}");
+    }
+
+    /// The painted pixels, as (alpha, position), of a grid of two columns
+    /// at x = 10.3, 40.7 and 71.1 across the row of pixels at y = 20.
+    fn rules_across(angle: f64) -> Vec<(u8, usize)> {
+        let table = TableData {
+            col_widths: vec![30.4, 30.4],
+            row_heights: vec![30.0],
+            rows: vec![vec![TableCell::default(), TableCell::default()]],
+            style_id: Some("{5940675A-B579-460E-94D1-54222C63F5DA}".into()),
+            ..Default::default()
+        };
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 100, 60).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            cr.rotate(angle);
+            let font = pango::FontDescription::from_string("Sans 8");
+            super::draw_table(&cr, &table, (10.3, 10.3, 60.8, 30.0), 1.0, &font);
+        }
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        (0..100).map(|x| (data[20 * stride + x * 4 + 3], x)).filter(|(alpha, _)| *alpha > 0).collect()
+    }
+
+    /// A 1 pt rule is one whole pixel wherever its grid line falls, as in
+    /// the LibreOffice rendering: spread over two pixels it was a wide
+    /// pale band, and OCR read none of the numbers between such rules
+    /// (render lab `decks/table-numeric-cells`).
+    #[test]
+    fn a_rule_is_drawn_on_whole_pixels() {
+        assert_eq!(rules_across(0.0), [(255, 10), (255, 40), (255, 71)]);
+    }
+
+    /// A rotated table's rules follow no row of pixels: they stay where
+    /// the grid puts them.
+    #[test]
+    fn a_rotated_tables_rules_are_not_moved_to_pixels() {
+        assert!(rules_across(0.05).iter().any(|(alpha, _)| *alpha < 255));
+    }
+
+    /// A 960x720 (4:3) slide's table stores its top and bottom cell margins
+    /// in the model's Y units (`scale.y`), so an export at the deck's own
+    /// shape (`Chrome::Export`) must scale them by `slide_h / 540.0`, not
+    /// `slide_w / 960.0` (render lab `decks/table-height-sweep-tall-slide`:
+    /// 21.0 pt/row instead of 22.8 pt/row, 46 pt short over 24 rows).
+    #[test]
+    fn a_tall_slides_table_keeps_its_vertical_cell_margins() {
+        use decks_core::engine::text_body::FileTextFactor;
+        use decks_core::engine::{Deck, RunStyle, SlideObject};
+
+        let render_table_px = |slide_h_pt: f64| -> usize {
+            let (cx, cy) = (960.0 * 12700.0, slide_h_pt * 12700.0);
+            let sx = 960.0 / cx;
+            let sy = 540.0 / cy;
+            let rows = 15usize;
+            let table = TableData {
+                col_widths: vec![140.0 * 12700.0],
+                row_heights: vec![20.0 * 12700.0; rows],
+                rows: (0..rows)
+                    .map(|r| {
+                        vec![TableCell {
+                            runs: vec![Run {
+                                text: format!("T{rows} r{}", r + 1),
+                                style: RunStyle {
+                                    font_size_hp: Some(21),
+                                    font_family: Some("Arial".into()),
+                                    ..Default::default()
+                                },
+                            }],
+                            ..Default::default()
+                        }]
+                    })
+                    .collect(),
+                cell_margins: Some((91440.0 * sx, 45720.0 * sy)),
+                style_id: Some("{5940675A-B579-460E-94D1-54222C63F5DA}".into()),
+                text_factor: FileTextFactor {
+                    type_size: Some(FileTextFactor::thousandths(sx * 9525.0)),
+                    stretch: Some(FileTextFactor::thousandths(sx / sy)),
+                },
+                ..Default::default()
+            };
+            let mut deck = Deck::new();
+            deck.page_size = Some((cx, cy));
+            deck.slides[0].objects.push(SlideObject::Table {
+                x: 35.0 * 12700.0 * sx,
+                y: 36.0 * 12700.0 * sy,
+                w: 140.0 * 12700.0 * sx,
+                h: (rows as f64) * 24.0 * 12700.0 * sy,
+                rotation: 0.0,
+                table,
+            });
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("A-1.png");
+            super::render_slide_png(&deck, 0, &path).unwrap();
+            let mut png = cairo::ImageSurface::create_from_png(&mut std::fs::File::open(&path).unwrap()).unwrap();
+            let height = png.height() as usize;
+            let stride = png.stride() as usize;
+            let data = png.data().unwrap();
+            let x = (135.0_f64 * 4.0 / 3.0).round() as usize;
+            let is_rule = |y: usize| data[y * stride + x * 4] < 200;
+            let top = (0..height).find(|&y| is_rule(y)).unwrap();
+            let bot = (0..height).rev().find(|&y| is_rule(y)).unwrap();
+            bot - top
+        };
+
+        let wide_h = render_table_px(540.0);
+        let tall_h = render_table_px(720.0);
+        assert!(
+            wide_h.abs_diff(tall_h) <= 1,
+            "15-row table height on 720pt slide ({tall_h}px) should match 540pt slide ({wide_h}px)"
+        );
     }
 }
 
@@ -2411,6 +2609,72 @@ mod font_tests {
         assert_eq!((fg[0].start_index(), fg[0].end_index()), (6, 9), "only the red run");
         assert_eq!(hex_rgb16("#0000c8"), Some((0, 0, 0xC8 * 257)));
         assert_eq!(hex_rgb16("bad"), None);
+    }
+
+    #[test]
+    fn a_highlighted_run_alone_gets_a_background() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let marked = RunStyle { highlight: true, highlight_color: Some("b2e0f1".into()), ..Default::default() };
+        let runs = vec![Run::plain("one "), Run { text: "two".into(), style: marked }, Run::plain(" three")];
+        set_styled_text(&layout, "one two three", &runs, 1.0);
+        let attrs = layout.attributes().expect("attributes set").attributes();
+        let bg: Vec<_> = attrs.iter().filter(|a| a.type_() == pango::AttrType::Background).collect();
+        assert_eq!(bg.len(), 1);
+        let c = bg[0].downcast_ref::<pango::AttrColor>().unwrap().color();
+        assert_eq!((c.red(), c.green(), c.blue()), (0xB2 * 257, 0xE0 * 257, 0xF1 * 257));
+        assert_eq!((bg[0].start_index(), bg[0].end_index()), (4, 7));
+        assert!(!attrs.iter().any(|a| a.type_() == pango::AttrType::Foreground));
+    }
+
+    #[test]
+    fn a_link_uses_its_link_paint_or_falls_back_to_its_text_colour() {
+        use decks_core::engine::{LinkPaint, RunStyle};
+
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let runs = [
+            Run {
+                text: "theme".into(),
+                style: RunStyle {
+                    link: Some("https://example.org/theme".into()),
+                    link_paint: Some(LinkPaint::Theme("003764".into())),
+                    color: Some("2a2d41".into()),
+                    ..Default::default()
+                },
+            },
+            Run {
+                text: " text".into(),
+                style: RunStyle {
+                    link: Some("https://example.org/text".into()),
+                    link_paint: Some(LinkPaint::Text),
+                    color: Some("c00000".into()),
+                    ..Default::default()
+                },
+            },
+        ];
+        set_styled_text(&layout, "theme text", &runs, 1.0);
+        let mut foreground: Vec<_> = layout
+            .attributes()
+            .expect("attributes set")
+            .attributes()
+            .into_iter()
+            .filter(|a| a.type_() == pango::AttrType::Foreground)
+            .map(|a| {
+                let c = a.downcast_ref::<pango::AttrColor>().unwrap().color();
+                (a.start_index(), a.end_index(), (c.red(), c.green(), c.blue()))
+            })
+            .collect();
+        foreground.sort_by_key(|a| a.0);
+        assert_eq!(
+            foreground,
+            [
+                (0, 5, (0, 0x37 * 257, 0x64 * 257)),
+                (5, 10, (0xC0 * 257, 0, 0)),
+            ]
+        );
     }
 
     /// A run's typeface reaches the layout as a family attribute over
@@ -2872,5 +3136,90 @@ mod handle_tests {
         let path = path.to_str().unwrap();
         assert!(!within_pixel_limit(path));
         assert!(load_image(path).is_none());
+    }
+}
+
+#[cfg(test)]
+mod chart_tests {
+    use super::*;
+    use decks_core::engine::chart::{ChartData, ChartKind};
+    use decks_core::engine::Deck;
+
+    /// Render a ring with no legend or title, read from a saved deck of slide
+    /// size `page` onto a 1280px-wide slide, in a frame of `w`×`h` model units.
+    fn ring_surface(hole: u8, page: Option<(f64, f64)>, w: f64, h: f64) -> cairo::ImageSurface {
+        let mut chart = ChartData::one(ChartKind::Pie, "Response", vec![("Yes".into(), 65.0), ("No".into(), 35.0)]);
+        chart.hole = hole;
+        chart.no_legend = true;
+        chart.transparent = true;
+        let object = SlideObject::Chart { x: 0.0, y: 0.0, w, h, rotation: 0.0, chart };
+        let mut deck = Deck { page_size: page, ..Deck::new() };
+        deck.slides[0].objects = vec![object];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ring.pptx");
+        let path = path.to_str().unwrap();
+        decks_core::engine::write_pptx(path, &deck).unwrap();
+        let read = decks_core::engine::read_pptx(path).unwrap();
+        let (chart, frame) = read.slides[0]
+            .objects
+            .iter()
+            .find_map(|o| match o {
+                SlideObject::Chart { x, y, w, h, chart, .. } => Some((chart, (*x, *y, *w, *h))),
+                _ => None,
+            })
+            .expect("the chart");
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 720).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            cr.scale(1280.0 / 960.0, 1280.0 / 960.0);
+            draw_chart_object(&cr, chart, frame, 960.0);
+        }
+        surface
+    }
+
+    /// The extent `(left, top, right, bottom)` of the ring.
+    fn ring_extent(page: Option<(f64, f64)>, w: f64, h: f64) -> (usize, usize, usize, usize) {
+        let mut surface = ring_surface(87, page, w, h);
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        let lit: Vec<(usize, usize)> = (0..720).flat_map(|y| (0..1280).map(move |x| (x, y))).filter(|&(x, y)| data[y * stride + x * 4 + 3] > 127).collect();
+        let xs = lit.iter().map(|p| p.0);
+        let ys = lit.iter().map(|p| p.1);
+        (xs.clone().min().unwrap(), ys.clone().min().unwrap(), xs.max().unwrap() + 1, ys.max().unwrap() + 1)
+    }
+
+    /// A pie or doughnut with nothing beside it stands centred in its frame,
+    /// 0.27in less across than the frame's shorter side, whatever the chart's
+    /// shape or the slide's size: LibreOffice 26.2's rings, measured at
+    /// 96 DPI as 26px less on square, wide and tall frames.
+    #[test]
+    fn a_bare_ring_fills_its_frame_less_a_quarter_inch() {
+        let near = |got: (usize, usize, usize, usize), want: (usize, usize, usize, usize)| {
+            let d = |a: usize, b: usize| a.abs_diff(b) <= 1;
+            assert!(d(got.0, want.0) && d(got.1, want.1) && d(got.2, want.2) && d(got.3, want.3), "got {got:?}, want {want:?}");
+        };
+        // Our own 10in slide: 1280px is 10in, so 0.27in is 34.7px.
+        near(ring_extent(None, 360.0, 360.0), (17, 17, 463, 463));
+        near(ring_extent(None, 600.0, 300.0), (217, 17, 583, 383));
+        near(ring_extent(None, 300.0, 500.0), (17, 150, 383, 516));
+        // A 13.33in slide is 96px to the inch here: 13px a side.
+        let wide = Some((12_192_000.0, 6_858_000.0));
+        near(ring_extent(wide, 360.0, 360.0), (13, 13, 467, 467));
+    }
+
+    #[test]
+    fn a_bare_ring_keeps_the_hole_size_from_the_file() {
+        let (left, top, right, bottom) = ring_extent(None, 360.0, 360.0);
+        let (cx, cy) = ((left + right) / 2, (top + bottom) / 2);
+        let radius = (right - left) / 2;
+        let mut surface = ring_surface(87, None, 360.0, 360.0);
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        let alpha = |fraction: usize| {
+            let x = cx + radius * fraction / 100;
+            data[cy * stride + x * 4 + 3]
+        };
+        assert_eq!(alpha(70), 0, "the 87% hole should be transparent");
+        assert!(alpha(93) > 127, "the outer ring should be drawn");
     }
 }

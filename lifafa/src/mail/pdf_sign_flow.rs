@@ -8,20 +8,21 @@
 
 use std::path::PathBuf;
 
-use super::pdf_sign::{PdfSignError, VisibleStamp};
+use super::pdf_sign::{PdfSignError, StampPlace, VisibleStamp};
 use super::smime::SignError;
 use crate::i18n::{i18n, i18n_f};
 
-/// `pdf` signed by `signer` through the user's gpgsm, with a visible stamp on
-/// its last page. A failure is logged and handed back (see
+/// `pdf` signed by `signer` through the user's gpgsm, with a visible stamp at
+/// `place`, or in the usual spot on its last page. A failure is logged and handed back (see
 /// [`why_not_signed`]): a file the person asked to sign never goes out
 /// unsigned.
 pub(crate) fn sign_with_stamp(
     pdf: &[u8],
     signer: &str,
+    place: Option<StampPlace>,
 ) -> Result<Vec<u8>, PdfSignError<SignError>> {
     let gpgsm = crate::mail::smime::Gpgsm::system();
-    let stamp = stamp_for(signer, chrono::Local::now().date_naive());
+    let stamp = stamp_for(signer, chrono::Local::now().date_naive(), place);
     crate::mail::pdf_sign::sign_pdf_with_gpgsm(&gpgsm, pdf, signer, Some(&stamp))
         .inspect_err(|e| tracing::warn!("could not sign the PDF: {e:?}"))
 }
@@ -56,17 +57,21 @@ pub(crate) fn why_not_signed(error: &PdfSignError<SignError>, signer: &str) -> S
         PdfSignError::XrefStream | PdfSignError::Unparseable(_) => {
             i18n("The PDF is damaged, or is built in a way that cannot be signed here.")
         }
+        PdfSignError::NoSuchPlace => {
+            i18n("The PDF has no such place for the stamp. Choose another page or spot.")
+        }
         PdfSignError::SignatureTooLarge { .. } => {
             i18n("The certificate makes a signature too large for the PDF.")
         }
     }
 }
 
-/// The stamp a PDF signed by `signer` on `day` shows.
-fn stamp_for(signer: &str, day: chrono::NaiveDate) -> VisibleStamp {
+/// The stamp a PDF signed by `signer` on `day` shows, at `place`.
+fn stamp_for(signer: &str, day: chrono::NaiveDate, place: Option<StampPlace>) -> VisibleStamp {
     VisibleStamp {
         signer: signer.to_string(),
         signed_at: day.format("%Y-%m-%d").to_string(),
+        place,
     }
 }
 
@@ -193,7 +198,9 @@ mod tests {
     #[test]
     fn the_stamp_shows_the_signer_and_the_day() {
         let day = chrono::NaiveDate::from_ymd_opt(2026, 1, 9).unwrap();
-        let stamp = stamp_for("me@x.example", day);
+        let place = StampPlace { page: 1, x: 0.5, y: 0.25 };
+        let stamp = stamp_for("me@x.example", day, Some(place));
+        assert_eq!(stamp.place, Some(place));
         assert_eq!(stamp.signer, "me@x.example");
         assert_eq!(stamp.signed_at, "2026-01-09");
     }

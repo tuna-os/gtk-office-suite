@@ -184,3 +184,55 @@ class RealDocumentTrackers(unittest.TestCase):
         summary = a_summary(("tables", "sheet", {"A": "green"}))
         calls = self.run_sync(summary, [{"number": 3, "body": si.MARK.format("tables/sheet")}])
         self.assertEqual(calls, [])
+
+    def test_a_tier_a_loss_names_the_document_the_line_and_the_missed_words(self):
+        summary = a_summary(("decks", "b-deck", {"A": "amber"}), ("decks", "a-deck", {"A": "amber"}),
+                            ("decks", "no-loss", {"A": "amber"}))
+        for fx in summary["fixtures"][:2]:
+            fx["metrics"]["A"].update(
+                lost_lines=1, missed_words=["a|b`c"],
+                lost_line_words=[[{"text": fx["feature"], "found": True}, {"text": "a|b`c", "found": False}]])
+        text = si.tracker_body("decks", summary["fixtures"], "https://example.invalid/run")
+        table, lost = text.split("### What tier A lost\n")
+        self.assertIn("| `a-deck` |", table)
+        lost = lost.split("###")[0]
+        self.assertIn("`a-deck`\n\n- Tier A: lost 1 line(s): [a-deck ~~a bc~~]. Missed words: a bc", lost)
+        self.assertLess(lost.index("`a-deck`"), lost.index("`b-deck`"), "the table's order")
+        self.assertNotIn("`no-loss`", lost)
+        self.assertNotIn("What was lost", text)
+
+    def test_a_tier_b_loss_is_not_listed(self):
+        summary = a_summary(("decks", "a-deck", {"A": "amber", "B": "amber"}),
+                            ("decks", "b-deck", {"A": "amber", "B": "amber"}))
+        a, b = summary["fixtures"]
+        a["metrics"]["A"].update(page_count_match=False, pages_ours=5, pages_lo=6)
+        for fx in (a, b):
+            fx["metrics"]["B"].update(lost_lines=1, missed_words=["onlyinb"])
+        lost = si.tracker_body("decks", [a, b], None).split("### What tier A lost\n")[1].split("###")[0]
+        self.assertIn("`a-deck`", lost)
+        self.assertNotIn("`b-deck`", lost)
+        self.assertNotIn("Tier B", lost)
+        self.assertNotIn("onlyinb", lost)
+
+    def test_no_section_without_a_tier_a_loss(self):
+        summary = a_summary(("decks", "a-deck", {"A": "amber", "B": "amber"}), ("decks", "b-deck", {"B": "red"}))
+        summary["fixtures"][0]["metrics"]["B"].update(lost_lines=1, missed_words=["w"])
+        self.assertNotIn("What tier A lost", si.tracker_body("decks", summary["fixtures"], None))
+
+    def test_an_oversized_tracker_drops_whole_entries_and_says_how_many(self):
+        n = 100
+        summary = a_summary(*[("decks", f"deck-{i:03}", {"A": "amber"}) for i in range(n)])
+        for fx in summary["fixtures"]:
+            fx["metrics"]["A"].update(lost_lines=1, missed_words=["w" * 1000, "end"])
+        text = si.tracker_body("decks", summary["fixtures"], "https://example.invalid/run")
+        self.assertLessEqual(len(text), si.MAX_TRACKER_CHARS)
+        self.assertLess(si.MAX_TRACKER_CHARS, 65536)
+        self.assertEqual(text.count("| `deck-"), n)
+        self.assertIn("https://example.invalid/run", text)
+        self.assertIn("### How to move a document", text)
+        self.assertIn("### Reproduce", text)
+        kept = text.count("- Tier A: lost")
+        self.assertGreater(kept, 0)
+        self.assertEqual(text.count("w, end\n"), kept, "entries are kept whole")
+        self.assertIn(f"`deck-{kept - 1:03}`\n\n- Tier A", text)
+        self.assertIn(f"{n - kept} more document(s) left out", text)

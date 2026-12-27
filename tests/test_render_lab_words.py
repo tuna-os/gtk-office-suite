@@ -3,14 +3,17 @@ text words pair nearest first over the page, and a word OCR reads off the
 reference that LibreOffice never printed is set aside
 (tools/render-lab/compare.py)."""
 
+import base64
+import io
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 try:
     import numpy as np
-    from PIL import Image  # noqa: F401  (compare.py imports it)
+    from PIL import Image
 except ImportError:  # pragma: no cover - the render lab's own image has them
     np = None
 
@@ -161,6 +164,150 @@ class MarkPrintedTest(unittest.TestCase):
         self.assertEqual(disp, 0.0)
         found, _, _ = self.compare.match_words(ref, [word("text", 150, 200)])
         self.assertEqual(found, 1.0, "an unmatched unprinted read is not a miss")
+
+
+@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
+class AlternateReadTest(unittest.TestCase):
+    """The reference's 4x and 6x reads can give one cell two texts, the
+    printed "r9c2" and the misread "ric2". Ours matching the misread at the
+    same place finds the cell (tables/fit-to-width, #1937), but only when
+    the pixels show the same glyphs: a page really showing "ric2" reads so."""
+
+    def setUp(self):
+        import compare
+
+        self.compare = compare
+
+    def row9(self, alternate_x=60, alternate_printed=False):
+        ref = [(*word(f"r9c{c}", 20 + 40 * (c - 1), 100), True) for c in (1, 2, 4, 5, 6, 7)]
+        ref.insert(2, (*word("ric3", 100, 100), False))
+        ref.append((*word("ric2", alternate_x, 100), alternate_printed))
+        return ref
+
+    def score(self, ref, ours, glyphs_agree=lambda box: True):
+        detail = {}
+        found, disp, lost = self.compare.match_words(ref, ours, detail=detail, glyphs_agree=glyphs_agree)
+        return found, disp, lost, detail["missed_words"]
+
+    def ours(self, *extra):
+        return [word("r9c1", 20, 100), word("ric3", 100, 100), word("r9c6", 220, 100), *extra]
+
+    def test_a_cell_matched_by_its_misread_is_found(self):
+        found, disp, lost, missed = self.score(self.row9(), self.ours(word("ric2", 60, 100)))
+        self.assertEqual((found, disp, lost), (5 / 8, 0.0, 0))
+        self.assertEqual(missed, ["r9c4", "r9c5", "r9c7"])
+
+    def test_a_page_that_draws_the_misread_is_still_a_miss(self):
+        asked = []
+        ours = self.ours(word("ric2", 60, 100))
+        _, _, lost, missed = self.score(self.row9(), ours, lambda box: asked.append(box) or False)
+        self.assertEqual((lost, missed), (1, ["r9c2", "r9c4", "r9c5", "r9c7"]))
+        self.assertEqual(asked, [word("r9c2", 60, 100)[4]], "only the word with an alternate is looked at")
+
+    def test_without_the_pixels_there_is_no_evidence(self):
+        _, _, _, missed = self.score(self.row9(), self.ours(word("ric2", 60, 100)), None)
+        self.assertIn("r9c2", missed)
+
+    def test_the_found_word_takes_the_alternates_distance(self):
+        ref = [(*word("r9c2", 60, 100), True), (*word("ric2", 60, 100), False)]
+        found, disp, _, _ = self.score(ref, [word("ric2", 64, 100)])
+        self.assertEqual(found, 1.0)
+        self.assertEqual(disp, 4 * self.compare.PX_TO_PT)
+
+    def test_a_misread_in_another_box_is_not_an_alternate(self):
+        # 4px along a 10px box: an overlap of 6/14, under the limit.
+        for x in (64, 300):
+            _, _, lost, missed = self.score(self.row9(alternate_x=x), self.ours(word("ric2", x, 100)))
+            self.assertEqual((lost, missed), (1, ["r9c2", "r9c4", "r9c5", "r9c7"]))
+
+    def test_an_alternate_we_do_not_match_there_is_no_evidence(self):
+        for extra in ((), (word("ric2", 67, 100),)):
+            _, _, _, missed = self.score(self.row9(), self.ours(*extra))
+            self.assertIn("r9c2", missed)
+
+    def test_a_printed_word_is_not_an_alternate(self):
+        _, _, _, missed = self.score(self.row9(alternate_printed=True), self.ours(word("ric2", 60, 100)))
+        self.assertIn("r9c2", missed)
+
+    def test_an_alternate_has_the_same_length(self):
+        ref = [(*word("r9c2", 60, 100), True), (*word("rc2", 60, 100), False)]
+        _, _, _, missed = self.score(ref, [word("rc2", 60, 100)])
+        self.assertEqual(missed, ["r9c2"])
+
+    def test_words_without_a_printed_mark_have_no_alternates(self):
+        ref = [w[:5] for w in self.row9()]
+        _, _, _, missed = self.score(ref, self.ours(word("ric2", 60, 100)))
+        self.assertIn("r9c2", missed)
+
+
+@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
+class SameGlyphsTest(unittest.TestCase):
+    """The pixel evidence behind an alternate read, on real renderings of
+    tables/fit-to-width's cell B9: LibreOffice's "R9C2", ours, and ours of
+    a copy of the workbook whose cell holds "RIC2"."""
+
+    BOX = (8.0, 8.2, 29.2, 10.0)
+    LIBREOFFICE = (
+        "iVBORw0KGgoAAAANSUhEUgAAADAAAAAcCAAAAAACB2MWAAABSklEQVR42u2TP0tCARTFz1MReoQGZhoVSEER1hNpKMiClhJChwqh"
+        "oKUHfoBorMBoaNI+QEENQTQo2JDR1BTRnzHIIbMHDo8cXgUlWafBTAff0NAQeKbLufy49wxHIH4nA+rAHwCm8nCUFZq9nQCeEuro"
+        "IICbVGHEB+QSbxN91QS/NdkjB8U1UmmfXnJukivmsRnrIq+a5sNinBVVAJlMGjSGZfJSLMSNx6R6Tn+EXB2uAkzV19yfecvtFCC9"
+        "3sdC44Ddjo1uoFXTCV2MSi5Ih+/YMTovfCXP0wAcBGpmsHQ1BhVSHXJ4bLNF7P08EXO/1MwwdyctkCTVE5vClvXyYtf1QJ3Q16Yk"
+        "SeY7tki596Pk77elqQdw2flIMuAnmRVDaW3bz7g9lcnk9IDCQIiMOhSSPPMC/aeaGQCE5wog6DdOg7WGK9Qr+j+BL6jkIyo3JGvC"
+        "AAAAAElFTkSuQmCC"
+    )
+    OURS = (
+        "iVBORw0KGgoAAAANSUhEUgAAADAAAAAcCAAAAAACB2MWAAACFElEQVR42u2TTUiUURSG3/vz2TjYEEwpKsMUbcpqFg0GKm4KMgJB"
+        "aCOBrUKUrKiwRRRKBbYJJuiPKFxE4CqoSDCKyaAiWrSpjZtEsEwjTZlxnPnufVt83/zQTIuWQWdx7zkX3ns597yPILygAEAIfykW"
+        "APwDLyX+LiT+fYHOJzkAUgGwxtuNhVAC1lIq/OmXjBRGATAKOQeAlVZ65e8CK8dmTGhPM6ycebbS0QRXTycXd+4Hlp/MtbaU3KmG"
+        "AQCuOjpflx5d3eG8HrZV98JRZ+zcfHbiQ9vP/oV1o2qbKu8h1dnn1tw8GLkY79tQcyu+dP7IofDUrE5UDUTVnX31LAybJMksY3fJ"
+        "h7um2fiU/LTlx2BHhiT5ao72TfNnWvpReMF59F0kz9Th1NDzTW9DoZddwoJCtiMdvLa3tuimggDMXB3qkThW+1VPXFGr0krQSJMN"
+        "JlK9wUpzaDs++zFTLQI9OHGgG5EpnbOOhls9MnkpyhK75nuIJ+yX6HUyx/uRd+R4w2OS44u80b/A0igIIpfTfLDxhTXJ8G3S2LNN"
+        "h093DqRGAl0XBk9+Kwr8OUCutWxlzIQ36/exXg2I1volvb27cXJ3w4pYa19fbo2cVABSAbUcygNoJehaSmEdWdlLfm8erUbDiHIz"
+        "FwQFnPNI/2e6gpdcQggFANZoAdB4LFtLoQRgrFCinGmVB5iiBHFQuNo//AWPFRaQxRmtcgAAAABJRU5ErkJggg=="
+    )
+    OURS_RIC2 = (
+        "iVBORw0KGgoAAAANSUhEUgAAADAAAAAcCAAAAAACB2MWAAAB2ElEQVR42u1TTUhUURT+zrnz3sw8f0AEczQrmlwIhoRYitCmFhFE"
+        "q6yMiZZSWYS7hKAfAletDFxE6KY2WkGGFTSLWhREi2jRNmEgwiIznWnevfe0ePMU6b5Fy6CzuPecAx+Hc77vI0EUQgAEVHs2CgC1"
+        "RpQK/i4Y/z4gFSchAFaAJgVYK6QIYoQUbQZsvpJRG5+ALAOWyAWwfH/RNO7tA+brBxWtLCzmhiH0+GPnUTgnhF5/cx9eHSsEp9qu"
+        "NLy7nN76/cdU2/mVnW93j9cJuXZYPTKi628fDqqh6EvbRzuWXgZP31/vfVM43kPOpbm1GXmxUAjmS9M70NqNbVNdOGCrcE/wHi1R"
+        "cawFYlPFPU2GINyFSmaypwPk5kEqNw4W0gCg/ZCZBVLOLNwbb0niYXC09KGSAWDzM5418FHNPrx1biCJaS8bXC3eZSh/bejrpPL9"
+        "5yX/2dzESY8TJnz5WcndvJg/tNxg2q9NvO78vHxn9kLuyYPy6V7XlRhn96Xt8Kcqhhqz9kz7i3DX/i3lE03fyOgEaYSsAKzWaVKx"
+        "On6xViRKJWspPrhYJrHKqdZ1QGznyNFuP//3tBZQRIE1KQLECCus2xvGRvb+09ORr4UAGKa40qla8zedNbKzjTZ9DgAAAABJRU5E"
+        "rkJggg=="
+    )
+
+    def setUp(self):
+        import compare
+
+        self.compare = compare
+        self.lo, self.ours, self.ric2 = (
+            Image.open(io.BytesIO(base64.b64decode(png))) for png in (self.LIBREOFFICE, self.OURS, self.OURS_RIC2)
+        )
+
+    def test_the_same_cell_in_both_renderers_agrees(self):
+        self.assertTrue(self.compare.same_glyphs(self.lo, self.ours, self.BOX))
+
+    def test_one_other_letter_does_not_agree(self):
+        self.assertFalse(self.compare.same_glyphs(self.lo, self.ric2, self.BOX))
+
+    def test_nothing_to_look_at_does_not_agree(self):
+        blank = Image.new("L", self.lo.size, 255)
+        self.assertFalse(self.compare.same_glyphs(self.lo, blank, self.BOX))
+        self.assertFalse(self.compare.same_glyphs(blank, blank, self.BOX))
+        self.assertFalse(self.compare.same_glyphs(self.lo, self.ours, (0.0, 8.2, 29.2, 10.0)), "at the edge")
+
+    def test_a_page_is_scored_on_what_it_draws(self):
+        # OCR reads the misread "ric2" off both pages; only one draws it.
+        x, y = 22.6, 13.2
+        ref = [("r9c2", x, y, (1, 1, 1), self.BOX, True), ("ric2", x, y, (1, 1, 1), self.BOX, False)]
+        read = [("ric2", x, y, (1, 1, 1), self.BOX)]
+        for page, missed in ((self.ours, []), (self.ric2, ["r9c2"])):
+            with (
+                mock.patch.object(self.compare, "ocr_words", return_value=read),
+                mock.patch.object(self.compare, "rescue_unread", return_value=None),
+            ):
+                scored = self.compare.compare_page("tables", self.lo.convert("RGB"), page.convert("RGB"), ref)
+            self.assertEqual(scored["missed_words"], missed)
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")

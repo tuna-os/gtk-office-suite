@@ -325,9 +325,10 @@ pub fn shrink_font_to_fit(inner_h: f64, measure: &mut dyn FnMut(f64) -> f64) -> 
 /// Shrink-to-fit for a `normAutofit` box as Impress computes it
 /// (LibreOffice 24.2, `SdrTextObj::autoFitTextForCompatibility`): ten
 /// halvings of the font scale between 0 and 100%, each candidate's font
-/// height floored to 0.1 pt for the search (`base_pt`, the box's text size
-/// in the file's points, when known) and laid out with each run rounded to
-/// the nearest whole point, as editeng's `roundToNearestPt` draws it (a
+/// height floored to 0.1 pt for the search (`base_pt`, the box's default
+/// size in the file's points, [`TextBody::fit_base_pt`]) and laid out with
+/// each run rounded to the nearest whole point ([`TextBody::shrunk_pt`]), as
+/// editeng's `roundToNearestPt` draws it (a
 /// 44 pt title in a 140.9 pt box is drawn at 41 pt, where 41.8 fits),
 /// and at each one the line spacing tried at 100%, 90% and 80% until the
 /// text fits. The answer is the tightest combination that fits (the
@@ -528,6 +529,38 @@ pub struct Frame {
 }
 
 impl TextBody {
+    /// Whether the box is a plain text box, filling no placeholder.
+    pub fn is_text_box(&self) -> bool {
+        self.placeholder.is_none() && self.placeholder_key.is_none()
+    }
+
+    /// The size [`fit_like_impress`] takes its 0.1 pt steps from, in a box
+    /// whose first sized text is `first_run`. A plain text box's is its own
+    /// default, 18 pt, whatever its text states: stepping from a 26 pt first
+    /// run tried 74.96% for 75%, which fitted where 75% does not, and drew
+    /// the text two points larger than Impress (#3343). A placeholder's
+    /// default comes from its layout, taken here to be `first_run`.
+    pub fn fit_base_pt(&self, first_run: Option<f64>) -> Option<f64> {
+        first_run.map(|pt| if self.is_text_box() { 18.0 } else { pt })
+    }
+
+    /// The whole points the box, shrunk to `font_scale`, draws `pt` point
+    /// type at. Impress keeps a font's height in whole hundredths of a
+    /// millimetre and rounds the scaled height to one before taking the
+    /// nearest point: in a text box 22 pt at 75% is 582, 16.498 pt, drawn at
+    /// 16 (#3343). A placeholder's is rounded from the points themselves:
+    /// the PCM deck's title, 48 pt at 38.5/48, is drawn at 39 (#3010), and
+    /// the scale Impress had there is not known closer than that.
+    pub fn shrunk_pt(&self, pt: f64, font_scale: f64) -> f64 {
+        let drawn = if self.is_text_box() {
+            let mm100 = (pt * 2540.0 / 72.0).round();
+            (mm100 * font_scale).round() * 72.0 / 2540.0
+        } else {
+            pt * font_scale
+        };
+        drawn.round().max(1.0)
+    }
+
     /// Nothing but defaults: drawn and written exactly as a box was before
     /// paragraph styles existed.
     pub fn is_plain(&self) -> bool {
@@ -939,6 +972,58 @@ mod tests {
             assert!(measure(got) - 1.417 <= inner_h, "fits: {got:?}");
             assert!(got.font_scale < 0.9, "shrinks: {got:?}");
             assert!(got.font_scale > 0.3, "not needlessly small: {got:?}");
+        }
+    }
+
+    /// LibreOffice 24.2 rounds a text box's run height in whole hundredths
+    /// of a millimetre: 22 pt at 75% is 582, 16.498 pt, drawn at 16. A
+    /// placeholder keeps the rounding the PCM deck's title was measured by.
+    #[test]
+    fn a_shrunk_size_is_rounded_as_impress_rounds_it() {
+        let text_box = TextBody::default();
+        for (pt, scale, drawn) in [(26.0, 0.75, 20.0), (22.0, 0.75, 16.0), (28.0, 0.804, 23.0), (44.0, 1.0, 44.0)] {
+            assert_eq!(text_box.shrunk_pt(pt, scale), drawn, "{pt} pt at {scale}");
+        }
+        let title = TextBody { placeholder: Some(crate::layouts::Placeholder::Title), ..TextBody::default() };
+        assert_eq!(title.shrunk_pt(48.0, 38.5 / 48.0), 39.0);
+        assert_eq!(title.fit_base_pt(Some(48.0)), Some(48.0));
+    }
+
+    /// `decks/autofit-stakeholders` (#3343) against LibreOffice 24.2: a
+    /// text box of a 26 pt lead over twelve lines of 22 pt type, 6 pt
+    /// between paragraphs, stored at 92.5% and 20%, at five heights. Its
+    /// search steps from the 18 pt a text box states no size for, so 75%
+    /// is tried as such, overflows, and nothing larger is tried.
+    #[test]
+    fn a_text_box_is_fitted_from_its_own_default_size() {
+        let body = TextBody::default();
+        let measured = [(373.0, 19, 16, 0), (384.0, 20, 16, 0), (400.0, 21, 17, 0), (416.0, 22, 18, 0), (432.0, 23, 19, 0)];
+        for (box_h, lead, rest, reduction) in measured {
+            let mut measure = |a: Autofit| {
+                let (l, r) = (body.shrunk_pt(26.0, a.font_scale), body.shrunk_pt(22.0, a.font_scale));
+                // The lead wraps from 20 pt up.
+                let lead_lines = if l >= 20.0 { 2.0 } else { 1.0 };
+                (1.2 * (lead_lines * l + 12.0 * r) + 8.0 * 12.0) * (1.0 - a.line_reduction)
+            };
+            let stored = Autofit { font_scale: 0.925, line_reduction: 0.2 };
+            let got = fit_like_impress(box_h - 7.2, 1.417, body.fit_base_pt(Some(26.0)), Some(stored), &mut measure);
+            let drawn = (body.shrunk_pt(26.0, got.font_scale) as u32, body.shrunk_pt(22.0, got.font_scale) as u32, (got.line_reduction * 10.0).round() as u32);
+            assert_eq!(drawn, (lead, rest, reduction), "a {box_h} pt box: {got:?}");
+        }
+    }
+
+    /// Five 20 pt paragraphs with 6 pt before and after each, in boxes of
+    /// 100 to 200 pt, against LibreOffice 24.2: the space above the first
+    /// and below the last is not counted.
+    #[test]
+    fn the_fit_counts_the_space_between_paragraphs_as_impress_does() {
+        let sizes = [9, 10, 9, 10, 11, 11, 15, 13, 14, 15, 16, 16, 17, 18, 19, 20, 20, 20, 20, 20, 20];
+        let body = TextBody::default();
+        for (n, size) in sizes.into_iter().enumerate() {
+            let box_h = 100.0 + 5.0 * n as f64;
+            let got = fit_like_impress(box_h - 7.2, 1.417, body.fit_base_pt(Some(20.0)), None, &mut |a| (6.0 * body.shrunk_pt(20.0, a.font_scale) + 48.0) * (1.0 - a.line_reduction));
+            let reduction = match n { 0 | 1 | 6 => 1, _ => 0 };
+            assert_eq!((body.shrunk_pt(20.0, got.font_scale) as u32, (got.line_reduction * 10.0).round() as u32), (size, reduction), "a {box_h} pt box: {got:?}");
         }
     }
 

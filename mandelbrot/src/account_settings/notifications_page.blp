@@ -20,6 +20,14 @@ template $NotificationsPage: Adw.PreferencesPage {
     }
   }
 
+  Adw.PreferencesGroup policy_group {
+    description: _("Calls still ring, whatever you choose here.");
+
+    Adw.ComboRow policy_row {
+      title: _("Notify About");
+    }
+  }
+
   Adw.PreferencesGroup {
     $SwitchLoadingRow background_row {
       title: _("Run in Background");

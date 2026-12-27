@@ -1139,6 +1139,12 @@ files in `~/.local/share/hylki/calendars/`. The switch at the top of
 **Settings → Calendars** turns the calendar off altogether: the row, the
 day panel and the reminders go. The launcher's **Calendar** action opens Hylki on it.
 
+To make Hylki the desktop's calendar, choose **Hylki** under **Calendar** in
+GNOME Settings → Apps → Default Apps. The calendar in the clock menu then
+opens Hylki on its calendar, and an `.ics` file opened from Files, a browser
+or another program asks which calendar its events go to, as **Add Calendar →
+Import Events…** does.
+
 The **day panel** shows one day's hours down the right of the window,
 beside the mail, Contacts or the attachments, with what is coming up in the
 week after it underneath. The calendar button at the right of the reader's
@@ -1176,6 +1182,7 @@ Making an event:
 Click an event for its details: when, how it repeats, where, the alerts,
 the people invited and where each stands, the notes, and **Join Meeting**
 when it links to Zoom, Google Meet, Teams, Webex, Jitsi or a similar
+service, or to a Matrix room. When an event links to both, it joins the
 service. A meeting someone else organized has **Accept**, **Maybe** and
 **Decline**, which mail the organizer the answer from your account and
 keep it in your copy. Double-click, or **Edit**, for the editor.
@@ -1186,12 +1193,18 @@ hours taller or shorter. A change to a repeating event asks whether it is
 for that event only, that one and the ones after it, or all of them. A
 deleted event can be put back with **Undo** in the notice that follows.
 
-The editor has the title, place, calendar, start and end, **Repeat** (every
+The editor has the title, place, calendar, its color, start and end, **Repeat** (every
 day, weekday, week, two weeks, month or year, or **Custom…** for every so
 many days, weeks, months or years, on chosen weekdays, or on the first or
 last Tuesday of the month), how a repeat ends, two alerts, whether the time
 shows as busy or free, the status, **Private**, the people invited, a link
 and notes. Moving an event to another calendar moves its whole series.
+An event's **Color** is its calendar's until another is picked: one of the
+palette's, or any color from the last disc. It is kept in the event (the
+iCalendar `COLOR` property), where Evolution and other apps that read it
+show it too. iCloud, Nextcloud and Fastmail keep it; Google, Microsoft 365
+and Exchange drop it, so on their calendars the row is greyed out and says
+so.
 People added under **Invitees** get an invitation by mail when it is saved,
 from the account whose address is the organizer's, and a notice when it is
 cancelled. Their answers update the event when they come back to the
@@ -1205,9 +1218,9 @@ new events go to, and **Accept** or **Maybe** adds it with your answer on
 it. **Create Event…** in a message's menu writes to the same calendars.
 
 **Settings → Calendars** sets the first day of the week, whether Week shows
-seven days or five, week numbers, the working hours (shaded outside them),
-a new event's length, alert and calendar, and whether declined meetings
-show. **Show reminders** decides who shows an event's alerts: **Automatic**
+seven days or five, week numbers, whether events that have ended are drawn
+faded, the working hours (shaded outside them), a new event's length, alert
+and calendar, and whether declined meetings show. **Show reminders** decides who shows an event's alerts: **Automatic**
 leaves them to Evolution Data Server's alarm service where it runs, as it
 does on GNOME, and shows them here otherwise; **Always** and **Never** do
 what they say.
@@ -2140,6 +2153,9 @@ signature. There are four ways to get one, none of which need a terminal:
   file.
 - A key someone sends you by any other route can be imported the same way.
 
+Every key in the list shows its whole fingerprint, with the first and the last
+group of four in bold, the parts people usually read out first.
+
 Other people's keys are listed by name. The search field above the list finds
 a key by name, address, key ID or fingerprint, and the menu beside it shows only the trusted keys, the ones not trusted yet, or
 the expired and revoked ones. These keys are left out of the Settings search.
@@ -2150,9 +2166,13 @@ An imported key checks signatures, but until you have vouched for it the
 shield stays amber and says the key is not trusted yet. Compare the key's
 fingerprint with the one its owner gives you in person, on their website or
 over another channel, then click **Trust…** on the key's row (or **Trust this
-key…** in the shield's popover). Hylki signs the key locally with your own,
+key…** in the shield's popover). The dialog shows the fingerprint, and a field
+under it takes the one the owner gave you: paste it there and the dialog says
+whether the two match, ignoring spaces, colons and case. While they differ,
+**Trust** is unavailable. Hylki signs the key locally with your own,
 which is what turns the shield green. Trusting a key you have not checked
-lets an impostor's signature pass as theirs, so do check.
+lets an impostor's signature pass as theirs, so do check. The shield's popover
+also shows the whole fingerprint of the key that signed a message.
 
 Trust covers the addresses the key has when you give it. If a trusted key later
 gains an address, its row offers **Trust…** again and the dialog names the new
@@ -2242,6 +2262,49 @@ cache holds its text. Opening it again asks for your passphrase if the agent
 needs it, and the message opens with Encrypt on. This works for IMAP, JMAP and
 Microsoft 365 accounts. Without a key of your own for the From address, the
 draft is saved readable, as it was before.
+
+**OpenPGP v6 keys**
+
+GnuPG does not read keys made to the current OpenPGP standard (RFC 9580, "v6
+keys"), which Sequoia-based programs such as `sq` and some mail clients make.
+Hylki reads them itself, with the Sequoia library, and leaves every other key
+to GnuPG:
+
+- A v6 key you import, fetch or receive by Autocrypt goes into the shared
+  certificate store that `sq` and `gpg-sq` use (`~/.local/share/pgp.cert.d`,
+  or `$PGP_CERT_D`), not into `~/.gnupg`. Keys Hylki finds by itself go into a
+  store beside its own keyring of found keys. The keys are listed under
+  *Settings → OpenPGP* with the others.
+- Signatures made with a v6 key are checked, in signed mail, in clear-signed
+  text and inside encrypted mail.
+- Mail to someone with a v6 key is signed by gpg as usual and encrypted by
+  Hylki, to their key and yours, so your Sent copy still opens with GnuPG.
+- **Trust…** on a v6 key records the check in Hylki's data folder
+  (`checked-keys.toml`), since gpg cannot sign a key it cannot read. As with
+  other keys, the check covers the addresses the key has at the time.
+
+Your own v6 keys are used from Sequoia's key store, the soft keys that
+`sq key import` and `sq key generate` keep in
+`~/.local/share/sequoia/keystore/softkeys` (or under `$SEQUOIA_HOME`):
+
+- They are listed under *Settings → OpenPGP* with your GnuPG keys, marked
+  "in Sequoia's key store", and can be chosen for an account like any other.
+- They sign what you send and open mail encrypted to them. Hylki asks the key
+  store to do it and keeps no copy of the secret key.
+- A key with a password asks for it through gpg-agent, in the same pinentry
+  dialog as your GnuPG keys, and the agent remembers it for as long as it
+  remembers theirs.
+- Importing a v6 secret key in Hylki puts its secret half in the key store,
+  where `sq` finds it too. Deleting the key under *Settings → OpenPGP* takes
+  it out of the key store.
+
+Hylki does not create v6 keys: make one with `sq key generate`. GnuPG and the
+programs that use it still do not see v6 keys.
+
+When an address has more than one key of yours, for instance a GnuPG key and
+a v6 key, the menu beside **Send** lists them under *OpenPGP Key*. The one
+ticked is the account's choice; picking another signs this message with it
+and encrypts its Sent copy to it.
 
 **Reading the result**
 
@@ -2340,23 +2403,36 @@ the list says is revoked is refused.
 
 ### Signing a PDF
 
-Hylki can put a digital signature on a PDF you send, with a visible stamp on
-its last page that names the signer and the date. It uses the certificate
+Hylki can put a digital signature on a PDF you send, with a visible stamp that
+names the signer and the date. It uses the certificate
 gpgsm holds for your address, the same one as for S/MIME: see step 1 of
 [S/MIME](#smime-signed-mail) to import one. gpg-agent keeps the key and asks
-for its passphrase.
+for its passphrase. Each PDF is signed twice, first by gpgsm to choose and
+check the certificate, so a smartcard that asks for its PIN every time asks
+twice.
 
 - **In a message you are writing:** right-click the attached PDF, choose
-  *Sign PDF…*, then the address to sign as. The signed copy takes the
+  *Sign PDF…*, then the address to sign as. The PDF opens on its last page
+  with an outline of the stamp in the bottom right corner. To put the stamp
+  somewhere else, click or drag on the page or press the arrow keys, and use
+  the buttons below for another page. Then choose *Sign*. If the page cannot
+  be shown, the stamp goes in the usual corner. The signed copy takes the
   attachment's place under the same name, and Undo brings the unsigned one
   back. Your own file is not changed. While it is being signed the attachment
   says *Signing…*, and the message cannot be sent, saved or closed: wait, or
-  remove the PDF first.
+  remove the PDF first. To keep the signed PDF as a file, right-click it again
+  and choose *Save a Copy…*. Every attachment has this, except a PDF while it
+  is being signed.
 - **In a reply:** open a PDF from a message you received, edit it in another
   app and save it there. Hylki then offers *Sign and Reply*, which attaches the
-  signed copy to the reply.
+  signed copy to the reply. The stamp goes in the bottom right corner of the
+  last page; to choose the place, reply with the changed file and sign it in
+  the message instead.
 - **A document from Letters:** in Letters, choose *Send as PDF by Email…*, then
-  *Sign PDF…* on the attachment in the message that opens.
+  *Sign PDF…* on the attachment in the message that opens. Once it is signed,
+  you can right-click the attachment and choose *Save a Copy…* to keep the
+  signed PDF as a file, and then discard the message if you do not want to
+  send it.
 
 If the PDF cannot be signed, Hylki says so and the attachment stays as it was.
 In a message you are writing it also says why; [S/MIME](#smime-signed-mail)
@@ -3057,6 +3133,15 @@ sums. Opened again, each row shows its own count. With **Highlight only new
 unread mail** on, the sum is in the accent color while any folder in it has
 new mail.
 
+### Unread counts on Trash and Junk
+
+Trash and Junk wear no unread count in the sidebar, as Sent wears none: mail
+there is on its way out. That holds for an account's own rows, Favorites and
+the unified Trash and Junk rows. **Settings → Sidebar → Show unread counts on
+Trash and Junk** gives them their chips back. It is off by default, and
+stored as `trash_junk_unread` in `privacy.toml`. Neither folder ever counts
+toward the tray icon, the app icon or a folded row, whatever the setting.
+
 ### Message totals
 
 **Settings → Sidebar → Show message totals** puts how many messages each
@@ -3203,7 +3288,8 @@ unread does not turn the marks green, and stays in the Inbox.
 
 A receipt that comes back also posts a desktop notification, "Read by" the
 person, with the message's subject; clicking it opens the message. **Settings →
-General → Read receipts** turns it off. With **Show sender and subject** off it
+General → Read receipts** turns it off, and so does **Notify about** set to
+**None**. With **Show sender and subject** off it
 says only that a receipt came back, and receipts more than a day old, read for
 the first time, post nothing.
 
@@ -3309,6 +3395,49 @@ desktop does not share with sandboxed apps. The desktop may play a sound of
 its own for the notification as well; GNOME Settings → Notifications → Hylki →
 Sound Alerts turns that one off.
 
+#### The suite's notification policy
+
+**Settings → General → Notify about** offers **All mail** (the default),
+**Only mail addressed to you** or **None**. It can only silence: it applies on
+top of the switches here, and never adds a notification they would not show. A
+change applies at once.
+
+In the Flatpak the choice is for this app only: each app of the suite keeps
+its own value, so make the choice in each of them. Outside the Flatpak, with
+the settings stored in dconf, it is one choice shared with the suite's other
+apps installed that way. The row says which of the two applies.
+
+| Notification | All mail (`all`) | Only mail addressed to you (`mentions`) | None (`none`) |
+|---|---|---|---|
+| New mail with one of your addresses or aliases in To | shown | shown | silenced |
+| New mail that has you only in Cc or Bcc, or came through a mailing list | shown | silenced | silenced |
+| Read receipt | shown | shown | silenced |
+| Mail with a verification code, **Always notify about codes** on | shown | shown | shown |
+| Calendar reminder, mail error, message or assistant ready | shown | shown | shown |
+
+- The new-mail sound follows the notification, also when it plays alone while
+  the window is in front.
+- An address counts in any case and with a `+tag`. Silenced mail is not
+  counted in a notification that sums up several messages.
+- Codes expire within minutes and have a switch of their own. A code notified
+  for mail the policy silences looks as it does with **Desktop notifications**
+  off (see [Verification codes](#verification-codes)). An account has one
+  notification at a time, so it replaces one for other mail that came in with
+  it. With **Always notify about codes** off, mail with a code follows the
+  policy like other mail.
+- Reminders, errors and ready notices do not ask the policy: they are not
+  incoming messages. Their own switches still apply.
+- Unread counts, the tray icon's count and the badge are not affected.
+- Proton and Tuta list only the first recipient of new mail. With **Only mail
+  addressed to you**, mail that names you further on in To is silenced there.
+
+The choice is the `notification-policy` key of the `org.tunaos.suite`
+GSettings schema, not a Hylki file. Outside the Flatpak the row is greyed out
+when an administrator has locked the key in dconf; the Flatpak does not read
+the host's dconf settings, so neither a lock nor a default set there reaches
+it. The row is hidden where the schema is not installed; nothing is silenced
+then.
+
 #### Verification codes
 
 A new message that delivers a one-time sign-in code ("Your verification code
@@ -3338,7 +3467,8 @@ default), mark it as read, or move it to Trash (with the usual undo in the
 window).
 
 **Always notify about codes**, on by default, keeps the notification for mail
-with a code when **Settings → General → Desktop notifications** is off. Only
+with a code when **Settings → General → Desktop notifications** is off, or
+**Notify about** silences the mail. Only
 mail with a code is notified then, with **Copy Code** as its only button and
 without the new-mail sound; **Show sender and subject** still applies. When
 the code is only in the body, the notification comes once the body is in,

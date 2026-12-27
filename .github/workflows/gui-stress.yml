@@ -67,7 +67,7 @@ jobs:
         run: |
           ref="ghcr.io/${REPOSITORY}/gui-test:main"
           if ! docker manifest inspect "$ref" >/dev/null 2>&1; then
-            echo "::error::$ref is not published. Run gui-container.yml on main first."
+            echo "::error::$ref is not published. Run: gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=build-gui-test-image"
             exit 1
           fi
           echo "Using published image $ref"

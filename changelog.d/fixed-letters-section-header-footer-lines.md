@@ -1,0 +1,1 @@
+- Letters: a section of its own page style in an .odt keeps its header’s and footer’s text boxes, alignment and font, on screen and when saved, where a label such as "OFFICIAL" was drawn as plain text at the margin. (#3363)

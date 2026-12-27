@@ -295,7 +295,12 @@ pub fn edit_style(s: &mut RunStyle, edit: &FormatEdit) -> bool {
         FormatEdit::Italic(i) => s.italic = *i,
         FormatEdit::Underline(u) => s.underline = *u,
         FormatEdit::Strikethrough(x) => s.strikethrough = *x,
-        FormatEdit::TextColor(c) => s.color = c.clone(),
+        FormatEdit::TextColor(c) => {
+            s.color = c.clone();
+            if s.link.is_some() && c.is_some() {
+                s.link_paint = Some(suite_common_core::document::LinkPaint::Text);
+            }
+        }
         _ => {}
     }
     *s != before
@@ -536,6 +541,19 @@ mod tests {
         let f = ObjectFormat::of(&o);
         assert!(f.bold && f.has_text && !f.has_style);
         assert_eq!((f.font_size, f.font_family.as_deref()), (Some(24.0), Some("Cantarell")));
+    }
+
+    #[test]
+    fn recolouring_a_link_makes_its_text_colour_its_link_paint() {
+        let mut style = RunStyle {
+            link: Some("https://example.org".into()),
+            link_paint: Some(suite_common_core::document::LinkPaint::Theme("003764".into())),
+            color: Some("2a2d41".into()),
+            ..Default::default()
+        };
+        assert!(edit_style(&mut style, &FormatEdit::TextColor(Some("c00000".into()))));
+        assert_eq!(style.draw_color(), Some("c00000"));
+        assert_eq!(style.link_paint, Some(suite_common_core::document::LinkPaint::Text));
     }
 
     #[test]

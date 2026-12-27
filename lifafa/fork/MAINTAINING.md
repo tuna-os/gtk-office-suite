@@ -76,7 +76,8 @@ upstream commit last applied, and `fork/sync-upstream.sh` applies upstream's
 diff since then to `lifafa/`.
 
 - **Automatic:** the suite's `.github/workflows/lifafa-upstream-sync.yml` runs
-  every Monday, and on demand. It:
+  every Monday, and on demand
+  (`gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=sync-lifafa-upstream`). It:
   1. runs `fork/sync-upstream.sh` against hyprlab/hylki `main`, a three-way
      apply that records the new base;
   2. opens a pull request with the result, conflicts included;
@@ -194,6 +195,21 @@ diff since then to `lifafa/`.
   - every artifact they create is cleaned up;
   - secrets come from a password manager into the environment and are never
     printed.
+- **Two-step sign-in against Tuta** (#2246), from the `lifafa` directory,
+  with `hylki-tuta` on `PATH` (see [HELPERS.md](HELPERS.md#tuta-helper)):
+
+  ```sh
+  TUTA_LIVE=<address> TUTA_LIVE_PASSWORD="$PASSWORD" \
+    cargo test --locked live_tuta_totp_sign_in -- --ignored --nocapture
+  ```
+
+  The account needs an authenticator app; type its current code when asked.
+  A pass proves that the password, a wrong code and then the right one all
+  go to one pending sign-in, which opens one session (ended afterwards). It
+  runs the sign-in code under the account form, not the GTK widgets.
+  Throttling is checked only when Tuta happens to throttle the run, which
+  then fails and must be repeated later; do not provoke it. The fake-helper
+  tests cover it otherwise.
 - **Before a fork release:** run the full suite, both helpers' suites, the
   live Tuta test, and a Flatpak build of the rebranded tree.
 
@@ -212,12 +228,13 @@ diff since then to `lifafa/`.
   (`tools/release/app_release.py`). A change only in the shared crates, or only
   to Markdown, does not start one. To release sooner, push the tag by hand.
 - **Building:** the suite's `.github/workflows/lifafa-flatpak.yml` builds the
-  rebranded Flatpak (both helpers included) for x86_64 and aarch64. A tag
-  publishes it as OCI images on `ghcr.io/tuna-os/lifafa`, and then
-  `.github/workflows/lifafa-release.yml` attaches bundles of the same build
-  and the FlatPark tarballs to the tag's GitHub release, with no approval
-  step. Before tagging, a manual run on the branch builds everything without
-  publishing it.
+  rebranded Flatpak (both helpers included) for x86_64 and aarch64. It
+  publishes nothing itself. After a run on a tag,
+  `.github/workflows/lifafa-release.yml` pushes that build's OCI images to
+  `ghcr.io/tuna-os/lifafa` and attaches its bundles and the FlatPark tarballs
+  to the tag's GitHub release, with no approval step. It refuses a tag whose
+  commit is not on `main` (#1690). Before tagging, a manual run on the branch
+  builds everything without publishing it.
 - **No Pages repository:** since 2026-12-17 nothing signs or publishes the
   Pages Flatpak repository at tuna-os.github.io/lifafa, so no signing key is
   needed. Installs from there stay on the last release published there and

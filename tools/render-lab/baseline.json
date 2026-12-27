@@ -21,8 +21,8 @@
     "B": "green"
   },
   "decks/autofit-stakeholders": {
-    "A": "amber",
-    "B": "amber"
+    "A": "green",
+    "B": "green"
   },
   "decks/autofit-wrapped-titles": {
     "A": "green",
@@ -65,6 +65,10 @@
     "B": "green"
   },
   "decks/exact-line-spacing": {
+    "A": "green",
+    "B": "green"
+  },
+  "decks/hyperlink-over-fill": {
     "A": "green",
     "B": "green"
   },
@@ -161,7 +165,7 @@
     "C": "green"
   },
   "decks/small-caption-text": {
-    "A": "amber",
+    "A": "green",
     "B": "green"
   },
   "decks/table": {
@@ -173,13 +177,28 @@
     "A": "green",
     "B": "green"
   },
+  "decks/table-height-real-copy": {
+    "A": "green",
+    "B": "green"
+  },
+  "decks/table-height-sweep": {
+    "A": "amber",
+    "B": "green"
+  },
+  "decks/table-height-sweep-tall-slide": {
+    "A": "amber"
+  },
+  "decks/table-height-sweep-two-line": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/table-line-spacing": {
     "A": "green",
     "B": "green"
   },
   "decks/table-numeric-cells": {
-    "A": "amber",
-    "B": "amber"
+    "A": "green",
+    "B": "green"
   },
   "decks/table-text-panel": {
     "A": "green",
@@ -187,6 +206,10 @@
     "C": "green"
   },
   "decks/text-columns": {
+    "A": "green",
+    "B": "green"
+  },
+  "decks/text-run-highlight": {
     "A": "green",
     "B": "green"
   },
@@ -348,6 +371,16 @@
     "B": "green",
     "C": "green"
   },
+  "letters/odt-footer-box-height": {
+    "A": "green",
+    "B": "green",
+    "C": "green"
+  },
+  "letters/odt-footer-master-switch": {
+    "A": "green",
+    "B": "green",
+    "C": "green"
+  },
   "letters/odt-list-hanging": {
     "A": "green",
     "B": "green",
@@ -423,6 +456,11 @@
     "B": "green",
     "C": "green"
   },
+  "letters/table-column-edges": {
+    "A": "green",
+    "B": "green",
+    "C": "green"
+  },
   "letters/table-row-min-height-page-break": {
     "A": "green",
     "B": "green",
@@ -467,6 +505,10 @@
     "A": "green",
     "B": "green",
     "C": "green"
+  },
+  "tables/cell-indent": {
+    "A": "green",
+    "B": "green"
   },
   "tables/chart": {
     "A": "green",
@@ -532,8 +574,8 @@
     "C": "green"
   },
   "tables/fit-to-width": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/frozen": {
@@ -547,8 +589,8 @@
     "C": "green"
   },
   "tables/hyperlink-overflow-unheaded": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/hyperlink-theme-colors": {
@@ -638,8 +680,8 @@
     "C": "amber"
   },
   "tables/unheaded-bordered-musts": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/unprinted-headings": {

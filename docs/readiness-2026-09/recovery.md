@@ -72,7 +72,7 @@ AutosaveSlot used to store bytes and metadata in separate atomic writes. Each wr
       whether Tables can read its own output back, so they passed for as long
       as the reader ignored all four. A round-trip claim needs both halves to
       be *ours*; an oracle comparison is a different claim wearing the same
-      words. `tables-core/tests/snapshot_fidelity.rs` closes it through the
+      words. `tables-core/tests/it/snapshot_fidelity.rs` closes it through the
       byte path a snapshot actually uses, with the negative controls that a
       careless fix would trip (a default sheet must not come back carrying
       "explicit" defaults, and sheet two must not inherit sheet one's layout).
@@ -85,7 +85,7 @@ AutosaveSlot used to store bytes and metadata in separate atomic writes. Each wr
       alignment, a line break inside a paragraph, a cell of two paragraphs.
       Opening a document went through the same read, so those were already
       gone before any snapshot: 21 of 61 corpus documents changed on open.
-      **Decks is now covered by `decks-core/tests/snapshot_fidelity.rs`.**
+      **Decks is now covered by `decks-core/tests/it/snapshot_fidelity.rs`.**
       Notes, backgrounds, object geometry, run styles, slide order, shape
       rotation, slide masters and embedded pictures all survive both
       formats, and `snapshot_fidelity.rs` has no `#[ignore]` left. Rotation survived neither until

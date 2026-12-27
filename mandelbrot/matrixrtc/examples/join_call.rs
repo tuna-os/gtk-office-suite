@@ -674,6 +674,11 @@ async fn main() {
                         });
                     }
                 }
+                // LiveKit also publishes our tracks again by itself, with frame
+                // cryptors at key index 0.
+                livekit::RoomEvent::LocalTrackPublished { .. } => {
+                    connection.apply_sender_key_index();
+                }
                 livekit::RoomEvent::E2eeStateChanged { participant, state } => {
                     let identity = participant.identity().to_string();
                     println!("e2ee state of {identity}: {state:?}");

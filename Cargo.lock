@@ -2860,6 +2860,7 @@ dependencies = [
  "serde_json",
  "suite-collab",
  "suite-common",
+ "suite-common-core",
  "suite-export",
  "tempfile",
  "zspell",

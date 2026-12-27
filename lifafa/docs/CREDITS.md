@@ -207,7 +207,7 @@ shows. Want to join them? See [CONTRIBUTING.md](CONTRIBUTING.md).
 - [**Jeremy Langer**](https://github.com/jeremylanger) ([#737](https://github.com/hyprlab/hylki/pull/737)):
   an idle cache that no longer writes to disk, after finding where the writes
   went.
-- [**lancelee25**](https://github.com/lancelee25) ([#735](https://github.com/hyprlab/hylki/pull/735), [#736](https://github.com/hyprlab/hylki/pull/736)):
+- [**lancelee25**](https://github.com/lancelee25) ([#735](https://github.com/hyprlab/hylki/pull/735), [#736](https://github.com/hyprlab/hylki/pull/736), [#764](https://github.com/hyprlab/hylki/pull/764)):
   NetEase accounts that open their folders, Trash, Archive, Junk and folders
   of your own on a POP3 account, and the Simplified Chinese translation.
 
@@ -270,11 +270,13 @@ Every language Hylki speaks was given to it by somebody:
 - **Hungarian:** [Laszlo Lang](https://github.com/7system7)
 - **Italian:** [Jimmy](https://github.com/amivaleo)
 - **Polish:** [Tomasz Bojanowski](https://github.com/TomaszBojanowski)
-- **Portuguese (Portugal and Brazil):** [Paulo Fino](https://github.com/somepaulo)
+- **Portuguese (Portugal and Brazil):** [Paulo Fino](https://github.com/somepaulo),
+  with Brazilian Portuguese strings from [Jeferson Araujo](https://github.com/jepharaujo)
 - **Russian:** [Ilya Semenkovich](https://github.com/iliasen) and
   [FLASH911](https://github.com/FLASH911)
 - **Simplified Chinese:** [lancelee25](https://github.com/lancelee25)
-- **Spanish:** [Daniel Miguel](https://github.com/danielmigueltejedor)
+- **Spanish:** [Daniel Miguel](https://github.com/danielmigueltejedor) and
+  [Miguel Angel Nieto](https://github.com/miguelangelnieto)
 - **Turkish:** [f4646](https://github.com/f4646)
 
 Adding or updating one is the easiest way in: see [po/README.md](../po/README.md).

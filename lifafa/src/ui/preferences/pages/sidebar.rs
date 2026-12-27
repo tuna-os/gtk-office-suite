@@ -27,6 +27,7 @@ pub(in crate::ui::preferences) struct SidebarPage {
     pub(in crate::ui::preferences) remember_rail_row: adw::SwitchRow,
     pub(in crate::ui::preferences) seen_counts_row: adw::SwitchRow,
     pub(in crate::ui::preferences) message_totals_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) trash_junk_unread_row: adw::SwitchRow,
     pub(in crate::ui::preferences) unified_enabled_row: adw::SwitchRow,
     pub(in crate::ui::preferences) show_unified_row: adw::SwitchRow,
     pub(in crate::ui::preferences) unified_starred_row: adw::SwitchRow,
@@ -191,6 +192,15 @@ impl SidebarPage {
             });
         }
         folders_group.add(&message_totals_row);
+        let trash_junk_unread_row = adw::SwitchRow::default();
+        trash_junk_unread_row.set_title(&i18n("Show unread counts on Trash and Junk"));
+        {
+            let sender = sender.clone();
+            trash_junk_unread_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetTrashJunkUnread(row.is_active()));
+            });
+        }
+        folders_group.add(&trash_junk_unread_row);
         let seen_counts_row = adw::SwitchRow::default();
         seen_counts_row.set_title(&i18n("Highlight only new unread mail"));
         seen_counts_row.set_subtitle(&i18n(
@@ -554,6 +564,7 @@ impl SidebarPage {
             remember_rail_row,
             seen_counts_row,
             message_totals_row,
+            trash_junk_unread_row,
             unified_enabled_row,
             show_unified_row,
             unified_starred_row,

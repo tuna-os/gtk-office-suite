@@ -44,9 +44,8 @@ never appears is on tape too.
 
 ## Getting a video onto a pull request
 
-Add the **`verify-video`** label to the pull request (or run the
-*Feature verification video* workflow manually with a journey selection).
-The workflow runs the journeys in the container, records them, and posts
+Add the **`verify-video`** label to the pull request. The workflow runs
+the smoke journeys (`test_smoke.py`) in the container, records them, and posts
 a single comment — updated in place on later runs — with a result table
 and each clip inline.
 
@@ -62,8 +61,8 @@ and now records failures: when it goes red, the artifacts include a video
 of each failing journey.
 
 Fork pull requests are skipped with a reason in the job log — their token
-cannot publish media or comment. Run the workflow manually against the
-branch to produce the same evidence.
+cannot publish media or comment. Record the journeys locally with
+`just verify` to produce the same evidence.
 
 ## The container
 

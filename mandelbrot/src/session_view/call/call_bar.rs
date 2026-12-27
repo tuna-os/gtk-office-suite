@@ -2,7 +2,7 @@ use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{glib, glib::clone};
 
-use super::state::{CallConnectionState, CallState};
+use super::state::CallState;
 use crate::i18n::ngettext_f;
 
 mod imp {
@@ -113,13 +113,10 @@ mod imp {
                 return;
             };
 
-            let connected = matches!(
-                state.connection_state(),
-                CallConnectionState::Connected | CallConnectionState::Reconnecting
-            );
-            self.obj().set_visible(connected);
+            let visible = state.connection_state().has_call_bar();
+            self.obj().set_visible(visible);
 
-            if !connected {
+            if !visible {
                 return;
             }
 

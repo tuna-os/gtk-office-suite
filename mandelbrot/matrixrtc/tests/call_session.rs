@@ -291,6 +291,72 @@ async fn doesnt_send_a_notification_when_someone_else_starts_the_call_faster_tha
     session.leave_rtc_session(None).await;
 }
 
+// declines (MSC4310)
+
+#[test]
+fn only_a_direct_chat_is_rung() {
+    assert_eq!(
+        RtcCallSessionConfig::for_room(true)
+            .notification_type
+            .as_deref(),
+        Some("ring")
+    );
+    assert_eq!(
+        RtcCallSessionConfig::for_room(false).notification_type,
+        None
+    );
+}
+
+/// Start a call that rings, with `$id:e.org` as the notification event.
+async fn start_ringing_call() -> (Arc<MockClient>, RtcCallSession) {
+    let client = MockClient::new();
+    let session = make_session(client.clone(), RtcCallSessionConfig::for_room(true));
+    session.join_rtc_session(vec![focus()]);
+    advance(1).await;
+    session.on_room_state_update(&[own_member_event(&client)], |_| true, NOW);
+    settle().await;
+    (client, session)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_decline_of_our_ring_is_recognized() {
+    let (_, session) = start_ringing_call().await;
+
+    assert!(session.is_ring_declined("@bob:user.example", "$id:e.org"));
+
+    session.leave_rtc_session(None).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_decline_for_another_call_is_ignored() {
+    let (_, session) = start_ringing_call().await;
+
+    assert!(!session.is_ring_declined("@bob:user.example", "$other:e.org"));
+    // Our own declines are not an answer to our call.
+    assert!(!session.is_ring_declined("@alice:example.org", "$id:e.org"));
+
+    session.leave_rtc_session(None).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_that_somebody_joined_goes_on_after_a_decline() {
+    let (client, session) = start_ringing_call().await;
+
+    session.on_room_state_update(
+        &[
+            own_member_event(&client),
+            template_member("@bob:user.example", "BBBBBB"),
+        ],
+        |_| true,
+        NOW,
+    );
+    settle().await;
+
+    assert!(!session.is_ring_declined("@carol:user.example", "$id:e.org"));
+
+    session.leave_rtc_session(None).await;
+}
+
 // onMembershipsChanged
 
 #[tokio::test(start_paused = true)]

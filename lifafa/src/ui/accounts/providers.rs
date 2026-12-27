@@ -209,6 +209,8 @@ pub(crate) fn brand_for_goa(provider: &str) -> &'static str {
         "gmail"
     } else if p.contains("microsoft") || p.contains("outlook") || p.contains("365") {
         "outlook"
+    } else if p.contains("tuta") {
+        "tuta"
     } else {
         "mail"
     }

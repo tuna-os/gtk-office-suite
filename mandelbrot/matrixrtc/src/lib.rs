@@ -29,6 +29,7 @@ pub mod membership_data;
 pub mod membership_manager;
 pub mod outdated_key_filter;
 pub mod session;
+pub mod speakers;
 
 pub use call_membership::{CallMembership, MemberStateEvent};
 pub use call_session::{

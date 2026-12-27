@@ -1,7 +1,7 @@
 """docs/TABLES-DYNAMIC-ARRAYS.md names exactly the functions the tests
 exercise (#1659).
 
-The tests in tables-core/tests/dynamic_arrays.rs pin each admitted
+The tests in tables-core/tests/it/dynamic_arrays.rs pin each admitted
 function against the engine; the page is the contract users and reviewers
 read. A function on the page the tests do not exercise is a claim nothing
 checks, and one the tests exercise but the page omits is support nobody
@@ -43,7 +43,7 @@ class DynamicArrayInventory(unittest.TestCase):
 
     def test_the_page_names_the_tests_that_pin_it(self):
         page = read(PAGE)
-        for name in ("tables-core/tests/dynamic_arrays.rs", "a_calc_24_2_rewrite_keeps_the_formulas_and_loses_the_cached_values"):
+        for name in ("tables-core/tests/it/dynamic_arrays.rs", "a_calc_24_2_rewrite_keeps_the_formulas_and_loses_the_cached_values"):
             self.assertIn(name, page)
         self.assertIn("a_calc_24_2_rewrite_keeps_the_formulas_and_loses_the_cached_values", read(os.path.join(ROOT, "tables-core", "tests", "soffice_oracle.rs")))
 

@@ -6,6 +6,18 @@
     "docker:pinDigests"
   ],
   "description": "Runner budget (tuna-os/hive#248): each Renovate pull request starts about 20 workflows here, and on 2026-12-04 the org's jobs waited 40-90 minutes for a runner. So updates are proposed once a week, Cargo minor and patch bumps arrive as one pull request per workspace, the lock files are refreshed by one weekly maintenance pull request, and at most three Renovate pull requests are open at once (the org preset local>tuna-os/.github:throttle sets prConcurrentLimit 3; this file used to raise it to five). Security updates (vulnerabilityAlerts) ignore the schedule.",
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "tests/**",
+    "**/__fixtures__/**",
+    "**/.mise/locks/**",
+    "**/.config/mise/locks/**"
+  ],
   "timezone": "UTC",
   "schedule": [
     "before 6am on monday"
@@ -316,7 +328,25 @@
       "automerge": false
     },
     {
-      "description": "publish-mandelbrot.yml only runs on mandelbrot-v* tags and by hand, so no pull-request check exercises a bump there.",
+      "description": "Mandelbrot's e2e stack images (the compose files under mandelbrot/tests/e2e) get a group of their own. The rule above holds them for a person, and Renovate automerges a group only if every update in it allows that, so in the org preset's 'all non-major dependencies' group a pending image bump would hold back every other routine update.",
+      "matchManagers": [
+        "docker-compose"
+      ],
+      "matchFileNames": [
+        "mandelbrot/tests/e2e/**"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "pinDigest",
+        "digest"
+      ],
+      "groupName": "mandelbrot e2e images",
+      "groupSlug": "mandelbrot-e2e-images"
+    },
+    {
+      "description": "publish-mandelbrot.yml only runs to publish a mandelbrot-v* tag, so no pull-request check exercises a bump there.",
       "matchManagers": [
         "github-actions"
       ],

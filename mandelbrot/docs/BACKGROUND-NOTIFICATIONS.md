@@ -3,8 +3,8 @@
 Design note for #1966 (part of #1962; feeds B4/B5 in
 `docs/INTEGRATION-PLAN.md`). It records the "check first" comparison, what
 `NotificationClient` gives us, the E2EE limits, and what a UnifiedPush wake-up
-path needs. Steps 1–3 below are implemented; UnifiedPush registration (step 4)
-remains behind its own issue.
+path needs. Steps 1–3 below are implemented, and so is the core of UnifiedPush
+(step 4, #3175). Push cannot be turned on yet.
 
 ## Today
 
@@ -53,6 +53,92 @@ and a draw step that takes plain data (title, body, room uri, event id,
 is_call). Both the sync handler and the `NotificationClient` path call the draw
 step. The body builders are already GTK-free and have tests.
 
+## Reply from a notification
+
+A notification about a message has a **Reply** button, unless our own user cannot send messages in
+the room (`src/session/notifications/reply.rs`, #3264). A reply to an edit goes to the edited
+message, and there is no Reply button if that message cannot be loaded.
+
+* **With a reply field.** When background running is on (`run-in-background`) and the shell lists
+  the button purpose `im.reply-with-text` in the `SupportedOptions` of the notification portal
+  (version 2), the notification goes through the portal directly, because `GNotification` cannot set
+  a purpose. `suite_common::notification_portal` asks the shell once at startup, for Lifafa too. The
+  typed text comes back with `ActionInvoked` and is sent without opening a window, as a reply to the
+  message, in its thread if it has one.
+* **Without it**, also when background running is off, which is the default. The button activates
+  `app.reply-to-message`, which shows the room, or the thread, with the composer focused.
+* **When it cannot be sent**, the text goes to the composer of that conversation, after any draft
+  that is already there, and a notification with the whole text says so.
+
+The text is never only in memory while the reply is being sent. It is first written to the store of
+the session (`src/session/notifications/unsent_replies.rs`), and it is removed from there when the
+reply was sent, or when the draft of the composer that has it was saved. A composer takes the unsent
+replies of its conversation when it is opened and when a new one fails, but not while its text is
+about to be replaced: it waits until its draft is restored, its message is sent, and the edit in
+progress is done or cancelled.
+
+Closing the last window does not end Mandelbrot while a reply is being sent. Quitting does; then the
+"Could not send reply" notification is shown for the replies that were on their way. If the server
+got such a reply after all, sending the text in the composer would duplicate it.
+
+The portal emits `ActionInvoked` to every application, so a reply only counts when the notification
+has an ID that starts with the ID of one of our sessions.
+
+A reply typed after Mandelbrot has quit would be lost. The portal also does not say which
+notifications the user dismissed, and posting a dismissed one again shows it again. So there is only
+a reply field while background running is on, and closing the window does not end Mandelbrot. Without
+it, quitting posts nothing.
+
+With background running on, an explicit Quit, or turning it off and then closing the window, can
+still leave reply fields behind. Quitting then replaces each of them with a notification with the
+same ID and a plain Reply button, which opens Mandelbrot at the conversation. Known limit: this also
+shows again the ones that were dismissed.
+
+`fallback_focuses_the_composer` tests the fallback in the real widgets, and
+`application_waits_for_the_reply` the end of the application. Each runs itself again in a process of
+its own, with our GSettings schemas, which it compiles, and without the session bus. Like other
+widget tests, they need the resources that Meson builds.
+
+## Shared notification policy
+
+`notification-policy` in the suite's shared GSettings schema, `org.tunaos.suite`, is one choice for
+every app of the suite. Mandelbrot reads it in `src/session/notifications/notification_policy.rs`,
+for both paths above. The "Notify About" row of the Notifications page in the account settings sets
+it, for the whole app rather than for one account, and it can also be set from a terminal:
+
+```sh
+gsettings set org.tunaos.suite notification-policy mentions
+```
+
+The choice is shared with the other apps of the suite only where the settings are in dconf. The
+Flatpak has no dconf access, so GLib keeps the value in a keyfile private to Mandelbrot: the choice
+applies to Mandelbrot only, and the other apps keep their own. The row's subtitle says which of the
+two applies. The row is insensitive while the key is not writable, and hidden when the schema is not
+installed.
+
+It can only silence. It is asked after the push rules and the account and session switches said yes,
+so it never adds a notification.
+
+| Notification | `all` (default) | `mentions` | `none` |
+|---|---|---|---|
+| Message in a direct chat | shown | shown | silenced |
+| Message that mentions you, or matches a keyword | shown | shown | silenced |
+| Reply to one of your messages | shown | shown | silenced |
+| Any other message | shown | silenced | silenced |
+| Invite for you | shown | shown | silenced |
+| Incoming call | shown | shown | shown |
+
+* **Calls ring under every policy.** A message can be read later; a call that does not ring is
+  missed. To silence calls too, turn notifications off for the account or the session, or use the
+  desktop's Do Not Disturb.
+* Identity verification requests do not ask the policy either: they are part of account security.
+* A mention is what the push rules highlight, so keywords count. A message that could not be
+  decrypted cannot be recognised as a mention, nor can one whose push actions the SDK could not
+  determine: outside direct chats, `mentions` silences them, unless they reply to you.
+* A change applies without a restart, to every notification that is not on screen yet: the policy is
+  asked last, right before a notification is shown. Notifications already on screen stay.
+* Unread and highlight counts come from the SDK and do not depend on the policy.
+
 ## Keeping keys current
 
 `NotificationProcessSetup::SingleProcess { sync_service }` is the right mode:
@@ -96,33 +182,83 @@ The Flatpak needs no extra permission for the portal. Verification needs a
 real session (portal dialogs, GNOME's background-apps list); it cannot be
 checked in CI.
 
-## UnifiedPush: what a wake-up path with no polling needs
+## UnifiedPush: a wake-up path with no polling
 
-This is an evaluation only. Building it is a separate issue once the
-decisions below are made.
+### Decision: no default gateway
 
-1. **A distributor on the device** (ntfy, Sunup, a KDE/GNOME distributor
-   speaking the UnifiedPush D-Bus API `org.unifiedpush.Distributor1`). The app
-   registers an instance and receives an endpoint URL.
-2. **A push gateway.** Matrix homeservers do not talk to UnifiedPush
-   endpoints directly. They POST the Matrix Push Gateway API to a gateway URL
-   set on the pusher. Matrix-to-UnifiedPush gateways exist (the public
-   `matrix.gateway.unifiedpush.org` is the usual choice); it forwards the
-   notification to the endpoint.
-3. **Self-hosting the gateway** needs: a small HTTPS service reachable from the
-   homeserver (a `/_matrix/push/v1/notify` route, TLS, a stable public name),
-   the ability to reach the user's distributor endpoint, and nothing else
-   stateful. Run it beside the homeserver. The cost is one more public service
-   to keep patched.
-4. **Pusher registration** through `Client::pusher().set(...)` with
-   `PushFormat::EventIdOnly`, `kind: http`, the gateway URL, and the endpoint
-   as `pushkey`. Remove it on logout.
-5. **Wake-up.** The distributor activates Mandelbrot over D-Bus
-   (`Message(token, message, id)`), the app resolves the event id through
-   `NotificationClient`, and draws the notification. No polling.
-6. **Privacy decisions for the maintainers:** whether to default to a public
-   gateway (it learns that a push happened and when, not content), and
-   whether the app ships a default or asks. This changes `PRIVACY.md`.
+Mandelbrot ships **no default push gateway**, and names no public one as a
+default or pre-filled value. Push is off until the user chooses a distributor
+and enters a gateway URL (`https` only). Registration always uses
+`event_id_only`. The project hosts no gateway.
+
+### The parts
+
+1. **A distributor on the device**, which speaks the UnifiedPush D-Bus API. The
+   app registers a token and receives an endpoint URL.
+2. **A push gateway.** Homeservers do not talk to UnifiedPush endpoints
+   directly. They POST the Matrix Push Gateway API to the URL set on the
+   pusher, and the gateway forwards it to the endpoint. The path is normally
+   `/_matrix/push/v1/notify`, and homeservers may refuse any other.
+3. **A pusher** on the homeserver: `kind: http`, `event_id_only`, the gateway
+   URL, and the endpoint as `pushkey`.
+4. **Wake-up.** The distributor activates Mandelbrot over D-Bus, and the app
+   resolves the event ID through `NotificationClient`. No polling.
+
+### What is built
+
+`src/unified_push/` exports the connector `org.unifiedpush.Connector1` at
+`/org/unifiedpush/Connector`. A `Message` with a known token and a payload that
+names an event activates `app.push-notification`. It also has the calls to a
+distributor (`org.unifiedpush.Distributor1`), the validation of the gateway URL
+and the pusher.
+
+The registration lifecycle (`src/unified_push/lifecycle.rs`) has functions to
+enable and disable push for a session. No UI calls the first one yet, so push
+cannot be turned on.
+
+* The token, endpoint, distributor and gateway URL of a session are saved in
+  `push.json` in its data directory, readable only by its owner (0600), and
+  removed with that directory on logout. The token and endpoint are
+  capabilities, so they are in neither GSettings nor the logs.
+* The saved registrations are loaded before the connector is exported, so a
+  distributor that starts the app finds its token. Each is registered again with
+  the same token at every start. With none, nothing is called.
+* `NewEndpoint` sets the pusher, after deleting the one of a previous endpoint.
+  An endpoint over 512 bytes, the longest `pushkey`, is refused, and the pusher
+  of the previous one is deleted. What arrives before the session is ready is
+  handled once it is, within 60 seconds; a pusher missed that way is set after
+  the next start.
+* Disabling, `Unregistered`, a failed registration and logout delete the pusher.
+  A delete that cannot be done (no ready session, or a failed request) stays in
+  `push.json` with the push key, and is tried again after the next start. The
+  saved state is removed once no pusher is left.
+* Logout deletes the pusher while the access token is still valid, waits for it
+  at most 10 seconds, and then removes the saved state with the data of the
+  session. A pusher that could not be deleted by then is left to the homeserver,
+  which drops the pushers of a logged out device.
+
+This is version 1 of the interfaces, with the signatures of the introspection
+files of `KUnifiedPush`. The current specification also has version 2
+(`Connector2`, `Distributor2`), which is not implemented. Neither side was
+tried against a real distributor.
+
+### What remains
+
+* A settings UI to pick the distributor and enter the gateway URL, off by
+  default.
+
+* The `--talk-name` for distributors in the Flatpak manifest, explained in the
+  pull request. Check also that the Flatpak exports the D-Bus service file, so
+  that a distributor can start the app.
+
+* Trying it against a real distributor, and deciding whether to add version 2.
+
+* The `PRIVACY.md` section, added with the feature, saying:
+
+  > Push notifications are off by default. There is no default gateway. The
+  > push gateway you choose and your distributor's push server learn room and
+  > event IDs, the timing of pushes and network metadata, never message
+  > content. Your homeserver stores the pusher.
 
 ## Status and manual verification
 
@@ -136,7 +272,8 @@ decisions below are made.
    resolves `(room_id, event_id)` through `NotificationClient` with
    `NotificationProcessSetup::SingleProcess { sync_service }` and the
    event-ID deduplication rule above. E2EE limits are documented in `PRIVACY.md`.
-4. Future issue: UnifiedPush registration and gateway privacy defaults.
+4. In part: the core and registration lifecycle of UnifiedPush (see above); it
+   cannot be turned on yet.
 
 Step 2 and the sync-driven notification path (which shares the
 resolve/dedup rule with step 3, but does not call `app.push-notification`) are checked end to end by
@@ -153,6 +290,15 @@ cd tests/e2e
 ./run-gui-background-notification.sh path/to/Mandelbrot.flatpak
 ```
 
-It needs the host packages listed in `tests/gui/headless-session.sh` and is not
-a required CI job. An encrypted room is not covered (the bot has no crypto
-stack); see the E2EE limits in `PRIVACY.md`.
+It needs the host packages listed in `tests/gui/headless-session.sh`. The
+non-gating `gui-background-notification` job in `mandelbrot.yml` runs it
+against the bundle that workflow builds. Its earlier CI runs failed first in
+the UI driver's login step and then at opening the room, because `open-room`
+refused room version 12 IDs, which have no server name.
+`gui-background-notification` passed on commit e69cb4b0: the backgrounded app
+raised one notification each for a direct message and a group mention, and
+`open-room` showed the right room. The job is non-gating. The test sets the
+GSetting directly instead of going through the portal dialog, and opens the
+room through `open-room` instead of clicking the notification. An encrypted
+room is not covered (the bot has no crypto stack); see the E2EE limits in
+`PRIVACY.md`.

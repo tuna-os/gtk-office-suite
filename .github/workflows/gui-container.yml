@@ -17,7 +17,8 @@ on:
       - '.github/workflows/gui-container.yml'
   schedule:
     - cron: '0 5 * * 1'   # Mondays: pick up base-image security updates
-  workflow_dispatch:
+  repository_dispatch:   # by hand; always runs main's copy (#1690)
+    types: [build-gui-test-image]
 
 concurrency:
   group: gui-container-${{ github.ref }}
@@ -25,6 +26,10 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  # docker/build-push-action uploads a build record on every build (#3116).
+  DOCKER_BUILD_RECORD_RETENTION_DAYS: 7
 
 jobs:
   # Read-only validation, run for every trigger including pull requests.
@@ -82,7 +87,7 @@ jobs:
             echo "recorded ${duration}s probe clip"
           '
 
-  # Publishes from main, the scheduled rebuild and manual dispatch only, so
+  # Publishes from main, the scheduled rebuild and a manual request only, so
   # no pull request can change the environment other branches test in
   # without review. It rebuilds from the pushed commit rather than reusing
   # the validation job's output, which keeps `packages: write` out of the

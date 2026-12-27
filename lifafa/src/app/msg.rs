@@ -160,6 +160,9 @@ pub(crate) enum AppMsg {
     // ---- on_calendar (calendar.rs) ----
     /// Show the calendar (sidebar "Calendar" row, #715).
     ShowCalendar,
+    /// A calendar file handed to the app (#767): show the calendar and
+    /// offer to import it.
+    ImportCalendarFile(std::path::PathBuf),
     /// What the calendar asks of the rest of the app.
     Calendar(crate::ui::calendar_page::CalendarOutput),
     /// Show or hide the calendar's day panel (Ctrl+Shift+D).
@@ -651,6 +654,14 @@ pub(crate) enum AppMsg {
     /// A worker finished one bulk MoveMessages request; stops the busy
     /// indicator once all outstanding bulk moves are done.
     BulkComplete,
+    /// A worker ran a chunk of a big move or erase, or failed to
+    /// (`sweep.rs`).
+    BulkSettled {
+        account_id: u32,
+        path: String,
+        uids: Vec<u32>,
+        ok: bool,
+    },
     /// Mark the open message, or the selection, as spam; in Junk the same
     /// action says it is not spam (#168).
     MarkSpam,
@@ -1563,6 +1574,14 @@ pub(crate) enum AppMsg {
         path: String,
         uid: u32,
         keyword: String,
+    },
+    /// A chunk of a tag sweep was stored, or failed.
+    TagsSettled {
+        account_id: u32,
+        path: String,
+        uids: Vec<u32>,
+        keyword: String,
+        ok: bool,
     },
     /// The worker has run (or failed) the move that took these messages
     /// out of `path`: its lists can be believed about them again.

@@ -185,7 +185,8 @@ impl BridgeLoginDialog {
         button
     }
 
-    fn show_loading(&self, label: &str) {
+    /// Show a spinner with `label` below it.
+    pub(super) fn show_loading(&self, label: &str) {
         let status = adw::StatusPage::builder()
             .title(label)
             .paintable(&adw::SpinnerPaintable::new(Some(
@@ -669,6 +670,11 @@ impl BridgeLoginDialog {
             self.show_error(&gettext("The bridge sent an incomplete login step"));
             return;
         };
+        if params.hidden {
+            // Nothing for the user to do.
+            super::cookie_login::CookieLogin::run(self, params);
+            return;
+        }
         let (scrolled, content) = Self::page();
         if let Some(label) = Self::instructions_label(step) {
             content.append(&label);
@@ -689,7 +695,7 @@ impl BridgeLoginDialog {
             #[weak(rename_to = obj)]
             self,
             move |_| {
-                super::cookie_login::CookieLoginWindow::run(&obj, params.clone());
+                super::cookie_login::CookieLogin::run(&obj, params.clone());
             }
         ));
         content.append(&open);

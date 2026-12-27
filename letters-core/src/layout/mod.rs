@@ -144,9 +144,11 @@ pub struct LineBox {
     /// layout text and left edge relative to the text box.
     #[serde(default)]
     pub objects: Vec<(usize, f64)>,
-    /// The height of the line's text alone, when an inline picture makes
-    /// the line taller than its font: what proportional line spacing
-    /// scales (`text_height`).
+    /// The height of the line's text alone, when an inline picture or a
+    /// list label in a taller face makes the line taller than its font:
+    /// what proportional line spacing scales (`text_height`). For a label
+    /// it is set only on the first line of an item that wraps, at
+    /// multiples over 100%; otherwise Writer scales the whole line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_pt: Option<f64>,
 }
@@ -157,8 +159,10 @@ impl LineBox {
     }
 
     /// The part of the line proportional line spacing scales: its text's
-    /// height, not a picture's. Writer adds half a line of text below a
-    /// chart at 150%, not half the chart.
+    /// height, not a picture's or a taller list label's. Writer adds half
+    /// a line of text below a chart at 150%, not half the chart. It still
+    /// scales the whole of a line its label made taller when that is the
+    /// item's only line, or the multiple is under 100%.
     pub fn text_height(&self) -> f64 {
         self.text_pt.map_or(self.natural_height(), |t| t.min(self.natural_height()))
     }
@@ -600,11 +604,11 @@ pub const NOTE_RULE_FRACTION: f64 = 0.25;
 
 /// Footnote `i` as the paragraph drawn at the foot of its page, as
 /// LibreOffice draws a Word footnote: its number at body size, a space, and
-/// its text at `NOTE_SCALE` of it, spaced like the document's body
-/// paragraphs (a note is a Normal paragraph in Word). The engine and the
-/// painter both build it here.
+/// its text in the document's footnote style (`Document::note_style`), else
+/// at `NOTE_SCALE` of it, spaced like the document's body paragraphs. The
+/// engine and the painter both build it here.
 pub fn note_paragraph(doc: &Document, i: usize, opts: &LayoutOptions) -> Paragraph {
-    let hp = (opts.font_size_pt * NOTE_SCALE * 2.0).round() as u16;
+    let hp = doc.note_style.map_or_else(|| (opts.font_size_pt * NOTE_SCALE * 2.0).round() as u16, |n| n.size_hp);
     let size = crate::model::RunStyle { font_size_hp: Some(hp), ..Default::default() };
     let text = doc.footnotes.get(i).cloned().unwrap_or_default();
     let body = doc
@@ -614,8 +618,8 @@ pub fn note_paragraph(doc: &Document, i: usize, opts: &LayoutOptions) -> Paragra
         .map(|p| &p.style);
     Paragraph {
         style: crate::model::ParaStyle {
-            line_spacing: body.map_or(1.0, |s| s.line_spacing),
-            space_after_pt: body.map_or(0.0, |s| s.space_after_pt),
+            line_spacing: doc.note_style.map_or_else(|| body.map_or(1.0, |s| s.line_spacing), |n| n.line_spacing),
+            space_after_pt: doc.note_style.map_or_else(|| body.map_or(0.0, |s| s.space_after_pt), |n| n.space_after_pt),
             ..Default::default()
         },
         // A Word note's text carries its own leading space after the
@@ -764,19 +768,19 @@ struct PageStory<'d> {
 
 /// The header (`header`) or footer on section `k`'s pages, or on the
 /// document's first page (`first`) when that has its own. A section's
-/// own header or footer has its text alone: the document's lines and
-/// pictures go with the document's.
+/// own header or footer has its text and lines; the document's pictures
+/// go with the document's.
 fn page_story(doc: &Document, k: usize, first: bool, header: bool) -> PageStory<'_> {
     let own = if header { &doc.first_header } else { &doc.first_footer };
     if let Some(s) = own.as_ref().filter(|_| first && k == 0) {
         return PageStory { text: Some(&s.text), pictures: &s.pictures, alignment: s.alignment, lines: &s.lines };
     }
-    let ((text, doc_own), pictures, alignment, lines) = if header {
-        (crate::sections::header(doc, k), &doc.header_pictures, doc.header_alignment, &doc.header_lines)
+    let ((text, doc_own), pictures, alignment) = if header {
+        (crate::sections::header(doc, k), &doc.header_pictures, doc.header_alignment)
     } else {
-        (crate::sections::footer(doc, k), &doc.footer_pictures, doc.footer_alignment, &doc.footer_lines)
+        (crate::sections::footer(doc, k), &doc.footer_pictures, doc.footer_alignment)
     };
-    PageStory { text, pictures: if doc_own { pictures } else { &[] }, alignment, lines: if doc_own { lines } else { &[] } }
+    PageStory { text, pictures: if doc_own { pictures } else { &[] }, alignment, lines: crate::sections::lines(doc, k, header) }
 }
 
 /// The width between a page's side margins.
@@ -795,11 +799,20 @@ fn spacing(p: &Paragraph) -> f64 {
     if s.is_finite() && s > 0.0 { s } else { 1.0 }
 }
 
+/// What proportional spacing adds to a line whose text is `text_pt` tall
+/// (below zero for a multiple under 1.0). Writer works in whole numbers:
+/// the multiple as a whole percent, of the text's height in twips (1/20pt),
+/// cut to a whole twip.
+fn proportional_extra(text_pt: f64, multiple: f64) -> f64 {
+    let percent = (multiple * 100.0).round().max(1.0);
+    ((text_pt * 20.0).round() * (percent - 100.0) / 100.0).floor() / 20.0
+}
+
 /// How tall one line of `natural` points stands in paragraph `p`: the
 /// proportional multiple, unless the paragraph fixes its height
 /// (`ParaStyle::line_height`: OOXML exact/atLeast).
 fn line_height(p: &Paragraph, lb: &LineBox) -> f64 {
-    let multiple = lb.natural_height() + lb.text_height() * (spacing(p) - 1.0);
+    let multiple = lb.natural_height() + proportional_extra(lb.text_height(), spacing(p));
     match p.style.line_height {
         Some(crate::model::LineHeight::Exact(pt)) if pt.is_finite() && pt > 0.0 => pt,
         Some(crate::model::LineHeight::Minimum(pt)) if pt.is_finite() && pt > 0.0 => multiple.max(pt),
@@ -875,18 +888,28 @@ pub fn paragraph_box_x(p: &Paragraph) -> f64 {
 /// is followed by a tab, as Word and Writer draw it, to the next tab stop
 /// past it: the business appointment rules' bullets hang 2 twips at the
 /// margin, and their text starts at the 0.5in default stop, with the
-/// lines below back at the margin.
-fn list_first_line_pt(p: &Paragraph, box_x: f64, opts: &LayoutOptions, ordinal: u32) -> f64 {
+/// lines below back at the margin. One that fits is followed by the tab
+/// its list level sets, when that lies between its end and the text box:
+/// the first line then starts left of the others (a negative result).
+/// `label_width` is how wide a number is, in its own font.
+fn list_first_line_pt(p: &Paragraph, box_x: f64, opts: &LayoutOptions, ordinal: u32, label_width: LabelWidth<'_>) -> f64 {
     let st = &p.style;
     // The item's own label: "10." is wider than "1.", and past a hanging
     // indent that "1." fits (the explanatory note's items 10 to 12).
     let Some(marker) = lists::marker_for(st, ordinal.max(1)) else { return 0.0 };
     let hanging = st.list_hanging_pt.unwrap_or(lists::HANGING_PT).max(0.0).min(box_x);
-    // Measured without a shaper, as every renderer rebuilds this request.
-    let size = p.runs.first().and_then(|r| r.style.font_size_hp).map_or(opts.font_size_pt, |hp| f64::from(hp) / 2.0);
-    let label_end = box_x - hanging + marker.chars().map(label_char_em).sum::<f64>() * size;
+    let width = if st.list == ListKind::Numbered {
+        let runs = [label_run(p, marker)];
+        label_width(&label_request(p, &runs, opts))
+    } else {
+        // A bullet may be drawn as a disc, not from a font: estimated.
+        let size = p.runs.first().and_then(|r| r.style.font_size_hp).map_or(opts.font_size_pt, |hp| f64::from(hp) / 2.0);
+        marker.chars().map(label_char_em).sum::<f64>() * size
+    };
+    let label_end = box_x - hanging + width;
     if label_end <= box_x {
-        return 0.0;
+        // The list level's own tab stop, where it comes before the indent.
+        return st.list_tab_pt.filter(|&t| label_end < t && t < box_x).map_or(0.0, |t| t - box_x);
     }
     let stop = st
         .tab_stops_pt
@@ -898,7 +921,51 @@ fn list_first_line_pt(p: &Paragraph, box_x: f64, opts: &LayoutOptions, ordinal: 
     stop - box_x
 }
 
-/// About how wide a list label's character is, in ems: a sans body face's
+/// Measures the label a `label_request` asks for, in points. The engine and
+/// the renderer both measure with their shaper, so they agree on where an
+/// item's first line starts.
+type LabelWidth<'a> = &'a mut dyn FnMut(&ShapeRequest<'_>) -> f64;
+
+/// The run a list item's label `text` is drawn as: in the item's first
+/// run's font, size and colour, or its list's own face, as Word and
+/// LibreOffice draw it (an "o" in Courier New).
+fn label_run(p: &Paragraph, text: String) -> Run {
+    let mut run = Run::plain(text);
+    if let Some(first) = p.runs.iter().find(|r| !r.text.is_empty()) {
+        run.style.font_family.clone_from(&first.style.font_family);
+        run.style.font_size_hp = first.style.font_size_hp;
+        run.style.color.clone_from(&first.style.color);
+    }
+    if let Some(face) = &p.style.list_label_font {
+        run.style.font_family = Some(face.clone());
+    }
+    run
+}
+
+/// The request that shapes paragraph `p`'s label, `runs`, on its own.
+fn label_request<'a>(p: &Paragraph, runs: &'a [Run], opts: &'a LayoutOptions) -> ShapeRequest<'a> {
+    ShapeRequest {
+        runs,
+        heading: p.style.heading,
+        code: p.style.code_block.is_some(),
+        look: request_look(&p.style),
+        alignment: crate::model::Alignment::Left,
+        width_pt: 1000.0,
+        first_line_indent_pt: 0.0,
+        tab_stops: Vec::new(),
+        right_tab: false,
+        defaults: opts,
+    }
+}
+
+/// The look a paragraph is shaped with: a file's own Title is drawn as its
+/// runs say, not ours.
+fn request_look(st: &crate::model::ParaStyle) -> Look {
+    if st.own_look { Look::Body } else { paragraph_look(st) }
+}
+
+/// About how wide a list label's character is, in ems, where no shaper
+/// measures it (a bullet, `paragraph_request`): a sans body face's
 /// (Arial's and its metric twins') advances. A "2.1" label is 15pt at
 /// 11pt and fits a quarter-inch hanging, as the Ofsted minutes' do; a
 /// flat 0.6em made it 20pt and pushed the text a tab stop on.
@@ -995,28 +1062,42 @@ fn request_tabs(
 
 /// The shaping request for paragraph `p` in a text box `box_w` wide. The
 /// engine and every renderer build it here, so a renderer re-shaping a
-/// paragraph to draw it gets exactly the lines the engine placed.
+/// paragraph to draw it gets exactly the lines the engine placed. For a
+/// numbered item use `paragraph_request_at`: with no shaper to measure its
+/// number, this one estimates it from an average face.
 pub fn paragraph_request<'a>(p: &'a Paragraph, box_w: f64, opts: &'a LayoutOptions) -> ShapeRequest<'a> {
-    paragraph_request_at(p, box_w, opts, 1)
+    paragraph_request_at(p, box_w, opts, 1, &mut |label| {
+        label.runs.iter().map(|r| r.text.chars().map(label_char_em).sum::<f64>() * r.style.font_size_hp.map_or(opts.font_size_pt, |hp| f64::from(hp) / 2.0)).sum()
+    })
 }
 
 /// `paragraph_request` for a list item numbered `ordinal` in its document
-/// (`lists::ordinals`), whose label decides where its first line starts.
-pub fn paragraph_request_at<'a>(p: &'a Paragraph, box_w: f64, opts: &'a LayoutOptions, ordinal: u32) -> ShapeRequest<'a> {
+/// (`lists::ordinals`), whose label, as wide as `label_width` measures it,
+/// decides where its first line starts.
+fn paragraph_request_at<'a>(p: &'a Paragraph, box_w: f64, opts: &'a LayoutOptions, ordinal: u32, label_width: LabelWidth<'_>) -> ShapeRequest<'a> {
     let st = &p.style;
     let box_x = paragraph_box_x(p);
+    // A list item's first line starts at its text indent; the marker
+    // hangs in front of it.
+    let first_line_indent_pt = if st.list == ListKind::None { st.first_line_indent_pt } else { list_first_line_pt(p, box_x, opts, ordinal, label_width) };
+    let mut tab_stops = if st.toc.is_some() { Vec::new() } else { request_tabs(st, box_x, box_w) };
+    // Pango measures a tab from its line's start. Where a list level's tab
+    // starts the item's first line left of its box, the stops are as much
+    // further along, so a tab in that line reaches the same place.
+    if st.list != ListKind::None && first_line_indent_pt < 0.0 {
+        for stop in &mut tab_stops {
+            stop.pos_pt -= first_line_indent_pt;
+        }
+    }
     ShapeRequest {
         runs: &p.runs,
         heading: st.heading,
         code: st.code_block.is_some(),
-        // A file's own Title is drawn as its runs say, not ours.
-        look: if st.own_look { Look::Body } else { paragraph_look(st) },
+        look: request_look(st),
         alignment: st.alignment,
         width_pt: box_w,
-        // A list item's first line starts at its text indent; the marker
-        // hangs in front of it.
-        first_line_indent_pt: if st.list == ListKind::None { st.first_line_indent_pt } else { list_first_line_pt(p, box_x, opts, ordinal) },
-        tab_stops: if st.toc.is_some() { Vec::new() } else { request_tabs(st, box_x, box_w) },
+        first_line_indent_pt,
+        tab_stops,
         right_tab: st.toc.is_some(),
         defaults: opts,
     }
@@ -1031,7 +1112,8 @@ pub fn heading_scale(level: u8) -> f64 {
 fn shape_paragraph(p: &Paragraph, avail_w: f64, opts: &LayoutOptions, shaper: &mut dyn Shaper, ordinal: u32) -> Shaped {
     let box_x = paragraph_box_x(p);
     let box_w = (avail_w - box_x - p.style.right_indent_pt.max(0.0)).max(1.0);
-    let mut lines = shaper.shape(&paragraph_request_at(p, box_w, opts, ordinal));
+    let req = paragraph_request_at(p, box_w, opts, ordinal, &mut |label| shaper.shape(label).first().map_or(0.0, |l| l.width_pt));
+    let mut lines = shaper.shape(&req);
     if lines.is_empty() {
         let size = opts.font_size_pt;
         lines.push(LineBox { start: 0, end: 0, x_pt: 0.0, width_pt: 0.0, ascent_pt: size * 0.9, descent_pt: size * 0.25, objects: Vec::new(), text_pt: None });
@@ -1044,7 +1126,15 @@ fn shape_paragraph(p: &Paragraph, avail_w: f64, opts: &LayoutOptions, shaper: &m
     // own ascent: the label's extra height goes below it.
     let mut marker_drop_pt = 0.0;
     if let Some(label) = label_line(p, opts, shaper) {
+        let wraps = lines.len() > 1;
         let first = &mut lines[0];
+        // On an item that wraps, spacing over 100% scales the first line's
+        // text height, not the label's; an inline picture's line already
+        // has its own (`LineBox::text_pt`). A paragraph's only line is
+        // scaled whole, label and all.
+        if wraps && spacing(p) > 1.0 && first.text_pt.is_none() {
+            first.text_pt = Some(first.natural_height());
+        }
         if p.style.text_align_top {
             marker_drop_pt = (label.ascent_pt - first.ascent_pt).max(0.0);
             first.descent_pt = first.descent_pt.max(label.ascent_pt + label.descent_pt - first.ascent_pt);
@@ -1361,10 +1451,15 @@ fn emit_line(flow: &mut Flow, idx: usize, para: &Paragraph, text: &[char], k: us
 /// its frame (the page, the page inside its margins, or the paragraph's
 /// column and first line's `top`).
 fn place_floating(flow: &mut Flow, idx: usize, para: &Paragraph, top: f64, behind: bool) {
-    for (run, x, y, w, h) in floating_boxes(flow, para, top) {
+    let page_h = flow.geometry.height_pt;
+    for (run, x, raw_y, w, h) in floating_boxes(flow, para, top) {
         if run.style.image_anchor.is_some_and(|a| a.behind != behind) {
             continue;
         }
+        if let Some(a) = run.style.image_anchor {
+            flow.floats.push((flow.page_len(), (a.v_from == crate::model::AnchorFrame::Text).then_some(raw_y)));
+        }
+        let y = on_page(raw_y, h, page_h);
         match (&run.style.image, &run.style.text_box) {
             (Some(src), _) => flow.push(Item::Image { para: idx, src: src.clone(), x_pt: x, y_pt: y, width_pt: w, height_pt: h }),
             (None, Some(tb)) => flow.push(Item::TextBox { para: idx, x_pt: x, y_pt: y, width_pt: w, height_pt: h, text_box: tb.clone() }),
@@ -1375,7 +1470,7 @@ fn place_floating(flow: &mut Flow, idx: usize, para: &Paragraph, top: f64, behin
 
 /// Paragraph `para`'s floating pictures and text boxes, each with its box
 /// on the current page (x, y, width, height) when its first line's top is
-/// `top`.
+/// `top`. The y is the file's, not yet held on the page (`on_page`).
 fn floating_boxes<'p>(flow: &Flow, para: &'p Paragraph, top: f64) -> Vec<(&'p Run, f64, f64, f64, f64)> {
     use crate::model::{AnchorAlign, AnchorFrame};
     let g = flow.geometry;
@@ -1406,11 +1501,16 @@ fn floating_boxes<'p>(flow: &Flow, para: &'p Paragraph, top: f64) -> Vec<(&'p Ru
             None => start + offset as f64 / EMU_PER_PT,
         };
         let x = place(left, width, w, anchor.x_emu, anchor.h_align);
-        // Kept on the page: Word moves a picture that would hang off it.
-        let y = place(upper, height, h, anchor.y_emu, anchor.v_align).clamp(0.0, (g.height_pt - h).max(0.0));
+        let y = place(upper, height, h, anchor.y_emu, anchor.v_align);
         out.push((run, x, y, w, h));
     }
     out
+}
+
+/// The y of a floating object `h` tall, kept on a page `page_h` tall: Word
+/// moves a picture that would hang off it.
+fn on_page(y: f64, h: f64, page_h: f64) -> f64 {
+    y.clamp(0.0, (page_h - h).max(0.0))
 }
 
 /// Shape paragraph `para` for the column, beside the floating objects on
@@ -1432,6 +1532,7 @@ fn shape_beside_floats(flow: &mut Flow, para: &Paragraph, col_w: f64, opts: &Lay
     let own: Vec<WrapBox> = floating_boxes(flow, para, top)
         .into_iter()
         .filter_map(|(run, x, y, w, h)| {
+            let y = on_page(y, h, flow.geometry.height_pt);
             run.style.image_anchor.filter(|a| a.wrap != Wrap::None && !a.behind).map(|a| {
                 let contour = run.style.image.as_deref().filter(|_| a.contour && run.style.text_box.is_none()).and_then(contour_of);
                 let (gap_l, gap_r) = a.gap_emu.map_or((WRAP_GAP_PT, WRAP_GAP_PT), |(l, r)| (f64::from(l) / EMU_PER_PT, f64::from(r) / EMU_PER_PT));
@@ -1518,7 +1619,9 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
     // and between columns a table keeps to its column.
     let fits = flow.geometry.columns > 1 || doc.table_relative.contains(&first.table);
     let room = if fits { table_w } else { table_w + flow.geometry.margin_right_pt.max(0.0) };
-    let widths = column_widths(doc.table_columns.get(&first.table), cols as usize, table_w, room);
+    let cut = (doc.table_edges_rounded && !doc.table_relative.contains(&first.table))
+        .then(|| if doc.table_auto_width.contains(&first.table) { TableWidth::Auto } else { TableWidth::Stated });
+    let widths = column_widths(doc.table_columns.get(&first.table), cols as usize, table_w, room, cut);
     let indent = doc.table_indent.get(&first.table).copied().unwrap_or(0.0);
     let col_x: Vec<f64> = widths.iter().scan(indent, |x, w| { let at = *x; *x += w; Some(at) }).collect();
     let spans: &[crate::model::CellSpan] = doc.table_spans.get(&first.table).map_or(&[], Vec::as_slice);
@@ -1622,15 +1725,20 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
                 let spills = slices[fit..].iter().any(|s| matches!(s, Slice::Line(..)));
                 let fit = if spills && fit > 0 { fit } else { slices.len() };
                 let at = flow.page_len();
+                flow.floats.clear();
                 place_slices(flow, doc, &paras, &slices[..fit], cx + pad.left_pt, top);
+                let floats = flow.floats.drain(..).map(|(i, hangs_at)| (i - at, hangs_at)).collect();
+                let placed = flow.page_len() - at;
                 let bottom = top + slices[..fit].iter().map(Slice::height).sum::<f64>() + rule_pt;
                 let carry = (fit < slices.len()).then(|| (paras, slices[fit..].to_vec()));
+                let share = valign(col).filter(|_| carry.is_none()).map_or(0.0, crate::model::VAlign::share);
                 // Its box down to where its content breaks here, as Writer
                 // ends the split row there (#2655); the next page draws the rest.
                 if carry.is_some() {
+                    shift_tall(tall, flow.pages.len(), at);
                     flow.insert(at, Item::Cell { table: first.table, row, col, x_pt: cx, y_pt: top, width_pt: width, height_pt: bottom - top, fill: fill(col), ruled, open: open(col) });
                 }
-                tall.push(Tall { row, col, width, last_row, top, page: flow.pages.len(), column: flow.column, bottom, fill: fill(col), at, carry });
+                tall.push(Tall { row, col, width, last_row, top, page: flow.pages.len(), column: flow.column, bottom, fill: fill(col), at, placed, floats, share, carry });
             }
         };
         // The height is the file's number, and a row taller than the page
@@ -1640,7 +1748,22 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
             .get(&first.table)
             .and_then(|r| r.get(row as usize).copied().flatten())
             .filter(|h| h.pt.is_finite() && h.pt > 0.0)
-            .map(|h| crate::model::RowHeight { pt: h.pt.min(MAX_ROW_HEIGHT_PT), ..h });
+            .map(|h| {
+                // ODF exact heights include cell padding; OOXML exact
+                // heights add bottom padding outside the declared height.
+                // Minimum heights are compared with padded cell content.
+                let padding = if doc.table_row_height_includes_padding {
+                    0.0
+                } else if h.exact {
+                    pad.bottom_pt.max(0.0)
+                } else {
+                    0.0
+                };
+                crate::model::RowHeight {
+                    pt: (h.pt + padding).min(MAX_ROW_HEIGHT_PT),
+                    ..h
+                }
+            });
         // A fixed height: the row is that tall whatever it holds (taller
         // content runs past it, as Word clips it), and moves whole.
         if let Some(h) = file_h.filter(|h| h.exact) {
@@ -1976,6 +2099,14 @@ struct Tall {
     /// its text (the Crime Supervisor form's grey "Minimum/ Maximum hours
     /// allowed" heading drew as an empty box on pages 4 and 5).
     at: usize,
+    /// How many items its content is, from `at`.
+    placed: usize,
+    /// Its floating objects' places among those items, and where each that
+    /// hangs from the text was anchored (`Flow::floats`).
+    floats: Vec<(usize, Option<f64>)>,
+    /// How much of the box's spare height goes above that content
+    /// (`VAlign::share`), known only once its last row is placed.
+    share: f64,
     /// What did not fit above the foot of its first page: its paragraphs
     /// and the slices still to place, at the top of its next row piece on
     /// a later page (`resume_tall`).
@@ -1996,17 +2127,27 @@ fn resume_tall(flow: &mut Flow, doc: &Document, table: u32, tall: &mut [Tall], p
     // Supervisor form's "Type of Involvement" heading had no box at all).
     let ruled = !doc.table_unruled.contains(&table);
     let foot = flow.bottom();
-    for t in tall.iter_mut().filter(|t| t.carry.is_none() && t.last_row >= row && (t.page, t.column) != (page, column)) {
+    for i in 0..tall.len() {
+        let t = &tall[i];
+        if t.carry.is_some() || t.last_row < row || (t.page, t.column) == (page, column) {
+            continue;
+        }
         let cx = flow.column_x() - pad.left_pt + col_x[t.col as usize];
         let item = Item::Cell { table, row: t.row, col: t.col, x_pt: cx, y_pt: t.top, width_pt: t.width, height_pt: foot - t.top, fill: t.fill.clone(), ruled, open: open_edges(doc, table, t.row, t.col) };
-        if let Some(p) = t.page.checked_sub(1).and_then(|i| flow.pages.get_mut(i)) {
-            p.items.insert(t.at.min(p.items.len()), item);
+        // In the column before, this can be the current page.
+        let (old_page, at) = (t.page, t.at);
+        if let Some(p) = old_page.checked_sub(1).and_then(|p| flow.pages.get_mut(p)) {
+            p.items.insert(at.min(p.items.len()), item);
+            shift_tall(tall, old_page, at);
         }
+        let t = &mut tall[i];
         t.top = top;
         t.page = page;
         t.column = column;
         t.at = flow.page_len();
         t.bottom = top;
+        t.placed = 0;
+        t.share = 0.0;
     }
     for t in tall.iter_mut().filter(|t| t.carry.is_some() && (t.page, t.column) != (page, column)) {
         let Some((paras, rest)) = t.carry.take() else { continue };
@@ -2017,6 +2158,9 @@ fn resume_tall(flow: &mut Flow, doc: &Document, table: u32, tall: &mut [Tall], p
         t.top = top;
         t.page = page;
         t.column = column;
+        // A cell split across pages fills each from the top.
+        t.placed = 0;
+        t.share = 0.0;
         t.bottom = top + lead + rest.iter().map(Slice::height).sum::<f64>() + rule_pt;
     }
     tall.iter().filter(|t| t.last_row == row && (t.page, t.column) == (page, column)).map(|t| t.bottom - top).fold(0.0, f64::max)
@@ -2029,7 +2173,8 @@ fn open_edges(doc: &Document, table: u32, row: u32, col: u32) -> crate::model::O
 
 /// Draw the box of each merged cell whose last row is `row`, now placed:
 /// from its first row's top to here, when both are in this column of this
-/// page. One that crossed a page keeps its content and loses its box.
+/// page, and set its content in it where the cell says. One that crossed a
+/// page keeps its content and loses its box.
 fn close_tall(flow: &mut Flow, doc: &Document, tall: &mut Vec<Tall>, table: u32, row: u32, col_x: &[f64], left_pad: f64) {
     let ruled = !doc.table_unruled.contains(&table);
     let (page, column, y, x0) = (flow.pages.len(), flow.column, flow.y, flow.column_x());
@@ -2038,9 +2183,46 @@ fn close_tall(flow: &mut Flow, doc: &Document, tall: &mut Vec<Tall>, table: u32,
     let mut ending: Vec<Tall> = ending.into_iter().filter(|t| (t.page, t.column) == (page, column)).collect();
     // The latest first, so each insertion leaves the earlier places as read.
     ending.sort_by_key(|t| std::cmp::Reverse(t.at));
+    // All the content is set in its boxes before any box goes in: a cell
+    // continued from the page before has no items here and starts where the
+    // next cell does, so a box inserted at it would take that cell's place.
+    for t in &ending {
+        set_tall_content(flow, t, (y - t.bottom).max(0.0) * t.share);
+    }
     for t in ending {
         let cx = x0 - left_pad + col_x[t.col as usize];
+        shift_tall(tall, page, t.at);
         flow.insert(t.at, Item::Cell { table, row: t.row, col: t.col, x_pt: cx, y_pt: t.top, width_pt: t.width, height_pt: y - t.top, fill: t.fill.clone(), ruled, open: open_edges(doc, table, t.row, t.col) });
+    }
+}
+
+/// A box is going in at `at` on page `page`: keep the places of the merged
+/// cells still open there, in any column, on their own content.
+fn shift_tall(tall: &mut [Tall], page: usize, at: usize) {
+    for t in tall.iter_mut().filter(|t| t.page == page && t.at >= at) {
+        t.at += 1;
+    }
+}
+
+/// Move merged cell `t`'s content, on the current page, `drop` down its
+/// box. An object placed from the page or its margins stays; one hanging
+/// from the text goes with it, and stays on the page (`on_page`).
+fn set_tall_content(flow: &mut Flow, t: &Tall, drop: f64) {
+    // Nothing to move; a cell that runs on past its page has no share.
+    if drop <= 0.0 {
+        return;
+    }
+    let Some(page) = flow.pages.last_mut() else { return };
+    let page_h = page.geometry.height_pt;
+    let Some(items) = page.items.get_mut(t.at..t.at + t.placed) else { return };
+    for (i, item) in items.iter_mut().enumerate() {
+        match (t.floats.iter().find(|f| f.0 == i).map(|f| f.1), item) {
+            (Some(None), _) => {}
+            // Held on the page from where it now hangs, not from where it
+            // was first held.
+            (Some(Some(y)), Item::Image { y_pt, height_pt, .. } | Item::TextBox { y_pt, height_pt, .. }) => *y_pt = on_page(y + drop, *height_pt, page_h),
+            (_, item) => shift_item(item, 0.0, drop),
+        }
     }
 }
 
@@ -2201,16 +2383,85 @@ fn slice_notes(doc: &Document, paras: &[CellParagraph], slices: &[Slice]) -> Vec
 
 /// A table's `cols` column widths: the file's, scaled down to `room` if
 /// they add up to more, or equal columns across `table_w` without them (or
-/// when the table has gained or lost a column since).
-fn column_widths(file: Option<&Vec<f64>>, cols: usize, table_w: f64, room: f64) -> Vec<f64> {
+/// when the table has gained or lost a column since). With `cut`,
+/// the file's widths used unscaled are cut as Writer cuts a Word file's
+/// ([`rounded_edges`]).
+fn column_widths(file: Option<&Vec<f64>>, cols: usize, table_w: f64, room: f64, cut: Option<TableWidth>) -> Vec<f64> {
     match file.filter(|w| w.len() == cols && w.iter().all(|x| x.is_finite() && *x > 0.0)) {
         Some(w) => {
             let total: f64 = w.iter().sum();
+            if let Some(kind) = cut.filter(|_| total <= room) {
+                let twips: Vec<u64> = w.iter().map(|x| (x * 20.0).round() as u64).collect();
+                if let Some(rounded) = rounded_edges(&twips, kind) {
+                    return rounded.into_iter().map(|x| x as f64 / 20.0).collect();
+                }
+            }
             let scale = if total > room { room / total } else { 1.0 };
             w.iter().map(|x| x * scale).collect()
         }
         None => vec![table_w / cols as f64; cols],
     }
+}
+
+/// Where the width of a Word file's table comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TableWidth {
+    /// Its columns: the file gives none (`Document::table_auto_width`).
+    Auto,
+    /// The file.
+    Stated,
+}
+
+/// Column widths in twips as Writer has them after importing a .docx, for
+/// the widths of its grid. Writer
+///
+/// 1. adds up the columns of a table without a width of its own and rounds
+///    that up to 1/100 mm, which makes some tables a twip wider;
+/// 2. makes the table with equal columns;
+/// 3. moves each inner edge to where the file has it, in 1/10000 of the
+///    table's width, cut to a whole twip. An equal edge that is already
+///    there by that measure is left alone, so equal columns stay equal
+///    where the cut alone would take a twip off some of them.
+///
+/// So 4220 and 4816 become 4219 and 4817, and 3009 three times stays. (See
+/// `DomainMapperTableManager::endOfRowAction`, `lcl_SetTableSeparators` and
+/// `SwTable::NewSetTabCols` in LibreOffice.) Writer does this row by row; a
+/// row with merged cells starts from other equal columns there, so an edge
+/// of it can be a twip away from this one. `None` when the table, or a
+/// column so cut, would have no width.
+fn rounded_edges(widths: &[u64], kind: TableWidth) -> Option<Vec<u64>> {
+    const PARTS: u64 = 10_000;
+    /// The width Writer gives a table before it knows the file's.
+    const NEW_TABLE: u64 = 65_535;
+    let count = widths.len() as u64;
+    let total: u64 = widths.iter().sum();
+    if total == 0 {
+        return None;
+    }
+    let table = match kind {
+        // 127/72 of a 1/100 mm to the twip.
+        TableWidth::Auto => ((total * 127).div_ceil(72) * 144 + 127) / 254,
+        TableWidth::Stated => total,
+    };
+    let equal = NEW_TABLE / count;
+    let (mut sum, mut left) = (0, 0);
+    (1..=count)
+        .zip(widths)
+        .map(|(n, width)| {
+            sum += width;
+            let edge = if n == count {
+                table
+            } else {
+                let start = n * equal * table / NEW_TABLE;
+                let from = start * PARTS / table * table / PARTS;
+                let to = (2 * sum * PARTS + total) / (2 * total) * table / PARTS;
+                if from == to { start } else { to }
+            };
+            let width = edge.checked_sub(left).filter(|w| *w > 0);
+            left = edge;
+            width
+        })
+        .collect()
 }
 
 /// The cursor that fills columns and pages.
@@ -2250,6 +2501,10 @@ struct Flow<'o> {
     /// Where that paragraph's own floating objects hang from when it is
     /// moved below one: the top it had.
     anchor_top: Option<f64>,
+    /// Each floating object placed since a merged cell last cleared this:
+    /// its place among the page's items and, if it hangs from the text, the
+    /// y the file gives it there (before `on_page`).
+    floats: Vec<(usize, Option<f64>)>,
 }
 
 /// A floating object text flows around: its box on the page and how.
@@ -2370,6 +2625,7 @@ impl<'o> Flow<'o> {
             wraps: Vec::new(),
             wrap_below: None,
             anchor_top: None,
+            floats: Vec::new(),
         };
         f.new_page();
         f
@@ -2812,11 +3068,15 @@ impl<'o> Flow<'o> {
                             };
                             // A story line wrapped onto several lines
                             // stacks them down from its top, or up from
-                            // its foot.
+                            // its foot, but no higher than a box that
+                            // keeps its height reaches.
                             let (before, all) = stacked[k];
                             let top = match f {
                                 HfFloat::Top(d) => d + before,
-                                HfFloat::Bottom(d) => height - d - all + before,
+                                HfFloat::Bottom(d) => {
+                                    let reach = story_line.as_ref().and_then(|l| l.float_height).and_then(|b| b.reach_pt(d));
+                                    height - reach.map_or(d + all, |r| r.min(d + all)) + before
+                                }
                             };
                             (x, top)
                         }

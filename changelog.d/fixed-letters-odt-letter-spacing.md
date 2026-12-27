@@ -1,0 +1,1 @@
+- Letters: condensed or expanded text (`fo:letter-spacing`) in an ODT is drawn as LibreOffice draws it, and kept on saving (#1616).

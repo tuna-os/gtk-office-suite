@@ -19,7 +19,7 @@ exclude = [
 [metrics.ignored-tests]
 description = "#[ignore] tests"
 pattern = '#\[ignore'
-budget = 153
+budget = 154
 
 [metrics.allow]
 description = "#[allow(...)] / #![allow(...)] in non-test Rust"

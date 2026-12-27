@@ -27,6 +27,8 @@ live homeservers.
   [CONFORMANCE.md](../../mandelbrot/tests/e2e/CONFORMANCE.md).
 - **A pre-join screen**, a participant grid with speaking highlights, and a
   call bar that keeps the call going while you read the room.
+- **Small call window** with the active speaker, mute and leave, to keep a call
+  visible next to other apps. Closing it does not leave the call.
 - **Incoming-call notifications** with Accept and Decline.
 - **End-to-end encrypted** media, with keys rotated when someone leaves, and
   the camera reached through the camera portal.
@@ -56,8 +58,17 @@ work from `gapplication action org.tunaos.mandelbrot …`:
 - **`open-room`** shows a room, user or event from an ID, an alias, a
   `matrix:` URI or a matrix.to link.
 - **`share-file`** shows the composer's confirmation for sending a file into
-  a room. No office app calls it yet.
-- **`start-call`** opens a room's call view. No office app calls it yet.
+  a room. When no room is named, a **Share to Chat** dialog first asks which
+  one: it lists the rooms you can send messages in, the most recent first, and
+  searches them by name or address. **Share to Chat…**, in the main menu of
+  Letters, Tables and Decks while Mandelbrot is running, uses it with a copy of
+  the open document. Lifafa's attachment drawer has the same entry in a
+  file's right-click menu, for a copy of that received attachment.
+  Choosing a room sends nothing: you still confirm it in the composer.
+- **`start-call`** opens a room's call view. Lifafa's **Join Meeting** uses it
+  for calendar events with a Matrix room link. In a room you have not joined
+  there is no call to show: it opens the invitation, the room you left, or a
+  preview that offers to join.
 - **`share-screen`** shares a screen or window into the call that is going
   on. Decks' **Present in Call…** uses it (ADR 0016).
 - **`new-room`** opens Create Room. It is the launcher's **New Room**

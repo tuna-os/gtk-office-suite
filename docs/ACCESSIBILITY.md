@@ -105,6 +105,7 @@ In the grid:
 | Action | Shortcut |
 |---|---|
 | Duplicate Slide | Shift+Ctrl+D |
+| Go to Speaker Notes | Shift+Ctrl+Alt+S |
 | Move Slide Up | Shift+Ctrl+Page_Up |
 | Move Slide Down | Shift+Ctrl+Page_Down |
 | Present | F5 |

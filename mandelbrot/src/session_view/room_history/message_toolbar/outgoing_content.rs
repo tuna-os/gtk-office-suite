@@ -115,3 +115,89 @@ pub(super) async fn send_attachment(
         error!("Could not send file: {error}");
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use ruma::{EventId, event_id};
+
+    use super::*;
+    use crate::{
+        session::{
+            Room,
+            pinned_events_tests::{Server, event_ids, session_and_room, wait_until},
+        },
+        session_view::room_history::must_show_sent_message,
+        utils::LoadingState,
+    };
+
+    /// Open the history around the given event, like from an opened room.
+    async fn open_history(room: &Room, event_id: &EventId) -> Timeline {
+        let live_timeline = room.live_timeline();
+        // Timelines are preloaded one at a time, so don't wait for the rooms of
+        // other tests.
+        live_timeline.connect_preload_notify(|timeline| timeline.set_preload(false));
+        wait_until("the live timeline is loaded", || {
+            live_timeline.state() == LoadingState::Ready
+        })
+        .await;
+
+        Timeline::focused_on(room, event_id)
+    }
+
+    /// Send a message composed while the given timeline is displayed, and check
+    /// that it is a plain message of the room that the user will see.
+    async fn assert_sent_in_the_room(displayed: &Timeline, server: &Server) {
+        let sent_to = displayed.composer_timeline();
+        let content = RoomMessageEventContentWithoutRelation::text_plain("Hello");
+        assert_eq!(send_message(&sent_to, content, None).await, Ok(()));
+
+        wait_until("the message is sent", || {
+            event_ids(&sent_to).contains(&"$sent-1".to_owned())
+        })
+        .await;
+        let sent = server.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["body"], "Hello");
+        assert_eq!(sent[0].get("m.relates_to"), None);
+
+        // The displayed timeline doesn't get it, so it must be replaced.
+        assert!(!event_ids(displayed).contains(&"$sent-1".to_owned()));
+        assert!(must_show_sent_message(displayed, &sent_to));
+        assert!(!must_show_sent_message(&sent_to, &sent_to));
+    }
+
+    #[gtk::test]
+    async fn send_while_the_history_around_an_event_is_loading() {
+        let server = Server::default();
+        let (_session, room) = session_and_room(&server).await;
+
+        let timeline = open_history(&room, event_id!("$slow")).await;
+        assert_sent_in_the_room(&timeline, &server).await;
+        assert_eq!(timeline.state(), LoadingState::Initial);
+    }
+
+    #[gtk::test]
+    async fn send_from_the_history_around_a_thread_reply() {
+        let server = Server::default();
+        let (_session, room) = session_and_room(&server).await;
+
+        let timeline = open_history(&room, event_id!("$thread-reply")).await;
+        wait_until("the history is loaded", || {
+            timeline.state() == LoadingState::Ready
+        })
+        .await;
+        assert_sent_in_the_room(&timeline, &server).await;
+    }
+
+    #[gtk::test]
+    async fn a_thread_keeps_its_own_messages() {
+        let server = Server::default();
+        let (_session, room) = session_and_room(&server).await;
+
+        let timeline = Timeline::with_thread_root(&room, event_id!("$thread-root"));
+        assert_eq!(timeline.composer_timeline(), timeline);
+
+        // A message sent in another timeline doesn't replace it.
+        assert!(!must_show_sent_message(&timeline, &room.live_timeline()));
+    }
+}

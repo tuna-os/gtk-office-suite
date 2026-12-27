@@ -87,6 +87,10 @@ src/worker/conn_test.rs
 src/worker/ids.rs
 src/worker/index_queue.rs
 src/worker/outbox.rs
+# Lets a clicked message pass a queued chunk of tags (SetKeywordMany).
+# Provider-neutral: drafted for upstream in fork/upstream-candidates.md.
+src/worker/preempt.rs
+src/worker/preempt/reader_tests.rs
 src/worker/test_support.rs
 tools/build-appimage.sh
 tools/build-packages.sh
@@ -324,7 +328,6 @@ src/ui/compose/signature.rs
 src/worker/graph/index.rs
 src/worker/imap/handle_read.rs
 src/worker/jmap/index.rs
-src/worker/proton/index.rs
 
 # Upstream files changed by merged quick-reply/voice PRs (#3139 and follow-ups):
 # voice settings in the privacy config and store, is_loopback_host made
@@ -350,11 +353,57 @@ docs/BUILDING.md
 resources/hylki.gresource.xml
 src/ui/print_preview/attachment.rs
 
+# PDF signatures (ADR 0019): its S/MIME mail test shares the rule that a
+# gpgsm test may not skip in CI.
+src/worker/compose/smime_mime.rs
+
 # Signing an attached PDF (#2537): the user guide's Signing a PDF section and
 # the Import Certificate… button, and the feature list's line on it.
 docs/DOCUMENTATION.md
 docs/FEATURES.md
+# pdf_page_texture takes a page number, for the page the stamp is placed on.
+src/ui/thumbnails.rs
 
 # Whether Tuna's dictation input source is enabled, read beside the other
 # desktop settings, so a quick reply shows no second microphone (#3040).
 src/desktop/session.rs
+
+# The suite's shared notification policy (#3290): new mail and read receipts
+# ask it before they notify. The rules are in fork-only modules
+# (src/desktop/notification_policy.rs, src/app/new_mail_policy.rs).
+src/app/events_messages.rs
+src/app/receipts_returned.rs
+
+# Join Meeting on a Matrix room link opens the room's call screen in
+# Mandelbrot (#3283); the hand-over itself is src/desktop/mandelbrot.rs.
+src/ui/calendar_page/inspect.rs
+
+# Share to Chat for a received attachment (#3279): the drawer's menu entry.
+# The rest is in src/desktop/chat_share.rs.
+src/ui/attachment_drawer/actions.rs
+
+# OpenPGP v6 (#759), fixed here. keys.rs and v6/store.rs: the store builds
+# KeyInfo itself, so upstream's nine-argument constructor and its #[allow],
+# which Ratchet counts, are gone. v6/verify.rs and v6/tests.rs: clear-signed
+# armor markers count only at the start of a line, so marker lines inside
+# the signed text no longer cut the block short. inbound.rs (listed above),
+# v6.rs and v6/verify.rs: mail signed with a v4 and a v6 key is judged by
+# whichever key is held. Drop each once upstream does the same.
+src/mail/pgp/keys.rs
+src/mail/pgp/v6.rs
+src/mail/pgp/v6/store.rs
+src/mail/pgp/v6/tests.rs
+src/mail/pgp/v6/verify.rs
+src/ui/pgp_fingerprint.rs
+
+# Unread chips on Trash and Junk: the rule is a free function so that a test
+# can reach it, and the upstream sync that brought it has no test of it. Drop
+# both once upstream has one.
+src/ui/sidebar/open_state.rs
+src/ui/sidebar/tests.rs
+
+# GOA-backed Tuta accounts (#3428): importable_of skips already-configured
+# Protocol::Tuta accounts (which have no imap_host), rebuild_goa_list/on_import_goa
+# label and import them without reading passwords or setting oauth, and the test
+# GoaMailAccount literal initializes the `tuta` field.
+src/ui/accounts/account_list.rs

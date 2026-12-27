@@ -801,19 +801,25 @@ msgstr "Esvaziar «{name}»?"
 msgid "Empty"
 msgstr "Esvaziar"
 
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
 msgstr[0] ""
-"{count} mensagem será apagada do servidor. Esta ação não pode ser anulada."
+"{count} mensagem será apagada do servidor.\n"
+"Esta ação não pode ser anulada."
 msgstr[1] ""
-"{count} mensagens serão apagadas do servidor. Esta ação não pode ser anulada."
+"{count} mensagens serão apagadas do servidor.\n"
+"Esta ação não pode ser anulada."
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
-"Todas as mensagens nela contidas serão apagadas do servidor. Esta ação não "
-"pode ser anulada."
+"Todas as mensagens nela contidas serão apagadas do servidor.\n"
+"Esta ação não pode ser anulada."
 
 msgid "Empty Trash in Every Account?"
 msgstr "Esvaziar o Lixo de todas as contas?"
@@ -822,15 +828,16 @@ msgid "Empty Junk in Every Account?"
 msgstr "Esvaziar o Lixo eletrónico de todas as contas?"
 
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
-"Todas as mensagens nessas pastas serão eliminadas do servidor. Esta ação não "
-"pode ser anulada."
+"Todas as mensagens nessas pastas serão eliminadas do servidor.\n"
+"Esta ação não pode ser anulada."
 
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "{account}: {count} mensagem"
-msgstr[1] "{account}: {count} mensagens"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{count} mensagem"
+msgstr[1] "{count} mensagens"
 
 #, fuzzy
 msgid ""
@@ -1957,12 +1964,6 @@ msgid "Snooze until"
 msgstr "Adiar até"
 
 #, fuzzy
-msgid "One message could not be changed on the server."
-msgid_plural "{n} messages could not be changed on the server."
-msgstr[0] "Não foi possível copiar uma mensagem para {account}: {error}"
-msgstr[1] "Não foi possível copiar {n} mensagens para {account}: {error}"
-
-#, fuzzy
 msgid "Marking one message as read…"
 msgid_plural "Marking messages as read: {done} of {n}…"
 msgstr[0] "marcada {n} mensagem como lida"
@@ -1986,11 +1987,58 @@ msgid_plural "Removing the star from messages: {done} of {n}…"
 msgstr[0] "Criar filtro a partir da mensagem…"
 msgstr[1] "Criar filtro a partir da mensagem…"
 
+#, fuzzy
+msgid "Moving one message to {folder}…"
+msgid_plural "Moving messages to {folder}: {done} of {n}…"
+msgstr[0] "A mover uma mensagem para {account}…"
+msgstr[1] "A mover {n} mensagens para {account}…"
+
+#, fuzzy
+msgid "Erasing one message…"
+msgid_plural "Erasing messages: {done} of {n}…"
+msgstr[0] "A enviar {n} mensagem…"
+msgstr[1] "A enviar {n} mensagens…"
+
+#, fuzzy
+msgid "Adding the tag {tag} to one message…"
+msgid_plural "Adding the tag {tag} to messages: {done} of {n}…"
+msgstr[0] "Criar filtro a partir da mensagem…"
+msgstr[1] "Criar filtro a partir da mensagem…"
+
+#, fuzzy
+msgid "Removing the tag {tag} from one message…"
+msgid_plural "Removing the tag {tag} from messages: {done} of {n}…"
+msgstr[0] "Criar filtro a partir da mensagem…"
+msgstr[1] "Criar filtro a partir da mensagem…"
+
+#, fuzzy
+msgid "One message could not be changed on the server."
+msgid_plural "{n} messages could not be changed on the server."
+msgstr[0] "Não foi possível copiar uma mensagem para {account}: {error}"
+msgstr[1] "Não foi possível copiar {n} mensagens para {account}: {error}"
+
+#, fuzzy
+msgid "One message could not be moved on the server."
+msgid_plural "{n} messages could not be moved on the server."
+msgstr[0] "Não foi possível copiar uma mensagem para {account}: {error}"
+msgstr[1] "Não foi possível copiar {n} mensagens para {account}: {error}"
+
+#, fuzzy
+msgid "One message could not be erased on the server."
+msgid_plural "{n} messages could not be erased on the server."
+msgstr[0] "Não foi possível copiar uma mensagem para {account}: {error}"
+msgstr[1] "Não foi possível copiar {n} mensagens para {account}: {error}"
+
 msgid "Could not add the event: {e}"
 msgstr "Não foi possível adicionar o evento: {e}"
 
 msgid "Could not add the task: {e}"
 msgstr "Não foi possível adicionar a tarefa: {e}"
+
+#, fuzzy
+msgid "the connection to the server was restarted"
+msgstr ""
+"A ligação a {account} foi interrompida após um erro interno e reiniciada."
 
 msgid "One message could not be copied to {account}: {error}"
 msgid_plural "{n} messages could not be copied to {account}: {error}"
@@ -2398,6 +2446,9 @@ msgstr "Confiável"
 msgid "Your own key"
 msgstr "A sua própria chave"
 
+msgid "{uid} ({id}, Sequoia)"
+msgstr ""
+
 msgid "No key was found in that file."
 msgstr "Não foi encontrada nenhuma chave nesse ficheiro."
 
@@ -2447,6 +2498,52 @@ msgstr "Assinada com a chave {id}."
 
 msgid "Import the sender’s public key to verify it."
 msgstr "Importe a chave pública do remetente para a verificar."
+
+#, fuzzy
+msgid "No key of yours in Sequoia’s key store opened the message."
+msgstr "A chave do remetente foi obtida da mensagem."
+
+msgid "no OpenPGP key for {addr}"
+msgstr "não existe uma chave OpenPGP para {addr}"
+
+msgid "Key {id} cannot encrypt."
+msgstr ""
+
+#, fuzzy
+msgid "There is no home directory."
+msgstr "Não há uma pasta onde instalar."
+
+msgid "Sequoia’s key store has no signing key for this key."
+msgstr ""
+
+msgid ""
+"Enter the password of your OpenPGP key in Sequoia’s key store:\n"
+"{uid}\n"
+"{fingerprint}"
+msgstr ""
+
+msgid "Wrong password. Try again."
+msgstr ""
+
+#, fuzzy
+msgid "The key could not be unlocked: the password was wrong."
+msgstr "Não foi possível ler o ficheiro: {error}"
+
+#, fuzzy
+msgid "Password:"
+msgstr "Palavra-passe"
+
+#, fuzzy
+msgid "Cancelled."
+msgstr "Cancelada"
+
+#, fuzzy
+msgid "gpg-agent did not answer."
+msgstr "{name} não respondeu: {error}"
+
+#, fuzzy
+msgid "That key is not in your keyring."
+msgstr "Essa chave já não se encontra no seu porta-chaves."
 
 msgid "Labeled"
 msgstr "Classificada"
@@ -4421,6 +4518,13 @@ msgstr ""
 msgid "fifth"
 msgstr ""
 
+#, fuzzy
+msgid "Calendar color"
+msgstr "Calendário"
+
+msgid "Not supported by {provider}"
+msgstr ""
+
 msgid "all-day"
 msgstr ""
 
@@ -4499,10 +4603,23 @@ msgstr "Não foi possível traduzir: {why}"
 msgid "Calendar files"
 msgstr "Calendário"
 
-#. Which calendar the events go to.
 #, fuzzy
 msgid "Import Events"
 msgstr "Importar para"
+
+#, fuzzy
+msgid "Unsubscribe from {name}?"
+msgstr "Cancelar a subscrição de {name}?"
+
+msgid "Its events go from here. The published calendar is not changed."
+msgstr ""
+
+#, fuzzy
+msgid "Delete {name}?"
+msgstr "Eliminar “{name}”?"
+
+msgid "The calendar and every event in it are deleted from this computer."
+msgstr ""
 
 #, fuzzy
 msgid "Could not read the file: {e}"
@@ -4518,20 +4635,6 @@ msgstr[1] ""
 
 msgid "Could not import: {e}"
 msgstr "Não foi possível importar: {e}"
-
-#, fuzzy
-msgid "Unsubscribe from {name}?"
-msgstr "Cancelar a subscrição de {name}?"
-
-msgid "Its events go from here. The published calendar is not changed."
-msgstr ""
-
-#, fuzzy
-msgid "Delete {name}?"
-msgstr "Eliminar “{name}”?"
-
-msgid "The calendar and every event in it are deleted from this computer."
-msgstr ""
 
 #, fuzzy
 msgid "Previous Day"
@@ -4808,6 +4911,13 @@ msgstr[1] "há {n} minutos"
 
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
+
+msgid "Appearance"
+msgstr "Aspeto"
+
+#, fuzzy
+msgid "Dim past events"
+msgstr "Importar para"
 
 msgid "First day of the week"
 msgstr ""
@@ -5499,6 +5609,10 @@ msgstr ""
 "destinatário não. Para verificar uma chave, compare a impressão digital com "
 "o seu titular e marque-a como confiável em Definições → OpenPGP. Se escolher "
 "Enviar mesmo assim, não voltará a ver este aviso para estas chaves."
+
+#, fuzzy
+msgid "OpenPGP Key"
+msgstr "Chaves OpenPGP"
 
 msgid "Send later"
 msgstr "Enviar mais tarde"
@@ -7297,6 +7411,16 @@ msgstr ""
 msgid "Status bar ({n})"
 msgstr "Barra de estado ({n})"
 
+msgid "Paste the fingerprint they gave you"
+msgstr ""
+
+#, fuzzy
+msgid "The fingerprints match."
+msgstr "O ficheiro está vazio."
+
+msgid "The fingerprints do not match. Do not trust this key."
+msgstr ""
+
 msgid "Ask Again"
 msgstr "Voltar a perguntar"
 
@@ -7320,6 +7444,9 @@ msgstr "assina e encripta"
 
 msgid "signs only: no encryption subkey"
 msgstr "apenas assina: sem subchave de encriptação"
+
+msgid "in Sequoia’s key store"
+msgstr ""
 
 msgid "{n} more address"
 msgid_plural "{n} more addresses"
@@ -7474,6 +7601,16 @@ msgstr "Exportar chave pública"
 
 msgid "Delete Your Key?"
 msgstr "Eliminar a sua chave?"
+
+#, fuzzy
+msgid ""
+"{uid} will be removed from Sequoia’s key store, secret half included, so sq "
+"loses it too. Mail encrypted to it can never be read again, unless you have "
+"a backup of the key."
+msgstr ""
+"{uid} será removida, incluindo a parte secreta. O correio encriptado com "
+"esta chave nunca mais poderá ser lido, a menos que possua uma cópia de "
+"segurança da chave."
 
 msgid ""
 "{uid} will be removed, secret half included. Mail encrypted to it can never "
@@ -7898,10 +8035,6 @@ msgstr "Tradução"
 
 msgid "General"
 msgstr "Geral"
-
-#. Rendered as Pango markup — a bare "&" breaks it.
-msgid "Appearance"
-msgstr "Aspeto"
 
 #. The sidebar keeps the user's layout and settings; the mode only
 #. folds it, to the account rail's strip or the icon rail.
@@ -8509,6 +8642,10 @@ msgstr "Mostrar mensagem"
 
 msgid "Beside each folder's unread count."
 msgstr ""
+
+#, fuzzy
+msgid "Show unread counts on Trash and Junk"
+msgstr "Esta conta (exceto Lixo e Lixo eletrónico)"
 
 msgid "Highlight only new unread mail"
 msgstr "Destacar apenas as novas mensagens não lidas"
@@ -9174,9 +9311,6 @@ msgstr "O rascunho não é uma mensagem OpenPGP."
 msgid "The draft could not be decrypted."
 msgstr "Não foi possível desencriptar o rascunho."
 
-msgid "no OpenPGP key for {addr}"
-msgstr "não existe uma chave OpenPGP para {addr}"
-
 #, fuzzy
 msgid ""
 "no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
@@ -9597,6 +9731,17 @@ msgid "Message sent, but saving to Sent failed: {e}"
 msgstr ""
 "A mensagem foi enviada, mas não foi possível guardá-la em Enviadas: {e}"
 
+#, fuzzy
+msgid ""
+"This server does not store tags, so they are kept on this computer only."
+msgstr ""
+"Este servidor não guarda etiquetas, pelo que o Hylki as mantém apenas neste "
+"computador"
+
+#, fuzzy
+msgid "Could not tag messages: {e}"
+msgstr "Não foi possível atribuir uma etiqueta à mensagem: {e}"
+
 msgid "Could not update message: {e}"
 msgstr "Não foi possível atualizar a mensagem: {e}"
 
@@ -9606,13 +9751,6 @@ msgstr "Não foi possível atualizar a mensagem: {e}"
 
 msgid "Could not change the star: {e}"
 msgstr "Não foi possível alterar a estrela: {e}"
-
-#, fuzzy
-msgid ""
-"This server does not store tags, so they are kept on this computer only."
-msgstr ""
-"Este servidor não guarda etiquetas, pelo que o Hylki as mantém apenas neste "
-"computador"
 
 msgid "Could not tag message: {e}"
 msgstr "Não foi possível atribuir uma etiqueta à mensagem: {e}"
@@ -11067,6 +11205,11 @@ msgstr "A caixa de entrada unificada no modo claro"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "{account}: {count} mensagem"
+#~ msgstr[1] "{account}: {count} mensagens"
 
 #, fuzzy
 #~ msgid ""

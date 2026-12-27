@@ -284,6 +284,183 @@ fn a_cells_content_sits_where_the_cell_says() {
     assert!(mid > top + 30.0 && bottom > mid + 30.0, "{top} {mid} {bottom}");
 }
 
+/// A merged cell's content sits where the cell says too, in the whole of
+/// its box. The social housing data dictionary's "Sales to sitting
+/// tenants", merged down six rows, is centred there by LibreOffice and was
+/// drawn at the top (#1616). The merged cells here end in different rows.
+#[test]
+fn a_merged_cells_content_sits_where_the_cell_says() {
+    use crate::model::{CellSpan, CellVAlign, VAlign};
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 3, 3);
+    d.table_rows.insert(table, vec![Some(RowHeight { pt: 50.0, exact: false }); 3]);
+    d.table_spans.insert(table, vec![CellSpan { row: 0, col: 0, rows: 2, cols: 1 }, CellSpan { row: 0, col: 1, rows: 3, cols: 1 }]);
+    d.table_valign.insert(table, vec![CellVAlign { row: 0, col: 0, align: VAlign::Center }, CellVAlign { row: 0, col: 1, align: VAlign::Bottom }]);
+    for p in d.paragraphs.iter_mut().filter(|p| p.style.table_cell.is_some()) {
+        p.runs = vec![Run::plain("x")];
+    }
+    let t = lay(&d);
+    // The space above and below a merged cell's line, inside its box.
+    let gaps = |col: u32| {
+        let i = d.paragraphs.iter().position(|p| p.style.table_cell == Some(TableCell { table, row: 0, col })).unwrap();
+        let (top, height) = t.pages[0].items.iter().find_map(|it| match it {
+            Item::Cell { row: 0, col: c, y_pt, height_pt, .. } if *c == col => Some((*y_pt, *height_pt)),
+            _ => None,
+        }).unwrap();
+        let (y, h) = t.pages[0].items.iter().find_map(|it| match it {
+            Item::Line { source: Source::Paragraph(q), top_pt, height_pt, .. } if *q == i => Some((*top_pt, *height_pt)),
+            _ => None,
+        }).unwrap();
+        (y - top, top + height - y - h)
+    };
+    let (above, below) = gaps(0);
+    assert!(above > 30.0 && (above - below).abs() < 1.0, "centred: {above} {below}");
+    let (above, below) = gaps(1);
+    assert!(above > 100.0 && below < 2.0, "at the bottom: {above} {below}");
+}
+
+/// A merged cell continued from the page before and one starting at the top
+/// of this page, ending in the same row, begin at the same item: each still
+/// gets its own box, and only the centred one's text moves down.
+#[test]
+fn a_continued_merged_cell_and_an_aligned_one_end_together() {
+    use crate::model::{CellSpan, CellVAlign, VAlign};
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 20, 3);
+    d.table_rows.insert(table, vec![Some(RowHeight { pt: 50.0, exact: false }); 20]);
+    for p in d.paragraphs.iter_mut().filter(|p| p.style.table_cell.is_some()) {
+        p.runs = vec![Run::plain("x")];
+    }
+    d.table_spans.insert(table, vec![CellSpan { row: 0, col: 0, rows: 20, cols: 1 }]);
+    // The first row of page 2.
+    let second = lay(&d).pages[1]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Cell { col: 2, row, .. } => Some(*row),
+            _ => None,
+        })
+        .unwrap();
+    d.table_spans.get_mut(&table).unwrap().push(CellSpan { row: second, col: 1, rows: 20 - second, cols: 1 });
+    d.table_valign.insert(table, vec![CellVAlign { row: second, col: 1, align: VAlign::Center }]);
+    let t = lay(&d);
+    let boxed = |col: u32| {
+        t.pages[1]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                Item::Cell { col: c, y_pt, height_pt, .. } if *c == col => Some((*y_pt, *height_pt)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(boxed(0), boxed(1), "both merged cells' boxes run down the rows");
+    let i = d.paragraphs.iter().position(|p| p.style.table_cell == Some(TableCell { table, row: second, col: 1 })).unwrap();
+    let (y, h) = t.pages[1]
+        .items
+        .iter()
+        .find_map(|it| match it {
+            Item::Line { source: Source::Paragraph(q), top_pt, height_pt, .. } if *q == i => Some((*top_pt, *height_pt)),
+            _ => None,
+        })
+        .unwrap();
+    let (top, height) = boxed(1);
+    assert!(((y - top) - (top + height - y - h)).abs() < 1.0, "centred: {y} {h} in {top} {height}");
+}
+
+/// A merged cell running on from the first column has its box there put in
+/// when its rows go on in the second, on the same page: the merged cells
+/// already started in the second column still move their own text. Exact
+/// rows resume nothing, so one can start there before that box goes in.
+#[test]
+fn a_box_put_in_the_first_column_leaves_the_second_columns_cells_their_text() {
+    use crate::model::{CellSpan, CellVAlign, VAlign};
+    let lines = |exact: u32, first: u32, align: Option<VAlign>| {
+        let mut d = doc_of(1, "after");
+        d.page = Some(PageGeometry { columns: 2, column_gap_pt: 18.0, ..PageGeometry::default() });
+        let table = d.insert_table_at(0, 20, 3);
+        let rows = (0..20).map(|r| Some(RowHeight { pt: 50.0, exact: r < exact })).collect();
+        d.table_rows.insert(table, rows);
+        for p in &mut d.paragraphs {
+            if let Some(c) = p.style.table_cell {
+                p.runs = vec![Run::plain(format!("{},{}", c.row, c.col))];
+            }
+        }
+        d.table_spans.insert(table, vec![CellSpan { row: 0, col: 0, rows: 20, cols: 1 }, CellSpan { row: first, col: 1, rows: 3, cols: 1 }]);
+        d.table_valign.insert(table, align.map(|align| CellVAlign { row: first, col: 1, align }).into_iter().collect());
+        lay(&d).pages[0]
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Line { text, top_pt, .. } => Some((text.clone(), *top_pt)),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    // Row 13 is the first of the second column.
+    for (exact, first) in [(14, 13), (15, 14), (16, 15), (20, 14), (0, 13)] {
+        let top = lines(exact, first, None);
+        let centred = lines(exact, first, Some(VAlign::Center));
+        let merged = format!("{first},1");
+        for (text, y) in &centred {
+            // Three 50pt rows and their rules, less one line, halved.
+            let drop = if *text == merged { (150.0 - LINE) / 2.0 } else { 0.0 };
+            assert!((y - top[text] - drop).abs() < 2.0, "{exact} {first}: {text} at {y}, {} unaligned", top[text]);
+        }
+    }
+}
+
+/// A picture or text box in a merged cell moves with its text only when it
+/// hangs from the text, and then stays on the page; one placed from the page
+/// or its margins stays where the file puts it.
+#[test]
+fn a_floating_object_in_an_aligned_merged_cell_moves_only_with_the_text() {
+    use crate::model::{AnchorFrame, CellSpan, CellVAlign, ImageAnchor, TextBox, VAlign};
+    let ys = |v_from: AnchorFrame, y_pt: i64, align: Option<VAlign>| {
+        let mut d = doc_of(1, "after");
+        let table = d.insert_table_at(0, 2, 2);
+        d.table_rows.insert(table, vec![Some(RowHeight { pt: 100.0, exact: false }); 2]);
+        d.table_spans.insert(table, vec![CellSpan { row: 0, col: 0, rows: 2, cols: 1 }]);
+        d.table_valign.insert(table, align.map(|align| CellVAlign { row: 0, col: 0, align }).into_iter().collect());
+        let anchor = Some(ImageAnchor { v_from, y_emu: y_pt * 12_700, ..Default::default() });
+        let picture = crate::model::RunStyle {
+            image: Some("/nonexistent.png".into()),
+            image_extent_emu: Some((457_200, 457_200)),
+            image_anchor: anchor,
+            ..Default::default()
+        };
+        let text_box = crate::model::RunStyle {
+            text_box: Some(Box::new(TextBox { extent_emu: (457_200, 457_200), ..Default::default() })),
+            image_anchor: anchor,
+            ..Default::default()
+        };
+        let i = d.paragraphs.iter().position(|p| p.style.table_cell == Some(TableCell { table, row: 0, col: 0 })).unwrap();
+        d.paragraphs[i].runs = vec![Run::plain("x"), Run { text: "p".into(), style: picture }, Run { text: String::new(), style: text_box }];
+        let t = lay(&d);
+        let line = t.pages[0].items.iter().find_map(|it| match it { Item::Line { source: Source::Paragraph(q), top_pt, .. } if *q == i => Some(*top_pt), _ => None }).unwrap();
+        let objects: Vec<f64> = t.pages[0].items.iter().filter_map(|it| match it { Item::Image { y_pt, .. } | Item::TextBox { y_pt, .. } => Some(*y_pt), _ => None }).collect();
+        assert_eq!(objects.len(), 2);
+        (line, objects, t.pages[0].height_pt)
+    };
+    for frame in [AnchorFrame::Page, AnchorFrame::Margin] {
+        let (top_line, top, _) = ys(frame, 100, None);
+        let (line, centred, _) = ys(frame, 100, Some(VAlign::Center));
+        assert!(line > top_line + 30.0);
+        assert_eq!(centred, top, "{frame:?}");
+    }
+    let (top_line, top, _) = ys(AnchorFrame::Text, 5, None);
+    let (line, centred, _) = ys(AnchorFrame::Text, 5, Some(VAlign::Center));
+    assert_eq!(centred, top.iter().map(|y| y + line - top_line).collect::<Vec<_>>());
+    // 36pt tall, hanging far enough down that the drop would take it off.
+    let (_, low, page) = ys(AnchorFrame::Text, 650, Some(VAlign::Bottom));
+    assert_eq!(low, vec![page - 36.0; 2], "kept on the page");
+    // Anchored 100pt above its text: off the page from the undropped line,
+    // on it from the centred one.
+    let (line, above, _) = ys(AnchorFrame::Text, -100, Some(VAlign::Center));
+    assert!(line > 100.0);
+    assert_eq!(above, vec![line - 100.0; 2], "as far above the text as the file says");
+}
+
 /// A list item's marker hangs as far before its text as the file says,
 /// else `HANGING_PT`; the text stays where it was.
 #[test]
@@ -323,6 +500,45 @@ fn a_marker_wider_than_its_hanging_tabs_its_text_to_the_next_stop() {
     assert!((lines[0] - margin - DEFAULT_TAB_PT).abs() < 1e-6, "the first line at the first stop: {lines:?}");
 }
 
+/// A numbered item 20.25pt in whose list has its label's tab at `tab`:
+/// the marker's x, then each line's x and end.
+fn item_with_label_tab(tab: Option<f64>) -> (f64, Vec<(f64, usize)>) {
+    let mut d = doc_of(1, &"word ".repeat(60));
+    let st = &mut d.paragraphs[0].style;
+    st.list = crate::model::ListKind::Numbered;
+    st.left_indent_pt = 2.25;
+    st.list_tab_pt = tab;
+    let t = lay(&d);
+    let marker = t.pages[0].items.iter().find_map(|i| match i { Item::Marker { x_pt, .. } => Some(*x_pt), _ => None }).unwrap();
+    let lines = t.pages[0].items.iter().filter_map(|i| match i { Item::Line { x_pt, end, .. } => Some((*x_pt, *end)), _ => None }).collect();
+    (marker, lines)
+}
+
+/// A list level's own tab stop between the label and the text indent is
+/// where the first line's text starts, as Writer draws it; the lines below
+/// stay at the indent and the marker where it was (render-lab
+/// `letters/table-cell-numbered-list-indent`).
+#[test]
+fn a_list_levels_tab_before_the_indent_starts_the_first_line() {
+    let (plain_marker, plain) = item_with_label_tab(None);
+    let (marker, lines) = item_with_label_tab(Some(18.0));
+    assert!(lines.len() > 1, "{lines:?}");
+    assert!((lines[1].0 - lines[0].0 - 2.25).abs() < 1e-6, "the first line at the stop: {lines:?}");
+    assert!((lines[1].0 - plain[1].0).abs() < 1e-6, "the others at the indent: {lines:?} {plain:?}");
+    assert!((marker - plain_marker).abs() < 1e-6, "the marker stays: {marker} {plain_marker}");
+}
+
+/// A level's tab the label runs past, or one past the text indent, moves
+/// nothing.
+#[test]
+fn a_list_levels_tab_elsewhere_changes_nothing() {
+    let plain = item_with_label_tab(None);
+    assert!((plain.1[0].0 - plain.1[1].0).abs() < 1e-6, "{plain:?}");
+    for tab in [5.0, 25.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(item_with_label_tab(Some(tab)), plain, "a tab at {tab}");
+    }
+}
+
 /// The label measured is the item's own: "10." overruns a hanging that
 /// "1." fits, so item 10's text tabs to the next stop where item 1's
 /// starts at its indent (the explanatory note's items 10 to 12, drawn
@@ -343,6 +559,35 @@ fn a_tenth_items_wider_label_tabs_its_text_on() {
     assert_eq!(firsts.len(), 10, "{firsts:?}");
     assert!(firsts[..9].iter().all(|&x| (x - firsts[0]).abs() < 1e-6), "\"1.\" to \"9.\" fit their hanging: {firsts:?}");
     assert!(firsts[9] > firsts[0] + 1.0, "\"10.\" doesn't, and its text moves on: {firsts:?}");
+}
+
+/// Whether a number fits its hanging is a matter of its own font: this
+/// shaper's "iii." is 24pt, past the 18pt hanging that an average face's
+/// narrow letters would fit, so that item's text tabs on; its "C." is 12pt
+/// and fits a hanging an average face's would not. In a table cell too.
+#[test]
+fn a_number_is_measured_in_its_own_font() {
+    let item = |format, n, hanging: f64, in_cell: bool| {
+        let mut d = doc_of(1, "item");
+        let st = &mut d.paragraphs[0].style;
+        st.list = crate::model::ListKind::Numbered;
+        st.list_start = Some(n);
+        st.list_label = Some(crate::model::ListLabel { format, suffix: ".".into(), ..Default::default() });
+        st.list_hanging_pt = Some(hanging);
+        st.table_cell = in_cell.then_some(TableCell { table: 0, row: 0, col: 0 });
+        let t = lay(&d);
+        let marker = t.pages[0].items.iter().find_map(|i| match i { Item::Marker { x_pt, text, .. } => Some((*x_pt, text.clone())), _ => None }).unwrap();
+        let line = t.pages[0].items.iter().find_map(|i| match i { Item::Line { x_pt, .. } => Some(*x_pt), _ => None }).unwrap();
+        (marker.1, line - marker.0)
+    };
+    for in_cell in [false, true] {
+        let (label, gap) = item(crate::model::NumberFormat::LowerRoman, 3, 18.0, in_cell);
+        assert_eq!(label, "iii.");
+        assert!((gap - DEFAULT_TAB_PT).abs() < 1e-6, "24pt overruns 18pt: the text is at the next stop, not {gap} (cell: {in_cell})");
+        let (label, gap) = item(crate::model::NumberFormat::UpperLetter, 3, 12.5, in_cell);
+        assert_eq!(label, "C.");
+        assert!((gap - 12.5).abs() < 1e-6, "12pt fits 12.5pt: the text is at its indent, not {gap} (cell: {in_cell})");
+    }
 }
 
 /// A header's or footer's paragraph padding (its border gaps) is inside
@@ -481,6 +726,77 @@ fn a_table_takes_the_files_column_widths() {
     assert!(got.iter().all(|(_, w)| (w - box_w / 2.0).abs() < 1e-9), "three widths for two columns: equal columns, {got:?}");
 }
 
+/// A Word file's column edges are cut as Writer cuts them on import (#1616);
+/// other tables, and widths that are not used as the file has them, are not.
+#[test]
+fn a_word_tables_column_edges_are_rounded_as_writer_does() {
+    let twips = |d: &Document| -> Vec<f64> {
+        lay(d).pages[0]
+            .items
+            .iter()
+            .filter_map(|i| match i { Item::Cell { row: 0, width_pt, .. } => Some(width_pt * 20.0), _ => None })
+            .collect()
+    };
+    let near = |got: &[f64], want: &[f64]| got.len() == want.len() && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6);
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 1, 2);
+    d.table_columns.insert(table, vec![211.0, 240.8]);
+    assert!(near(&twips(&d), &[4220.0, 4816.0]), "exact without the flag: {:?}", twips(&d));
+    d.table_edges_rounded = true;
+    assert!(near(&twips(&d), &[4219.0, 4817.0]), "rounded with it: {:?}", twips(&d));
+
+    // A share of the text, widths scaled to the page, and equal columns.
+    let same_either_way = |d: &mut Document, what: &str| {
+        d.table_edges_rounded = false;
+        let exact = twips(d);
+        d.table_edges_rounded = true;
+        assert_eq!(twips(d), exact, "{what}");
+    };
+    d.table_relative.insert(table);
+    same_either_way(&mut d, "relative");
+    d.table_relative.clear();
+    d.table_columns.insert(table, vec![422.0, 481.6]);
+    same_either_way(&mut d, "scaled");
+    d.table_columns.clear();
+    same_either_way(&mut d, "equal columns");
+}
+
+/// The widths LibreOffice 24.2 and 26.2 lay the same grids out in.
+/// `soffice_oracle.rs::docx_column_edges_are_writers` asks Writer itself.
+#[test]
+fn rounded_edges_are_writers_over_many_grids() {
+    let same: [&[u64]; 7] = [
+        // Equal and nearly equal columns, which Writer leaves alone.
+        &[3009, 3009, 3009],
+        &[3005, 3005, 3005],
+        &[4508, 4509],
+        &[2254, 2254, 2254, 2255],
+        &[2254, 2254, 2260, 2249],
+        &[1803, 1803, 1803, 1803, 1804],
+        &[9036],
+    ];
+    for grid in same {
+        for kind in [TableWidth::Auto, TableWidth::Stated] {
+            assert_eq!(rounded_edges(grid, kind).as_deref(), Some(grid), "{kind:?}");
+        }
+    }
+    let cut: [(&[u64], &[u64]); 2] = [
+        (&[4220, 4816], &[4219, 4817]),
+        (&[2254, 2254, 2255, 2254], &[2254, 2254, 2254, 2255]),
+    ];
+    for (grid, writer) in cut {
+        for kind in [TableWidth::Auto, TableWidth::Stated] {
+            assert_eq!(rounded_edges(grid, kind).as_deref(), Some(writer), "{grid:?} {kind:?}");
+        }
+    }
+    // 8716 twips are 15374.06 in 1/100 mm: rounded up, a twip more.
+    assert_eq!(rounded_edges(&[2900, 3116, 2700], TableWidth::Stated), Some(vec![2899, 3116, 2701]));
+    assert_eq!(rounded_edges(&[2900, 3116, 2700], TableWidth::Auto), Some(vec![2900, 3116, 2701]));
+    assert_eq!(rounded_edges(&[], TableWidth::Auto), None);
+    assert_eq!(rounded_edges(&[0, 0], TableWidth::Auto), None, "no width to share");
+    assert_eq!(rounded_edges(&[1, 100_000], TableWidth::Stated), None, "a column is never rounded away");
+}
+
 /// A row with a height from the file is at least that tall (Word's
 /// `atLeast`), or exactly that tall (`exact`) whatever it holds; rows
 /// without one size to their content.
@@ -515,6 +831,99 @@ fn a_table_row_takes_the_files_height() {
     let rows: Vec<(f64, f64)> = t.pages[0].items.iter().filter_map(|i| match i { Item::Cell { col: 0, y_pt, height_pt, .. } => Some((*y_pt, *height_pt)), _ => None }).collect();
     assert_eq!(rows.len(), 2, "the tall row stays on the first page: {rows:?}");
     assert!((rows[1].0 + rows[1].1 - foot).abs() < 1e-6, "{rows:?}");
+}
+
+#[test]
+fn a_short_minimum_docx_row_stays_at_its_declared_height_with_cell_padding() {
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 1, 1);
+    d.table_padding.insert(
+        table,
+        CellPadding {
+            top_pt: 2.85,
+            bottom_pt: 2.85,
+            ..Default::default()
+        },
+    );
+    d.table_rows.insert(
+        table,
+        vec![Some(RowHeight {
+            pt: 59.45,
+            exact: false,
+        })],
+    );
+
+    let height = lay(&d).pages[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Cell { height_pt, .. } => Some(*height_pt),
+            _ => None,
+        })
+        .unwrap();
+    assert!((height - 59.45).abs() < 0.01);
+}
+
+#[test]
+fn an_exact_docx_row_adds_only_bottom_cell_padding_to_its_height() {
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 1, 1);
+    d.table_rows
+        .insert(table, vec![Some(RowHeight { pt: 40.0, exact: true })]);
+    d.table_padding.insert(
+        table,
+        CellPadding {
+            bottom_pt: 10.0,
+            ..Default::default()
+        },
+    );
+
+    let height = |d: &Document| {
+        lay(d).pages[0]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                Item::Cell { height_pt, .. } => Some(*height_pt),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(height(&d), 50.0);
+
+    d.table_padding.insert(
+        table,
+        CellPadding {
+            top_pt: 10.0,
+            ..Default::default()
+        },
+    );
+    assert_eq!(height(&d), 40.0);
+}
+
+#[test]
+fn an_exact_odt_row_keeps_padding_inside_its_declared_height() {
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 1, 1);
+    d.table_row_height_includes_padding = true;
+    d.table_rows
+        .insert(table, vec![Some(RowHeight { pt: 40.0, exact: true })]);
+    d.table_padding.insert(
+        table,
+        CellPadding {
+            bottom_pt: 10.0,
+            ..Default::default()
+        },
+    );
+
+    let height = lay(&d).pages[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Cell { height_pt, .. } => Some(*height_pt),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(height, 40.0);
 }
 
 /// A table's rules take their own width in each row: a 0.75pt grid's
@@ -2109,6 +2518,8 @@ fn sectioned(doc: &mut Document, starts: &[usize], pages: &[PageGeometry]) {
             geometry: pages[k],
             header: None,
             footer: None,
+            header_lines: Vec::new(),
+            footer_lines: Vec::new(),
         })
         .collect();
     doc.page = Some(pages[0]);
@@ -2116,6 +2527,39 @@ fn sectioned(doc: &mut Document, starts: &[usize], pages: &[PageGeometry]) {
 
 fn landscape_two_columns() -> PageGeometry {
     PageGeometry { width_pt: 841.9, height_pt: 595.3, margin_left_pt: 36.0, margin_right_pt: 36.0, columns: 2, column_gap_pt: 24.0, ..PageGeometry::default() }
+}
+
+/// A later section's own footer is drawn by its own lines (#3363): a
+/// floating, centred label stays against the page's foot, in its box and
+/// look, not set as plain text at the margin.
+#[test]
+fn a_sections_own_footer_floats_and_centres_its_label() {
+    use crate::model::{HfFloat, HfLine, RunStyle};
+    let mut d = doc_of(2, "x");
+    sectioned(&mut d, &[0, 1], &[PageGeometry::default(), PageGeometry::default()]);
+    d.footer = Some("Main".into());
+    d.footer_lines = vec![HfLine::default()];
+    let look = RunStyle { font_size_hp: Some(56), ..Default::default() };
+    d.sections[1].footer = Some("OFFICIAL\n".into());
+    d.sections[1].footer_lines = vec![
+        HfLine { alignment: Alignment::Center, look: look.clone(), float: Some(HfFloat::Bottom(15.0)), float_width_pt: Some(200.0), float_text_alignment: Alignment::Center, ..Default::default() },
+        HfLine::default(),
+    ];
+    let t = lay(&d);
+    let page = &t.pages[1];
+    let (x, top, line) = page
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Line { source: Source::Footer, text, x_pt, top_pt, story_line, .. } if text.trim() == "OFFICIAL" => Some((*x_pt, *top_pt, story_line.clone())),
+            _ => None,
+        })
+        .expect("the label");
+    assert_eq!(line.expect("its line").look, look);
+    assert!(x > (page.width_pt - 200.0) / 2.0, "centred in its box, across the page: {x}");
+    assert!(top > page.height_pt - 15.0 - 40.0, "against the foot: {top}");
+    // The first section keeps the document's footer.
+    assert!(t.pages[0].items.iter().any(|i| matches!(i, Item::Line { source: Source::Footer, text, .. } if text.trim() == "Main")));
 }
 
 /// Each section starts a page of its own size, lays its text out in its
@@ -2254,6 +2698,38 @@ fn a_floating_label_wraps_in_a_box_that_keeps_its_width() {
     let t = lay(&d);
     let one: Vec<&str> = t.pages[0].items.iter().filter_map(|i| match i { Item::Line { source: Source::Footer, text, .. } => Some(text.as_str()), _ => None }).collect();
     assert_eq!(one[0].trim(), "AB CDEF");
+}
+
+/// Text too tall for a floating box that keeps its height starts at the
+/// box's top and runs down past its padding, as Writer sets it (the
+/// explanatory notes' "OFFICIAL" footers); text that fits stands on the
+/// padding.
+#[test]
+fn a_floating_label_too_tall_for_its_box_starts_at_the_boxs_top() {
+    use crate::model::{HfBoxHeight, HfFloat, HfLine};
+    let mut d = doc_of(1, "x");
+    d.footer = Some("AB CDEF\n{page}".into());
+    let tops = |d: &mut Document, height: Option<(f64, f64)>| -> Vec<f64> {
+        let box_height = height.map(|(height_pt, pad_top_pt)| HfBoxHeight { height_pt, pad_top_pt });
+        d.footer_lines = vec![HfLine { float: Some(HfFloat::Bottom(15.0)), float_width_pt: Some(30.0), float_height: box_height, ..Default::default() }];
+        let page = &lay(d).pages[0];
+        page.items
+            .iter()
+            .filter_map(|i| match i { Item::Line { source: Source::Footer, top_pt, .. } => Some(page.height_pt - top_pt), _ => None })
+            .take(2)
+            .collect()
+    };
+    // Two 15pt lines over 15pt of padding need 45pt.
+    assert_eq!(tops(&mut d, Some((35.0, 0.0))), [35.0, 35.0 - LINE], "too tall: from the box's top");
+    assert_eq!(tops(&mut d, Some((35.0, 2.0))), [33.0, 33.0 - LINE], "too tall: from inside its top padding");
+    assert_eq!(tops(&mut d, Some((60.0, 2.0))), [45.0, 45.0 - LINE], "it fits: on the padding");
+    assert_eq!(tops(&mut d, None), [45.0, 45.0 - LINE], "a box that grows");
+    // Padding that leaves no room, less than a line's worth of it, all the
+    // height or more: Writer keeps 23 twips over the bottom padding.
+    for (height, pad_top) in [(36.0, 20.5), (36.0, 36.0), (36.0, 40.0), (10.0, 0.0)] {
+        let tops = tops(&mut d, Some((height, pad_top)));
+        assert!((tops[0] - 16.15).abs() < 1e-6 && (tops[1] - 16.15 + LINE).abs() < 1e-6, "{pad_top}pt of padding in {height}pt: {tops:?}");
+    }
 }
 
 /// A header line set in a table cell (`HfLine::cell`) is laid out in the

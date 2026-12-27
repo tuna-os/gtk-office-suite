@@ -1,4 +1,11 @@
-use std::{borrow::Cow, cell::RefCell, fmt, rc::Rc};
+use std::{
+    borrow::Cow,
+    cell::RefCell,
+    fmt,
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
@@ -8,20 +15,37 @@ use tracing::{debug, error, info, warn};
 
 use crate::{
     GETTEXT_PACKAGE, Window, config,
+    i18n::gettext_f,
     intent::SessionIntent,
+    launcher_entry::LauncherEntry,
     prelude::*,
-    session::{Session, SessionState},
+    session::{InlineReply, Session, SessionState},
     session_list::{FailedSession, SessionInfo, SessionList},
+    session_view::ShareRoomDialog,
     spawn,
     system_settings::SystemSettings,
     toast,
-    utils::{BoundObjectWeakRef, LoadingState, OneshotNotifier, matrix::MatrixIdUri},
+    unified_push::lifecycle,
+    utils::{
+        BoundObjectWeakRef, DataType, LoadingState, OneshotNotifier,
+        matrix::{MatrixIdUri, remove_opened_files},
+    },
 };
 
 /// The key for the current session setting.
 pub(crate) const SETTINGS_KEY_CURRENT_SESSION: &str = "current-session";
 /// The key for running in the background when the window is closed.
 pub(crate) const SETTINGS_KEY_RUN_IN_BACKGROUND: &str = "run-in-background";
+/// The time to wait for a session, for a reply typed in a notification, for a
+/// push or for files to share.
+const SESSION_TIMEOUT: Duration = Duration::from_secs(60);
+/// The time a push waits for its session. Short in the tests, so that one can
+/// wait it out.
+const PUSH_SESSION_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_secs(2)
+} else {
+    SESSION_TIMEOUT
+};
 /// The name of the application.
 pub(crate) const APP_NAME: &str = "Mandelbrot";
 /// The URL of the homepage of the application.
@@ -43,11 +67,24 @@ mod imp {
         pub(super) system_settings: SystemSettings,
         /// The list of logged-in sessions.
         pub(super) session_list: SessionList,
+        /// What the dock icon of the application shows.
+        pub(super) launcher_entry: LauncherEntry,
         intent_handler: BoundObjectWeakRef<glib::Object>,
         last_network_state: Cell<NetworkState>,
+        /// The `UnifiedPush` registrations of the sessions that enabled push.
+        pub(super) push_registrations: Rc<RefCell<crate::unified_push::Registrations>>,
         /// Keeps the application alive with no window open when background
         /// running is enabled (INTEGRATION-PLAN B5).
         pub(super) background_hold: RefCell<Option<gio::ApplicationHoldGuard>>,
+        /// The subscription to the replies typed in notifications.
+        inline_replies: RefCell<Option<gio::SignalSubscription>>,
+        /// The replies typed in notifications that were not sent yet.
+        pub(super) pending_inline_replies: RefCell<Vec<InlineReply>>,
+        /// The dialog that asks which room to share a file in, while it is
+        /// open.
+        share_room_dialog: glib::WeakRef<ShareRoomDialog>,
+        /// The files that the dialog asks a room for.
+        share_room_paths: RefCell<Vec<PathBuf>>,
     }
 
     impl Default for Application {
@@ -56,9 +93,15 @@ mod imp {
                 settings: gio::Settings::new(config::APP_ID),
                 system_settings: Default::default(),
                 session_list: Default::default(),
+                launcher_entry: Default::default(),
+                push_registrations: Default::default(),
                 intent_handler: Default::default(),
                 last_network_state: Default::default(),
                 background_hold: Default::default(),
+                inline_replies: Default::default(),
+                pending_inline_replies: Default::default(),
+                share_room_dialog: Default::default(),
+                share_room_paths: Default::default(),
             }
         }
     }
@@ -124,6 +167,36 @@ mod imp {
     }
 
     impl ApplicationImpl for Application {
+        fn dbus_register(
+            &self,
+            connection: &gio::DBusConnection,
+            object_path: &str,
+        ) -> Result<(), glib::Error> {
+            self.parent_dbus_register(connection, object_path)?;
+
+            // UnifiedPush (#3175). Here rather than in `startup`, so that the
+            // object is there before we own the bus name: a distributor that
+            // activates us calls it at once. Push is never a reason not to
+            // start. The saved registrations are loaded first, so that a call
+            // that started us finds its token.
+            self.push_registrations
+                .borrow_mut()
+                .load(&DataType::Persistent.dir_path());
+            self.push_registrations.borrow_mut().connect_changed(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |session_id| imp.sync_push(session_id)
+            ));
+            if let Err(error) = crate::unified_push::export(
+                connection,
+                &*self.obj(),
+                self.push_registrations.clone(),
+            ) {
+                warn!("Could not export the UnifiedPush connector: {error}");
+            }
+            Ok(())
+        }
+
         fn activate(&self) {
             self.parent_activate();
 
@@ -134,6 +207,9 @@ mod imp {
 
         fn startup(&self) {
             self.parent_startup();
+
+            // Left over if the last run did not shut down cleanly.
+            remove_opened_files();
 
             // Hold the application in the background only after registration so
             // `g_application_hold()` does not fire before `is_registered`.
@@ -154,18 +230,64 @@ mod imp {
 
             // Rooms in GNOME Shell's overview search (INTEGRATION-PLAN B1).
             crate::search_provider::export(&self.obj(), crate::APP_ID);
+
+            self.listen_for_inline_replies();
+
+            // Without a saved registration, this calls nothing.
+            if let Some(connection) = self.obj().dbus_connection() {
+                let registrations = self.push_registrations.clone();
+                spawn!(async move {
+                    crate::unified_push::lifecycle::register_all(&connection, &registrations).await;
+                });
+            }
+        }
+
+        fn shutdown(&self) {
+            // Nothing would receive a reply typed after this.
+            for info in self.session_list.iter::<SessionInfo>().flatten() {
+                if let Some(session) = info.downcast_ref::<Session>() {
+                    session.notifications().remove_reply_fields();
+                }
+            }
+
+            // The user would not know that these were not sent.
+            for reply in self.pending_inline_replies.take() {
+                reply.notify_unsent();
+            }
+
+            // This must be final: pending events, like video frames, are still
+            // dispatched after the shutdown, when GTK can no longer inhibit.
+            for call_manager in self.session_list.call_managers() {
+                call_manager.close_inhibitor();
+            }
+
+            // Decrypted copies must not outlive the app.
+            remove_opened_files();
+
+            self.parent_shutdown();
         }
 
         fn open(&self, files: &[gio::File], _hint: &str) {
             debug!("Application::open");
 
-            self.present_main_window();
+            let window = self.present_main_window();
 
-            if files.len() > 1 {
+            let (shared, links): (Vec<_>, Vec<_>) = files
+                .iter()
+                .partition(|file| !crate::hand_off::is_link_uri(&file.uri()));
+
+            // Files, e.g. from the file manager: always ask which room.
+            if !shared.is_empty() {
+                let paths = crate::hand_off::shared_paths(shared.iter().map(|file| file.path()));
+                self.share_files(window, paths.unwrap_or_default());
+                return;
+            }
+
+            if links.len() > 1 {
                 warn!("Trying to open several URIs, only the first one will be processed");
             }
 
-            if let Some(uri) = files.first().map(FileExt::uri) {
+            if let Some(uri) = links.first().map(|link| link.uri()) {
                 self.process_uri(&uri);
             } else {
                 debug!("No URI to open");
@@ -193,17 +315,7 @@ mod imp {
         ///
         /// Returns the main window.
         fn present_main_window(&self) -> Window {
-            let window = self
-                .obj()
-                .active_window()
-                .and_downcast()
-                .or_else(|| {
-                    self.obj()
-                        .windows()
-                        .into_iter()
-                        .find_map(|w| w.downcast::<Window>().ok())
-                })
-                .unwrap_or_else(|| Window::new(&self.obj()));
+            let window = main_window(&*self.obj()).unwrap_or_else(|| Window::new(&self.obj()));
 
             window.present();
             window
@@ -216,14 +328,9 @@ mod imp {
                 // Quit
                 gio::ActionEntry::builder("quit")
                     .activate(|obj: &super::Application, _, _| {
-                        if let Some(window) = obj
-                            .active_window()
-                            .or_else(|| obj.windows().into_iter().next())
-                        {
-                            // This is needed to trigger the close request and save the window
-                            // state.
-                            window.close();
-                        }
+                        // This is needed to trigger the close request and save the window
+                        // state.
+                        close_main_window::<Window>(obj);
 
                         obj.imp().background_hold.take();
                         obj.quit();
@@ -288,6 +395,7 @@ mod imp {
                     .activate(|obj: &super::Application, _, variant| {
                         if let Some(id) = variant.and_then(glib::Variant::str) {
                             obj.withdraw_notification(id);
+                            obj.launcher_entry().stop_ringing(id);
                         }
                     })
                     .build(),
@@ -318,6 +426,112 @@ mod imp {
 
             self.set_up_matrix_account_action();
             self.set_up_push_notification_action();
+            self.set_up_reply_action();
+        }
+
+        /// Register `app.reply-to-message`, the action of the reply button of
+        /// a message notification where the shell has no reply field: it shows
+        /// the conversation with the composer focused.
+        fn set_up_reply_action(&self) {
+            self.obj().add_action_entries([gio::ActionEntry::builder(
+                SessionIntent::REPLY_TO_MESSAGE_ACTION_NAME,
+            )
+            .parameter_type(Some(&SessionIntent::static_variant_type()))
+            .activate(|obj: &super::Application, _, variant| {
+                let Some((session_id, target)) =
+                    variant.and_then(SessionIntent::reply_target_from_variant)
+                else {
+                    error!(
+                        "Activated `{}` action without the proper payload",
+                        SessionIntent::REPLY_TO_MESSAGE_APP_ACTION_NAME
+                    );
+                    return;
+                };
+
+                obj.imp()
+                    .process_session_intent(session_id, SessionIntent::ReplyToMessage(target));
+            })
+            .build()]);
+        }
+
+        /// Listen for the replies typed in the shell's notifications.
+        fn listen_for_inline_replies(&self) {
+            // Ask the shell now, so that the first notification already knows.
+            suite_common::notification_portal::shell_offers_inline_reply();
+
+            let Some(connection) = self.obj().dbus_connection() else {
+                return;
+            };
+            let subscription = connection.subscribe_to_signal(
+                Some(suite_common::notification_portal::BUS_NAME),
+                Some(suite_common::notification_portal::INTERFACE),
+                Some("ActionInvoked"),
+                Some(suite_common::notification_portal::OBJECT_PATH),
+                None,
+                gio::DBusSignalFlags::NONE,
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |signal| {
+                        if let Some(reply) = InlineReply::from_signal(signal.parameters) {
+                            spawn!(async move {
+                                imp.handle_inline_reply(reply).await;
+                            });
+                        }
+                    }
+                ),
+            );
+            self.inline_replies.replace(Some(subscription));
+        }
+
+        /// Send a reply that was typed in a notification.
+        pub(crate) async fn handle_inline_reply(&self, reply: InlineReply) {
+            // Closing the last window must not end the application meanwhile.
+            let _hold = self.obj().hold();
+            self.pending_inline_replies.borrow_mut().push(reply.clone());
+
+            self.send_inline_reply(&reply).await;
+
+            let mut pending = self.pending_inline_replies.borrow_mut();
+            if let Some(index) = pending.iter().position(|pending| *pending == reply) {
+                pending.remove(index);
+            }
+        }
+
+        /// Send a reply that was typed in a notification, when its session is
+        /// ready.
+        async fn send_inline_reply(&self, reply: &InlineReply) {
+            let session = glib::future_with_timeout(
+                SESSION_TIMEOUT,
+                self.resolve_ready_session(&reply.session_id),
+            )
+            .await;
+
+            if let Ok(Some(session)) = session {
+                session
+                    .notifications()
+                    .send_inline_reply(reply, self.settings.boolean("markdown-enabled"))
+                    .await;
+                return;
+            }
+
+            warn!(
+                session = reply.session_id,
+                "Could not find ready session for inline reply"
+            );
+            if let Some(session) = self
+                .session_list
+                .get(&reply.session_id)
+                .and_downcast::<Session>()
+                .filter(|session| session.state() != SessionState::LoggedOut)
+            {
+                // It might be ready later.
+                session
+                    .notifications()
+                    .keep_unsent_replies(vec![reply.to_unsent()])
+                    .await;
+            }
+            reply.notify_unsent();
         }
 
         /// Set up the actions that the other suite apps and the desktop file
@@ -351,7 +565,7 @@ mod imp {
                     .build(),
                 // `share-file(path, room)`: show the composer's confirmation for
                 // sending a file in a room, for "Share to Room…" in the other suite
-                // apps. An empty `room` means the room that is open.
+                // apps. An empty `room` means to ask which room first.
                 gio::ActionEntry::builder("share-file")
                     .parameter_type(Some(&<(String, String)>::static_variant_type()))
                     .activate(|obj: &super::Application, _, variant| {
@@ -574,9 +788,40 @@ mod imp {
             dialog.present(Some(&self.present_main_window()));
         }
 
-        /// Share the file at `path` in `room` (the open room when empty): the
-        /// room is shown and the composer asks the person to confirm sending
-        /// it.
+        /// Ask which room to share the files in, once a session is shown: the
+        /// files might be what started the application. When no session can be
+        /// shown, say so at once.
+        fn share_files(&self, window: Window, paths: Vec<PathBuf>) {
+            if paths.is_empty() || !paths.iter().all(|path| path.is_file()) {
+                warn!("Cannot share {paths:?}: not all of them are files");
+                toast!(window, gettext("Cannot share this file"));
+                return;
+            }
+
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    let start = Instant::now();
+                    while window.shown_session().is_none()
+                        && crate::hand_off::may_show_a_session(
+                            imp.session_list.state(),
+                            imp.session_list.n_items(),
+                            window.waits_for_person(),
+                        )
+                        && start.elapsed() < SESSION_TIMEOUT
+                    {
+                        glib::timeout_future(Duration::from_millis(250)).await;
+                    }
+
+                    imp.ask_room_to_share(&window, paths);
+                }
+            ));
+        }
+
+        /// Share the file at `path` in `room`, after asking which room when it
+        /// is empty: the room is shown and the composer asks the person to
+        /// confirm sending it.
         fn share_file(&self, path: &str, room: &str) {
             let window = self.present_main_window();
 
@@ -595,28 +840,103 @@ mod imp {
                 return;
             }
 
+            let Some(room) = &request.room else {
+                self.ask_room_to_share(&window, vec![request.path]);
+                return;
+            };
+
             let session_view = window.session_view().clone();
 
-            if let Some(room) = &request.room {
-                let Ok(identifier) = ruma::RoomOrAliasId::parse(room.as_str()) else {
-                    warn!("Cannot share in `{room}`: not a room ID or alias");
-                    toast!(window, gettext("Not a Matrix room"));
-                    return;
-                };
+            let Ok(identifier) = ruma::RoomOrAliasId::parse(room.as_str()) else {
+                warn!("Cannot share in `{room}`: not a room ID or alias");
+                toast!(window, gettext("Not a Matrix room"));
+                return;
+            };
 
-                if !session_view.select_room_if_exists(&identifier) {
-                    warn!("Cannot share in `{room}`: the room is not in this account");
-                    toast!(window, gettext("Room not found"));
-                    return;
-                }
+            if !session_view.select_room_if_exists(&identifier) {
+                warn!("Cannot share in `{room}`: the room is not in this account");
+                toast!(window, gettext("Room not found"));
+                return;
             }
 
             let file = gio::File::for_path(&request.path);
             spawn!(async move {
                 if !session_view.send_file(file).await {
-                    toast!(window, gettext("Open a room to share the file in"));
+                    toast!(window, gettext("Could not share this file"));
                 }
             });
+        }
+
+        /// Ask which room of the session that the window shows the files at
+        /// `paths` should be shared in, then let the composer of that room ask
+        /// to confirm sending each of them.
+        ///
+        /// This replaces the dialog of a previous request, if it is still open.
+        fn ask_room_to_share(&self, window: &Window, paths: Vec<PathBuf>) {
+            if let Some(dialog) = self.share_room_dialog.upgrade() {
+                let pending = self.share_room_paths.take();
+                let dropped = crate::hand_off::left_out(&pending, &paths);
+                if !dropped.is_empty() {
+                    toast_not_shared(window, &dropped);
+                }
+                dialog.force_close();
+            }
+
+            let Some(session) = window.shown_session() else {
+                warn!("Cannot share a file: no session is ready");
+                toast!(window, gettext("Sign in to share this file"));
+                return;
+            };
+
+            let dialog = ShareRoomDialog::new(&session, &crate::hand_off::file_names(&paths));
+            self.share_room_dialog.set(Some(&dialog));
+            self.share_room_paths.replace(paths.clone());
+
+            dialog.connect_closed(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    imp.share_room_dialog.set(None);
+                }
+            ));
+
+            dialog.connect_room_chosen(clone!(
+                #[weak]
+                window,
+                move |_, room| {
+                    // Selecting a room of another session would show it in this one.
+                    if !crate::hand_off::is_of_shown_session(
+                        room.session().as_ref(),
+                        window.shown_session().as_ref(),
+                    ) {
+                        warn!("Cannot share a file: the chosen room's session is not shown");
+                        toast_not_shared(&window, &paths);
+                        return;
+                    }
+
+                    let session_view = window.session_view().clone();
+                    session_view.select_room(room.clone());
+
+                    let room = room.clone();
+                    let paths = paths.clone();
+                    spawn!(async move {
+                        for (index, path) in paths.iter().enumerate() {
+                            // Checked here, right before the composer takes the room, so
+                            // that nothing can show another one in between.
+                            let is_shown = session_view.selected_room().as_ref() == Some(&room);
+                            let file = gio::File::for_path(path);
+
+                            if !is_shown || !session_view.send_file(file).await {
+                                warn!("Cannot share a file: the composer cannot take it");
+                                toast_not_shared(&window, &paths[index..]);
+                                return;
+                            }
+                        }
+                    });
+                }
+            ));
+
+            dialog.present(Some(window));
         }
 
         /// Process the given URI.
@@ -701,6 +1021,37 @@ mod imp {
         /// Process the given intent for the given session, as soon as the
         /// session is ready.
         fn process_session_intent(&self, session_id: String, intent: SessionIntent) {
+            // A notification might have started the application, which would end
+            // without a window while the intent waits.
+            self.present_main_window();
+
+            if self.session_list.state() < LoadingState::Ready {
+                debug!(
+                    session = session_id,
+                    ?intent,
+                    "Session list is not ready, queuing intent…"
+                );
+                let cell = Rc::new(RefCell::new(Some((session_id, intent))));
+                let handler = self.session_list.connect_state_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    #[strong]
+                    cell,
+                    move |session_list| {
+                        if session_list.state() >= LoadingState::Ready {
+                            imp.intent_handler.disconnect_signals();
+
+                            if let Some((session_id, intent)) = cell.take() {
+                                imp.process_session_intent(session_id, intent);
+                            }
+                        }
+                    }
+                ));
+                self.intent_handler
+                    .set(self.session_list.upcast_ref(), vec![handler]);
+                return;
+            }
+
             let Some(session_info) = self.session_list.get(&session_id) else {
                 warn!(
                     session = session_id,
@@ -796,15 +1147,49 @@ mod imp {
             }
         }
 
+        /// Change the pushers of a session on its homeserver, once it is
+        /// ready.
+        fn sync_push(&self, session_id: String) {
+            let obj = self.obj().clone();
+            // Possibly with no window, as when the distributor started us.
+            let hold = obj.hold();
+            spawn!(async move {
+                let _hold = hold;
+                let imp = obj.imp();
+                let session = glib::future_with_timeout(
+                    PUSH_SESSION_TIMEOUT,
+                    imp.resolve_ready_session(&session_id),
+                )
+                .await;
+                // What is left to do is saved: the next start tries again.
+                let Ok(Some(session)) = session else {
+                    warn!(session = session_id, "No ready session to set its pusher");
+                    return;
+                };
+
+                lifecycle::sync_pusher(&imp.push_registrations, &session.client(), &session_id)
+                    .await;
+            });
+        }
+
         /// Handle an incoming push notification `(session_id, room_id,
         /// event_id)` without opening a window.
-        async fn handle_push_notification(
+        pub(crate) async fn handle_push_notification(
             &self,
             session_id: String,
             room_id: OwnedRoomId,
             event_id: OwnedEventId,
         ) {
-            let Some(session) = self.resolve_ready_session(&session_id).await else {
+            // With no window, as when a push started us, nothing else keeps the
+            // application alive until the notification is drawn.
+            let _hold = self.obj().hold();
+
+            let session = glib::future_with_timeout(
+                PUSH_SESSION_TIMEOUT,
+                self.resolve_ready_session(&session_id),
+            )
+            .await;
+            let Ok(Some(session)) = session else {
                 warn!(
                     session = session_id,
                     %room_id,
@@ -912,6 +1297,11 @@ impl Application {
             .build()
     }
 
+    /// The `UnifiedPush` registrations.
+    pub(crate) fn push_registrations(&self) -> &RefCell<crate::unified_push::Registrations> {
+        &self.imp().push_registrations
+    }
+
     /// The application settings.
     pub(crate) fn settings(&self) -> gio::Settings {
         self.imp().settings.clone()
@@ -925,6 +1315,11 @@ impl Application {
     /// The list of logged-in sessions.
     pub(crate) fn session_list(&self) -> &SessionList {
         &self.imp().session_list
+    }
+
+    /// What the dock icon of the application shows.
+    pub(crate) fn launcher_entry(&self) -> &LauncherEntry {
+        &self.imp().launcher_entry
     }
 
     /// Whether Mandelbrot keeps running in the background when its window is
@@ -981,6 +1376,34 @@ impl Default for Application {
         gio::Application::default()
             .and_downcast::<Application>()
             .expect("application should always be available")
+    }
+}
+
+/// Tell the person which of the files they shared were not.
+fn toast_not_shared(window: &Window, paths: &[std::path::PathBuf]) {
+    let files = crate::hand_off::file_names(paths);
+    toast!(
+        window,
+        // Translators: Do NOT translate the content between '{' and '}', this is a
+        // variable name.
+        gettext_f("Not shared: {files}", &[("files", &files)])
+    );
+}
+
+/// The main window, of type `W`, whichever window is active.
+///
+/// The active window may be the small window of a call, so it must not be
+/// taken for the main window.
+pub(crate) fn main_window<W: IsA<gtk::Window>>(app: &impl IsA<gtk::Application>) -> Option<W> {
+    app.windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<W>().ok())
+}
+
+/// Close the main window, of type `W`, whichever window is active.
+fn close_main_window<W: IsA<gtk::Window>>(app: &impl IsA<gtk::Application>) {
+    if let Some(window) = main_window::<W>(app) {
+        window.close();
     }
 }
 
@@ -1061,5 +1484,58 @@ impl NetworkState {
 impl Default for NetworkState {
     fn default() -> Self {
         Self::Available(gio::NetworkConnectivity::Full)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use super::*;
+
+    #[gtk::test]
+    fn quit_closes_the_main_window_while_another_one_is_active() {
+        let app = gtk::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
+        let other_was_active = Rc::new(Cell::new(false));
+        let main_closed = Rc::new(Cell::new(false));
+        let other_closed = Rc::new(Cell::new(false));
+
+        app.connect_activate(clone!(
+            #[strong]
+            other_was_active,
+            #[strong]
+            main_closed,
+            #[strong]
+            other_closed,
+            move |app| {
+                // The main window has its own type, and the small window of a
+                // call is added after it.
+                let main_window = gtk::ApplicationWindow::new(app);
+                let other_window = gtk::Window::new();
+                other_window.set_application(Some(app));
+
+                for (window, closed) in [
+                    (main_window.upcast_ref::<gtk::Window>(), main_closed.clone()),
+                    (&other_window, other_closed.clone()),
+                ] {
+                    // Closing does nothing to a window that was never realized.
+                    WidgetExt::realize(window);
+                    window.connect_close_request(move |_| {
+                        closed.set(true);
+                        glib::Propagation::Proceed
+                    });
+                }
+
+                other_was_active.set(app.active_window().as_ref() == Some(&other_window));
+                close_main_window::<gtk::ApplicationWindow>(app);
+                main_window.destroy();
+                other_window.destroy();
+            }
+        ));
+        app.run_with_args::<&str>(&[]);
+
+        assert!(other_was_active.get());
+        assert!(main_closed.get());
+        assert!(!other_closed.get());
     }
 }

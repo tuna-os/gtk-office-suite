@@ -1,5 +1,126 @@
 # Changelog
 
+## Unreleased
+
+- **New: comparing fingerprints** (#759). The keys under Settings → OpenPGP
+  show their whole fingerprint instead of the key ID, the first and last
+  groups of four in bold, and the reader's OpenPGP details show the signing
+  key's. Both Trust dialogs have a field for the fingerprint the key's owner
+  gave: it says whether the two match, ignoring spaces, colons and case, and
+  Trust is unavailable while they differ.
+
+- **New: OpenPGP v6 keys** (#759). GnuPG does not read keys made to RFC 9580,
+  so Hylki reads them with Sequoia and leaves every other key to GnuPG.
+  Signatures made with a v6 key are checked in signed, clear-signed and
+  encrypted mail (gpg decrypts, and stops at a v6 signature, so the signed
+  message inside is taken from `gpg --unwrap`). Mail to a v6 key is signed by
+  gpg and encrypted by Sequoia, to the user's own key as well, in a format
+  gpg still reads. The keys are kept in the certificate store `sq` and
+  `gpg-sq` share (`~/.local/share/pgp.cert.d`, or beside a gpg home that is
+  not the default), and Trust on one is recorded in `checked-keys.toml` in
+  Hylki's data folder. Found keys (Autocrypt, WKD, keyservers) go into a store
+  beside Hylki's keyring of found keys, with the user ids for their address
+  only. The user's own v6 keys are used from Sequoia's key store, the soft
+  keys `sq` keeps in `~/.local/share/sequoia/keystore/softkeys`, through the
+  store's own backend: they are listed with the GnuPG keys, sign, decrypt
+  mail sent to them, and a v6 secret key imported in Hylki goes there. A
+  locked key's password is asked for with gpg-agent's `GET_PASSPHRASE`, so
+  it is the same pinentry and the agent caches it. When the From address has
+  more than one key of the user's, the Send menu lists them for the message.
+  Building now needs libclang, for Sequoia's OpenSSL bindings. See
+  [OpenPGP v6 keys](docs/DOCUMENTATION.md#openpgp-encrypted-and-signed-mail).
+
+- **Fix: list previews on iCloud.** A server that once rejected the preview
+  items in a summary fetch was remembered as rejecting them for good, so its
+  rows showed a blank line where the text goes. The rejection now lasts a
+  week and is then tried again, and one saved by an earlier version is tried
+  again at the next launch. A row with no text to show no longer keeps the
+  empty line under its subject.
+
+- **Fix: moving, deleting or tagging thousands of messages at once.** As
+  Mark as Read already did in 2.0.0, Archive, Delete, Mark as Spam, Not
+  Spam, Move to Inbox, Move To, a drag onto a folder, Snooze, Delete
+  Permanently and a tag put on or taken off now change the list at once and
+  go to the server in chunks of 500 (20 on Microsoft 365), two at a time per
+  account, so a message opened meanwhile waits for one chunk at most. The
+  status bar counts, as in "Moving messages to Trash: 5500 of 20000…". A
+  chunk the server refuses stops the rest, says how many messages were left
+  where they were, and the folder shows what the server holds. The list
+  dropped each moved message on its own and held the window for minutes at
+  20,000; the server took the whole move as one request, ahead of everything
+  else on the account; and a tag went one message at a time. Copy To and a
+  move to another account read and store four messages at a time instead of
+  asking for all of them at once. A folder that thousands of messages were
+  moved into is indexed again the next time it is opened: it showed only its
+  newest 200 until Hylki was restarted.
+
+- **Changed: Trash and Junk have no unread count in the sidebar.** Mail
+  there is on its way out, so, like Sent, they wear no chip, in an account's
+  folders, Favorites or the unified Trash and Junk rows.
+  **Settings → Sidebar → Show unread counts on Trash and Junk** brings the
+  chips back. See
+  [Unread counts on Trash and Junk](docs/DOCUMENTATION.md#unread-counts-on-trash-and-junk).
+
+- **Changed: Empty Trash in Every Account lists the accounts in two
+  columns**, each account on the left and its count on the right, where they
+  were one centered line each with the count run on after the name. The
+  Empty Trash and Empty Junk questions put "This cannot be undone." on a line
+  of its own, and a dialog heading that fits on one line no longer sits in
+  the room of two.
+
+- **Fix: an account rail item named itself after a dialog closed.** Cancel
+  on the Empty Trash question could leave the hover label of the last
+  account in the rail showing until the next click. The label now shows only
+  when the pointer moves over an item, not when GTK reports an enter it
+  makes up itself as a dialog lets go of the pointer.
+
+- **New: an event's own color** (#756, requested by rsx-xp). The event
+  editor has a Color row under Calendar: the calendar's color by default, a
+  palette color or any color, saved as the event's `COLOR`. Google,
+  Microsoft 365 and Exchange drop the color when the event is saved, so there
+  the row is greyed out and says which provider does not support it.
+  iCloud, Nextcloud and Fastmail keep it.
+
+- **New: past events are dimmed** (#760, requested by rsx-xp). Events that
+  have ended are drawn faded, as declined meetings are, in the day, week and
+  month views and the agenda. **Settings → Calendars → Appearance → Dim past
+  events**, on by default, turns it off.
+
+- **Fix: an event's popover selected its title** (#761). Clicking an event
+  showed its title highlighted as if it could be edited, and typing did
+  nothing. The popover now gives the focus to Edit.
+
+- **Fix: the week view's hours jumped between weeks.** A week with more
+  all-day rows than the one before made the strip above the hours taller and
+  pushed the hours down the screen. The view now keeps the hours where they
+  were.
+
+- **Fix: the month view's day popover squeezed its titles** (#762). The
+  popover stayed 320 pixels wide with a wide time column, which left each
+  title a few letters a line. It now grows to fit its titles, up to a width
+  where long ones wrap.
+
+- **New: Hylki as the desktop's calendar application** (#767, requested by
+  frenchy82). A second, hidden launcher (`co.hyprlab.Hylki.Calendar.desktop`,
+  `hylki --calendar %U`) registers `text/calendar`, so GNOME Settings offers
+  Hylki under Default Apps → Calendar. The calendar in GNOME Shell's clock
+  menu then opens Hylki on its calendar: the Shell starts the calendar
+  application with no arguments, which the main launcher would answer with
+  the mail. An `.ics` file opened with Hylki, or any file that starts with
+  `BEGIN:VCALENDAR`, goes to the calendar's Import Events question instead
+  of a new message's attachments, waiting for the calendars to be listed when
+  it starts the app.
+
+- **Fix: `hylki --calendar` opened on the mail.** Started that way, or from
+  the launcher's Calendar or Attachments action, Hylki showed the view and
+  then went back to All Inboxes when the sidebar was first filled. The
+  sidebar now starts on the view asked for.
+
+- **Translations:** Brazilian Portuguese (PR #758 by Jeferson Araujo): the
+  dialogs for changing or deleting a repeating event. German (PR #763 by
+  Samuel Edlmeier), Simplified Chinese (PR #764 by lancelee25) and Spanish
+  (PR #766 by Miguel Angel Nieto) complete.
+
 ## 2.0.0 — 2026-12-04
 
 Everything from 1.51.0-beta.1 to 2.0.0-beta.5. A major release because the

@@ -192,11 +192,27 @@ IDs are referenced by the epic's child issues.
   media path), emoji, code, with spinner, long-poll loop, and cancel;
   errors mapped per §3.2; `complete` → refresh the bridge row.
 * **R11 cookie login.** WebKitGTK 6 sign-in window with an ephemeral
-  `NetworkSession`, `initial_cookies`, custom user agent, extraction from
-  cookies, local storage, `extract_js`, request headers/bodies, redirect URLs;
-  closes on `wait_for_url_pattern` or when all required fields are found.
+  `NetworkSession`, `initial_cookies` (secure unless the bridge sends
+  `secure: false`; `http_only` as given), custom user agent (ignored with the
+  `native` hint), and `init_js` at the start of every main-frame document.
+  Values come from cookies, local storage, `extract_js`, request headers and
+  redirect URLs. A `Cookie` request header is built from the session's own
+  cookies for that URL when the request doesn't show it. `request_body` is
+  not implemented yet: a required field with no other source is logged.
   The session data is destroyed afterwards. Adds `webkit6` to the build and
   manifests (it's in the GNOME runtime).
+  * Every value must match its field's `pattern`, whatever its source. An
+    invalid `pattern` or `request_url_regex` matches nothing; an invalid
+    `wait_for_url_pattern` fails the login.
+  * `extract_js` runs once per main-frame document, after it loaded. Its
+    promise may stay pending: cookies, local storage (looked at every second)
+    and URLs are still checked. With `js_required`, a script that fails ends
+    the login with an error.
+  * The window closes when all required fields are found and the page matches
+    `wait_for_url_pattern`, if there is one. Without required fields, it also
+    waits for `extract_js`.
+  * A `hidden` step shows a spinner in the login dialog instead of the window,
+    and fails after 60 seconds. Closing the dialog cancels it.
 * **R12 start chats through bridges.** New-chat dialog gets a network picker;
   for a bridge it offers contacts, search, and resolve identifier (phone,
   username) → `create_dm`, and "new group" → `create_group`. Opens the

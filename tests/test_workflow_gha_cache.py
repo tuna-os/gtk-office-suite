@@ -24,7 +24,7 @@ WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 # The render lab jobs a pull request starts.
 LAB_JOBS = {
     "render-parity.yml": ("lab", "report", "export-lab", "export-report"),
-    "render-real.yml": ("lab",),
+    "render-real.yml": ("shard", "lab"),
 }
 ON_MAIN = "github.ref == 'refs/heads/main'"
 

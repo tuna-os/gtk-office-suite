@@ -1,0 +1,1 @@
+- Mandelbrot: in a call, your audio and video now switch to the new media key when someone joins later or leaves. Before, Element Call could not decrypt Mandelbrot when it joined more than about 10 seconds later, and someone who left still held the key in use (#3274).

@@ -2106,6 +2106,41 @@ impl SheetModel {
         extent
     }
 
+    /// [`used_extent`](Self::used_extent), widened to the last column any
+    /// cell's text runs on into: Calc prints those empty columns too. A
+    /// print area is not widened (it cuts the text at its edge), and text in
+    /// a frozen column widens only as far as the pane it is drawn in.
+    /// `text_width(r, c)` is the width that cell's text needs, padding
+    /// included, in pixels; it is asked only of a cell that may overflow.
+    pub fn extent_with_overflow(&self, mut text_width: impl FnMut(usize, usize) -> f64) -> Option<(usize, usize)> {
+        let (last_row, mut last_col) = self.used_extent()?;
+        if self.print_area.is_some() {
+            return Some((last_row, last_col));
+        }
+        for r in (0..=last_row).filter(|&r| !self.is_row_hidden(r)) {
+            // Only a row's last value has empty cells running to the edge.
+            let Some(c) = self.data.get(r).and_then(|row| row.iter().rposition(|v| !v.is_empty())) else {
+                continue;
+            };
+            let limit = if c < self.frozen_cols { self.frozen_cols - c - 1 } else { self.cols };
+            let span = self.overflow_span(r, c, limit);
+            // A number too wide for its cell shows ###, it does not run on.
+            if span == 0 || self.is_col_hidden(c) || self.aligns_right(r, c) {
+                continue;
+            }
+            let need = text_width(r, c);
+            let mut covered = self.col_width(c);
+            for k in (c + 1..=c + span).filter(|&k| !self.is_col_hidden(k)) {
+                if covered >= need {
+                    break;
+                }
+                covered += self.col_width(k);
+                last_col = last_col.max(k);
+            }
+        }
+        Some((last_row, last_col))
+    }
+
     /// The last row and column a chart covers, from its anchor and pixel
     /// size over this sheet's row heights and column widths.
     pub fn chart_extent(&self, chart: &ChartSpec) -> (usize, usize) {
@@ -2362,6 +2397,49 @@ mod used_extent_tests {
         s.styles[0][2].h_align = HAlign::Right;
         assert_eq!(s.resolved_h_align(0, 0), HAlign::Center, "an explicit alignment wins");
         assert_eq!(s.resolved_h_align(0, 2), HAlign::Right);
+    }
+
+    #[test]
+    fn overflowing_text_widens_the_printed_range() {
+        let mut s = SheetModel::new("t", 4, 10, 0);
+        s.data[0][0] = "label".into();
+        s.data[1][1] = "a long link".into();
+        let width = s.col_width(1);
+        assert_eq!(s.extent_with_overflow(|_, _| width), Some((1, 1)), "text that fits");
+        assert_eq!(s.extent_with_overflow(|r, _| if r == 1 { width * 2.5 } else { 0.0 }), Some((1, 3)));
+        assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((1, 9)), "never past the sheet");
+        s.styles[1][1].wrap = true;
+        assert_eq!(s.extent_with_overflow(|r, _| if r == 1 { 1e9 } else { 0.0 }), Some((1, 1)), "wrapped text stays in its cell");
+    }
+
+    /// Calc widens only the automatic used range: a print area cuts the text
+    /// at its edge.
+    #[test]
+    fn a_print_area_is_not_widened() {
+        let mut s = SheetModel::new("t", 4, 10, 0);
+        s.data[1][1] = "a long link".into();
+        s.print_area = Some((0, 0, 1, 1));
+        assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((1, 1)));
+    }
+
+    /// Text is drawn only up to the edge of the frozen pane it is in.
+    #[test]
+    fn overflow_from_a_frozen_column_stops_at_the_pane_edge() {
+        let mut s = SheetModel::new("t", 4, 10, 0);
+        s.data[1][0] = "a long title".into();
+        s.frozen_cols = 1;
+        assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((1, 0)));
+        s.frozen_cols = 3;
+        assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((1, 2)));
+    }
+
+    /// Calc shows ### for a number too wide for its cell, however aligned.
+    #[test]
+    fn a_left_aligned_number_does_not_widen_the_range() {
+        let mut s = SheetModel::new("t", 4, 10, 0);
+        s.data[0][0] = "123456789012345".into();
+        s.styles[0][0].h_align = crate::style::HAlign::Left;
+        assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((0, 0)));
     }
 
     #[test]

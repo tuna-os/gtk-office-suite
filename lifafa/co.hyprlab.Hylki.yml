@@ -7,7 +7,8 @@
 #   python3 flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json
 #   flatpak install flathub org.gnome.Sdk//50 org.gnome.Platform//50 \
 #       org.freedesktop.Sdk.Extension.rust-stable//25.08 \
-#       org.freedesktop.Sdk.Extension.golang//25.08
+#       org.freedesktop.Sdk.Extension.golang//25.08 \
+#       org.freedesktop.Sdk.Extension.llvm20//25.08
 #   flatpak-builder --user --install --force-clean build-dir co.hyprlab.Hylki.yml
 #   flatpak run co.hyprlab.Hylki
 id: co.hyprlab.Hylki
@@ -17,6 +18,9 @@ sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
   - org.freedesktop.Sdk.Extension.golang
+  # libclang, which Sequoia's OpenSSL bindings are generated with at build
+  # time (#759). The GNOME SDK does not carry it.
+  - org.freedesktop.Sdk.Extension.llvm20
 command: hylki
 # Keep the message catalogues in the app itself. By default flatpak-builder
 # moves /app/share/locale into a .Locale extension of which Flatpak installs
@@ -42,6 +46,7 @@ finish-args:
   - --talk-name=com.canonical.Unity                # notice Dash/Ubuntu Dock coming back, to resend the badge (#353); Flatpak has no --see-name
   - --talk-name=org.gnome.Nautilus                 # "Restart Files" after installing the Files extension (#188)
   - --talk-name=org.gnome.NautilusPreviewer        # preview attachments in the GNOME file previewer, Sushi (#625)
+  - --talk-name=org.tunaos.mandelbrot              # Join Meeting on a Matrix room link shows its call screen (#3283)
   - --talk-name=com.microsoft.identity.broker1      # Microsoft sign-in on a managed device, Conditional Access (#329)
   # Deliberately NOT --talk-name=org.freedesktop.Flatpak: that permits
   # `flatpak-spawn --host`, i.e. arbitrary command execution outside the
@@ -54,6 +59,12 @@ finish-args:
   # the host's gpg-agent (passphrases, pinentry) over its socket.
   - --filesystem=~/.gnupg
   - --filesystem=xdg-run/gnupg
+  # Keys gpg cannot hold (OpenPGP v6, #759) go into the certificate store
+  # `sq` and `gpg-sq` share.
+  - --filesystem=xdg-data/pgp.cert.d:create
+  # The user's own v6 keys are in Sequoia's key store, which signs and
+  # decrypts with them.
+  - --filesystem=xdg-data/sequoia/keystore:create
   - --filesystem=xdg-data/evolution:ro
   - --filesystem=xdg-cache/evolution:ro
   - --filesystem=xdg-config/evolution:ro
@@ -89,9 +100,10 @@ finish-args:
   - --filesystem=/media:ro
 
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm20/bin
   env:
     CARGO_HOME: /run/build/hylki/cargo
+    LIBCLANG_PATH: /usr/lib/sdk/llvm20/lib
     # No Google OAuth client is bundled — Google sign-in goes through GNOME Online
     # Accounts (the account editor guides users there). Microsoft's client ID is
     # built into the source and works out of the box.
@@ -242,6 +254,8 @@ modules:
       # (see po/README.md).
       - for po in po/*.po; do [ -e "$po" ] || continue; lang=$(basename "$po" .po); install -d /app/share/locale/$lang/LC_MESSAGES; msgfmt -o /app/share/locale/$lang/LC_MESSAGES/hylki.mo "$po"; done
       - install -d /app/share/applications && msgfmt --desktop --template=data/co.hyprlab.Hylki.desktop -d po -o /app/share/applications/co.hyprlab.Hylki.desktop
+      # The calendar's hidden entry, which GNOME Settings offers as a calendar application (#767).
+      - install -Dm644 data/co.hyprlab.Hylki.Calendar.desktop /app/share/applications/co.hyprlab.Hylki.Calendar.desktop
       - install -Dm644 data/icons/hicolor/256x256/apps/co.hyprlab.Hylki.png /app/share/icons/hicolor/256x256/apps/co.hyprlab.Hylki.png
       - install -Dm644 data/icons/hicolor/512x512/apps/co.hyprlab.Hylki.png /app/share/icons/hicolor/512x512/apps/co.hyprlab.Hylki.png
       - install -Dm644 data/icons/hicolor/scalable/apps/co.hyprlab.Hylki.svg /app/share/icons/hicolor/scalable/apps/co.hyprlab.Hylki.svg

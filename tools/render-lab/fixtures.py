@@ -9,9 +9,10 @@ our own writers, so our reader is exercised on foreign input) and listed in
 manifest.json with the app, the feature id, and a one-line statement of
 what must be visible on screen.
 
-Usage: fixtures.py <out-dir>
+Usage: fixtures.py <out-dir> [--shard I/N]
 """
 
+import argparse
 import json
 import os
 import re
@@ -20,6 +21,11 @@ import sys
 import zipfile
 
 from PIL import Image, ImageDraw
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from fetch_real_corpus import parse_shard  # noqa: E402
+from shards import fixture_shard  # noqa: E402
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "render-lab-out/fixtures"
 MANIFEST = []
@@ -270,19 +276,30 @@ def tables(img=None):
 
     wb, ws = book()
     # Reduced from the Planning Inspectorate workbook (#1328): an underlined
-    # hyperlink in B11 (no wrap, left aligned, column B narrower than the
-    # text, C11 onward empty) on an unheaded sheet, with short labels above.
+    # hyperlink (no wrap, left aligned, column B narrower than the text,
+    # C onward empty) on an unheaded sheet, with short labels above.
     ws.sheet_format.defaultRowHeight = 14.5
-    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["A"].width = 40
     ws.column_dimensions["B"].width = 18
     for row, text in ((1, "Heading"), (4, "Notes"), (7, "Other information"),
                       (10, "Contacts")):
         ws.cell(row, 1, text)
-    c = ws.cell(11, 2, "https://www.gov.uk/government/publications/planning-inspectorate-ad-hoc-analysis-and-statistics")
-    c.hyperlink = "https://www.gov.uk/government/publications/planning-inspectorate-ad-hoc-analysis-and-statistics"
-    c.font = Font(color="0563C1", underline="single")
+    # Much wider than column B, so it runs past the used range, but ending
+    # well inside the printed page: a link the page edge cuts leaves part of
+    # a word that OCR reads differently on each side. Its underline must also
+    # stay under half the printed width (column A sets that), or compare.py
+    # takes it for a cell border and leaves our headings in the compared
+    # image. Keep B the last used column: a cell further right would print
+    # those columns whether or not the link's overflow is counted.
+    url = "https://www.gov.uk/government/planning"
+    # Two rows of it: one link's colour is right at the 0.3% of the image
+    # that compare.py needs before it counts a colour.
+    for row in (11, 12):
+        c = ws.cell(row, 2, url)
+        c.hyperlink = url
+        c.font = Font(color="0563C1", underline="single")
     save(wb, "hyperlink-overflow-unheaded",
-         "A long underlined hyperlink in B11, wider than column B with empty cells to its right, on an unheaded sheet",
+         "Long underlined hyperlinks in B11 and B12, wider than column B with empty cells to their right, on an unheaded sheet",
          headings=False)
 
     # Reduced from Hampshire Public Review: additional postcodes (#1347):
@@ -1205,6 +1222,16 @@ def tables(img=None):
     )
 
     wb, ws = book()
+    ws["A1"] = "Financial statements"
+    ws["A1"].font = Font(name="Liberation Sans", size=24)
+    ws["A4"] = "Income"
+    ws["B4"] = "Statement of income"
+    ws.column_dimensions["B"].width = 40
+    save(wb, "unprinted-headings",
+         "Text-only sheet without printed headings; screen headings and trailing whitespace are excluded from comparison",
+         headings=False)
+
+    wb, ws = book()
     pivot_rows = [
         ("Region", "Apparel - Sum of Sales", "Electronics - Sum of Sales"),
         ("North", 50, 100),
@@ -1247,6 +1274,19 @@ def tables(img=None):
         cell = ws.cell(row, 1, text)
         cell.font = font(color=Color(theme=theme), underline="single")
     save(wb, "hyperlink-theme-colors", "Underlined hyperlink blue and followed-hyperlink purple text")
+
+    wb, ws = book()
+    # #3120, reduced from the July 2026 fiscal-risks contents list: indent
+    # levels are measured in the workbook's default font, not the cell's.
+    ws.column_dimensions["A"].width = 44
+    for row, (text, levels, size) in enumerate(
+        (("No indent", 0, 11), ("Indent one", 1, 11), ("Indent two", 2, 11), ("Indent six", 6, 11), ("Indent two, 20 pt", 2, 20)),
+        start=1,
+    ):
+        cell = ws.cell(row, 1, text)
+        cell.font = font(size=size)
+        cell.alignment = Alignment(horizontal="left", indent=levels)
+    save(wb, "cell-indent", "Each indent level moves text about one and a half characters right; A5 starts where A3 does")
 
     wb, ws = book()
     for i, color in enumerate(("FFC7CE", "C6EFCE", "FFEB9C", "BDD7EE"), start=1):
@@ -1666,18 +1706,34 @@ letters = fixtures_letters.letters
 letters_floating_image_gap = fixtures_letters.letters_floating_image_gap
 letters_odt_page_break_spacing = fixtures_letters.letters_odt_page_break_spacing
 letters_odt_list_hanging = fixtures_letters.letters_odt_list_hanging
+letters_odt_footer_box_height = fixtures_letters.letters_odt_footer_box_height
+letters_odt_footer_master_switch = fixtures_letters.letters_odt_footer_master_switch
 decks = fixtures_decks.decks
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out", nargs="?")  # read above, as OUT
+    ap.add_argument("--shard", type=parse_shard, help="I/N: list only this shard of the fixtures")
+    args = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
     img = test_image(os.path.join(OUT, "test-image.png"))
     letters(img)
     letters_odt_page_break_spacing()
     letters_odt_list_hanging()
+    letters_odt_footer_box_height()
+    letters_odt_footer_master_switch()
     letters_floating_image_gap(img)
     tables(img)
     decks(img)
+    # Every fixture, whatever the shard: compare.py reports a baselined id
+    # that is not among them (#3022). The journeys of an earlier run are gone.
+    with open(os.path.join(OUT, "generated.json"), "w") as f:
+        json.dump([f"{fx['app']}/{fx['feature']}" for fx in MANIFEST], f, indent=2)
+    if os.path.exists(os.path.join(OUT, "journeys.json")):
+        os.remove(os.path.join(OUT, "journeys.json"))
+    if args.shard:  # every file is written; the lab runs what is listed
+        MANIFEST[:] = fixture_shard(MANIFEST, *args.shard)
     with open(os.path.join(OUT, "manifest.json"), "w") as f:
         json.dump(MANIFEST, f, indent=2)
     print(f"{len(MANIFEST)} fixtures -> {OUT}")

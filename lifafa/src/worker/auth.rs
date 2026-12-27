@@ -213,7 +213,7 @@ pub(super) async fn resolve_keyring_passwords(
     emit: &impl Fn(WorkerEvent),
 ) {
     if account.protocol.uses_helper() {
-        if account.helper_session.is_empty() {
+        if !account.is_goa_tuta() && account.helper_session.is_empty() {
             let email = account.email.clone();
             let read = move || crate::config::read_session(&email);
             if let Some(session) = read_reported(read, KEYRING_SILENT, emit).await {

@@ -32,6 +32,7 @@ pub(super) fn sample_account() -> AccountConfig {
         graph_directory_only: false,
         graph_label_names: false,
         shared_mailbox: false,
+        goa_tuta: false,
         push: None,
         name: String::new(),
         email: "me@example.com".into(),
@@ -130,6 +131,7 @@ pub(super) fn sample_outgoing() -> OutgoingMessage {
         merged: false,
         tuta: Default::default(),
         peer_keys: Vec::new(),
+        pgp_key: None,
     }
 }
 

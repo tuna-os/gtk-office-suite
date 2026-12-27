@@ -121,7 +121,7 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
         uids: Vec<u32>,
         dest: String,
         failure: impl Fn(&str) -> String,
-    ) {
+    ) -> bool {
         let account_id = self.account_id;
         let emit = &self.emit;
         if let Err(e) = tuta_move_uids(
@@ -137,7 +137,9 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
         .await
         {
             emit(WorkerEvent::error(failure(&e.message())));
+            return false;
         }
+        true
     }
 
     /// Spam and Not Spam are moves: Tuta learns from where mail is filed,
@@ -166,6 +168,7 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
                 None => Err(HelperError::new("not_trash_or_spam")),
             },
         };
+        let ok = erased.is_ok();
         if let Err(e) = erased {
             tracing::warn!(
                 "[account {account_id}] could not erase {} message(s) in {path}: {}",
@@ -179,7 +182,7 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
             // The list took the rows out when it asked.
             self.reload(&path).await;
         }
-        (self.emit)(WorkerEvent::BulkComplete);
+        (self.emit)(WorkerEvent::BulkSettled { path, uids, ok });
     }
 
     /// Erase `uids`, which are in the Trash or Spam folder `path`.

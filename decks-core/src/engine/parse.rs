@@ -20,7 +20,7 @@ use std::fs::File;
 use std::path::Path;
 use quick_xml::events::Event;
 use quick_xml::Reader;
-use suite_common_core::document::{Run, RunStyle};
+use suite_common_core::document::{LinkPaint, Run, RunStyle};
 use suite_common_core::zip_guard::{BoundedArchive, ZipBudget};
 #[path = "parse/geometry.rs"]
 mod geometry;
@@ -204,6 +204,7 @@ impl PendingShape {
                     text: r.text.clone(),
                     style: RunStyle {
                         link: r.style.link.clone(),
+                        link_paint: r.style.link_paint.clone(),
                         color: if r.style.link.is_some() && !self.run_scheme_mod.get(k).copied().unwrap_or(false) { r.style.color.clone().or_else(|| style.color.clone()) } else { style.color.clone() },
                         ..style.clone()
                     },
@@ -256,11 +257,17 @@ fn note_scheme_run_colour(style: &mut RunStyle, e: &quick_xml::events::BytesStar
 /// `a:schemeClr`), as Impress does. Whether it gave that colour.
 fn apply_run_link(style: &mut RunStyle, e: &quick_xml::events::BytesStart, rels: &std::collections::HashMap<String, String>, theme: &Theme) -> bool {
     style.link = run_link(e, rels);
+    style.link_paint = if style.link.is_some() { theme_link_paint(theme) } else { None };
     let hued = style.link.is_some() && style.color.is_none();
     if hued {
         style.color = theme.slot("hlink").map(|c| c.to_hex().to_lowercase());
     }
     hued
+}
+
+/// A link's paint unless it asks for its text's colour: the theme's.
+pub(super) fn theme_link_paint(theme: &Theme) -> Option<LinkPaint> {
+    theme.slot("hlink").map(|c| LinkPaint::Theme(c.to_hex().to_lowercase()))
 }
 
 /// An Office 2019 hyperlink colour (`ahyp:hlinkClr`, in the link's
@@ -270,6 +277,16 @@ fn apply_run_link(style: &mut RunStyle, e: &quick_xml::events::BytesStart, rels:
 /// theme's dark blue, all but unreadable.
 fn link_keeps_text_colour(e: &quick_xml::events::BytesStart) -> bool {
     e.local_name().as_ref() == "hlinkClr" && e.attributes().filter_map(|a| a.ok()).any(|a| a.key.as_ref() == "val" && a.value.as_ref() == "tx")
+}
+
+fn apply_link_text_colour(shape: &mut PendingShape) {
+    if shape.cur_style.link.is_some() {
+        shape.cur_style.link_paint = Some(LinkPaint::Text);
+        if shape.cur_link_hued {
+            shape.cur_style.color = None;
+            shape.cur_link_hued = false;
+        }
+    }
 }
 
 /// The placeholders of a slide layout and of the master it belongs to, for
@@ -520,6 +537,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
             // recolour) belongs to the picture, not the background.
             let mut in_bg_blip = false;
             let mut in_rpr = false;
+            let mut in_solid_fill = false;
             // The groups (p:grpSp) the walker is inside, outermost first:
             // a shape in one is placed in the group's child frame.
             let mut groups: Vec<GroupFrame> = Vec::new();
@@ -534,6 +552,11 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                 }
                 match reader.read_event_into(&mut buf) {
                     Ok(Event::Start(ref e)) => {
+                        if in_rpr && link_keeps_text_colour(e) {
+                            if let Some(shape) = current_shape.as_mut() {
+                                apply_link_text_colour(shape);
+                            }
+                        }
                         let name = e.name();
                         match name.as_ref() {
                             "p:bg" => in_bg = true,
@@ -702,6 +725,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     // A link is the run's own: a next run
                                     // with no properties is not linked.
                                     shape.cur_style.link = None;
+                                    shape.cur_style.link_paint = None;
                                 }
                             }
                             "a:rPr" => {
@@ -713,7 +737,8 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                 }
                                 in_rpr = true;
                             }
-                            "a:schemeClr" if in_rpr => {
+                            "a:solidFill" => in_solid_fill = true,
+                            "a:schemeClr" if in_rpr && in_solid_fill => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     note_scheme_run_colour(&mut shape.cur_style, e, &slide_theme);
                                     shape.cur_scheme_mod = true;
@@ -729,9 +754,8 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                     }
                     Ok(Event::Empty(ref e)) => {
                         if in_rpr && link_keeps_text_colour(e) {
-                            if let Some(shape) = current_shape.as_mut().filter(|s| s.cur_link_hued) {
-                                shape.cur_style.color = None;
-                                shape.cur_link_hued = false;
+                            if let Some(shape) = current_shape.as_mut() {
+                                apply_link_text_colour(shape);
                             }
                         }
                         let name = e.name();
@@ -757,6 +781,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.runs_seen += 1;
                                     shape.cur_style.link = None;
+                                    shape.cur_style.link_paint = None;
                                 }
                             }
                             "a:rPr" => {
@@ -767,7 +792,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     shape.note_break_look();
                                 }
                             }
-                            "a:schemeClr" if in_rpr => {
+                            "a:schemeClr" if in_rpr && in_solid_fill => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     note_scheme_run_colour(&mut shape.cur_style, e, &slide_theme);
                                 }
@@ -777,7 +802,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     shape.cur_link_hued = apply_run_link(&mut shape.cur_style, e, &slide_link_rels, &slide_theme);
                                 }
                             }
-                            "a:srgbClr" if in_rpr || (in_bg && !in_bg_blip) => {
+                            "a:srgbClr" if (in_rpr && in_solid_fill) || (in_bg && !in_bg_blip) => {
                                 if let Some(val) = e
                                     .attributes()
                                     .filter_map(|a| a.ok())
@@ -785,7 +810,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                 {
                                     let hex =
                                         val.value.to_lowercase();
-                                    if in_rpr {
+                                    if in_rpr && in_solid_fill {
                                         if let Some(shape) = current_shape.as_mut() {
                                             shape.cur_style.color = Some(hex);
                                         }
@@ -914,6 +939,9 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                         }
                         if name.as_ref() == "a:rPr" {
                             in_rpr = false;
+                        }
+                        if name.as_ref() == "a:solidFill" {
+                            in_solid_fill = false;
                         }
                         if name.as_ref() == "a:br" {
                             if let Some(shape) = current_shape.as_mut() {
@@ -1062,6 +1090,9 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     let k = scale.text_factor();
                                     let onto = |v: u32| ((v as f64) * k).round().max(1.0) as u32;
                                     chart.text_size = chart.text_size.map(onto);
+                                    // A bare pie's inset is a fixed length
+                                    // on the page, so it scales like text.
+                                    chart.pie_inset = ((k - 1.0).abs() > 1e-6).then_some(super::chart::ChartData::PIE_INSET * k);
                                     if let Some(t) = chart.title.as_mut() {
                                         t.size = t.size.map(onto);
                                     }

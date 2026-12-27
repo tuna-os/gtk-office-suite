@@ -17,6 +17,9 @@ Highlights:
 * Find rooms to discuss your favorite topics, or talk privately to people, securely thanks to
   end-to-end encryption
 * Send rich formatted messages, files, voice messages, polls, or your current location
+* Share files from GNOME Files with "Share in Mandelbrot", which always asks for the room (needs
+  nautilus-python; with the Flatpak, copy
+  [the extension](data/nautilus/mandelbrot-nautilus.py) by hand)
 * Reply to specific messages — in the room or in threads — react with emoji, edit or remove messages
 * View images, and play audio and video directly in the conversation
 * See who has read messages, and who is typing
@@ -29,6 +32,7 @@ New in Mandelbrot (see [docs/FEATURES.md](docs/FEATURES.md) for details):
 * **Simplified sliding sync** (MSC4186) with automatic classic-sync fallback
 * **QR code login** (MSC4108) — sign in by scanning, or link a new device
 * **Threads** (MSC3440) with an adaptive thread panel
+* **Pinned messages** — list them, jump to one, pin and unpin
 * **Polls** (MSC3381) — create, vote, end
 * **Voice messages** (MSC3245) — record and send
 
@@ -48,8 +52,21 @@ Never post account credentials or API keys in issues or pull requests.
 ## Installation
 
 Mandelbrot is not on [FlatPark](https://flatpark.org) yet; its listing there is planned. TunaOS
-no longer uses its old `tuna-os` Flatpak remote (`tunaos.org/flatpak`), so this README no longer
-points at it. Until the FlatPark listing lands, build the Flatpak from source:
+no longer uses its old `tuna-os` Flatpak remote (`tunaos.org/flatpak`). Until the FlatPark
+listing lands, download the `.flatpak` file for your architecture from the newest `mandelbrot-v*`
+release that is not marked **Pre-release** on the
+[Releases page](https://github.com/tuna-os/gtk-office-suite/releases) and install it:
+
+```sh
+flatpak install --user ./org.tunaos.mandelbrot-$(uname -m).flatpak
+```
+
+An install from the file does not update itself, so check that page for newer releases.
+
+**Builds from the old `tuna-os` remote (14.1.1) are out of date and lack security fixes. Replace
+them:** see [below](#installation-troubleshooting).
+
+Alternatively, build the Flatpak from source:
 
 ```sh
 git clone https://github.com/tuna-os/gtk-office-suite && cd gtk-office-suite/mandelbrot
@@ -67,9 +84,10 @@ Builds work on **x86_64** and **aarch64** (64-bit ARM).
 
 ### Installation troubleshooting
 
-**Installed earlier from the `tuna-os` remote?** That install keeps its remote while the remote
-is still served. To move off it, uninstall (`flatpak uninstall --user org.tunaos.mandelbrot`;
-your data in `~/.var/app/org.tunaos.mandelbrot` stays), then install as above.
+**Installed earlier from the `tuna-os` remote?** That build is out of date, lacks security fixes,
+and `flatpak update` does not bring the new release. Uninstall it
+(`flatpak uninstall org.tunaos.mandelbrot`; your data in `~/.var/app/org.tunaos.mandelbrot`
+stays), then install as above.
 
 **The `org.gnome.Platform` runtime is not found.** Add Flathub to the same installation, then
 install again:

@@ -6,7 +6,7 @@ name: Render parity
 #   Tier A  in-app render dump through GTK's own GSK pipeline (every run)
 #   Tier B  the app under GTK Broadway, screenshotted by headless Chromium
 #           (every run)
-#   Tier C  the shipped Flatpak in a GNOME Wayland VM (nightly + manual)
+#   Tier C  the shipped Flatpak in a GNOME Wayland VM (nightly, or by request on main)
 #
 # Everything an agent or reviewer needs comes out of this workflow, with
 # no human looking at screenshots:
@@ -24,31 +24,34 @@ on:
   # (the scope steps below), so marking it ready has to start the run that
   # renders it. Not `labeled`: bots label pull requests all day, and each
   # label would cancel a running render. A `render-ci` label takes effect on
-  # the next push, or dispatch the workflow on the branch.
+  # the next push.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   schedule:
     - cron: '30 3 * * *'
-  workflow_dispatch:
-    inputs:
-      vm:
-        description: Also run Tier C (Flatpak in a GNOME VM)
-        type: boolean
-        default: false
+  # By hand, always main's copy (#1690):
+  #   gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=render-parity
+  # and add -F "client_payload[vm]=true" to run Tier C too.
+  repository_dispatch:
+    types: [render-parity]
 
 # A newer push to main supersedes a render of an older main commit: the newer
 # run renders every app and syncs the issues itself. Week to 2026-12-09: 22
 # of 37 completed main push runs were still running when the next push
 # landed (~1,400 runner-minutes). The group carries the event, so a push never
-# cancels the nightly or a dispatch.
+# cancels the nightly or a requested run.
 concurrency:
   group: render-parity-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 permissions:
   contents: read
+
+env:
+  # docker/build-push-action uploads a build record on every build (#3116).
+  DOCKER_BUILD_RECORD_RETENTION_DAYS: 7
 
 jobs:
   # Which apps a pull request can change the rendering of: each app's crate
@@ -57,7 +60,7 @@ jobs:
   # (tools/render-lab/real_scope.py, the scope render-real.yml uses). Only
   # those apps get lab jobs; a docs-only change starts none, and a
   # Decks-only change does not render Letters and Tables, which would render
-  # as on main. Push to main, the schedule and a dispatch render every app.
+  # as on main. Push to main, the schedule and a requested run render every app.
   scope:
     name: Render scope
     runs-on: ubuntu-24.04
@@ -103,13 +106,13 @@ jobs:
           echo "apps=$apps" | tee -a "$GITHUB_OUTPUT"
           echo "Apps rendered in this run: \`$apps\` (tools/render-lab/real_scope.py)." >> "$GITHUB_STEP_SUMMARY"
 
-  # One job per app in scope, in parallel: each builds only its own app,
-  # renders its fixtures, and gates on its own verdicts (the ratchet in
-  # run.sh). The combine job below turns their outputs into one report, PR
+  # Two jobs per app in scope, in parallel (#3121): each builds only its
+  # app, renders its half of the fixtures (tools/render-lab/shards.py), and
+  # gates on those verdicts (the ratchet in run.sh). The combine job below turns their outputs into one report, PR
   # comment, proposed baseline and issue sync, and is the verdict: it runs
   # on every pull request and fails when a lab in scope did not succeed.
   lab:
-    name: Render lab (${{ matrix.app }})
+    name: Render lab (${{ matrix.app }} ${{ matrix.shard }}/2)
     needs: scope
     if: needs.scope.outputs.apps != '[]'
     runs-on: ubuntu-24.04
@@ -118,6 +121,7 @@ jobs:
       fail-fast: false
       matrix:
         app: ${{ fromJSON(needs.scope.outputs.apps) }}
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -158,10 +162,11 @@ jobs:
         env:
           CONTAINER_ENGINE: docker
           APP: ${{ matrix.app }}
+          RENDER_LAB_SHARD: ${{ matrix.shard }}/2
         run: tools/render-lab/run.sh --app "$APP"
 
       - name: Save cargo cache
-        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: matrix.shard == 1 && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
         with:
           path: |
@@ -173,7 +178,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: render-lab-${{ matrix.app }}
+          name: render-lab-${{ matrix.app }}-${{ matrix.shard }}
           path: |
             render-lab-out/${{ matrix.app }}/*/*.png
             render-lab-out/${{ matrix.app }}/*/lo-*.txt
@@ -254,35 +259,60 @@ jobs:
       # Merging them into one directory lost the app level, the compare
       # found nothing, and the report came out empty but green.
       #
-      # Each app is downloaded by name straight into render-lab-out/<app>.
+      # Each app's two shards are downloaded by name straight into
+      # render-lab-out/<app>.
       # A `pattern:` download is not safe here: since download-artifact v5,
       # a pattern that matches exactly one artifact is extracted flat into
       # `path` with no <artifact-name>/ level, so on a run where only one lab
       # uploaded, its fixtures would land at the top and the app would drop
       # out of the report. A lab that uploaded nothing leaves its download
       # failed (continue-on-error) and is named by the check below.
-      - name: Download captures (letters)
+      - name: Download captures (letters 1/2)
         if: steps.inscope.outputs.letters == 'true'
         continue-on-error: true
         uses: actions/download-artifact@v8.0.2
         with:
-          name: render-lab-letters
+          name: render-lab-letters-1
           path: render-lab-out/letters
 
-      - name: Download captures (tables)
+      - name: Download captures (letters 2/2)
+        if: steps.inscope.outputs.letters == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: render-lab-letters-2
+          path: render-lab-out/letters
+
+      - name: Download captures (tables 1/2)
         if: steps.inscope.outputs.tables == 'true'
         continue-on-error: true
         uses: actions/download-artifact@v8.0.2
         with:
-          name: render-lab-tables
+          name: render-lab-tables-1
           path: render-lab-out/tables
 
-      - name: Download captures (decks)
+      - name: Download captures (tables 2/2)
+        if: steps.inscope.outputs.tables == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: render-lab-tables-2
+          path: render-lab-out/tables
+
+      - name: Download captures (decks 1/2)
         if: steps.inscope.outputs.decks == 'true'
         continue-on-error: true
         uses: actions/download-artifact@v8.0.2
         with:
-          name: render-lab-decks
+          name: render-lab-decks-1
+          path: render-lab-out/decks
+
+      - name: Download captures (decks 2/2)
+        if: steps.inscope.outputs.decks == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: render-lab-decks-2
           path: render-lab-out/decks
 
       - name: Check every app's captures arrived
@@ -323,7 +353,8 @@ jobs:
             python3 tools/render-lab/fixtures.py render-lab-out/fixtures >/dev/null &&
             python3 tools/render-lab/edit_journeys.py render-lab-out/fixtures --manifest-only &&
             python3 tools/render-lab/compare.py render-lab-out/fixtures render-lab-out $APP_ARGS \
-              --baseline tools/render-lab/baseline.json --propose render-lab-out/baseline.proposed.json
+              --baseline tools/render-lab/baseline.json --propose render-lab-out/baseline.proposed.json \
+              --require-captures
             status=$?
             # The pixel scoreboard, worst fixture first, whatever the ratchet said.
             python3 tools/render-lab/pixel_diff.py render-lab-out $APP_ARGS --overlay \
@@ -736,7 +767,7 @@ jobs:
 
   flatpak:
     name: Flatpak bundle (${{ matrix.app }})
-    if: github.event_name == 'schedule' || inputs.vm
+    if: github.event_name == 'schedule' || github.event.client_payload.vm
     runs-on: ubuntu-24.04
     timeout-minutes: 40  # ~2x the slowest recent success (nightly: 4-19 min per app)
     container:
@@ -779,7 +810,7 @@ jobs:
   # here; the cache is keyed on the tag, so a release is built once.
   flatpak-prior:
     name: Prior-release bundle (${{ matrix.app }})
-    if: github.event_name == 'schedule' || inputs.vm
+    if: github.event_name == 'schedule' || github.event.client_payload.vm
     runs-on: ubuntu-24.04
     timeout-minutes: 40  # ~2x the slowest recent success (nightly: 4-19 min per app)
     container:

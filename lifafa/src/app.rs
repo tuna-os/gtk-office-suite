@@ -92,6 +92,7 @@ mod model_new;
 mod move_tag;
 mod msg;
 mod navigation;
+mod new_mail_policy;
 mod notifications;
 mod outbox;
 mod outgoing;
@@ -134,6 +135,7 @@ mod smart;
 mod snooze;
 mod split_reply;
 mod sweep;
+mod sweep_show;
 mod tags;
 #[cfg(test)]
 mod test_support;
@@ -159,8 +161,8 @@ pub(crate) use accounts::finish_keyring_writes;
 pub(crate) use model::AppModel;
 pub(crate) use msg::AppMsg;
 pub(crate) use uri_queue::{
-    is_message_file, queue_attach_files, queue_mailto, queue_message_file, queue_mid,
-    queue_start_view,
+    is_calendar_file, is_message_file, queue_attach_files, queue_calendar_file, queue_mailto,
+    queue_message_file, queue_mid, queue_start_view,
 };
 
 use attachments::schedule_download_prune;

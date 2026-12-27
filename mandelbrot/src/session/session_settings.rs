@@ -44,6 +44,18 @@ pub(crate) struct StoredSessionSettings {
     )]
     typing_enabled: bool,
 
+    /// Whether the user's online status is shared for this session.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    share_presence_enabled: bool,
+
+    /// Whether to ask the homeserver for previews of the links in unencrypted
+    /// rooms.
+    #[serde(
+        default = "ruma::serde::default_true",
+        skip_serializing_if = "ruma::serde::is_true"
+    )]
+    url_previews_enabled: bool,
+
     /// The limit of the media cache, in MiB.
     #[serde(
         default = "default_media_cache_limit_mib",
@@ -97,6 +109,8 @@ impl Default for StoredSessionSettings {
             notifications_enabled: true,
             public_read_receipts_enabled: true,
             typing_enabled: true,
+            share_presence_enabled: false,
+            url_previews_enabled: true,
             media_cache_limit_mib: DEFAULT_MEDIA_CACHE_LIMIT_MIB,
             sections_expanded: Default::default(),
             space_path: Default::default(),
@@ -132,6 +146,13 @@ mod imp {
         /// Whether typing notifications are enabled for this session.
         #[property(get = Self::typing_enabled, set = Self::set_typing_enabled, explicit_notify, default = true)]
         typing_enabled: PhantomData<bool>,
+        /// Whether the user's online status is shared for this session.
+        #[property(get = Self::share_presence_enabled, set = Self::set_share_presence_enabled, explicit_notify)]
+        share_presence_enabled: PhantomData<bool>,
+        /// Whether to ask the homeserver for previews of the links in
+        /// unencrypted rooms.
+        #[property(get = Self::url_previews_enabled, set = Self::set_url_previews_enabled, explicit_notify, default = true)]
+        url_previews_enabled: PhantomData<bool>,
         /// The limit of the media cache, in MiB.
         #[property(get = Self::media_cache_limit_mib, set = Self::set_media_cache_limit_mib, explicit_notify, default = DEFAULT_MEDIA_CACHE_LIMIT_MIB)]
         media_cache_limit_mib: PhantomData<u32>,
@@ -197,6 +218,40 @@ mod imp {
             self.obj().notify_typing_enabled();
         }
 
+        /// Whether the user's online status is shared for this session.
+        fn share_presence_enabled(&self) -> bool {
+            self.stored_settings.borrow().share_presence_enabled
+        }
+
+        /// Set whether the user's online status is shared for this session.
+        fn set_share_presence_enabled(&self, enabled: bool) {
+            if self.share_presence_enabled() == enabled {
+                return;
+            }
+
+            self.stored_settings.borrow_mut().share_presence_enabled = enabled;
+            session_list_settings().save();
+            self.obj().notify_share_presence_enabled();
+        }
+
+        /// Whether to ask the homeserver for previews of the links in
+        /// unencrypted rooms.
+        fn url_previews_enabled(&self) -> bool {
+            self.stored_settings.borrow().url_previews_enabled
+        }
+
+        /// Set whether to ask the homeserver for previews of the links in
+        /// unencrypted rooms.
+        fn set_url_previews_enabled(&self, enabled: bool) {
+            if self.url_previews_enabled() == enabled {
+                return;
+            }
+
+            self.stored_settings.borrow_mut().url_previews_enabled = enabled;
+            session_list_settings().save();
+            self.obj().notify_url_previews_enabled();
+        }
+
         /// The limit of the media cache, in MiB.
         fn media_cache_limit_mib(&self) -> u32 {
             self.stored_settings.borrow().media_cache_limit_mib
@@ -259,6 +314,25 @@ impl SessionSettings {
         obj
     }
 
+    /// Set whether to ask the homeserver for previews of links, without
+    /// saving it: the tests have no application.
+    #[cfg(test)]
+    pub(crate) fn set_url_previews_enabled_for_tests(&self, enabled: bool) {
+        self.imp().stored_settings.borrow_mut().url_previews_enabled = enabled;
+        self.notify_url_previews_enabled();
+    }
+
+    /// Set whether the user's online status is shared, without saving it: the
+    /// tests have no application.
+    #[cfg(test)]
+    pub(crate) fn set_share_presence_enabled_for_tests(&self, enabled: bool) {
+        self.imp()
+            .stored_settings
+            .borrow_mut()
+            .share_presence_enabled = enabled;
+        self.notify_share_presence_enabled();
+    }
+
     /// The stored settings.
     pub(crate) fn stored_settings(&self) -> StoredSessionSettings {
         self.imp().stored_settings.borrow().clone()
@@ -307,6 +381,10 @@ impl SessionSettings {
 
     /// Set whether the section with the given name is expanded.
     pub(crate) fn set_section_expanded(&self, section_name: SidebarSectionName, expanded: bool) {
+        if self.is_section_expanded(section_name) == expanded {
+            return;
+        }
+
         self.imp()
             .stored_settings
             .borrow_mut()
@@ -423,4 +501,31 @@ impl From<MediaPreviewsGlobalSetting> for MediaPreviews {
 /// The session list settings of the application.
 fn session_list_settings() -> SessionListSettings {
     Application::default().session_list().settings()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sharing one's presence is opt-in, for existing sessions too.
+    #[test]
+    fn presence_is_not_shared_unless_stored() {
+        let settings: StoredSessionSettings =
+            serde_json::from_str(r#"{"version":1}"#).expect("settings are valid");
+        assert!(!settings.share_presence_enabled);
+        assert!(!StoredSessionSettings::default().share_presence_enabled);
+    }
+
+    /// The choice to share one's presence survives a restart.
+    #[test]
+    fn sharing_presence_is_stored() {
+        let settings = StoredSessionSettings {
+            share_presence_enabled: true,
+            ..Default::default()
+        };
+        let stored = serde_json::to_string(&settings).expect("settings are serializable");
+        let restored: StoredSessionSettings =
+            serde_json::from_str(&stored).expect("settings are valid");
+        assert!(restored.share_presence_enabled);
+    }
 }

@@ -21,6 +21,27 @@ impl Connection {
         zbus::block_on(zbus::Connection::session()).map(Self)
     }
 
+    /// The session bus, with every method call given up on after `timeout`
+    /// (it then fails with an `InputOutput` error of kind `TimedOut`). A zbus
+    /// call has none of its own, so a peer that never answers would hold the
+    /// calling thread for good (#691).
+    pub(crate) fn session_with_timeout(timeout: std::time::Duration) -> zbus::Result<Self> {
+        zbus::block_on(async {
+            zbus::connection::Builder::session()
+                .method_timeout(timeout)
+                .build()
+                .await
+        })
+        .map(Self)
+    }
+
+    /// Wrap an existing `zbus::Connection` (used by tests on an in-process
+    /// peer bus).
+    #[cfg(test)]
+    pub(crate) fn from_zbus(conn: zbus::Connection) -> Self {
+        Self(conn)
+    }
+
     /// The async connection underneath, for a call made inside
     /// [`zbus::block_on`] on this thread.
     pub(crate) fn inner(&self) -> &zbus::Connection {

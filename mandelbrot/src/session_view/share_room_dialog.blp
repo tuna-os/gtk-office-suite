@@ -1,0 +1,117 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $ShareRoomDialog: Adw.Dialog {
+  title: _("Share to Chat");
+  content-width: 380;
+  content-height: 620;
+  focus-widget: search_entry;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {}
+
+    [top]
+    Adw.Clamp {
+      child: Gtk.Box {
+        orientation: vertical;
+        spacing: 12;
+        margin-start: 12;
+        margin-end: 12;
+        margin-bottom: 6;
+
+        Gtk.Label file_name {
+          ellipsize: middle;
+
+          styles [
+            "dimmed",
+          ]
+        }
+
+        Gtk.SearchEntry search_entry {
+          placeholder-text: _("Search rooms");
+          changed => $search_changed() swapped;
+          activate => $choose_first_room() swapped;
+          stop-search => $cancel() swapped;
+
+          accessibility {
+            label: _("Search rooms");
+          }
+        }
+      };
+    }
+
+    content: Gtk.Stack stack {
+      Gtk.StackPage {
+        name: "rooms";
+
+        child: Gtk.ScrolledWindow {
+          hscrollbar-policy: never;
+
+          child: Adw.ClampScrollable {
+            child: Gtk.ListView list_view {
+              single-click-activate: true;
+              tab-behavior: item;
+              activate => $choose_room() swapped;
+
+              accessibility {
+                label: _("Rooms");
+              }
+
+              factory: Gtk.BuilderListItemFactory {
+                template Gtk.ListItem {
+                  accessible-label: bind template.item as <$Room>.display-name;
+
+                  child: Gtk.Box {
+                    spacing: 12;
+                    margin-top: 6;
+                    margin-bottom: 6;
+
+                    $Avatar {
+                      size: 32;
+                      data: bind template.item as <$Room>.avatar-data;
+                      watched-room: bind template.item as <$Room>;
+                      watched-safety-setting: invite-avatars;
+                      accessible-role: presentation;
+                    }
+
+                    Gtk.Label {
+                      xalign: 0.0;
+                      hexpand: true;
+                      ellipsize: end;
+                      label: bind template.item as <$Room>.display-name;
+                    }
+                  };
+                }
+              };
+
+              styles [
+                "navigation-sidebar",
+              ]
+            };
+          };
+        };
+      }
+
+      Gtk.StackPage {
+        name: "no-results";
+
+        child: Adw.StatusPage {
+          icon-name: "system-search-symbolic";
+          title: _("No Rooms Found");
+          description: _("No rooms matching the search were found");
+        };
+      }
+
+      Gtk.StackPage {
+        name: "no-rooms";
+
+        child: Adw.StatusPage {
+          icon-name: "empty-page";
+          title: _("No Rooms");
+          description: _("There is no room where you can send this file");
+        };
+      }
+    };
+  };
+}

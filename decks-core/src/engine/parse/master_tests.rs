@@ -193,6 +193,20 @@ fn master_parse_background_without_shapes() {
 }
 
 #[test]
+fn master_parse_empty_background_does_not_capture_shape_fill() {
+    let xml = r##"<p:sldMaster xmlns:p="x" xmlns:a="y"><p:cSld><p:bg/><p:spTree>
+        <p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="95250" cy="95250"/></a:xfrm>
+          <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr></p:sp>
+        </p:spTree></p:cSld></p:sldMaster>"##;
+    let (background, shapes) = parse_master_shapes(xml);
+    assert_eq!(background, None);
+    assert!(matches!(
+        shapes.as_slice(),
+        [SlideObject::Shape { style, .. }] if style.fill == Some(crate::engine::shape::Color(0xFF, 0x00, 0x00))
+    ));
+}
+
+#[test]
 fn master_parse_text_box_shape() {
     let xml = r##"<p:sldMaster xmlns:p="x" xmlns:a="y"><p:cSld><p:spTree>
 <p:sp><p:spPr><a:xfrm><a:off x="19050" y="28575"/><a:ext cx="190500" cy="95250"/></a:xfrm></p:spPr>
@@ -307,6 +321,14 @@ fn master_trailing_empty_paragraph_adds_no_line() {
     assert_eq!(text, "Only line");
 }
 
+#[test]
+fn master_empty_text_element_does_not_capture_whitespace_between_runs() {
+    let (text, runs) = text_and_runs(&master_with(
+        "<a:p><a:r><a:t/></a:r> <a:r><a:t>text</a:t></a:r></a:p>",
+    ));
+    assert_eq!(text, "text");
+    assert_eq!(runs.len(), 1);
+}
 
 /// A master's or layout's text box keeps its paragraphs' look and its
 /// body's, as a slide's does: a right-aligned classification label
@@ -336,6 +358,114 @@ fn a_masters_text_box_keeps_its_paragraphs_alignment() {
         }
         other => panic!("expected the label alone, got {other:?}"),
     }
+}
+
+/// A master text box's run names its own typeface (`a:latin`): the
+/// classification label of the PSC deck (#1393) is Calibri on a master whose
+/// body font is another, and drawn in the body font it was 18% wider and
+/// wrapped onto two lines where Impress sets one.
+#[test]
+fn a_masters_text_run_keeps_its_own_typeface() {
+    let xml = r##"<p:sldMaster xmlns:p="x" xmlns:a="y"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="10" name="TextBox 9"/><p:cNvSpPr txBox="1"/><p:nvPr userDrawn="1"/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1974850" cy="182880"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+          <p:txBody><a:bodyPr/><a:lstStyle/>
+          <a:p><a:r><a:rPr lang="en-CA" sz="1200"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri" pitchFamily="34" charset="0"/></a:rPr><a:t>NON CLASSIFIÉ</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sldMaster>"##;
+    let (_, shapes) = parse_master_shapes(xml);
+    match &shapes[..] {
+        [SlideObject::TextBox { runs, .. }] => {
+            assert_eq!(runs[0].style.font_family.as_deref(), Some("Calibri"));
+            assert_eq!(runs[0].style.color.as_deref(), Some("000000"), "the colour still reads");
+        }
+        other => panic!("expected the label alone, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_masters_text_run_highlight_keeps_its_text_colour() {
+    let xml = r##"<p:sldMaster xmlns:p="x" xmlns:a="y"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="10" name="TextBox"/><p:cNvSpPr txBox="1"/><p:nvPr userDrawn="1"/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="95250"/></a:xfrm></p:spPr>
+          <p:txBody><a:p>
+            <a:r><a:rPr><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:rPr><a:t>plain </a:t></a:r>
+            <a:r><a:rPr><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:highlight><a:srgbClr val="B2E0F1"/></a:highlight></a:rPr><a:t>marked </a:t></a:r>
+            <a:r><a:rPr><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:highlight><a:schemeClr val="accent1"/></a:highlight></a:rPr><a:t>themed</a:t></a:r>
+          </a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sldMaster>"##;
+    let (_, shapes) = parse_master_shapes(xml);
+    let runs = match &shapes[..] {
+        [SlideObject::TextBox { runs, .. }] => runs,
+        other => panic!("expected the text box, got {other:?}"),
+    };
+    let looks: Vec<_> = runs
+        .iter()
+        .map(|r| {
+            (
+                r.text.as_str(),
+                r.style.color.as_deref(),
+                r.style.highlight_color.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        looks,
+        [
+            ("plain ", Some("000000"), None),
+            ("marked ", Some("000000"), Some("b2e0f1")),
+            ("themed", Some("000000"), Some("4472c4")),
+        ]
+    );
+}
+
+#[test]
+fn a_masters_run_without_run_properties_does_not_inherit_highlight() {
+    let (_, runs) = text_and_runs(&master_with(
+        r#"<a:p><a:r><a:rPr><a:highlight><a:srgbClr val="B2E0F1"/></a:highlight></a:rPr><a:t>marked </a:t></a:r>
+            <a:r><a:t>plain</a:t></a:r></a:p>"#,
+    ));
+    assert_eq!(runs[0].style.highlight_color.as_deref(), Some("b2e0f1"));
+    assert_eq!(runs[1].style.highlight_color, None);
+    assert!(!runs[1].style.highlight);
+}
+
+#[test]
+fn a_masters_run_without_run_properties_uses_paragraph_default_highlight() {
+    let (_, runs) = text_and_runs(&master_with(
+        r#"<a:p><a:pPr><a:defRPr><a:highlight><a:srgbClr val="B2E0F1"/></a:highlight></a:defRPr></a:pPr>
+            <a:r><a:t>default marked</a:t></a:r></a:p>"#,
+    ));
+    assert!(runs[0].style.highlight);
+    assert_eq!(runs[0].style.highlight_color.as_deref(), Some("b2e0f1"));
+}
+
+#[test]
+fn a_masters_empty_solid_fill_does_not_colour_a_highlight_as_text() {
+    let (_, runs) = text_and_runs(&master_with(
+        r#"<a:p><a:r><a:rPr><a:solidFill/><a:highlight><a:srgbClr val="B2E0F1"/></a:highlight></a:rPr><a:t>marked</a:t></a:r></a:p>"#,
+    ));
+    assert_eq!(runs[0].style.color, None);
+    assert_eq!(runs[0].style.highlight_color.as_deref(), Some("b2e0f1"));
+}
+
+#[test]
+fn a_masters_empty_run_properties_do_not_colour_a_later_shape_run() {
+    let xml = r##"<p:sldMaster xmlns:p="x" xmlns:a="y"><p:cSld><p:spTree>
+        <p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="190500" cy="95250"/></a:xfrm></p:spPr>
+          <p:txBody><a:p><a:r><a:rPr/><a:t>first</a:t></a:r></a:p></p:txBody></p:sp>
+        <p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="190500" cy="95250"/></a:xfrm>
+          <a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr>
+          <p:txBody><a:p><a:r><a:t>second</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sldMaster>"##;
+    let (_, shapes) = parse_master_shapes(xml);
+    let runs = match &shapes[..] {
+        [
+            SlideObject::TextBox { .. },
+            SlideObject::TextBox { runs, .. },
+        ] => runs,
+        other => panic!("expected two text boxes, got {other:?}"),
+    };
+    assert_eq!(runs[0].style.color, None);
 }
 
 /// A hidden shape on a master (`p:cNvPr hidden="1"`: think-cell's data

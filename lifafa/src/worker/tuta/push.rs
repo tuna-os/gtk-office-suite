@@ -156,9 +156,16 @@ fn push_loop(
             continue;
         }
         let started = Instant::now();
-        let ended = match executable.clone().map_or_else(|| locate_helper(SPEC), Ok) {
-            Ok(executable) => watch_once(client, &executable, tx),
-            Err(e) => RunEnd::Stopped(e.code),
+        let ended = if client.is_sessionless() {
+            match client.watch(std::path::Path::new(""), "watch") {
+                Ok(_) => unreachable!("sessionless watch never succeeds"),
+                Err(e) => RunEnd::Stopped(e.code),
+            }
+        } else {
+            match executable.clone().map_or_else(|| locate_helper(SPEC), Ok) {
+                Ok(executable) => watch_once(client, &executable, tx),
+                Err(e) => RunEnd::Stopped(e.code),
+            }
         };
         let code = match ended {
             RunEnd::WorkerGone => return,

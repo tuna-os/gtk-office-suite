@@ -142,6 +142,21 @@ template $CallView: Adw.Bin {
           }
         }
 
+        Gtk.Button compact_button {
+          valign: center;
+          icon-name: "window-new-symbolic";
+          tooltip-text: _("Move to Small Window");
+          clicked => $compact_clicked() swapped;
+
+          styles [
+            "flat",
+          ]
+
+          accessibility {
+            label: _("Move to Small Window");
+          }
+        }
+
         Gtk.Image encryption_icon {
           valign: center;
           icon-name: "channel-secure-symbolic";

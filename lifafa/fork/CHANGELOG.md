@@ -7,6 +7,34 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Added: use a Tuta account from GNOME Online Accounts** (#3428). When GNOME
+  Online Accounts exports `org.gnome.OnlineAccounts.TunaTuta`, Lifafa offers
+  the account for import and forwards its mail operations through `goa-daemon`
+  over D-Bus without reading credentials or a keyring session. Streaming
+  `watch` is not exposed on that interface, so GOA-backed Tuta accounts fall
+  back to the existing polling cadence. One D-Bus connection serves the
+  account's requests, and a call `goa-daemon` never answers fails with
+  `timeout` after the helper's 100 s limit. Tuta accounts added directly in
+  Lifafa and environments without the interface behave unchanged.
+
+- **Fix: a message clicked while many are being tagged** opens ahead of the
+  queued chunks, and a Tuta account takes each chunk's labels in batches of
+  50, with one notice if the helper refuses.
+
+- **Changed: how a PDF signature is made** (#3397). A signed PDF now has an
+  `ETSI.CAdES.detached` signature that names its certificate in a signed
+  attribute. gpgsm still picks and checks the certificate, and gpg-agent
+  still holds the key. Each PDF is signed twice, so a smartcard that asks
+  for its PIN every time asks twice.
+
+- **Added: join a Matrix call from the calendar** (#3283). An event with a
+  link to a Matrix room (`matrix:` or matrix.to) has **Join Meeting**. It
+  opens the room's call screen in Mandelbrot, where you choose the camera
+  and microphone before joining. If you are only invited to the room, it
+  opens the invitation instead. Without Mandelbrot the link opens as any
+  other. An event that also links to Zoom, Meet or a similar service still
+  joins there.
+
 - **Added: dictate a quick reply** (#3040). With **Dictate quick replies**
   on in Settings → Privacy (it is off by default), the Quick Reply window
   has a microphone button. The recording goes to an OpenAI-compatible

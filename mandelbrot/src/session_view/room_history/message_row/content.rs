@@ -498,10 +498,7 @@ trait MessageContentContainer: ChildPropertyExt {
             }
             MediaMessage::File(file) => {
                 let widget = self.child_or_default::<MessageFile>();
-
-                let media_message = MediaMessage::from(file);
-                widget.set_filename(Some(media_message.display_name()));
-                widget.set_format(format);
+                widget.set_file_message(file, room, format, cache_key);
             }
             MediaMessage::Image(image) => {
                 let widget = self.child_or_default::<MessageVisualMedia>();

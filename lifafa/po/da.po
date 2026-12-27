@@ -801,15 +801,25 @@ msgstr "Tøm »{name}«?"
 msgid "Empty"
 msgstr "Tøm"
 
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
-msgstr[0] "{count} meddelelse slettes fra serveren. Dette kan ikke fortrydes."
-msgstr[1] "{count} meddelelser slettes fra serveren. Dette kan ikke fortrydes."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
+msgstr[0] ""
+"{count} meddelelse slettes fra serveren.\n"
+"Dette kan ikke fortrydes."
+msgstr[1] ""
+"{count} meddelelser slettes fra serveren.\n"
+"Dette kan ikke fortrydes."
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
-msgstr "Alle meddelelser i den slettes fra serveren. Dette kan ikke fortrydes."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
+msgstr ""
+"Alle meddelelser i den slettes fra serveren.\n"
+"Dette kan ikke fortrydes."
 
 msgid "Empty Trash in Every Account?"
 msgstr "Tøm papirkurven på alle konti?"
@@ -818,13 +828,16 @@ msgid "Empty Junk in Every Account?"
 msgstr "Tøm spammappen på alle konti?"
 
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
-msgstr "Alle meddelelser i dem slettes fra serveren. Dette kan ikke fortrydes."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
+msgstr ""
+"Alle meddelelser i dem slettes fra serveren.\n"
+"Dette kan ikke fortrydes."
 
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "{account}: {count} meddelelse"
-msgstr[1] "{account}: {count} meddelelser"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{count} meddelelse"
+msgstr[1] "{count} meddelelser"
 
 msgid ""
 "The forward of filter {rule} was refused. The message stays where it is and "
@@ -1894,12 +1907,6 @@ msgid "Snooze until"
 msgstr "Udskyd til"
 
 #, fuzzy
-msgid "One message could not be changed on the server."
-msgid_plural "{n} messages could not be changed on the server."
-msgstr[0] "Én meddelelse kunne ikke kopieres til {account}: {error}"
-msgstr[1] "{n} meddelelser kunne ikke kopieres til {account}: {error}"
-
-#, fuzzy
 msgid "Marking one message as read…"
 msgid_plural "Marking messages as read: {done} of {n}…"
 msgstr[0] "markerede {n} meddelelse som læst"
@@ -1923,11 +1930,58 @@ msgid_plural "Removing the star from messages: {done} of {n}…"
 msgstr[0] "Opret filter fra meddelelse…"
 msgstr[1] "Opret filter fra meddelelse…"
 
+#, fuzzy
+msgid "Moving one message to {folder}…"
+msgid_plural "Moving messages to {folder}: {done} of {n}…"
+msgstr[0] "Flytter én meddelelse til {account}…"
+msgstr[1] "Flytter {n} meddelelser til {account}…"
+
+#, fuzzy
+msgid "Erasing one message…"
+msgid_plural "Erasing messages: {done} of {n}…"
+msgstr[0] "Sender {n} meddelelse…"
+msgstr[1] "Sender {n} meddelelser…"
+
+#, fuzzy
+msgid "Adding the tag {tag} to one message…"
+msgid_plural "Adding the tag {tag} to messages: {done} of {n}…"
+msgstr[0] "Opret filter fra meddelelse…"
+msgstr[1] "Opret filter fra meddelelse…"
+
+#, fuzzy
+msgid "Removing the tag {tag} from one message…"
+msgid_plural "Removing the tag {tag} from messages: {done} of {n}…"
+msgstr[0] "Opret filter fra meddelelse…"
+msgstr[1] "Opret filter fra meddelelse…"
+
+#, fuzzy
+msgid "One message could not be changed on the server."
+msgid_plural "{n} messages could not be changed on the server."
+msgstr[0] "Én meddelelse kunne ikke kopieres til {account}: {error}"
+msgstr[1] "{n} meddelelser kunne ikke kopieres til {account}: {error}"
+
+#, fuzzy
+msgid "One message could not be moved on the server."
+msgid_plural "{n} messages could not be moved on the server."
+msgstr[0] "Én meddelelse kunne ikke kopieres til {account}: {error}"
+msgstr[1] "{n} meddelelser kunne ikke kopieres til {account}: {error}"
+
+#, fuzzy
+msgid "One message could not be erased on the server."
+msgid_plural "{n} messages could not be erased on the server."
+msgstr[0] "Én meddelelse kunne ikke kopieres til {account}: {error}"
+msgstr[1] "{n} meddelelser kunne ikke kopieres til {account}: {error}"
+
 msgid "Could not add the event: {e}"
 msgstr "Kunne ikke tilføje begivenheden: {e}"
 
 msgid "Could not add the task: {e}"
 msgstr "Kunne ikke tilføje opgaven: {e}"
+
+#, fuzzy
+msgid "the connection to the server was restarted"
+msgstr ""
+"Forbindelsen til {account} stoppede efter en intern fejl og blev genstartet."
 
 msgid "One message could not be copied to {account}: {error}"
 msgid_plural "{n} messages could not be copied to {account}: {error}"
@@ -2322,6 +2376,9 @@ msgstr "Betroet"
 msgid "Your own key"
 msgstr "Din egen nøgle"
 
+msgid "{uid} ({id}, Sequoia)"
+msgstr ""
+
 msgid "No key was found in that file."
 msgstr "Ingen nøgle fundet i filen."
 
@@ -2367,6 +2424,52 @@ msgstr "Signeret med nøglen {id}."
 
 msgid "Import the sender’s public key to verify it."
 msgstr "Importér afsenderens offentlige nøgle for at bekræfte signaturen."
+
+#, fuzzy
+msgid "No key of yours in Sequoia’s key store opened the message."
+msgstr "Afsenderens nøgle blev hentet fra meddelelsen."
+
+msgid "no OpenPGP key for {addr}"
+msgstr "ingen OpenPGP-nøgle til {addr}"
+
+msgid "Key {id} cannot encrypt."
+msgstr ""
+
+#, fuzzy
+msgid "There is no home directory."
+msgstr "Der er ingen mappe at installere i."
+
+msgid "Sequoia’s key store has no signing key for this key."
+msgstr ""
+
+msgid ""
+"Enter the password of your OpenPGP key in Sequoia’s key store:\n"
+"{uid}\n"
+"{fingerprint}"
+msgstr ""
+
+msgid "Wrong password. Try again."
+msgstr ""
+
+#, fuzzy
+msgid "The key could not be unlocked: the password was wrong."
+msgstr "Filen kunne ikke læses: {error}"
+
+#, fuzzy
+msgid "Password:"
+msgstr "Adgangskode"
+
+#, fuzzy
+msgid "Cancelled."
+msgstr "Aflyst"
+
+#, fuzzy
+msgid "gpg-agent did not answer."
+msgstr "{name} svarede ikke: {error}"
+
+#, fuzzy
+msgid "That key is not in your keyring."
+msgstr "Nøglen findes ikke længere i din nøglering."
 
 msgid "Labeled"
 msgstr "Mærket"
@@ -4239,6 +4342,13 @@ msgstr "fjerde"
 msgid "fifth"
 msgstr "femte"
 
+#, fuzzy
+msgid "Calendar color"
+msgstr "Kalender"
+
+msgid "Not supported by {provider}"
+msgstr ""
+
 msgid "all-day"
 msgstr "heldags"
 
@@ -4305,9 +4415,21 @@ msgstr "Kunne ikke abonnere: {e}"
 msgid "Calendar files"
 msgstr "Kalenderfiler"
 
-#. Which calendar the events go to.
 msgid "Import Events"
 msgstr "Importér begivenheder"
+
+msgid "Unsubscribe from {name}?"
+msgstr "Afmeld {name}?"
+
+msgid "Its events go from here. The published calendar is not changed."
+msgstr ""
+"Begivenhederne fjernes herfra. Den offentliggjorte kalender ændres ikke."
+
+msgid "Delete {name}?"
+msgstr "Slet {name}?"
+
+msgid "The calendar and every event in it are deleted from this computer."
+msgstr "Kalenderen og alle dens begivenheder slettes fra denne computer."
 
 msgid "Could not read the file: {e}"
 msgstr "Kunne ikke læse filen: {e}"
@@ -4322,19 +4444,6 @@ msgstr[1] "Importerede {n} begivenheder i {calendar}"
 
 msgid "Could not import: {e}"
 msgstr "Kunne ikke importere: {e}"
-
-msgid "Unsubscribe from {name}?"
-msgstr "Afmeld {name}?"
-
-msgid "Its events go from here. The published calendar is not changed."
-msgstr ""
-"Begivenhederne fjernes herfra. Den offentliggjorte kalender ændres ikke."
-
-msgid "Delete {name}?"
-msgstr "Slet {name}?"
-
-msgid "The calendar and every event in it are deleted from this computer."
-msgstr "Kalenderen og alle dens begivenheder slettes fra denne computer."
 
 msgid "Previous Day"
 msgstr "Forrige dag"
@@ -4566,6 +4675,13 @@ msgstr[1] "{n} minutter"
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
 "Ved deaktivering fjernes den fra sidepanelet, og dens påmindelser stoppes."
+
+msgid "Appearance"
+msgstr "Udseende"
+
+#, fuzzy
+msgid "Dim past events"
+msgstr "Importér begivenheder"
 
 msgid "First day of the week"
 msgstr "Første dag i ugen"
@@ -5225,6 +5341,10 @@ msgstr ""
 "fingeraftryk med ejeren, og markér den som betroet under Indstillinger → "
 "OpenPGP. Send alligevel betyder, at du ikke bliver spurgt om disse nøgler "
 "igen."
+
+#, fuzzy
+msgid "OpenPGP Key"
+msgstr "OpenPGP-nøgler"
 
 msgid "Send later"
 msgstr "Send senere"
@@ -6958,6 +7078,16 @@ msgstr ""
 msgid "Status bar ({n})"
 msgstr "Statuslinje ({n})"
 
+msgid "Paste the fingerprint they gave you"
+msgstr ""
+
+#, fuzzy
+msgid "The fingerprints match."
+msgstr "Filen er tom."
+
+msgid "The fingerprints do not match. Do not trust this key."
+msgstr ""
+
 msgid "Ask Again"
 msgstr "Spørg igen"
 
@@ -6981,6 +7111,9 @@ msgstr "signerer og krypterer"
 
 msgid "signs only: no encryption subkey"
 msgstr "kun signering: ingen krypteringsundernøgle"
+
+msgid "in Sequoia’s key store"
+msgstr ""
 
 msgid "{n} more address"
 msgid_plural "{n} more addresses"
@@ -7135,6 +7268,15 @@ msgstr "Eksportér offentlig nøgle"
 
 msgid "Delete Your Key?"
 msgstr "Slet din nøgle?"
+
+#, fuzzy
+msgid ""
+"{uid} will be removed from Sequoia’s key store, secret half included, so sq "
+"loses it too. Mail encrypted to it can never be read again, unless you have "
+"a backup of the key."
+msgstr ""
+"{uid} fjernes, inklusive den private del. Mail krypteret til nøglen kan "
+"aldrig læses igen, medmindre du har en sikkerhedskopi af nøglen."
 
 msgid ""
 "{uid} will be removed, secret half included. Mail encrypted to it can never "
@@ -7555,10 +7697,6 @@ msgstr "Oversættelse"
 
 msgid "General"
 msgstr "Generelt"
-
-#. Rendered as Pango markup — a bare "&" breaks it.
-msgid "Appearance"
-msgstr "Udseende"
 
 #. The sidebar keeps the user's layout and settings; the mode only
 #. folds it, to the account rail's strip or the icon rail.
@@ -8136,6 +8274,10 @@ msgstr "Vis samlet antal meddelelser"
 
 msgid "Beside each folder's unread count."
 msgstr "Ved siden af antallet af ulæste i hver mappe."
+
+#, fuzzy
+msgid "Show unread counts on Trash and Junk"
+msgstr "Denne konto (undtagen papirkurv og spam)"
 
 msgid "Highlight only new unread mail"
 msgstr "Fremhæv kun ny ulæst mail"
@@ -8778,9 +8920,6 @@ msgstr "Kladden er ikke en OpenPGP-meddelelse."
 msgid "The draft could not be decrypted."
 msgstr "Kladden kunne ikke dekrypteres."
 
-msgid "no OpenPGP key for {addr}"
-msgstr "ingen OpenPGP-nøgle til {addr}"
-
 msgid ""
 "no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
 msgstr ""
@@ -9193,6 +9332,14 @@ msgstr ""
 msgid "Message sent, but saving to Sent failed: {e}"
 msgstr "Meddelelsen er sendt, men kunne ikke gemmes i Sendt: {e}"
 
+msgid ""
+"This server does not store tags, so they are kept on this computer only."
+msgstr "Serveren gemmer ikke mærkater, så de opbevares kun på denne computer."
+
+#, fuzzy
+msgid "Could not tag messages: {e}"
+msgstr "Kunne ikke mærke meddelelsen: {e}"
+
 msgid "Could not update message: {e}"
 msgstr "Kunne ikke opdatere meddelelsen: {e}"
 
@@ -9202,10 +9349,6 @@ msgstr "Kunne ikke opdatere meddelelsen: {e}"
 
 msgid "Could not change the star: {e}"
 msgstr "Kunne ikke ændre stjernemarkeringen: {e}"
-
-msgid ""
-"This server does not store tags, so they are kept on this computer only."
-msgstr "Serveren gemmer ikke mærkater, så de opbevares kun på denne computer."
 
 msgid "Could not tag message: {e}"
 msgstr "Kunne ikke mærke meddelelsen: {e}"
@@ -10564,3 +10707,8 @@ msgstr "Den samlede indbakke i lys tilstand"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "{account}: {count} meddelelse"
+#~ msgstr[1] "{account}: {count} meddelelser"

@@ -23,7 +23,7 @@ Three surfacing mechanisms, shared across all three apps:
    arrange/style controls; selecting cells raises format/sum affordances.
    Nothing shown until relevant, everything shown when it is.
 2. **The command palette is the power ceiling.** Ctrl+K opens a
-   GtkSearchEntry-driven palette listing *every* action with its shortcut
+   GtkSearchEntry-driven palette listing *every* enabled action with its shortcut
    (GioAction registry already exists — the palette enumerates it).
    Searchable verbs beat buried menus; this is how "powerful" coexists
    with "sleek". Also the cheapest feature-discoverability instrument we

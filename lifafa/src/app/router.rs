@@ -82,6 +82,7 @@ impl AppModel {
             | AppMsg::ToggleNotifications
             | AppMsg::StatusBarShown(..)) => self.on_notifications(msg, sender),
             msg @ (AppMsg::ShowCalendar
+            | AppMsg::ImportCalendarFile(..)
             | AppMsg::Calendar(..)
             | AppMsg::ToggleDayPanel
             | AppMsg::DayPanelFloat(..)
@@ -204,6 +205,7 @@ impl AppModel {
             | AppMsg::RowAction { .. }
             | AppMsg::Bulk { .. }
             | AppMsg::BulkComplete
+            | AppMsg::BulkSettled { .. }
             | AppMsg::MarkSpam
             | AppMsg::DeleteThread(..)
             | AppMsg::DeleteThreadConfirmed(..)
@@ -446,6 +448,7 @@ impl AppModel {
             | AppMsg::FlagsSettled { .. }
             | AppMsg::Answered { .. }
             | AppMsg::TagSettled { .. }
+            | AppMsg::TagsSettled { .. }
             | AppMsg::MovesSettled { .. }
             | AppMsg::FolderUnreadByPath { .. }
             | AppMsg::BodyHits { .. }) => self.on_events_folders(msg, sender),
@@ -478,6 +481,7 @@ impl AppModel {
             | PrefOutput::SetRememberRail(..)
             | PrefOutput::SetSeenCounts(..)
             | PrefOutput::SetMessageTotals(..)
+            | PrefOutput::SetTrashJunkUnread(..)
             | PrefOutput::SetComposeButton(..)
             | PrefOutput::SetRailDots(..)
             | PrefOutput::SetRailFold(..)

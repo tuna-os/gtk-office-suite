@@ -49,9 +49,16 @@ lower the claim's status or relax the rule.
 
 `.github/workflows/autorelease.yml` cuts a release every day at 07:41 UTC
 when `main` has changed since the last tag (a patch bump, and a minor bump on
-Wednesdays), and on demand
-(`workflow_dispatch`: `bump` = minor, patch or major; `force` to release
-an unchanged `main`):
+Wednesdays), and on demand,
+with a request that always runs `main`'s copy (`bump` = minor, the default,
+patch or major):
+
+```bash
+gh api repos/tuna-os/gtk-office-suite/dispatches \
+  -f event_type=cut-release -f "client_payload[bump]=minor"
+```
+
+Add `-F "client_payload[force]=true"` to release an unchanged `main`. A run:
 
 1. it runs the scheduled lanes, `nightly.yml`'s oracle and
    `collab-letters-gui.yml`'s journeys, at `main`'s head X;
@@ -61,9 +68,9 @@ an unchanged `main`):
    metainfo;
 3. it commits that on top of X, checks it with `--release-revision`, tags
    the commit `vN` and pushes only the tag. `main` is not pushed to;
-4. it creates the tag's GitHub release as a draft and dispatches
-   `publish-flatpak.yml` with `publish` on the tag, which runs the evidence
-   and soak gates before publishing anything, and `release-gate.yml`. The
+4. it creates the tag's GitHub release as a draft, asks `publish-flatpak.yml`
+   to publish the tag, which runs the evidence and soak gates before
+   publishing anything, and dispatches `release-gate.yml`. The
    soak is 20 consecutive runs of every journey, which takes about eight
    hours, and a hosted job is cut off at six, so `release-soak.yml` shards
    them (two attempts a job, in parallel) and runs the display matrix as a
@@ -80,7 +87,11 @@ an unchanged `main`):
    `v*` release. `.github/workflows/app-autorelease.yml` tags those two
    every day at 09:17 UTC: Lifafa when `lifafa/` changed since its last tag,
    Mandelbrot when its version was raised, each after its own CI passed
-   (`tools/release/app_release.py`).
+   (`tools/release/app_release.py`). Lifafa's first release here was
+   `lifafa-v2.0.0-tuna1`; the later tags were built but the publisher's
+   `workflow_run` trigger did not fire. `lifafa-release.yml` now also runs a
+   scheduled catch-up sweep several times daily and publishes the newest
+   eligible Lifafa tag, including its bundles and app tarballs.
 
 Merges arrive faster than a release takes (the lanes run for a while), so the
 workflow's concurrency group keeps one run going and one waiting: a burst of
@@ -89,9 +100,25 @@ starts. The evidence and soak gates still decide whether a tag publishes.
 
 A manual release follows the same steps: run the lanes at the commit, run
 `cut_release.py --version <v> --revision <sha>`, commit, tag and push the
-tag. A tag pushed with `GITHUB_TOKEN` starts no workflow, so the automatic
-run dispatches the publish itself, and a manual `publish` dispatch runs
-both gates and needs them to pass. A lane the rule watches that no
+tag. Pushing the tag publishes nothing, and `publish-flatpak.yml` cannot be
+run from a branch or a tag: either would run that commit's copy of the
+workflow with write credentials (#1690). Create the draft release and send
+the request the automatic run sends, which runs `main`'s copy:
+
+```bash
+gh release create v<version> --draft --verify-tag --generate-notes --title v<version>
+gh api repos/tuna-os/gtk-office-suite/dispatches \
+  -f event_type=publish-flatpaks -f 'client_payload[tag]=v<version>'
+```
+
+The release's evidence bundle (`release-evidence.yml`) and overview videos
+are asked for the same way once it is published. To gather a release's
+evidence again, send `event_type=release-evidence` with the tag.
+
+A request is refused unless the tag's commit is on `main`, or is one commit on top
+of `main` that changes only release metadata
+(`tools/release/release_ref.py`). For a build that publishes nothing, run
+`release-gate.yml`. A lane the rule watches that no
 claim cites is also refused, so the check cannot pass by having nothing to
 check.
 

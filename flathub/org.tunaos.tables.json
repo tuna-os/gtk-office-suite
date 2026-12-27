@@ -12,7 +12,7 @@
     "--socket=fallback-x11",
     "--socket=wayland",
     "--device=dri",
-    "--own-name=org.tunaos.tables",
+    "--own-name=org.tunaos.tables", "--talk-name=org.tunaos.mandelbrot",
     "--filesystem=xdg-documents"
   ],
   "build-options": {

@@ -82,6 +82,8 @@ fn marker_run_style(
         bold: false,
         italic: false,
         underline: false,
+        link: None,
+        link_paint: None,
         font_family: marker_font.or(first.font_family.clone()),
         color: ms.color.clone().or(first.color.clone()),
         ..first.clone()
@@ -113,6 +115,28 @@ struct Placed {
 /// (`Insets::DRAWINGML`, #1392).
 const DEFAULT_INSET: (f64, f64) = (Insets::DRAWINGML.left, Insets::DRAWINGML.top);
 
+/// Canvas pixels per model unit on each axis: equal on 16:9 slides and in the
+/// 16:9 editor, distinct on exports of slides of another shape (`Chrome::Export`),
+/// where vertical insets/margins stored in Y model units (`scale.y`) must
+/// take the vertical slide factor (`slide_h / 540.0`).
+#[derive(Clone, Copy, Debug)]
+pub struct Scale {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl From<f64> for Scale {
+    fn from(s: f64) -> Self {
+        Self { x: s, y: s }
+    }
+}
+
+impl From<(f64, f64)> for Scale {
+    fn from((x, y): (f64, f64)) -> Self {
+        Self { x, y }
+    }
+}
+
 /// Lay out a styled text box in the canvas rectangle `(x, y, w, h)` and
 /// return the paragraph layouts with their positions, in canvas pixels.
 /// `scale` is canvas pixels per model unit.
@@ -122,10 +146,10 @@ fn place(
     runs: &[Run],
     body: &TextBody,
     rect: (f64, f64, f64, f64),
-    scale: f64,
+    scale: impl Into<Scale>,
     desc: &pango::FontDescription,
 ) -> Vec<Placed> {
-    place_with(cr, (text, runs), body, rect, scale, desc, Pitch::Slide)
+    place_with(cr, (text, runs), body, rect, scale.into(), desc, Pitch::Slide)
 }
 
 /// `place`, its lines spaced by `pitch`; `(text, runs)` is the box's text.
@@ -134,10 +158,11 @@ fn place_with(
     (text, runs): (&str, &[Run]),
     body: &TextBody,
     rect: (f64, f64, f64, f64),
-    scale: f64,
+    scale: impl Into<Scale>,
     desc: &pango::FontDescription,
     pitch: Pitch,
 ) -> Vec<Placed> {
+    let scale = scale.into();
     let file = place_fitted(cr, (text, runs), body, rect, scale, desc, pitch);
     if body.columns.is_none() || (body.text_factor.stretch() - 1.0).abs() < 1e-9 || stands_in_box(body, (rect.2, rect.3), scale, file.1) {
         return file.0;
@@ -160,7 +185,7 @@ fn place_with(
 /// Whether text `content_h` tall, anchored as `body` says, stays between the
 /// top and bottom edges of its box: it may run into the box's insets, but
 /// not out of an oval's text rectangle.
-fn stands_in_box(body: &TextBody, (bw, bh): (f64, f64), scale: f64, content_h: f64) -> bool {
+fn stands_in_box(body: &TextBody, (bw, bh): (f64, f64), scale: Scale, content_h: f64) -> bool {
     let (_, t, _, b) = insets(body, (bw, bh), scale);
     let (_, ft, _, fb) = body.frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.kind.text_inset(bw, bh));
     let top = t + body.anchor.offset(bh - t - b, content_h);
@@ -174,7 +199,7 @@ fn place_fitted(
     (text, runs): (&str, &[Run]),
     body: &TextBody,
     rect: (f64, f64, f64, f64),
-    scale: f64,
+    scale: Scale,
     desc: &pango::FontDescription,
     pitch: Pitch,
 ) -> (Vec<Placed>, f64) {
@@ -189,8 +214,8 @@ fn place_fitted(
         Some(_) => {
             // Columns fill to the file's height, so the fit is to that too.
             let room = column_height(body, content_box(body, (rect.2, rect.3), scale).1);
-            // The box's type in the file's own points: Impress shrinks it in
-            // whole points of those, not of the model's scaled sizes.
+            // The box's type in the file's own points, not the model's
+            // scaled sizes.
             let base_pt = runs
                 .iter()
                 .find(|r| !r.text.trim().is_empty())
@@ -201,7 +226,7 @@ fn place_fitted(
                     // fit's whole points are its own.
                     (pt / k * 100.0).round() / 100.0
                 });
-            Some(fit_like_impress(room, 0.5 / 25.4 * decks_core::engine::MODEL_UNITS_PER_INCH * scale, base_pt, body.autofit, &mut |trial| {
+            Some(fit_like_impress(room, 0.5 / 25.4 * decks_core::engine::MODEL_UNITS_PER_INCH * scale.x, body.fit_base_pt(base_pt), body.autofit, &mut |trial| {
                 place_inner(cr, text, runs, body, rect, scale, desc, Some(trial), pitch).1
             }))
         }
@@ -211,7 +236,7 @@ fn place_fitted(
 }
 
 /// The box's inner size after its insets, in canvas pixels.
-fn content_box(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64) {
+fn content_box(body: &TextBody, (bw, bh): (f64, f64), scale: Scale) -> (f64, f64) {
     let (l, t, r, b) = insets(body, (bw, bh), scale);
     ((bw - l - r).max(8.0), bh - t - b)
 }
@@ -232,13 +257,10 @@ fn column_height(body: &TextBody, inner_h: f64) -> f64 {
 
 /// The box's insets in canvas pixels: its own, inside the text rectangle
 /// of the shape it is drawn on, as an oval's text wraps inside the oval.
-fn insets(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64, f64, f64) {
+fn insets(body: &TextBody, (bw, bh): (f64, f64), scale: Scale) -> (f64, f64, f64, f64) {
     let (l, t, r, b) = match body.insets {
-        Some(i) => (i.left * scale, i.top * scale, i.right * scale, i.bottom * scale),
-        None => {
-            let (x, y) = (DEFAULT_INSET.0 * scale, DEFAULT_INSET.1 * scale);
-            (x, y, x, y)
-        }
+        Some(i) => (i.left * scale.x, i.top * scale.y, i.right * scale.x, i.bottom * scale.y),
+        None => (DEFAULT_INSET.0 * scale.x, DEFAULT_INSET.1 * scale.y, DEFAULT_INSET.0 * scale.x, DEFAULT_INSET.1 * scale.y),
     };
     let (fl, ft, fr, fb) = body.frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.kind.text_inset(bw, bh));
     (l + fl, t + ft, r + fr, b + fb)
@@ -522,17 +544,17 @@ fn justified_seams(layout: &pango::Layout, lines: &[(u32, u32, f64, f64)]) -> Ve
 
 /// `runs` sized so that a shrunk box's `font_k` draws each at the whole
 /// point of its file's type (`k` model points to the file's point) nearest
-/// its scaled size, as Impress rounds every run's size and not only the
-/// first: editeng's `roundToNearestPt(roundToNearestPt(H) * scale)`, with
-/// `basegfx::fround`, so 28 pt at 80.4% draws at 23, not 22 (#3010).
+/// its scaled size (`TextBody::shrunk_pt`), as Impress rounds every run's size and
+/// not only the first: 28 pt at 80.4% draws at 23, not 22 (#3010).
 /// Measured with the unrounded 22.75 a title shrank a point further than
 /// Impress's (#1408).
-fn round_run_sizes(runs: &[Run], font_k: f64, k: f64) -> Vec<Run> {
+fn round_run_sizes(runs: &[Run], font_k: f64, body: &TextBody) -> Vec<Run> {
+    let k = body.text_factor.get();
     runs.iter()
         .map(|r| {
             let mut r = r.clone();
             if let Some(pt) = r.style.size_pt() {
-                let drawn = ((pt / k * font_k).round().max(1.0)) * k;
+                let drawn = body.shrunk_pt(pt / k, font_k) * k;
                 let cpt = (drawn / font_k * 100.0).round().max(1.0);
                 r.style.font_size_cpt = Some(cpt as u32);
                 r.style.font_size_hp = Some((cpt / 50.0).round().min(f64::from(u16::MAX)) as u16);
@@ -650,10 +672,10 @@ fn measure_ratio(para: &[Run], font_k: f64, k: f64) -> f64 {
 /// `st` with its end mark sized as a shrunk box draws it: an empty
 /// paragraph's line takes the box's font scale as its runs do, rounded to
 /// the nearest point (editeng's `SeekCursor` for the empty line).
-fn round_end_mark(mut st: decks_core::engine::ParaStyle, fit: Option<Autofit>, k: f64) -> decks_core::engine::ParaStyle {
+fn round_end_mark(mut st: decks_core::engine::ParaStyle, fit: Option<Autofit>, body: &TextBody) -> decks_core::engine::ParaStyle {
     if let (Some(a), Some(end)) = (fit.filter(|a| a.font_scale < 1.0), st.end_run.as_mut()) {
         let mark = [Run { text: String::new(), style: end.clone() }];
-        *end = round_run_sizes(&mark, a.font_scale, k)[0].style.clone();
+        *end = round_run_sizes(&mark, a.font_scale, body)[0].style.clone();
     }
     st
 }
@@ -695,13 +717,14 @@ fn place_inner(
     runs: &[Run],
     body: &TextBody,
     rect: (f64, f64, f64, f64),
-    scale: f64,
+    scale: impl Into<Scale>,
     desc: &pango::FontDescription,
     fit: Option<Autofit>,
     pitch: Pitch,
 ) -> (Vec<Placed>, f64) {
+    let scale = scale.into();
     let (bx, by, bw, bh) = rect;
-    let floored = fit.filter(|a| a.font_scale < 1.0).map(|a| round_run_sizes(runs, a.font_scale, body.text_factor.get()));
+    let floored = fit.filter(|a| a.font_scale < 1.0).map(|a| round_run_sizes(runs, a.font_scale, body));
     let runs = floored.as_deref().unwrap_or(runs);
     let (l, t, r, b) = insets(body, (bw, bh), scale);
     let box_w = (bw - l - r).max(8.0);
@@ -709,7 +732,7 @@ fn place_inner(
     // Text set in columns (`numCol`) wraps to one column's width and runs
     // on into the next when it reaches the bottom, as PowerPoint and
     // Impress fill them. A paragraph moves whole to the next column.
-    let (count, gap) = body.columns.map_or((1usize, 0.0), |c| (c.count.max(1) as usize, c.gap * scale));
+    let (count, gap) = body.columns.map_or((1usize, 0.0), |c| (c.count.max(1) as usize, c.gap * scale.x));
     let inner_w = ((box_w - gap * (count - 1) as f64) / count as f64).max(8.0);
     let column_h = column_height(body, inner_h);
     let (mut column, mut tallest) = (0usize, 0.0f64);
@@ -719,7 +742,7 @@ fn place_inner(
         paragraphs(runs)
     };
     let lead = paragraph_lead_styles(runs);
-    let styles: Vec<_> = (0..paras.len()).map(|i| round_end_mark(body.para(i), fit, body.text_factor.get())).collect();
+    let styles: Vec<_> = (0..paras.len()).map(|i| round_end_mark(body.para(i), fit, body)).collect();
     let empty: Vec<bool> = paras.iter().map(|p| p.iter().all(|r| r.text.trim().is_empty())).collect();
     let marks = markers(&styles, &empty);
 
@@ -736,7 +759,7 @@ fn place_inner(
     // pt at full spacing, its lines wrapped elsewhere (the inclusion
     // committee deck's annex).
     let spacing_k = 1.0 - fit.map_or(0.0, |a| a.line_reduction);
-    let text_scale = scale * font_k;
+    let text_scale = scale.x * font_k;
     let mut desc = desc.clone();
     if font_k != 1.0 {
         desc.set_absolute_size(desc.size() as f64 * font_k);
@@ -747,7 +770,7 @@ fn place_inner(
     let mut y = 0.0;
     for (i, (para, st)) in paras.iter().zip(&styles).enumerate() {
         let para_text: String = para.iter().map(|r| r.text.as_str()).collect();
-        let g = st.geometry(inner_w, scale, marks[i].is_some());
+        let g = st.geometry(inner_w, scale.x, marks[i].is_some());
         let layout = text_layout(cr);
         layout.set_font_description(Some(desc));
         // Impress breaks lines as its 600 dpi reference device measures the
@@ -758,7 +781,7 @@ fn place_inner(
         layout.set_width((g.text_width / ratio * pango::SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
         layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
-        set_default_tabs(&layout, st.tab_interval_in(body.text_factor) * scale);
+        set_default_tabs(&layout, st.tab_interval_in(body.text_factor) * scale.x);
         // The paragraph's own line spacing is set below, once the line's
         // own height is known.
         let fraction = match st.line_spacing {
@@ -774,12 +797,14 @@ fn place_inner(
         // An empty paragraph still has its runs' height: give it a space,
         // in the run its break was written in.
         if para_text.is_empty() {
-            let style = st
+            let mut style = st
                 .end_run
                 .clone()
                 .or_else(|| para.first().map(|r| r.style.clone()))
                 .or_else(|| lead.get(i).cloned().flatten())
                 .unwrap_or_default();
+            // Impress highlights nothing on an empty line.
+            (style.highlight, style.highlight_color) = (false, None);
             set_styled_text(&layout, " ", &[Run { text: " ".into(), style }], text_scale);
         } else if para_text.ends_with(decks_core::engine::LINE_BREAK) {
             // A break that ends the paragraph starts a line of its own,
@@ -824,7 +849,7 @@ fn place_inner(
         let exact = matches!(st.line_spacing, Some(decks_core::engine::Spacing::Units(_)));
         let (top, first_h) = if exact || line_h <= 0.0 || size_px <= 0.0 {
             let units = match st.line_spacing {
-                Some(decks_core::engine::Spacing::Units(u)) => Some(u * scale * line_k),
+                Some(decks_core::engine::Spacing::Units(u)) => Some(u * scale.x * line_k),
                 _ => None,
             };
             exact_line(&layout, units, (line_h, ascent, size_px), pitch, line_reduction)
@@ -864,7 +889,7 @@ fn place_inner(
         // that 7.2 pt at 90% where taking it of the shrunk line left 2 pt
         // and drew 9 pt type where Impress fits 6 (#3010).
         if i > 0 {
-            let before = st.space_before.resolve(size_px / font_k / scale) * scale * spacing_k;
+            let before = st.space_before.resolve(size_px / font_k / scale.x) * scale.x * spacing_k;
             y += before;
         }
         // The marker takes the first run's font, size and colour unless it
@@ -877,7 +902,11 @@ fn place_inner(
             let ms = &st.marker;
             let (label, marker_font) = marker_glyph(ms.font.as_deref(), label);
             let label = &label;
-            let style = marker_run_style(&first, ms, marker_font, text_pt);
+            let mut style = marker_run_style(&first, ms, marker_font, text_pt);
+            // Impress highlights a number with its first run, not a bullet.
+            if matches!(st.bullet, decks_core::engine::Bullet::Char(_)) {
+                (style.highlight, style.highlight_color) = (false, None);
+            }
             set_styled_text(&ml, label, &[Run { text: label.clone(), style }], text_scale);
             // A marker wider than the room it hangs in pushes the first
             // line past it, as LibreOffice lays it out: a bullet with no
@@ -902,7 +931,7 @@ fn place_inner(
         // them, each by the largest type it sets (`slide_lines`).
         let h = if pitch == Pitch::Slide && line_h > 0.0 && size_px > 0.0 {
             let lead = lead.get(i).and_then(|r| r.as_ref());
-            first_h + later_slide_lines(&layout, (para, st, lead), desc, (text_scale, scale * spacing_k), fit.map_or(0.0, |a| a.line_reduction))
+            first_h + later_slide_lines(&layout, (para, st, lead), desc, (text_scale, scale.x * spacing_k), fit.map_or(0.0, |a| a.line_reduction))
         } else {
             unrounded_height(&layout, first_h, first_h + layout.pixel_size().1 as f64 - line_h)
         };
@@ -915,7 +944,7 @@ fn place_inner(
         // counts a paragraph's lower spacing "not in the last" (editeng's
         // `CalcHeight`), so a box's text ends at its last line, where it
         // fits a shrunk box and anchors a centred or bottom one.
-        let after = if i + 1 < paras.len() { st.space_after.resolve(size_px / font_k / scale) * scale * spacing_k } else { 0.0 };
+        let after = if i + 1 < paras.len() { st.space_after.resolve(size_px / font_k / scale.x) * scale.x * spacing_k } else { 0.0 };
         placed.push(Placed { layout, marker, x: g.text_x + col_x - overhang, y: y + top });
         y += h + after;
     }
@@ -940,11 +969,91 @@ pub fn text_body_height(
     runs: &[Run],
     body: &TextBody,
     w: f64,
-    scale: f64,
+    scale: impl Into<Scale>,
     desc: &pango::FontDescription,
 ) -> f64 {
+    let scale = scale.into();
     let (_, t, _, b) = insets(body, (w, 0.0), scale);
     place_inner(cr, text, runs, body, (0.0, 0.0, w, 0.0), scale, desc, None, Pitch::Font).1 + t + b
+}
+
+/// Draw `layout` at `(x, y)`, its highlights painted here. Pango's own
+/// background fills a line's whole pitch, so spaced lines ran into one
+/// block where Impress paints each as tall as its font.
+fn show_highlighted(cr: &cairo::Context, layout: &pango::Layout, x: f64, y: f64) {
+    cr.move_to(x, y);
+    let Some(attrs) = layout.attributes().and_then(|a| a.copy()) else {
+        return pangocairo::functions::show_layout(cr, layout);
+    };
+    let Some(backgrounds) = attrs.filter(|a| a.type_() == pango::AttrType::Background) else {
+        return pangocairo::functions::show_layout(cr, layout);
+    };
+    let _ = cr.save();
+    for ((bx, by, bw, bh), c) in highlight_rects(layout, &backgrounds.attributes()) {
+        cr.set_source_rgb(f64::from(c.red()) / 65535.0, f64::from(c.green()) / 65535.0, f64::from(c.blue()) / 65535.0);
+        cr.rectangle(x + bx, y + by, bw, bh);
+        let _ = cr.fill();
+    }
+    let _ = cr.restore();
+    let plain = layout.copy();
+    plain.set_attributes(Some(&attrs));
+    cr.move_to(x, y);
+    pangocairo::functions::show_layout(cr, &plain);
+}
+
+/// The bands `backgrounds` paint on `layout`, relative to its origin: one
+/// for each highlighted run on each line, from its font's ascent to its
+/// descent about its (raised or lowered) baseline.
+fn highlight_rects(layout: &pango::Layout, backgrounds: &[pango::Attribute]) -> Vec<((f64, f64, f64, f64), pango::Color)> {
+    use pango::prelude::FontExt;
+    let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+    let colour_at = |at: usize| {
+        let covers = |a: &&pango::Attribute| (a.start_index() as usize..a.end_index() as usize).contains(&at);
+        backgrounds.iter().find(covers).and_then(|a| a.downcast_ref::<pango::AttrColor>()).map(|a| a.color())
+    };
+    let rises: Vec<_> = layout.attributes().map(|a| a.attributes()).unwrap_or_default().into_iter().filter(|a| a.type_() == pango::AttrType::Rise).collect();
+    let text = layout.text();
+    let text = text.as_str();
+    // The spaces that end a paragraph hang with no width
+    // (`hang_trailing_spaces`); Impress highlights them all the same.
+    let kept = text.trim_end_matches([' ', '\t', '\u{a0}']).len();
+    let hung: String = text[kept..].chars().filter(|c| *c != '\t').collect();
+    let mut rects = Vec::new();
+    let mut iter = layout.iter();
+    loop {
+        if let Some(run) = iter.run_readonly() {
+            let item = run.item();
+            let (start, end) = (item.offset() as usize, (item.offset() + item.length()) as usize);
+            let logical = iter.run_extents().1;
+            let after = colour_at(kept).filter(|_| end == kept && !hung.is_empty());
+            // A hidden opener or a hung space takes no room to speak of.
+            if logical.width() > 1 && (colour_at(start).is_some() || after.is_some()) {
+                let font = item.analysis().font();
+                let metrics = font.metrics(None);
+                let rise = rises
+                    .iter()
+                    .find(|a| (a.start_index() as usize..a.end_index() as usize).contains(&start))
+                    .and_then(|a| a.downcast_ref::<pango::AttrInt>())
+                    .map_or(0, |a| a.value());
+                let top = px(iter.baseline() - rise - metrics.ascent());
+                let height = px(metrics.ascent() + metrics.descent());
+                if let Some(colour) = colour_at(start) {
+                    rects.push(((px(logical.x()), top, px(logical.width()), height), colour));
+                }
+                if let Some(colour) = after {
+                    let space = pango::Layout::new(&layout.context());
+                    space.set_font_description(Some(&font.describe_with_absolute_size()));
+                    space.set_text(&hung);
+                    let left = px(logical.x() + logical.width());
+                    rects.push(((left, top, px(space.extents().1.width()), height), colour));
+                }
+            }
+        }
+        if !iter.next_run() {
+            break;
+        }
+    }
+    rects
 }
 
 /// Draw a text box whose `body` carries paragraph styles, in the current
@@ -956,17 +1065,15 @@ pub fn draw_text_body(
     runs: &[Run],
     body: &TextBody,
     rect: (f64, f64, f64, f64),
-    scale: f64,
+    scale: impl Into<Scale>,
     desc: &pango::FontDescription,
     pitch: Pitch,
 ) {
-    for p in place_with(cr, (text, runs), body, rect, scale, desc, pitch) {
+    for p in place_with(cr, (text, runs), body, rect, scale.into(), desc, pitch) {
         if let Some(m) = &p.marker {
-            cr.move_to(m.x, p.y + m.dy);
-            pangocairo::functions::show_layout(cr, &m.layout);
+            show_highlighted(cr, &m.layout, m.x, p.y + m.dy);
         }
-        cr.move_to(p.x, p.y);
-        pangocairo::functions::show_layout(cr, &p.layout);
+        show_highlighted(cr, &p.layout, p.x, p.y);
     }
 }
 
@@ -1386,6 +1493,85 @@ mod tests {
         assert!((plain[0].y - with[0].y - line / 2.0).abs() < 1.0, "half a line higher: {} vs {}", plain[0].y, with[0].y);
     }
 
+    fn marked(text: &str) -> Run {
+        let style = RunStyle { highlight: true, highlight_color: Some("b2e0f1".into()), font_size_hp: Some(40), ..Default::default() };
+        Run { text: text.into(), style }
+    }
+
+    /// Draw `runs` on white and return, for each pixel row, how many pixels
+    /// are exactly the highlight's colour.
+    fn band_rows(runs: &[Run], body: &TextBody, w: f64) -> Vec<usize> {
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 600, 600).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            cr.set_source_rgb(1.0, 1.0, 1.0);
+            cr.paint().unwrap();
+            cr.set_source_rgb(0.0, 0.0, 0.0);
+            let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+            draw_text_body(&cr, &text, runs, body, (10.0, 10.0, w, 580.0), 1.0, &desc(), Pitch::Slide);
+        }
+        surface.flush();
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        let want = 0xFFB2_E0F1u32.to_ne_bytes();
+        (0..600).map(|y| data[y * stride..y * stride + 2400].chunks(4).filter(|p| *p == want).count()).collect()
+    }
+
+    /// The heights of the separate bands in `rows`.
+    fn bands(rows: &[usize]) -> Vec<usize> {
+        rows.split(|n| *n == 0).filter(|b| !b.is_empty()).map(<[usize]>::len).collect()
+    }
+
+    /// Impress paints a highlight as tall as its font, not as the line's
+    /// pitch: at double or exact spacing, white stays between the lines.
+    #[test]
+    fn a_highlight_leaves_the_line_spacing_unpainted() {
+        use decks_core::engine::Spacing;
+        let text = ["alpha", "bravo", "charlie"].join(&decks_core::engine::LINE_BREAK.to_string());
+        for spacing in [Spacing::Lines(1.5), Spacing::Lines(2.0), Spacing::Units(60.0)] {
+            let body = TextBody { paras: vec![ParaStyle { line_spacing: Some(spacing), ..Default::default() }], ..Default::default() };
+            let got = bands(&band_rows(&[marked(&text)], &body, 500.0));
+            // 20 pt type is 26.7 px, its font at most 1.4 of that tall.
+            assert_eq!(got.len(), 3, "{spacing:?}: {got:?}");
+            assert!(got.iter().all(|h| (24..=38).contains(h)), "{spacing:?}: {got:?}");
+        }
+    }
+
+    /// Impress paints behind the spaces that end a paragraph too.
+    #[test]
+    fn a_highlight_covers_the_spaces_that_end_a_paragraph() {
+        let width = |t: &str| band_rows(&[marked(t)], &TextBody::default(), 500.0).into_iter().max().unwrap();
+        assert!(width("alpha    ") > width("alpha") + 10, "{} {}", width("alpha    "), width("alpha"));
+    }
+
+    /// An empty paragraph draws nothing behind it in Impress, wherever its
+    /// look comes from: its end mark, its own run or the run before it.
+    #[test]
+    fn an_empty_paragraph_has_no_highlight() {
+        let end = marked("").style;
+        let body = TextBody { paras: vec![ParaStyle { end_run: Some(end), ..Default::default() }; 2], ..Default::default() };
+        let plain = Run::plain("a\n\nb");
+        assert_eq!(bands(&band_rows(&[plain], &body, 500.0)), Vec::<usize>::new(), "end mark");
+        let got = bands(&band_rows(&[marked("a"), Run::plain("\n\nb")], &TextBody::default(), 500.0));
+        assert_eq!(got.len(), 1, "the run before: {got:?}");
+        let got = bands(&band_rows(&[Run::plain("a\n"), marked(""), Run::plain("\nb")], &TextBody::default(), 500.0));
+        assert_eq!(got, Vec::<usize>::new(), "its own run");
+    }
+
+    /// As Impress: an automatic number takes the first run's highlight, a
+    /// character bullet does not.
+    #[test]
+    fn only_a_number_takes_the_runs_highlight() {
+        let auto = Bullet::AutoNum { scheme: "arabicPeriod".into(), start: 1 };
+        for (bullet, want) in [(Bullet::Char("•".into()), false), (auto, true)] {
+            let para = ParaStyle { margin_left: 30.0, indent: -30.0, bullet: bullet.clone(), ..Default::default() };
+            let body = TextBody { paras: vec![para], ..Default::default() };
+            let placed = place(&ctx(), "One", &[marked("One")], &body, (0.0, 0.0, 300.0, 100.0), 1.0, &desc());
+            let attrs = placed[0].marker.as_ref().expect("a marker").layout.attributes().unwrap().attributes();
+            assert_eq!(attrs.iter().any(|a| a.type_() == pango::AttrType::Background), want, "{bullet:?}");
+        }
+    }
+
     #[test]
     fn a_bulleted_paragraph_draws_its_marker_in_the_hanging_indent() {
         let body = TextBody {
@@ -1603,7 +1789,7 @@ mod tests {
         let placed = place(&ctx(), "a", &runs("a"), &oval, (0.0, 0.0, 400.0, 200.0), 1.0, &desc());
         let inset = 200.0 * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
         assert!((placed[0].x - inset).abs() < 0.01, "{} vs {inset}", placed[0].x);
-        assert_eq!(content_box(&oval, (400.0, 200.0), 1.0).0, 400.0 - 2.0 * inset);
+        assert_eq!(content_box(&oval, (400.0, 200.0), 1.0.into()).0, 400.0 - 2.0 * inset);
         let square = TextBody { frame: Some(Frame { kind: ShapeKind::Rect, style: ShapeStyle::default() }), ..oval };
         assert_eq!(place(&ctx(), "a", &runs("a"), &square, (0.0, 0.0, 400.0, 200.0), 1.0, &desc())[0].x, 0.0, "a rectangle's is its box");
     }
@@ -1670,13 +1856,28 @@ mod tests {
     /// dashboard's captions, #1407) is 4.92 pt, not the half point 5.
     #[test]
     fn marker_size_keeps_hundredths_of_a_point() {
-        use decks_core::engine::{MarkerSize, MarkerStyle, RunStyle};
-        let first = RunStyle { font_size_hp: Some(13), font_size_cpt: Some(656), ..Default::default() };
-        let ms = MarkerStyle { size: Some(MarkerSize::Relative(0.75)), ..Default::default() };
+        use decks_core::engine::{LinkPaint, MarkerSize, MarkerStyle, RunStyle};
+        let first = RunStyle {
+            font_size_hp: Some(13),
+            font_size_cpt: Some(656),
+            link: Some("https://example.org".into()),
+            link_paint: Some(LinkPaint::Theme("003764".into())),
+            color: Some("2a2d41".into()),
+            underline: true,
+            ..Default::default()
+        };
+        let ms = MarkerStyle {
+            size: Some(MarkerSize::Relative(0.75)),
+            color: Some("c00000".into()),
+            ..Default::default()
+        };
         let style = marker_run_style(&first, &ms, None, first.size_pt().unwrap());
         assert!((style.size_pt().unwrap() - 4.92).abs() < 1e-9, "{:?}", style.size_pt());
+        assert!(style.link.is_none() && style.link_paint.is_none());
+        assert_eq!(style.color.as_deref(), Some("c00000"));
         let plain = marker_run_style(&first, &MarkerStyle::default(), None, 6.56);
         assert_eq!(plain.size_pt(), Some(6.56));
+        assert!(plain.link.is_none() && plain.link_paint.is_none());
     }
 
     /// The overpayment dashboard's three-column caption (#1407), its box
@@ -2044,9 +2245,14 @@ mod tests {
     #[test]
     fn a_shrunk_box_rounds_each_runs_size_to_the_nearest_point() {
         let run = |cpt: u32| Run { text: "x".into(), style: RunStyle { font_size_hp: Some((cpt / 50) as u16), font_size_cpt: Some(cpt), ..Default::default() } };
+        let title = TextBody {
+            placeholder: Some(decks_core::layouts::Placeholder::Title),
+            text_factor: decks_core::engine::text_body::FileTextFactor { type_size: Some(750), stretch: None },
+            ..Default::default()
+        };
         let k = 0.75;
         for (scale, want) in [(38.5 / 48.0, [39.0, 22.0, 11.0]), (0.8125, [39.0, 23.0, 11.0])] {
-            let rounded = round_run_sizes(&[run(3600), run(2100), run(1050)], scale, k);
+            let rounded = round_run_sizes(&[run(3600), run(2100), run(1050)], scale, &title);
             let drawn: Vec<f64> = rounded.iter().map(|r| r.style.size_pt().unwrap() * scale / k).collect();
             for (got, want) in drawn.iter().zip(want) {
                 assert!((got - want).abs() < 0.01, "{drawn:?}");
@@ -2123,5 +2329,28 @@ mod tests {
             let placed = place(&ctx(), text, &rs, &body, (0.0, 0.0, emu_px(width), 400.0), 1.0, &desc());
             assert_eq!(lines_of(&placed[0]), want, "{text}");
         }
+    }
+
+    /// Top and bottom insets are stored in Y model units (`scale.y`), so on
+    /// an export whose Y scale differs from X (`Chrome::Export` on a 4:3
+    /// slide) `text_body_height` scales them with `scale.y`.
+    #[test]
+    fn vertical_insets_scale_with_y_scale() {
+        let body = TextBody {
+            insets: Some(Insets { left: 7.2, top: 2.7, right: 7.2, bottom: 2.7 }),
+            ..Default::default()
+        };
+        let rs = runs("T15 r1");
+        let h_16_9 = text_body_height(
+            &ctx(),
+            "T15 r1",
+            &rs,
+            &TextBody { insets: Some(Insets { left: 7.2, top: 3.6, right: 7.2, bottom: 3.6 }), ..Default::default() },
+            186.67,
+            (4.0 / 3.0, 4.0 / 3.0),
+            &desc(),
+        );
+        let h_4_3 = text_body_height(&ctx(), "T15 r1", &rs, &body, 186.67, (4.0 / 3.0, 16.0 / 9.0), &desc());
+        assert!((h_4_3 - h_16_9).abs() < 1e-9, "4:3 {h_4_3} vs 16:9 {h_16_9}");
     }
 }

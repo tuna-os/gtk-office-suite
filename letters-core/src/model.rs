@@ -1,7 +1,7 @@
 // model.rs — the document model: paragraphs of styled runs.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Invariants (enforced by normalize(), asserted by tests/model.rs):
+// Invariants (enforced by normalize(), asserted by tests/it/model.rs):
 //   1. Run.text is never empty.
 //   2. Adjacent runs with identical style are merged.
 //   3. A document always has at least one paragraph.
@@ -319,6 +319,12 @@ pub struct HfLine {
     pub float_width_pt: Option<f64>,
     #[serde(default, skip_serializing_if = "is_left")]
     pub float_text_alignment: Alignment,
+    /// The height of the box of a line floating from the bottom
+    /// (`HfFloat::Bottom`), when the box keeps it. Text too tall for the
+    /// box starts at its top, inside the padding there, and runs down past
+    /// its foot, as Writer sets it. None: the box grows up with its text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub float_height: Option<HfBoxHeight>,
     /// The table cell the line's text is in, when the file sets the
     /// header or footer as a table (a "FINANCE BILL" set right in a
     /// table's last column): the text is set in that cell's box, not
@@ -363,6 +369,29 @@ pub struct HfStory {
     pub alignment: Alignment,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<HfLine>,
+}
+
+/// The height of a header's or footer's floating box that keeps it, and
+/// the padding inside its top, in points.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HfBoxHeight {
+    pub height_pt: f64,
+    pub pad_top_pt: f64,
+}
+
+impl HfBoxHeight {
+    /// The least height Writer leaves a frame's text between its paddings
+    /// (its `MINLAY`, 23 twips), however little room they leave.
+    const MIN_TEXT_PT: f64 = 1.15;
+
+    /// How far above the box's foot its text may start, in points, over
+    /// `pad_bottom_pt` of padding: inside its top padding or, where the
+    /// paddings leave no room, the least text height over the bottom one.
+    /// None for a height or padding that is no number.
+    pub fn reach_pt(self, pad_bottom_pt: f64) -> Option<f64> {
+        let reach = self.height_pt - self.pad_top_pt;
+        reach.is_finite().then(|| reach.max(pad_bottom_pt + Self::MIN_TEXT_PT))
+    }
 }
 
 /// A header's or footer's table cell its line's text is set in: from the
@@ -576,6 +605,13 @@ pub struct ParaStyle {
     /// "1.1" paragraphs hang their number 0.5in).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub list_hanging_pt: Option<f64>,
+    /// The tab stop a list item's label is followed by, in points from
+    /// the paragraph's left edge (the margin or cell text edge, as
+    /// `tab_stops_pt`), when its list sets one left of the item's text
+    /// indent (Word's level `w:tabs`). The first line's text starts there
+    /// when the label ends before it; the lines below keep the indent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_tab_pt: Option<f64>,
     /// Text set to the top of a taller line (OOXML `w:textAlignment`
     /// `top`): a list label's extra height goes below the text, not
     /// above it, as Writer lays such a line out.
@@ -673,7 +709,7 @@ pub struct TableCell {
 
 impl Default for ParaStyle {
     fn default() -> Self {
-        Self { heading: None, alignment: Alignment::Left, list: ListKind::None, list_level: 0, list_start: None, list_label: None, list_label_font: None, list_hanging_pt: None, text_align_top: false, line_spacing: 1.0, line_height: None, space_before_pt: 0.0, space_after_pt: 0.0, left_indent_pt: 0.0, right_indent_pt: 0.0, first_line_indent_pt: 0.0, tab_stops_pt: Vec::new(), code_block: None, block_quote: false, html_block: false, page_break_before: false, named_style: None, own_look: false, table_cell: None, keep_with_next: false, keep_lines: false, widow_control: None, shading: None, borders: ParaBorders::default(), toc: None }
+        Self { heading: None, alignment: Alignment::Left, list: ListKind::None, list_level: 0, list_start: None, list_label: None, list_label_font: None, list_hanging_pt: None, list_tab_pt: None, text_align_top: false, line_spacing: 1.0, line_height: None, space_before_pt: 0.0, space_after_pt: 0.0, left_indent_pt: 0.0, right_indent_pt: 0.0, first_line_indent_pt: 0.0, tab_stops_pt: Vec::new(), code_block: None, block_quote: false, html_block: false, page_break_before: false, named_style: None, own_look: false, table_cell: None, keep_with_next: false, keep_lines: false, widow_control: None, shading: None, borders: ParaBorders::default(), toc: None }
     }
 }
 
@@ -764,6 +800,15 @@ impl Paragraph {
     }
 }
 
+/// The text of footnotes, as a document's footnote style sets it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NoteStyle {
+    pub size_hp: u16,
+    /// A multiple of single line spacing.
+    pub line_spacing: f32,
+    pub space_after_pt: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     pub paragraphs: Vec<Paragraph>,
@@ -811,6 +856,18 @@ pub struct Document {
     /// words may give up a quarter of its width (#2526).
     #[serde(default, skip_serializing_if = "is_false")]
     pub justify_shrinks: bool,
+    /// Whether tables are laid out with Writer's cutting of a Word file's
+    /// column edges (see `layout::rounded_edges`). Set by the .docx reader
+    /// only and saved to no file format: `table_columns` keeps the file's
+    /// exact widths, since cutting them again on each save would shrink them.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub table_edges_rounded: bool,
+    /// The tables of a Word file that give no width of their own (`w:tblW`
+    /// `auto`, or none), by table id: Writer rounds the sum of their columns
+    /// up, and keeps a width the file states. Set by the .docx reader for
+    /// `table_edges_rounded` and saved to no file format.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub table_auto_width: std::collections::BTreeSet<u32>,
     /// The first page's own header, when it has one (Word's "different
     /// first page", ODF's `style:header-first`): a title page's letterhead
     /// over a running header. `None` is the first page with the header the
@@ -831,6 +888,10 @@ pub struct Document {
     /// application's own heading look (`layout::heading_scale`, bold).
     #[serde(default)]
     pub heading_styles: Vec<RunStyle>,
+    /// How the document's footnote style sets its notes' text; None means
+    /// the application's own look (`layout::NOTE_SCALE`).
+    #[serde(default)]
+    pub note_style: Option<NoteStyle>,
     /// The comments, by ascending id (`crate::comments`).
     #[serde(default)]
     pub comments: Vec<Comment>,
@@ -843,6 +904,10 @@ pub struct Document {
     /// row that sizes to its content), as the file gave them.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub table_rows: std::collections::BTreeMap<u32, Vec<Option<RowHeight>>>,
+    /// Whether exact row heights already include cell padding, as ODF's
+    /// `style:row-height` does (unlike OOXML's `w:trHeight`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub table_row_height_includes_padding: bool,
     /// Each table's merged cells, by table id: a cell that spans more than
     /// one row or column, and the grid positions it covers. A covered
     /// position keeps its (empty) paragraph, so the grid stays whole.
@@ -1143,14 +1208,18 @@ impl Document {
             space_adds: false,
             // A new document is a Word 2013 one, as its .docx says.
             justify_shrinks: true,
+            table_edges_rounded: false,
+            table_auto_width: Default::default(),
             first_header: None,
             first_footer: None,
             page: None,
             base_font: BaseFont::default(),
             heading_styles: Vec::new(),
+            note_style: None,
             comments: Vec::new(),
             table_columns: Default::default(),
             table_rows: Default::default(),
+            table_row_height_includes_padding: false,
             table_spans: Default::default(),
             table_fills: Default::default(),
             table_padding: Default::default(),
@@ -1452,6 +1521,7 @@ impl Document {
         self.table_whole_rows.remove(&table);
         self.table_header_rows.remove(&table);
         self.table_relative.remove(&table);
+        self.table_auto_width.remove(&table);
         self.table_open_edges.remove(&table);
         self.table_valign.remove(&table);
         if rows == 0 || cols == 0 {

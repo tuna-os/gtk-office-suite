@@ -134,6 +134,10 @@ pub trait FeatureGate {
     fn poll_max_options(&self) -> Option<u32>;
     /// The longest a poll answer can be, in characters, if limited.
     fn poll_option_max_length(&self) -> Option<u32>;
+    /// Whether duplicate poll answers are allowed.
+    fn poll_allows_duplicate_options(&self) -> bool;
+    /// Whether poll votes can stay hidden until the poll ends.
+    fn poll_allows_hidden_votes(&self) -> bool;
     /// Sending a location.
     fn can_send_location(&self) -> bool;
     /// Sending a file of `msgtype` (`m.image`, `m.file`,
@@ -306,6 +310,14 @@ impl FeatureGate for Option<&RoomFeatures> {
     fn poll_option_max_length(&self) -> Option<u32> {
         self.and_then(|f| f.poll_option_max_length)
             .filter(|max| *max > 0)
+    }
+
+    fn poll_allows_duplicate_options(&self) -> bool {
+        self.is_none_or(|f| f.poll_duplicate_options.is_usable())
+    }
+
+    fn poll_allows_hidden_votes(&self) -> bool {
+        self.is_none_or(|f| f.poll_hidden_votes.is_usable())
     }
 
     fn can_send_location(&self) -> bool {
@@ -499,6 +511,40 @@ mod tests {
         let none: Option<&RoomFeatures> = None;
         assert_eq!(none.poll_max_options(), None);
         assert_eq!(none.poll_option_max_length(), None);
+    }
+
+    #[test]
+    fn duplicate_poll_answers_follow_the_room_feature() {
+        let none: Option<&RoomFeatures> = None;
+        assert!(none.poll_allows_duplicate_options());
+
+        let absent: RoomFeatures = serde_json::from_value(json!({})).unwrap();
+        assert!(!Some(&absent).poll_allows_duplicate_options());
+
+        for (level, expected) in [(-2, false), (0, false), (1, true), (2, true)] {
+            let features: RoomFeatures = serde_json::from_value(json!({
+                "poll_duplicate_options": level
+            }))
+            .unwrap();
+            assert_eq!(Some(&features).poll_allows_duplicate_options(), expected);
+        }
+    }
+
+    #[test]
+    fn hidden_poll_votes_follow_the_room_feature() {
+        let none: Option<&RoomFeatures> = None;
+        assert!(none.poll_allows_hidden_votes());
+
+        let absent: RoomFeatures = serde_json::from_value(json!({})).unwrap();
+        assert!(!Some(&absent).poll_allows_hidden_votes());
+
+        for (level, expected) in [(-2, false), (0, false), (1, true), (2, true)] {
+            let features: RoomFeatures = serde_json::from_value(json!({
+                "poll_hidden_votes": level
+            }))
+            .unwrap();
+            assert_eq!(Some(&features).poll_allows_hidden_votes(), expected);
+        }
     }
 
     #[test]

@@ -150,6 +150,35 @@ def annotation(title, text):
     return f"::error title={title}::{escaped}"
 
 
+def summary_markdown(summary, agreement):
+    """summary.md from summary.json's contents; `agreement` is {fixture: grey levels}."""
+    counts, disagree = summary["counts"], summary["tier_disagreements"]
+    regressed, improved = summary["regressed"], summary["improved"]
+    icon = {"green": "🟢", "amber": "🟠", "red": "🔴", "missing": "⚪"}
+    md = ["## Render parity vs LibreOffice", ""]
+    md.append("| tier | " + " | ".join(f"{icon[v]} {v}" for v in ("green", "amber", "red", "missing")) + " |")
+    md.append("|---|---|---|---|---|")
+    for t, c in counts.items():
+        md.append(f"| {t} | " + " | ".join(str(c[v]) for v in ("green", "amber", "red", "missing")) + " |")
+    for title, rows in (("Regressed", regressed), ("Improved", improved)):
+        if rows:
+            md += ["", f"**{title}:**", ""]
+            md += [
+                f"- `{r['fixture']}` tier {r['tier']}: {icon[r['from']]} {r['from']} → {icon[r['to']]} {r['to']}"
+                for r in rows
+            ]
+    if not regressed and not improved:
+        md += ["", "No verdict changes against the committed baseline."]
+    if disagree:
+        md += [
+            "",
+            f"**Tier A/B disagree** (> {TIER_AGREE:g} grey levels between the app's own render and the browser):",
+            "",
+        ]
+        md += [f"- `{k}`: {agreement[k]:.1f}" for k in disagree]
+    return "\n".join(md) + "\n"
+
+
 def ratchet(args, manifest, card, agreement, printed=None):
     printed = printed or {}
     """Compare verdicts with the committed baseline, write the machine-
@@ -223,30 +252,8 @@ def ratchet(args, manifest, card, agreement, printed=None):
     with open(os.path.join(args.out, "summary.json"), "w") as f:
         json.dump(summary, f, indent=2, sort_keys=True)
 
-    icon = {"green": "🟢", "amber": "🟠", "red": "🔴", "missing": "⚪"}
-    md = ["## Render parity vs LibreOffice", ""]
-    md.append("| tier | " + " | ".join(f"{icon[v]} {v}" for v in ("green", "amber", "red", "missing")) + " |")
-    md.append("|---|---|---|---|---|")
-    for t, c in counts.items():
-        md.append(f"| {t} | " + " | ".join(str(c[v]) for v in ("green", "amber", "red", "missing")) + " |")
-    for title, rows in (("Regressed", regressed), ("Improved", improved)):
-        if rows:
-            md += ["", f"**{title}:**", ""]
-            md += [
-                f"- `{r['fixture']}` tier {r['tier']}: {icon[r['from']]} {r['from']} → {icon[r['to']]} {r['to']}"
-                for r in rows
-            ]
-    if not regressed and not improved:
-        md += ["", "No verdict changes against the committed baseline."]
-    if disagree:
-        md += [
-            "",
-            f"**Tier A/B disagree** (> {TIER_AGREE:g} grey levels between the app's own render and the browser):",
-            "",
-        ]
-        md += [f"- `{k}`: {agreement[k]:.1f}" for k in disagree]
     with open(os.path.join(args.out, "summary.md"), "w") as f:
-        f.write("\n".join(md) + "\n")
+        f.write(summary_markdown(summary, agreement))
 
     # Merge per fixture *and* tier, so a single-app run (--app) keeps the
     # other apps, and a run of one tier (the nightly Tier C job) keeps each

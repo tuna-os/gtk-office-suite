@@ -70,7 +70,8 @@ Depends on #436–#441, #354, #1217 (recovery), #1206 (interoperability), #313/#
 - [x] Publish machine-readable capability matrix, JUnit, independent-reader results, visual/a11y evidence and performance measurements with the release.
       `release-evidence.yml` builds the bundle and attaches it to the release. Until #2314 it ran only on a
       `release: published` event, which a release published by `publish-flatpak.yml` with `GITHUB_TOKEN` never
-      raises, so v2.1.62 and v2.1.63 went out without it. The release job now dispatches it on the tag.
+      raises, so v2.1.62 and v2.1.63 went out without it. The release job now asks for it with a
+      `repository_dispatch` that names the tag (#1690; until then it dispatched it on the tag).
       **Verified on v2.1.65**: the release job dispatched release-evidence run 44725623501, which attached
       `evidence-v2.1.65.tar.gz` to the release beside its six Flatpak bundles and six tarballs; the overview
       videos were dispatched the same way (run 44725626997).

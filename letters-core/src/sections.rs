@@ -33,7 +33,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::edit::{self, Op};
-use crate::model::{Document, PageGeometry};
+use crate::model::{Document, HfLine, PageGeometry};
 
 /// Paragraphs `start..end` of the document (indexes into
 /// `Document::paragraphs`, end exclusive).
@@ -62,7 +62,8 @@ impl ParagraphRange {
 }
 
 /// One section: its paragraphs, its page, and its own header and footer
-/// text (`None` continues the section before's).
+/// text (`None` continues the section before's) with each line of it
+/// (`Document::header_lines`' like, empty where the file keeps none).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DocSection {
     pub id: u32,
@@ -72,6 +73,10 @@ pub struct DocSection {
     pub header: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footer: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub header_lines: Vec<HfLine>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footer_lines: Vec<HfLine>,
 }
 
 /// Whether `sections` is a valid section list for `doc`'s paragraphs (see
@@ -155,6 +160,20 @@ fn story<'a>(doc: &'a Document, k: usize, own: impl Fn(&'a DocSection) -> &'a Op
         }
     }
     (default.as_deref(), true)
+}
+
+/// The lines of the header (`header`) or footer text on section `k`'s
+/// pages: those of the section whose own text shows there, or the
+/// document's.
+pub fn lines(doc: &Document, k: usize, header: bool) -> &[HfLine] {
+    let upto = (k + 1).min(doc.sections.len());
+    let own = doc.sections[..upto].iter().rev().find(|s| if header { s.header.is_some() } else { s.footer.is_some() });
+    match own {
+        Some(s) if header => &s.header_lines,
+        Some(s) => &s.footer_lines,
+        None if header => &doc.header_lines,
+        None => &doc.footer_lines,
+    }
 }
 
 /// Follow a change to the paragraph list: paragraphs `at..at + removed`
@@ -253,6 +272,8 @@ pub fn insert_break(doc: &Document, at: usize, default_page: PageGeometry) -> Op
             geometry: after.page.unwrap_or(default_page),
             header: None,
             footer: None,
+            header_lines: Vec::new(),
+            footer_lines: Vec::new(),
         }]
     } else {
         after.sections.clone()
@@ -267,6 +288,8 @@ pub fn insert_break(doc: &Document, at: usize, default_page: PageGeometry) -> Op
         geometry: sections[k].geometry,
         header: None,
         footer: None,
+        header_lines: Vec::new(),
+        footer_lines: Vec::new(),
     };
     sections[k].range.end = start;
     sections.insert(k + 1, new);
@@ -306,6 +329,10 @@ pub struct CarriedBreak {
     pub header: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footer: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub header_lines: Vec<HfLine>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footer_lines: Vec<HfLine>,
 }
 
 /// The section breaks inside `start..end` (sequence offsets) of `doc`, as
@@ -321,6 +348,8 @@ pub fn carried(doc: &Document, start: usize, end: usize) -> Vec<CarriedBreak> {
             geometry: pair[0].geometry,
             header: pair[0].header.clone(),
             footer: pair[0].footer.clone(),
+            header_lines: pair[0].header_lines.clone(),
+            footer_lines: pair[0].footer_lines.clone(),
         })
         .collect()
 }
@@ -345,6 +374,8 @@ pub fn paste(doc: &Document, at: usize, content: &[crate::model::Paragraph], bre
             geometry: after.page.unwrap_or(default_page),
             header: None,
             footer: None,
+            header_lines: Vec::new(),
+            footer_lines: Vec::new(),
         }]
     } else {
         after.sections.clone()
@@ -363,6 +394,8 @@ pub fn paste(doc: &Document, at: usize, content: &[crate::model::Paragraph], bre
             geometry: b.geometry,
             header: b.header.clone(),
             footer: b.footer.clone(),
+            header_lines: b.header_lines.clone(),
+            footer_lines: b.footer_lines.clone(),
         };
         id += 1;
         placed = true;

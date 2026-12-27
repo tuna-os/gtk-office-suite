@@ -15,7 +15,7 @@ use matrix_sdk_ui::timeline::{
     TimelineEventItemId, TimelineItemContent,
 };
 use ruma::{
-    MatrixToUri, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId, UserId,
+    MatrixToUri, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId,
     events::{AnySyncTimelineEvent, TimelineEventType, receipt::Receipt, relation::RelationType},
     serde::Raw,
 };
@@ -229,7 +229,7 @@ mod imp {
             let item = Arc::new(item);
             let prev_item = self.item.replace(Some(item.clone()));
 
-            self.reactions.update(Some(item.reactions()));
+            self.reactions.update(item.reactions());
             self.update_read_receipts(item.read_receipts());
 
             let prev_source = prev_item.as_ref().and_then(|i| i.original_json());
@@ -270,6 +270,15 @@ mod imp {
             }
 
             self.update_bridge_status();
+
+            if is_upload_progress(
+                prev_item.as_ref().and_then(|i| i.send_state()),
+                item.send_state(),
+            ) {
+                // Nothing else changed: don't load the content again for every chunk.
+                return;
+            }
+
             obj.emit_by_name::<()>("item-changed", &[]);
         }
 
@@ -1030,6 +1039,17 @@ impl Event {
         self.item().content().thread_root()
     }
 
+    /// The ID of the root of the thread where a reply in thread to this event
+    /// must be sent.
+    ///
+    /// It is the thread that contains this event, or a new thread with this
+    /// event as its root.
+    ///
+    /// Returns `None` if this event was not sent yet.
+    pub(crate) fn reply_thread_root_id(&self) -> Option<OwnedEventId> {
+        self.thread_root_id().or_else(|| self.event_id())
+    }
+
     /// The number of replies in the thread with this event as its root.
     ///
     /// Returns `None` if this event is not the root of a thread.
@@ -1235,16 +1255,6 @@ impl Event {
         item.is_remote_event() && item.content().counts_as_unread()
     }
 
-    /// Whether this `Event` can count as activity in a room.
-    ///
-    /// This includes content that counts as unread, plus membership changes for
-    /// our own user towards joining a room, so that freshly joined rooms are at
-    /// the top of the list.
-    pub(crate) fn counts_as_activity(&self, own_user_id: &UserId) -> bool {
-        let item = self.item();
-        item.is_remote_event() && item.content().counts_as_activity(own_user_id)
-    }
-
     /// The `matrix.to` URI representation for this event.
     ///
     /// Returns `None` if we don't have the ID of the event.
@@ -1267,6 +1277,13 @@ impl Event {
     }
 }
 
+/// Whether the change between the given send states is only that a media upload
+/// made some progress.
+fn is_upload_progress(previous: Option<&EventSendState>, new: Option<&EventSendState>) -> bool {
+    matches!(previous, Some(EventSendState::NotSentYet { .. }))
+        && matches!(new, Some(EventSendState::NotSentYet { progress: Some(_) }))
+}
+
 /// Convert raw JSON to a pretty-formatted JSON string.
 fn raw_to_pretty_string<T>(raw: &Raw<T>) -> String {
     // We have to convert it to a Value, because a RawValue cannot be
@@ -1287,4 +1304,39 @@ const NON_REDACTABLE_EVENTS: &[TimelineEventType] = &[
 #[derive(Deserialize)]
 struct UnsignedRedactedDeHelper {
     redacted_because: Option<IgnoredAny>,
+}
+
+#[cfg(test)]
+mod tests {
+    use matrix_sdk::send_queue::AbstractProgress;
+    use matrix_sdk_ui::timeline::MediaUploadProgress;
+    use ruma::owned_event_id;
+
+    use super::*;
+
+    #[test]
+    fn upload_progress_is_not_a_new_content() {
+        let queued = EventSendState::NotSentYet { progress: None };
+        let uploading = EventSendState::NotSentYet {
+            progress: Some(MediaUploadProgress {
+                index: 0,
+                progress: AbstractProgress {
+                    current: 1,
+                    total: 2,
+                },
+            }),
+        };
+        let sent = EventSendState::Sent {
+            event_id: owned_event_id!("$a"),
+        };
+
+        assert!(is_upload_progress(Some(&queued), Some(&uploading)));
+        assert!(is_upload_progress(Some(&uploading), Some(&uploading)));
+        // The upload is done or the content was edited.
+        assert!(!is_upload_progress(Some(&uploading), Some(&queued)));
+        assert!(!is_upload_progress(Some(&uploading), Some(&sent)));
+        // A new item, or an upload that is retried.
+        assert!(!is_upload_progress(None, Some(&uploading)));
+        assert!(!is_upload_progress(Some(&sent), Some(&uploading)));
+    }
 }

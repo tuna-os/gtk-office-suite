@@ -1,7 +1,12 @@
 use adw::{prelude::*, subclass::prelude::*};
+use gettextrs::gettext;
 use gtk::{gdk, gio, glib, glib::clone};
 
-use crate::{components::MediaContentViewer, spawn, utils::OneshotNotifier};
+use crate::{
+    components::MediaContentViewer,
+    spawn,
+    utils::{OneshotNotifier, media::document::PreviewSource},
+};
 
 mod imp {
     use std::cell::OnceCell;
@@ -16,9 +21,15 @@ mod imp {
         #[template_child]
         cancel_button: TemplateChild<gtk::Button>,
         #[template_child]
-        send_button: TemplateChild<gtk::Button>,
+        pub(super) send_button: TemplateChild<gtk::Button>,
         #[template_child]
-        media: TemplateChild<MediaContentViewer>,
+        pub(super) media: TemplateChild<MediaContentViewer>,
+        /// The options for the preview of a document.
+        #[template_child]
+        pub(super) document_preview_list: TemplateChild<gtk::ListBox>,
+        /// Whether to send the preview of a document.
+        #[template_child]
+        pub(super) include_preview_row: TemplateChild<adw::SwitchRow>,
         notifier: OnceCell<OneshotNotifier<Option<()>>>,
     }
 
@@ -90,6 +101,28 @@ mod imp {
             self.set_loading(false);
         }
 
+        /// Set the preview of the document to send.
+        pub(super) fn set_document_preview(&self, preview: &gdk::Texture, source: PreviewSource) {
+            let subtitle = match source {
+                PreviewSource::Embedded => gettext(
+                    "People in this room will see this image. It may be older than the document.",
+                ),
+                PreviewSource::Rendered => gettext(
+                    "People in this room will see this image of the first page. It may look different from the document.",
+                ),
+            };
+            self.include_preview_row.set_subtitle(&subtitle);
+            self.document_preview_list.set_visible(true);
+            self.set_image(preview);
+        }
+
+        /// Whether the user wants to send the preview of the document.
+        pub(super) fn includes_document_preview(&self) -> bool {
+            // Do not use `is_visible()`, it depends on the ancestors and this is called
+            // when the dialog is closed.
+            self.document_preview_list.get_visible() && self.include_preview_row.is_active()
+        }
+
         /// Set the location to preview.
         pub(super) fn set_location(&self, geo_uri: &geo_uri::GeoUri) {
             self.media.view_location(geo_uri);
@@ -154,6 +187,20 @@ impl AttachmentDialog {
         ));
     }
 
+    /// Set the preview of the document to send.
+    ///
+    /// This shows a switch to choose whether to send the preview.
+    pub(crate) fn set_document_preview(&self, preview: &gdk::Texture, source: PreviewSource) {
+        self.imp().set_document_preview(preview, source);
+    }
+
+    /// Whether the user wants to send the preview of the document.
+    ///
+    /// Always `false` if no document preview was set.
+    pub(crate) fn includes_document_preview(&self) -> bool {
+        self.imp().includes_document_preview()
+    }
+
     /// Create an attachment dialog to preview and send a location.
     pub(crate) fn set_location(&self, geo_uri: &geo_uri::GeoUri) {
         self.imp().set_location(geo_uri);
@@ -168,5 +215,52 @@ impl AttachmentDialog {
         parent: &impl IsA<gtk::Widget>,
     ) -> gtk::ResponseType {
         self.imp().response_future(parent.upcast_ref()).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::tests::BUILD_DIR;
+
+    #[gtk::test]
+    fn document_preview_can_be_left_out() {
+        adw::init().unwrap();
+        let resource = gio::Resource::load(format!("{BUILD_DIR}/src/ui-resources.gresource"))
+            .expect("Could not load gresource file");
+        gio::resources_register(&resource);
+
+        let dialog = AttachmentDialog::new("document.odt");
+        let imp = dialog.imp();
+
+        // It is not possible to send until the lookup for a preview has finished.
+        assert!(!imp.send_button.is_sensitive());
+        assert!(!imp.document_preview_list.get_visible());
+        assert!(!dialog.includes_document_preview());
+
+        let texture = gdk::MemoryTexture::new(
+            1,
+            1,
+            gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_static(&[0; 4]),
+            4,
+        );
+        dialog.set_document_preview(texture.upcast_ref(), PreviewSource::Rendered);
+
+        let subtitle = imp.include_preview_row.subtitle().unwrap();
+        assert!(subtitle.contains("first page"), "{subtitle}");
+
+        assert!(imp.send_button.is_sensitive());
+        assert_eq!(imp.media.texture().as_ref(), Some(texture.upcast_ref()));
+        assert!(imp.document_preview_list.get_visible());
+        assert!(dialog.includes_document_preview());
+
+        // The choice is read after the dialog is closed, when it has no visible
+        // ancestor.
+        dialog.set_visible(false);
+        assert!(dialog.includes_document_preview());
+
+        imp.include_preview_row.set_active(false);
+        assert!(!dialog.includes_document_preview());
     }
 }

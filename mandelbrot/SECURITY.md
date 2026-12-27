@@ -21,10 +21,11 @@ details publicly.
 
 ## Supported versions
 
-Fixes are made on `main` and shipped as a new build on the TunaOS Flatpak remote
-(`org.tunaos.mandelbrot`; see [RELEASING.md](RELEASING.md)). Only the latest published build is
-supported: run `flatpak update org.tunaos.mandelbrot` to get it. Older builds and other packagings
-do not receive fixes.
+Fixes are made on `main` and shipped as a new `mandelbrot-v*`
+[GitHub Release](https://github.com/tuna-os/gtk-office-suite/releases) of this repository
+(see [RELEASING.md](RELEASING.md)). Only the newest of these releases that is not marked
+**Pre-release** is supported: install the `.flatpak` file from it. `flatpak update` does not
+deliver it. Older builds and other packagings do not receive fixes.
 
 ## Scope
 

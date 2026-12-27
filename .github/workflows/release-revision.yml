@@ -54,6 +54,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          # The ledger of the release: a caller's own ref may be main.
+          ref: ${{ inputs.revision || github.sha }}
           fetch-depth: 0
       - name: Refuse to certify a release with stale scheduled evidence
         env:

@@ -56,6 +56,7 @@ from PIL import Image, ImageOps
 # Sibling modules: this file is also loaded by path (tests, export_compare).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from capture import PAGED_DUMP
 from compare_ocr import (  # noqa: F401  (re-exported: tests and export_compare use compare.<name>)
     LOST_LINE_MIN_WORDS,
     PX_TO_PT,
@@ -71,6 +72,7 @@ from compare_ocr import (  # noqa: F401  (re-exported: tests and export_compare 
     ocr_words,
     printed_words,
     rescue_unread,
+    same_glyphs,
     union_words,
 )
 from compare_pixels import (  # noqa: F401
@@ -90,7 +92,10 @@ from compare_pixels import (  # noqa: F401
     salient_colors,
     ssim,
 )
-from compare_report import TIER_AGREE, TIERS, VERDICT_RANK, fmt, ratchet, write_report  # noqa: F401
+from compare_report import TIER_AGREE, TIERS, VERDICT_RANK, annotation, fmt, ratchet, write_report  # noqa: F401
+from edit_journeys import FEATURES  # noqa: E402
+from parallel import ordered_map
+from timing import timed
 
 # Budgets. Deliberately explicit: moving one is a reviewed change.
 RED_INK = 0.10  # we drew <10% of LibreOffice's ink: "not rendered"
@@ -305,7 +310,7 @@ def text_past_window(ours, right, bottom):
     return whole_line(ink[bottom:, :right], 1) or whole_line(ink[:bottom, right:], 0)
 
 
-def window_to_page(ref, ours, scale):
+def window_to_page(ref, ours, scale, found=None):
     """Cut our capture to the part of the sheet one printed page shows.
 
     LibreOffice prints a sheet wider or longer than the paper over several
@@ -319,9 +324,12 @@ def window_to_page(ref, ours, scale):
     (fit to page, a print scale) and need not start at A1. So the page is
     found in our capture from the words both read (page_in_capture), and
     `scale` becomes the size ratio those words give. Only when our capture
-    holds clearly more than that region (PAGE_WINDOW_OVERFLOW); otherwise,
-    or when too few words pair, the capture is scored whole, as before."""
-    found = page_in_capture(ref, ours)
+    holds clearly more than that region (PAGE_WINDOW_OVERFLOW), or a whole
+    line or column of text past it (text_past_window); otherwise,
+    or when too few words pair, the capture is scored whole, as before.
+    `found` is page_in_capture's answer for these two images, when the
+    caller has it already."""
+    found = found or page_in_capture(ref, ours)
     if not found:
         return ref, ours, scale
     found = snap_window_to_ink(ref, ours, found)
@@ -413,15 +421,18 @@ def align(app, lo_path, ours_path, page_window=False):
 
     Letters pages and Decks slides share a page box with LibreOffice's PDF,
     so ours is resampled onto the reference. A Tables capture is the header
-    band plus the used range (the app crops to it); LibreOffice's printed
-    page is cropped to its ink, which is the same headings + used range.
+    band plus the printed range (the app crops to it); LibreOffice's printed
+    page is cropped to its ink, which is the same headings and cells.
     How much bigger or smaller our grid is overall is reported as `scale`.
     Then both are cut to their cells (headings are drawn differently on
     paper and on screen, see below) and ours is resampled onto
     LibreOffice's, so cells line up and every metric compares layout within
     the grid. For an unruled reference and an unclipped capture, compare
     ink bounding boxes after removing the screen's header bands; neither
-    side then has a frame defining the used range's whitespace.
+    side then has a frame defining the used range's whitespace. A ruled,
+    unheaded reference cut at the paper's edge (fewer than two long
+    verticals) is compared unresampled, unless it is one page of several
+    (`page_window`) and the words both read place it in our capture.
     """
     ref_raw = load(lo_path)
     if app != "tables":
@@ -437,6 +448,7 @@ def align(app, lo_path, ours_path, page_window=False):
     # the end of our header bands, resampled onto LibreOffice's.
     box = lo_cell_box(ref)
     ox, oy = our_cell_origin(ours)
+    found = None
     if box and 0 < ox < ours.width and 0 < oy < ours.height:
         ref = ref.crop(box)
         ours = ours.crop((ox, oy, ours.width, ours.height))
@@ -462,6 +474,9 @@ def align(app, lo_path, ours_path, page_window=False):
         ys, xs = np.nonzero(ink)
         dark = np.asarray(ref.convert("L")) < 128
         ruled = long_lines(dark, axis=1) or long_lines(dark, axis=0)
+        # A headed page the paper cuts has no box either, but keeps two
+        # long verticals: the frame and the row headings' edge.
+        headed = len(long_lines(dark, axis=0)) >= 2
         # Partial borders are not a heading frame, and a viewport cut
         # through text need not contain the printed page's whole range.
         # Neither gives us corresponding ink boxes to align.
@@ -475,7 +490,35 @@ def align(app, lo_path, ours_path, page_window=False):
         v_complete = len(ys_c) and ys_c.max() < cells.height - 1
         ref_h_clipped = len(xs_r) and xs_r.max() >= ref_raw.width - 4
         ours_h_clipped = len(xs_c) and xs_c.max() >= cells.width - 4 and ours.width >= 960
-        if complete and not ruled:
+        if ruled and not headed and ref_h_clipped and not ours_h_clipped and len(xs):
+            # A ruled sheet whose column runs off the paper (#3120). One
+            # page of several is placed by its words where they can (below):
+            # they follow rows whose heights differ a little down the page,
+            # which anchoring at the first ink does not
+            # (safeguarding-children, 0.018 turned 0.156).
+            found = page_in_capture(ref, ours) if page_window else None
+            if not found:
+                # Else compare cells with cells, from the first ink on each
+                # side (our empty column A goes with the headings). Nothing
+                # is resampled: the reference prints at 100%
+                # (lo_render.unscaled_copy), and our capture need not end at
+                # the printed page's last row. So the size of our grid is
+                # not measured. Rows only one side draws stay, against blank
+                # paper; of several pages, ours end where this one does, the
+                # rest being on later pages.
+                right = min(cells.width, xs.min() + ref.width)
+                bottom = ys.max() + 1
+                if page_window:
+                    bottom = min(bottom, ys.min() + ref.height)
+                shown = cells.crop((xs.min(), ys.min(), right, bottom))
+                size = (ref.width, max(ref.height, shown.height))
+                ours = Image.new("RGB", size, "white")
+                ours.paste(shown, (0, 0))
+                page = Image.new("RGB", size, "white")
+                page.paste(ref, (0, 0))
+                ref, scale = page, None
+                page_window = False  # already cut to the page
+        elif complete and not ruled:
             ours = cells.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
             scale = (ours.width / ref.width + ours.height / ref.height) / 2
         elif v_complete and not ruled and ref_h_clipped and ours_h_clipped:
@@ -484,10 +527,21 @@ def align(app, lo_path, ours_path, page_window=False):
             # first text, inside a filled band LibreOffice's box starts at
             # (#1949: every word 42 px off). Only the left edge: on screen,
             # the top row can hold light chrome that is not the sheet's.
-            ours_ink = cells.crop((min(xs.min(), xs_c.min()), ys_c.min(), xs_c.max() + 1, ys_c.max() + 1))
-            shared_w = min(ref.width, ours_ink.width)
+            left = min(xs.min(), xs_c.min())
+            shared_w = min(ref.width, xs_c.max() + 1 - left)
+            # A line with ink in that width is as tall as that ink: past
+            # it, text overflowing our columns is never compared, and a
+            # descender there squeezed the whole page (planning-inspectorate,
+            # #1620). A line wholly past it still counts: the page shows a
+            # right-aligned heading that ends further right on screen.
+            rows = np.unique(ys_c)
+            shown = ys_c[(xs_c >= left) & (xs_c < left + shared_w)]
+            lines = np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1)
+            top, bottom = (np.intersect1d(line, shown) for line in (lines[0], lines[-1]))
+            top = top.min() if top.size else lines[0].min()
+            bottom = bottom.max() if bottom.size else lines[-1].max()
             ref = ref.crop((0, 0, shared_w, ref.height))
-            ours = ours_ink.crop((0, 0, shared_w, ours_ink.height))
+            ours = cells.crop((left, top, left + shared_w, bottom + 1))
             scale = ours.height / ref.height
         elif v_complete and not ruled and ref_h_clipped and not ours_h_clipped:
             # A column wider than the paper is printed cut at the page's
@@ -506,7 +560,7 @@ def align(app, lo_path, ours_path, page_window=False):
                 scale = k
     if page_window:
         before = ours.size
-        ref, ours, scale = window_to_page(ref, ours, scale)
+        ref, ours, scale = window_to_page(ref, ours, scale, found)
         if ours.size == before:
             ours, scale = trim_to_page_rows(ref, ours, scale)
     ours = ours.resize(ref.size, Image.LANCZOS)
@@ -543,11 +597,13 @@ def compare_page(app, ref, ours, ref_words):
     ref_ink = ink_mask(np.asarray(ref)).sum()
     ink = float(ink_mask(np.asarray(ours)).sum() / ref_ink) if ref_ink else None
     ours_words = ocr_words(ours, app == "tables") if ref_words is not None else None
-    reread = None
+    reread = glyphs_agree = None
     if ref_words is not None and ours_words is not None:
-        reread = functools.partial(rescue_unread, ref.convert("L"), ours.convert("L"))
+        greys = ref.convert("L"), ours.convert("L")
+        reread = functools.partial(rescue_unread, *greys)
+        glyphs_agree = functools.partial(same_glyphs, *greys)
     detail = {}
-    words, disp, lost = match_words(ref_words, ours_words, reread=reread, detail=detail)
+    words, disp, lost = match_words(ref_words, ours_words, reread=reread, detail=detail, glyphs_agree=glyphs_agree)
     return {
         "missed_words": detail.get("missed_words", [])[:MISSED_WORDS_CAP],
         "lost_line_words": detail.get("lost_line_words", []),
@@ -806,45 +862,56 @@ def pick_sheet_page(lo_pages, ours_path):
     return best
 
 
+def sheet_reference(d, lo_pages, ours_path):
+    """What a sheet we captured in one image, and LibreOffice printed on
+    several pages (`lo_pages`, in order), is scored against: (path, page
+    number), the number None for the column strips stitched into
+    `d`/lo-strips.png. score_fixture and pixel_diff.py both choose here.
+
+    Tables opens the workbook's active sheet (as Excel and Calc do), but
+    LibreOffice prints every sheet from the first: a workbook that opens on
+    its third sheet was scored against its cover page (#1512). Score the
+    opening sheet against the printed page that shows it: the one, among
+    the first pages, that shares the most words with it (then the most
+    structure)."""
+    candidates = lo_pages[:SHEET_CANDIDATES]
+    best = pick_sheet_page(candidates, ours_path)
+    # The stitched strips stand in only when they share at least
+    # STRIPS_WORD_GAIN times the words the page picked alone does: a
+    # sheet's first strip of one column holds a sliver of what we draw
+    # (BICS: 0.11 against 0.73 joined), while a form printed over many
+    # pages also stitches into strips that share a little more (0.33
+    # against 0.49) and picture nothing we draw (#1343).
+    try:
+        edges = our_column_edges(load(ours_path))
+    except OSError:  # an unreadable capture: strips are set apart as before
+        edges = []
+    stitched = stitch_sheet_strips(candidates, os.path.join(d, "lo-strips.png"), edges)
+    if stitched and word_overlap(stitched, ours_path) >= STRIPS_WORD_GAIN * word_overlap(best, ours_path):
+        return stitched, None
+    return best, page_no(best)
+
+
 def score_fixture(app, d, tier, ref_words_cache, feature=None):
     lo_pages = sorted(glob.glob(os.path.join(d, "lo-[0-9]*.png")), key=page_no)
     ours_pages = sorted(glob.glob(os.path.join(d, f"{tier}-[0-9]*.png")), key=page_no)
     if not lo_pages or not ours_pages:
         return None
+    n_printed = len(lo_pages)
     # Tier B can only see the pages on screen (capture.py stops at the
     # viewport), so it is scored on those; Tier A judges the rest. Tables
     # has no pages on screen: its Tier A dump is the grid's viewport too
-    # (tables/src/window.rs writes A-1 only), so a sheet LibreOffice prints
-    # on nine pages scored eight of them as missing. The real corpus showed
+    # (tables/src/window.rs writes A-1 only, except for PAGED_DUMP
+    # fixtures, whose page count is checked below), so a sheet LibreOffice
+    # prints on nine pages scored eight of them as missing. The real corpus showed
     # it (#1200): every Tables document red in A, amber in B, from the same
     # picture.
     partial = tier == "B" or app == "tables"
     lo_page = None
     page_window = False
     if app == "tables" and len(ours_pages) == 1 and len(lo_pages) > 1:
-        # Tables opens the workbook's active sheet (as Excel and Calc do),
-        # but LibreOffice prints every sheet from the first: a workbook
-        # that opens on its third sheet was scored against its cover page
-        # (#1512). Score the opening sheet against the printed page that
-        # shows it: the one, among the first pages, that shares the most
-        # words with it (then the most structure).
         page_window = True
-        candidates = lo_pages[:SHEET_CANDIDATES]
-        best = pick_sheet_page(candidates, ours_pages[0])
-        lo_page = page_no(best)
-        # The stitched strips stand in only when they share at least
-        # STRIPS_WORD_GAIN times the words the page picked alone does: a
-        # sheet's first strip of one column holds a sliver of what we draw
-        # (BICS: 0.11 against 0.73 joined), while a form printed over many
-        # pages also stitches into strips that share a little more (0.33
-        # against 0.49) and picture nothing we draw (#1343).
-        try:
-            edges = our_column_edges(load(ours_pages[0]))
-        except OSError:  # an unreadable capture: strips are set apart as before
-            edges = []
-        stitched = stitch_sheet_strips(candidates, os.path.join(d, "lo-strips.png"), edges)
-        if stitched and word_overlap(stitched, ours_pages[0]) >= STRIPS_WORD_GAIN * word_overlap(best, ours_pages[0]):
-            best, lo_page = stitched, None
+        best, lo_page = sheet_reference(d, lo_pages, ours_pages[0])
         lo_pages = [best]
     if partial:
         lo_pages = lo_pages[: len(ours_pages)]
@@ -876,6 +943,14 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
     m["lost_line_words"] = [ln for p in per_page for ln in p.get("lost_line_words", [])]
     m["pages_lo"], m["pages_ours"] = len(lo_pages), len(ours_pages)
     m["page_count_match"] = partial or len(lo_pages) == len(ours_pages)
+    if tier == "A" and f"{app}/{feature}" in PAGED_DUMP:
+        # Here Tier A does write one image per printed page, so another
+        # number of images is our pagination differing from LibreOffice's.
+        # One image alone is a lost page break: Tables then writes the whole
+        # sheet, and window_to_page cuts a page 1 out of it that scores
+        # green (#3244).
+        m["pages_lo"] = n_printed
+        m["page_count_match"] = n_printed == len(ours_pages)
     if lo_page is not None:
         m["lo_page"] = lo_page
     if app == "tables" and feature == "wrap-text":
@@ -965,6 +1040,25 @@ def tier_a_losses(card):
     )
 
 
+def compare_fixture(out, fx):
+    """(scores by tier, A~B, A~PDF) of one fixture; runs in a pool worker."""
+    key = f"{fx['app']}/{fx['feature']}"
+    d = os.path.join(out, fx["app"], fx["feature"])
+    cache = {}  # keyed by reference page, all of them under `d`
+    with timed(out, key, "compare"):
+        scores = {t: score_fixture(fx["app"], d, t, cache, fx["feature"]) for t in TIERS}
+        return scores, tier_agreement(d), print_agreement(d)
+
+
+def uncaptured(out, manifest):
+    """The fixtures with no capture of ours in any tier."""
+    return [
+        f"{fx['app']}/{fx['feature']}"
+        for fx in manifest
+        if not any(glob.glob(os.path.join(out, fx["app"], fx["feature"], f"{t}-[0-9]*.png")) for t in TIERS)
+    ]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("fixtures")
@@ -977,18 +1071,20 @@ def main():
     # Repeatable: the combine job in render-parity.yml compares only the apps
     # a pull request reaches (`--app letters --app decks`).
     ap.add_argument("--app", action="append")
+    # The report job: the lab shards each saw only part of this manifest, and
+    # the ratchet passes over an unbaselined fixture none of them captured.
+    ap.add_argument("--require-captures", action="store_true",
+                    help="fail on a listed fixture that has no capture")
     args = ap.parse_args()
 
     manifest = json.load(open(os.path.join(args.fixtures, "manifest.json")))
     if args.app:
         manifest = [fx for fx in manifest if fx["app"] in args.app]
-    results, cache, agreement, printed = {}, {}, {}, {}
-    for fx in manifest:
+    results, agreement, printed = {}, {}, {}
+    scored = ordered_map(functools.partial(compare_fixture, args.out), manifest)
+    for fx, (scores, agree, pdf) in zip(manifest, scored):
         key = f"{fx['app']}/{fx['feature']}"
-        d = os.path.join(args.out, fx["app"], fx["feature"])
-        results[key] = {t: score_fixture(fx["app"], d, t, cache, fx["feature"]) for t in TIERS}
-        agreement[key] = tier_agreement(d)
-        printed[key] = print_agreement(d)
+        results[key], agreement[key], printed[key] = scores, agree, pdf
         line = "  ".join(f"{t}:{(results[key][t] or {'verdict': '-'})['verdict']}" for t in TIERS)
         if agreement[key] is not None:
             line += f"  A~B:{agreement[key]:.2f}"
@@ -1033,21 +1129,57 @@ def main():
         if any(totals[t][k] for k in ("green", "amber", "red")):
             print(f"Tier {t}: " + ", ".join(f"{totals[t][k]} {k}" for k in VERDICT_RANK))
 
-    ratchet(args, ratchet_fixtures(args.fixtures, manifest, args.app), card, agreement, printed)
+    missed = uncaptured(args.out, manifest) if args.require_captures else []
+    if missed:
+        text = f"no shard captured: {', '.join(missed)}"
+        print(f"compare: {text}", file=sys.stderr)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(annotation("Render shard coverage", text))
+    base = {}
+    if args.baseline and os.path.exists(args.baseline):
+        base = json.load(open(args.baseline))
+    ratchet(args, ratchet_fixtures(args.fixtures, manifest, args.app, base), card, agreement, printed)
+    if missed:
+        sys.exit(1)
 
 
-def ratchet_fixtures(fixtures_dir, manifest, apps=None):
+def ratchet_fixtures(fixtures_dir, manifest, apps=None, base=()):
     """The fixtures the ratchet walks: the ones scored, plus the real-corpus
     documents fetch_real_corpus.py could not fetch (its `skipped.json`). A
     withdrawn document used to drop out of the run without a word, so its
     baseline verdict was never checked and its issue never moved (#2900);
-    walked with no measurement, it reports `missing` against that verdict."""
+    walked with no measurement, it reports `missing` against that verdict.
+    The same goes for an id in the baseline `base` that fixtures.py no longer
+    generates (#3022)."""
     path = os.path.join(fixtures_dir, "skipped.json")
+    if os.path.exists(path):
+        skipped = [fx for fx in json.load(open(path)) if not apps or fx["app"] in apps]
+        scored = {(fx["app"], fx["feature"]) for fx in manifest}
+        manifest = manifest + [fx for fx in skipped if (fx["app"], fx["feature"]) not in scored]
+    return manifest + unproduced(fixtures_dir, manifest, apps, base)
+
+
+def unproduced(fixtures_dir, manifest, apps, base):
+    """Entries for the baselined ids of a rendered app that have no fixture.
+    fixtures.py lists all it generates in `generated.json`, across shards (the
+    real corpus writes none). An edit journey counts only if `journeys.json`
+    says this run ran it."""
+    path = os.path.join(fixtures_dir, "generated.json")
     if not os.path.exists(path):
-        return manifest
-    skipped = [fx for fx in json.load(open(path)) if not apps or fx["app"] in apps]
-    scored = {(fx["app"], fx["feature"]) for fx in manifest}
-    return manifest + [fx for fx in skipped if (fx["app"], fx["feature"]) not in scored]
+        return []
+    generated = set(json.load(open(path)))
+    path = os.path.join(fixtures_dir, "journeys.json")
+    ran = set(json.load(open(path))) if os.path.exists(path) else set()
+    rendered = set(apps or (key.split("/")[0] for key in generated))
+    listed = {f"{fx['app']}/{fx['feature']}" for fx in manifest}
+    entries = []
+    for key in sorted(set(base) - listed):
+        app, feature = key.split("/", 1)
+        gone = key in ran if feature in FEATURES else key not in generated
+        if app in rendered and gone:
+            entries.append({"app": app, "feature": feature, "file": "",
+                            "expect": "in the baseline, but the run produced no fixture"})
+    return entries
 
 
 if __name__ == "__main__":

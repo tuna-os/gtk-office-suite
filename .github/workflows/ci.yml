@@ -93,11 +93,13 @@ jobs:
           python3 -m pytest -q --junitxml=python-junit.xml \
             tests/test_release_gate.py \
             tests/test_release_soak.py \
+            tests/test_release_ref.py \
             tests/test_workflow_credentials.py \
             tests/test_workspace_test_lanes.py \
             tests/test_validate_parity.py \
             tests/test_gui_evidence.py \
             tests/test_render_lab_observation.py \
+            tests/test_render_lab_missing_fixtures.py \
             tests/test_validate_capabilities.py \
             tests/test_gui_stress.py \
             tests/test_open_corpus.py \
@@ -112,6 +114,7 @@ jobs:
             tests/test_visual_matrix.py \
             tests/test_save_paths.py \
             tests/test_chrome_contract.py \
+            tests/test_chat_share_portal.py \
             tests/test_icon_buttons_are_named.py \
             tests/test_gui_pointer_moves.py \
             tests/test_lifafa_sync_upstream.py \
@@ -145,12 +148,14 @@ jobs:
             tests/test_render_lab_office_render.py \
             tests/test_cut_release.py \
             tests/test_app_release.py \
+            tests/test_lifafa_release.py \
             tests/test_tables_dynamic_arrays.py \
             tests/test_render_lab_wide_column.py \
             tests/test_render_lab_tall_sheet.py \
             tests/test_render_lab_page_window.py \
             tests/test_render_lab_unscaled.py \
             tests/test_render_lab_unprinted_headings.py \
+            tests/test_render_lab_ruled_unheaded.py \
             tests/test_render_lab_edge_gridlines.py \
             tests/test_render_lab_wrap.py \
             tests/test_pixel_scoreboard.py \
@@ -160,6 +165,8 @@ jobs:
             tests/test_flatpak_smoke_ink.py \
             tests/test_office_bench.py \
             tests/test_render_real_scope.py \
+            tests/test_render_real_shards.py \
+            tests/test_render_lab_shards.py \
             tests/test_installed_check.py \
             tests/test_core_shell_split.py \
             tests/test_release_evidence.py \
@@ -173,11 +180,15 @@ jobs:
             tests/test_feature_docs.py \
             tests/test_keep_changed_screenshots.py \
             tests/test_required_checks.py \
+            tests/test_restore_checkout_mtimes.py \
             tests/test_publisher_pdfs.py \
             tests/test_tables_window_split.py \
             tests/test_scheduled_check_report.py \
             tests/test_appearance_journey.py \
             tests/test_buildx_cache_export.py \
+            tests/test_mandelbrot_drive_app.py \
+            tests/test_mandelbrot_files_share.py \
+            tests/test_artifact_retention.py \
             tests/adaptive_editor_contract.py
 
       # E1-E3: green rows cite evidence, referenced paths exist, journey-gated
@@ -212,11 +223,13 @@ jobs:
           python3 -m pytest --collect-only -q \
             tests/test_release_gate.py \
             tests/test_release_soak.py \
+            tests/test_release_ref.py \
             tests/test_workflow_credentials.py \
             tests/test_workspace_test_lanes.py \
             tests/test_validate_parity.py \
             tests/test_gui_evidence.py \
             tests/test_render_lab_observation.py \
+            tests/test_render_lab_missing_fixtures.py \
             tests/test_validate_capabilities.py \
             tests/test_gui_stress.py \
             tests/test_open_corpus.py \
@@ -231,6 +244,7 @@ jobs:
             tests/test_visual_matrix.py \
             tests/test_save_paths.py \
             tests/test_chrome_contract.py \
+            tests/test_chat_share_portal.py \
             tests/test_icon_buttons_are_named.py \
             tests/test_gui_pointer_moves.py \
             tests/test_lifafa_sync_upstream.py \
@@ -264,12 +278,14 @@ jobs:
             tests/test_render_lab_office_render.py \
             tests/test_cut_release.py \
             tests/test_app_release.py \
+            tests/test_lifafa_release.py \
             tests/test_tables_dynamic_arrays.py \
             tests/test_render_lab_wide_column.py \
             tests/test_render_lab_tall_sheet.py \
             tests/test_render_lab_page_window.py \
             tests/test_render_lab_unscaled.py \
             tests/test_render_lab_unprinted_headings.py \
+            tests/test_render_lab_ruled_unheaded.py \
             tests/test_render_lab_edge_gridlines.py \
             tests/test_render_lab_wrap.py \
             tests/test_pixel_scoreboard.py \
@@ -279,6 +295,8 @@ jobs:
             tests/test_flatpak_smoke_ink.py \
             tests/test_office_bench.py \
             tests/test_render_real_scope.py \
+            tests/test_render_real_shards.py \
+            tests/test_render_lab_shards.py \
             tests/test_installed_check.py \
             tests/test_core_shell_split.py \
             tests/test_release_evidence.py \
@@ -292,11 +310,15 @@ jobs:
             tests/test_feature_docs.py \
             tests/test_keep_changed_screenshots.py \
             tests/test_required_checks.py \
+            tests/test_restore_checkout_mtimes.py \
             tests/test_publisher_pdfs.py \
             tests/test_tables_window_split.py \
             tests/test_scheduled_check_report.py \
             tests/test_appearance_journey.py \
             tests/test_buildx_cache_export.py \
+            tests/test_mandelbrot_drive_app.py \
+            tests/test_mandelbrot_files_share.py \
+            tests/test_artifact_retention.py \
             tests/adaptive_editor_contract.py > python-collected.txt
           # The collection and the run's own report together: a test that
           # was collected and has no outcome did not run, and a lane whose
@@ -606,6 +628,8 @@ jobs:
         with:
           bundle: ${{ matrix.app }}.flatpak
           manifest-path: flatpak/org.tunaos.${{ matrix.app }}.json
+          # The action's own upload cannot set a retention; the next step does.
+          upload-artifact: false
           # Keyed by commit, this cache could never be restored by a later
           # run, and the module does `cargo clean` and rebuilds from its
           # source directory regardless; every pull request push only
@@ -613,6 +637,16 @@ jobs:
           # do reuse. Off on pull requests.
           cache: ${{ github.event_name != 'pull_request' }}
           cache-key: flatpak-${{ matrix.app }}-${{ github.sha }}
+
+      # Under the name the action gave it. Before the page-ink check, so the
+      # bundle is kept when that check fails.
+      - name: Upload the Flatpak bundle
+        if: contains(fromJSON(needs.test.outputs.flatpak), matrix.app)
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ matrix.app }}-x86_64.flatpak
+          path: ${{ matrix.app }}.flatpak
+          retention-days: 7
 
       # The page Letters shows, from the Flatpak just built: the GUI smoke
       # tests look at the window of the binary cargo built, so a blank page

@@ -206,7 +206,7 @@ fn a_copy_carries_its_section_breaks_into_a_paste() {
 
     let end = edit::doc_len(&source);
     let breaks = carried(&source, 0, end);
-    assert_eq!(breaks, vec![CarriedBreak { at: 1, geometry: PageGeometry::default(), header: Some("Part one".into()), footer: None }]);
+    assert_eq!(breaks, vec![CarriedBreak { at: 1, geometry: PageGeometry::default(), header: Some("Part one".into()), footer: None, header_lines: Vec::new(), footer_lines: Vec::new() }]);
     assert!(carried(&source, 0, 3).is_empty(), "a copy inside one section carries none");
     let json = serde_json::to_string(&breaks).unwrap();
     assert_eq!(serde_json::from_str::<Vec<CarriedBreak>>(&json).unwrap(), breaks);

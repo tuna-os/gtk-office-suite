@@ -38,7 +38,10 @@
 //! Secrets travel on stdin only and stderr is discarded, as for a run.
 //!
 //! Nothing here is specific to one provider, so a second helper only needs
-//! a [`HelperSpec`] of its own.
+//! a [`HelperSpec`] of its own. For Tuta accounts imported from GNOME Online
+//! Accounts, [`goa::goa_transport`] replaces the subprocess transports and
+//! forwards allowed mail operations to `goa-daemon` over D-Bus without a local
+//! helper or keyring session.
 
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -1034,6 +1037,10 @@ pub(super) struct HelperClient {
     /// request parses it into a value dropped with the request, and a
     /// session the reply hands back replaces it here.
     live: Arc<LiveSession>,
+    /// True when an external daemon (such as GNOME Online Accounts) holds the
+    /// session and runs the helper: requests omit `"session"` and skip local
+    /// keyring session checks.
+    sessionless: bool,
 }
 
 impl std::fmt::Debug for HelperClient {
@@ -1076,7 +1083,29 @@ impl HelperClient {
             transport,
             email: email.to_string(),
             live: Arc::new(live),
+            sessionless: false,
         })
+    }
+
+    /// A client whose session lives in an external daemon (such as GNOME
+    /// Online Accounts) rather than Lifafa: requests omit `"session"` and skip
+    /// local keyring session checks.
+    pub(super) fn without_session(
+        spec: HelperSpec,
+        transport: Transport,
+        email: &str,
+    ) -> HelperClient {
+        HelperClient {
+            spec,
+            transport,
+            email: email.to_string(),
+            live: Arc::new(LiveSession::default()),
+            sessionless: true,
+        }
+    }
+
+    pub(super) fn is_sessionless(&self) -> bool {
+        self.sessionless
     }
 
     /// A client on `live`, the session every user of the account shares.
@@ -1100,6 +1129,7 @@ impl HelperClient {
             transport,
             email: email.to_string(),
             live,
+            sessionless: false,
         })
     }
 
@@ -1118,6 +1148,9 @@ impl HelperClient {
         operation: &str,
         mut parameters: Object,
     ) -> Result<Object, HelperError> {
+        if self.sessionless {
+            return exchange(&self.transport, self.spec, operation, parameters).0;
+        }
         let _turn = self.live.turn();
         let session: Value = serde_json::from_str(&self.live.latest())
             .map_err(|_| HelperError::new("session_invalid"))?;
@@ -1136,6 +1169,9 @@ impl HelperClient {
     /// helper at `executable`. Its lines hand no session back, so it is for
     /// a helper whose sessions do not rotate.
     pub(super) fn watch(&self, executable: &Path, operation: &str) -> Result<Watch, HelperError> {
+        if self.sessionless {
+            return Err(HelperError::new("unsupported_operation"));
+        }
         let session: Value = serde_json::from_str(&self.live.latest())
             .map_err(|_| HelperError::new("session_invalid"))?;
         let mut parameters = Object::new();
@@ -1349,6 +1385,7 @@ pub(super) mod test_support {
     }
 }
 
+pub(in crate::worker) mod goa;
 pub(super) mod send;
 
 #[cfg(test)]

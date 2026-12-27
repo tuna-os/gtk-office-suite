@@ -29,7 +29,7 @@
 //!
 //! Only inputs are replicated, never computed values. Every peer computes
 //! values from the same inputs, and the determinism test
-//! (`tests/determinism.rs`) guards that they agree.
+//! (`tests/it/determinism.rs`) guards that they agree.
 //!
 //! # How a local edit gets in
 //!

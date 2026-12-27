@@ -1,0 +1,1 @@
+- Mandelbrot: a call can move to a small window with the active speaker, mute and leave, and back, without interruption. Closing the small window shows the room with its call bar, or the call view while the call is not connected, so the call does not go on unnoticed. The call view now highlights who is speaking (#3292).

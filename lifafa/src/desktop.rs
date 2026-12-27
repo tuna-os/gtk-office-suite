@@ -6,14 +6,17 @@
 pub(crate) mod app_icon;
 pub(crate) mod background;
 pub(crate) mod brand;
+pub(crate) mod chat_share;
 pub(crate) mod console_log;
 pub(crate) mod crash_log;
 pub(crate) mod fractional_edges;
 pub(crate) mod icon_theme;
 pub(crate) mod launcher_badge;
 pub(crate) mod legacy;
+pub(crate) mod mandelbrot;
 pub(crate) mod memory_report;
 pub(crate) mod nautilus_ext;
+pub(crate) mod notification_policy;
 pub(crate) mod notify;
 pub(crate) mod notify_portal;
 mod notify_face;

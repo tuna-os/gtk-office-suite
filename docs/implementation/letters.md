@@ -142,7 +142,7 @@ read-only destination; concurrent external replacement; oversized optional part
 skipped vs fatal per `hostile_packages.rs` contract.
 
 **Test plan (existing paths; proposed IDs marked NEW):**
-existing `letters-core/tests/hostile_packages.rs`, `malformed_inputs.rs`,
+existing `letters-core/tests/it/hostile_packages.rs`, `tests/malformed_inputs.rs`,
 `package_consistency.rs`, `soffice_oracle.rs`, `tests/gui/test_smoke.py::LettersSaveFailureSmoke`,
 `LettersLossWarningCancelSmoke`, `LettersOpaquePartsSmoke`,
 `LettersUnreadContentSmoke`, `LettersKilledMidSaveSmoke`,
@@ -187,7 +187,7 @@ dropped.
 `write_with_opaque` in `docx.rs`/`odt.rs`.
 
 **Targets:** same save/opaque symbols as LET-001 plus
-`letters-core/tests/package_consistency.rs`.
+`letters-core/tests/it/package_consistency.rs`.
 
 **Steps:** enumerate admitted safe-part list per format; assert byte-identity
 after unrelated model edit + Ctrl+S; assert `ooxml_package_problems` empty;
@@ -286,7 +286,7 @@ amber (accepted Tesseract misread, blocked), export #1127 nested-list amber,
 `letters/src/printing.rs`, `letters/src/thumbnails.rs`, `letters/src/export.rs`,
 `tools/render-lab/{fixtures.py,edit_journeys.py,run.sh,run-export.sh}`,
 `tools/render-lab/baseline.json`, `baseline-export.json`,
-`letters-core/tests/pagination.rs`, `layout/tests.rs`.
+`letters-core/tests/it/pagination.rs`, `layout/tests.rs`.
 
 **Steps:**
 1. Pin revision plumbing: every ordinary path takes `(Document, LayoutOptions)`

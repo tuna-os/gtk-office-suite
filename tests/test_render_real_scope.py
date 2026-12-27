@@ -146,8 +146,7 @@ class TheWorkflowReportsEveryAppOnEveryPullRequest(unittest.TestCase):
     def setUp(self):
         with open(WORKFLOW, encoding="utf-8") as handle:
             self.wf = yaml.safe_load(handle)
-        self.job = self.wf["jobs"]["lab"]
-        self.steps = self.job["steps"]
+        self.jobs = self.wf["jobs"]
 
     def test_every_pull_request_starts_it(self):
         on = self.wf.get("on", self.wf.get(True))
@@ -163,28 +162,53 @@ class TheWorkflowReportsEveryAppOnEveryPullRequest(unittest.TestCase):
         if types is not None:
             self.assertLessEqual({"opened", "synchronize", "reopened"}, set(types))
 
-    def test_the_job_itself_always_runs(self):
-        self.assertNotIn("if", self.job,
+    def test_the_jobs_themselves_always_run(self):
+        self.assertNotIn("if", self.jobs["shard"])
+        self.assertEqual(self.jobs["lab"]["if"], "${{ !cancelled() }}",
                          "a skipped matrix job reports under its unexpanded name, so the "
                          "required Real documents (<app>) check would never arrive")
 
     def test_the_matrix_is_the_apps_the_scope_knows(self):
-        self.assertEqual(set(self.job["strategy"]["matrix"]["app"]), set(real_scope.APPS))
+        for name in ("shard", "lab"):
+            self.assertEqual(set(self.jobs[name]["strategy"]["matrix"]["app"]), set(real_scope.APPS))
 
     def test_every_step_after_the_scope_is_gated_by_it(self):
-        ids = [step.get("id") for step in self.steps]
-        self.assertIn("scope", ids)
-        at = ids.index("scope")
-        self.assertIn("real_scope.py", self.steps[at]["run"])
-        self.assertIn("HEAD^1 HEAD", self.steps[at]["run"])
-        for step in self.steps[at + 1:]:
-            with self.subTest(step=step.get("name") or step.get("uses")):
-                self.assertIn("steps.scope.outputs.run == 'true'", str(step.get("if")))
+        for name in ("shard", "lab"):
+            steps = self.jobs[name]["steps"]
+            at = [step.get("id") for step in steps].index("scope")
+            self.assertIn("real_scope.py", steps[at]["run"])
+            self.assertIn("HEAD^1 HEAD", steps[at]["run"])
+            for step in steps[at + 1:]:
+                if step.get("name") == "The shards passed":
+                    continue
+                with self.subTest(job=name, step=step.get("name") or step.get("uses")):
+                    self.assertIn("steps.scope.outputs.run == 'true'", str(step.get("if")))
+
+    def test_both_jobs_scope_alike(self):
+        scopes = [next(s for s in self.jobs[n]["steps"] if s.get("id") == "scope") for n in ("shard", "lab")]
+        self.assertEqual(*scopes)
+
+    def test_the_verdict_job_fails_with_any_shard(self):
+        last = self.jobs["lab"]["steps"][-1]
+        self.assertEqual(self.jobs["lab"]["needs"], "shard")
+        self.assertEqual(last["if"], "always()")
+        self.assertEqual(last["env"]["SHARDS"], "${{ needs.shard.result }}")
+
+    def test_the_shards_and_the_merge_agree_on_their_number_and_names(self):
+        count = len(self.jobs["shard"]["strategy"]["matrix"]["shard"])
+        render = next(s for s in self.jobs["shard"]["steps"] if s.get("id") == "run")
+        self.assertEqual(render["env"]["RENDER_LAB_SHARD"], f"${{{{ matrix.shard }}}}/{count}")
+        steps = self.jobs["lab"]["steps"]
+        names = [s["with"]["name"] for s in steps if "download-artifact" in str(s.get("uses"))]
+        self.assertEqual(names, [f"render-real-shard-${{{{ matrix.app }}}}-{i}" for i in range(1, count + 1)])
+        self.assertTrue(any(f"--shards {count} " in s.get("run", "") for s in steps))
+        self.assertIn('-e RENDER_LAB_SHARD=', (REPO_ROOT / "tools/render-lab/run.sh").read_text())
 
     def test_the_scope_has_the_merge_commits_parents(self):
-        checkout = self.steps[0]
-        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
-        self.assertGreaterEqual(int(checkout.get("with", {}).get("fetch-depth", 1)), 2)
+        for name in ("shard", "lab"):
+            checkout = self.jobs[name]["steps"][0]
+            self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+            self.assertGreaterEqual(int(checkout.get("with", {}).get("fetch-depth", 1)), 2)
 
 
 class EachWorkflowIsInItsOwnScope(unittest.TestCase):

@@ -67,7 +67,7 @@ Where it stands:
   under `lifafa/`, so a Renovate bump of one of its dependencies is compiled and
   tested before it merges.
 - **Upstream sync is weekly.** `.github/workflows/lifafa-upstream-sync.yml`
-  runs `lifafa/fork/sync-upstream.sh` every Monday: it applies hyprlab/hylki's
+  runs `lifafa/fork/sync-upstream.sh` every Monday (and on `gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=sync-lifafa-upstream`): it applies hyprlab/hylki's
   diff since `lifafa/fork/UPSTREAM_BASE` three-way and opens a pull request,
   which `lifafa.yml` builds and tests (the first one end to end was #2213).
   Changes to Lifafa are made here; sending one upstream is described in
