@@ -21,6 +21,13 @@ impl Connection {
         zbus::block_on(zbus::Connection::session()).map(Self)
     }
 
+    /// Wrap an existing `zbus::Connection` (used by tests on an in-process
+    /// peer bus).
+    #[cfg(test)]
+    pub(crate) fn from_zbus(conn: zbus::Connection) -> Self {
+        Self(conn)
+    }
+
     /// The async connection underneath, for a call made inside
     /// [`zbus::block_on`] on this thread.
     pub(crate) fn inner(&self) -> &zbus::Connection {

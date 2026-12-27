@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use crate::cache::Cache;
 use crate::config::AccountConfig;
 use crate::models::{Folder, FolderKind, Message};
+use crate::worker::helper::goa::goa_transport;
 use crate::worker::helper::{session_transport, HelperClient, HelperError, Transport};
 use crate::worker::ids::hash_uid;
 use crate::worker::index_queue::{snapshot_plan, IndexJob, IndexQueue};
@@ -70,6 +71,11 @@ pub(super) struct TutaState {
 
 impl TutaState {
     pub(super) fn new(account: &AccountConfig) -> TutaState {
+        let transport = if account.is_goa_tuta() {
+            goa_transport(account.goa_id.as_deref().unwrap_or_default())
+        } else {
+            session_transport(SPEC)
+        };
         TutaState {
             folders: HashMap::new(),
             kinds: HashMap::new(),
@@ -77,7 +83,7 @@ impl TutaState {
             drafts: None,
             roles: account.folder_roles.clone(),
             hidden: account.hidden_folders.clone(),
-            transport: session_transport(SPEC),
+            transport,
             backfill: VecDeque::new(),
             listed: HashMap::new(),
             backfill_wait: None,
@@ -102,8 +108,16 @@ impl TutaState {
         self.totals.lock().ok()?.remove(&folder_id)
     }
 
-    /// A client for the account's stored session.
+    /// A client for the account's stored session (or a sessionless client
+    /// when `goa-daemon` holds the session).
     pub(super) fn client(&self, account: &AccountConfig) -> Result<HelperClient, HelperError> {
+        if account.is_goa_tuta() {
+            return Ok(HelperClient::without_session(
+                SPEC,
+                self.transport.clone(),
+                &account.email,
+            ));
+        }
         HelperClient::new(
             SPEC,
             self.transport.clone(),

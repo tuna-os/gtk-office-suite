@@ -27,7 +27,10 @@ fn importable_of(
             !configured.iter().any(|a| {
                 a.email.eq_ignore_ascii_case(&g.email)
                     && (!a.imap_host.trim().is_empty()
-                        || a.protocol == crate::config::Protocol::Graph)
+                        || matches!(
+                            a.protocol,
+                            crate::config::Protocol::Graph | crate::config::Protocol::Tuta
+                        ))
             })
         })
         .filter(|g| g.can_connect())
@@ -132,18 +135,26 @@ impl AccountsWindow {
             let row = adw::ActionRow::new();
             row.set_title(&g.email);
             row.add_prefix(&crate::desktop::brand::mark(
-                brand_for_goa(&g.provider),
+                if g.tuta {
+                    "tuta"
+                } else {
+                    brand_for_goa(&g.provider)
+                },
                 24,
                 crate::desktop::brand::GENERIC_MAIL,
             ));
             let mut subtitle = if g.provider.is_empty() {
-                i18n("Mail")
+                if g.tuta {
+                    i18n("Tuta")
+                } else {
+                    i18n("Mail")
+                }
             } else {
                 g.provider.clone()
             };
-            // OAuth providers (Gmail, Microsoft 365) sign in with a token from
-            // GNOME.
-            if g.oauth2 && !g.password_based {
+            // OAuth providers (Gmail, Microsoft 365) and GOA-backed Tuta
+            // sign in through GNOME.
+            if (g.oauth2 && !g.password_based) || g.tuta {
                 subtitle.push_str(" · sign-in via GNOME");
             }
             row.set_subtitle(&subtitle);
@@ -237,7 +248,9 @@ impl AccountsWindow {
             // providers: authenticate with a GOA token at connect time.
             // Either way the worker asks GOA again when it connects, so an
             // account still works if this read comes back empty.
-            let (password, oauth) = if g.password_based {
+            let (password, oauth) = if g.tuta {
+                (String::new(), false)
+            } else if g.password_based {
                 (
                     crate::services::goa::mail_passwords(&g.id)
                         .0
@@ -483,6 +496,7 @@ mod tests {
             oauth2,
             provider_type: provider_type.into(),
             security: Default::default(),
+            tuta: false,
         }
     }
 
@@ -520,5 +534,19 @@ mod tests {
             .map(|g| g.email)
             .collect();
         assert_eq!(emails, ["b@example.org", "c@example.org"]);
+    }
+
+    #[test]
+    fn importable_goa_accounts_offer_tuta_until_configured() {
+        let mut tuta = goa("me@tuta.com", "", false, "tuna_tuta");
+        tuta.tuta = true;
+        assert!(tuta.can_connect());
+
+        let offered = importable_of(vec![tuta.clone()], &[]);
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].email, "me@tuta.com");
+
+        let configured = vec![tuta.to_config(String::new(), false)];
+        assert!(importable_of(vec![tuta], &configured).is_empty());
     }
 }

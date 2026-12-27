@@ -1244,3 +1244,128 @@ async fn every_chunk_of_a_sweep_is_answered() {
         Some(WorkerEvent::TagsSettled { ok: false, .. })
     ));
 }
+
+#[tokio::test(start_paused = true)]
+async fn goa_tuta_watch_falls_back_to_polling_without_keyring_session() {
+    use crate::worker::helper::goa::test_support::FakeGoaTutaService;
+    use crate::worker::helper::HelperClient;
+
+    let svc = FakeGoaTutaService::start("account_tuta_1", |op, params| {
+        assert_eq!(op, "sync");
+        assert!(params.get("session").is_none());
+        Ok(json!({
+            "folders": folder_rows(),
+            "folder": "f/inbox",
+            "messages": [header("m/polled", 2_000_000, true)],
+            "all_ids": ["m/polled"]
+        })
+        .to_string())
+    });
+
+    let goa_account = crate::config::AccountConfig {
+        email: "me@tuta.com".into(),
+        protocol: crate::config::Protocol::Tuta,
+        goa_id: Some("account_tuta_1".into()),
+        goa_tuta: true,
+        helper_session: String::new(),
+        password: String::new(),
+        push: Some(true),
+        ..crate::worker::test_support::sample_account()
+    };
+    assert!(goa_account.is_goa_tuta());
+
+    // Even if spawn_tuta_push is called directly with a sessionless GOA
+    // client, watch refuses with unsupported_operation and stops for good.
+    let client =
+        HelperClient::without_session(super::SPEC, svc.transport.clone(), &goa_account.email);
+    let (direct_tx, mut direct_rx) = mpsc::unbounded_channel();
+    spawn_tuta_push(client, None, direct_tx);
+    let mut got_ended = false;
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    while Instant::now() < deadline {
+        match direct_rx.try_recv() {
+            Ok(PushSignal::Ended) => got_ended = true,
+            Ok(other) => panic!("unexpected signal: {other:?}"),
+            Err(mpsc::error::TryRecvError::Disconnected) => break,
+            Err(mpsc::error::TryRecvError::Empty) => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
+    assert!(got_ended);
+    assert!(svc.calls.lock().unwrap().is_empty());
+
+    let mut state = TutaState::new(&goa_account);
+    state.transport = svc.transport.clone();
+    assert!(state.client(&goa_account).is_ok());
+
+    let events: Events = Rc::default();
+    let log = events.clone();
+    let (tx, rx) = mpsc::unbounded_channel();
+    let (push_tx, push_rx) = mpsc::unbounded_channel();
+    let mut w = TutaWorker {
+        account_id: 1,
+        account: goa_account,
+        rx,
+        backlog: std::collections::VecDeque::new(),
+        emit: move |e| log.borrow_mut().push(e),
+        cache: Cache::in_memory().ok(),
+        state,
+        offline: Offline::default(),
+        push_rx,
+        push_tx: Some(push_tx),
+        push_live: false,
+        polled: Instant::now(),
+        open: None,
+        asks: super::recipients::Asks::detached(),
+    };
+    w.start_push();
+    assert!(!w.push_live);
+
+    let poll_secs = match crate::config::load_privacy().fetch_interval_secs {
+        0 => 120,
+        s => s.max(60),
+    };
+    assert!(poll_secs >= 60);
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let handle = tokio::task::spawn_local(w.run());
+            tokio::time::advance(std::time::Duration::from_secs(poll_secs - 1)).await;
+            tokio::task::yield_now().await;
+            assert!(
+                svc.calls.lock().unwrap().is_empty(),
+                "must not poll faster than the configured poll interval"
+            );
+
+            tokio::time::advance(std::time::Duration::from_secs(2)).await;
+            let deadline = Instant::now() + std::time::Duration::from_secs(5);
+            while Instant::now() < deadline {
+                tokio::task::yield_now().await;
+                let polled = !svc.calls.lock().unwrap().is_empty();
+                let emitted = events.borrow().iter().any(|e| {
+                    matches!(e, WorkerEvent::Messages { messages, .. } if !messages.is_empty())
+                });
+                if polled && emitted {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+
+            let calls = svc.calls.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].0, "sync");
+            assert!(events.borrow().iter().any(|e| {
+                matches!(
+                    e,
+                    WorkerEvent::Messages { messages, .. }
+                        if messages.iter().any(|m| m.subject == "Hello")
+                )
+            }));
+
+            drop(tx);
+            handle.await.unwrap();
+        })
+        .await;
+}
