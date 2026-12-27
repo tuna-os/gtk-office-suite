@@ -350,13 +350,15 @@ def app_argv(app, doc):
 # (GTK_OFFICE_RENDER_PAGES). Multi-sheet and scaled workbooks still keep the
 # single-image dump while Tables dumps only the first printed sheet.
 # Real documents join only once a render-real run shows the paged score is no
-# worse than the single image (#2765). hampshire is on trial under #2922: it
-# stays only if its render-real verdict is no worse than in baseline-real.json.
-# The two-document trial of hampshire and norfolk failed the Real documents
-# shard (tables 2/2), so the trial is narrowed to hampshire alone. norfolk was
-# dropped first because its baseline is green on every tier, so paging can only
-# lower it, while hampshire's Tier C is amber. norfolk, hmt and insolvency stay
-# on the single image.
+# worse than the single image (#2765). Only ukhsa is paged so far.
+# hampshire, norfolk, hmt and insolvency stay on the single image under #2922.
+# A trial of hampshire and norfolk failed the Real documents shard (tables 2/2).
+# hampshire also cannot match Calc yet: all its rows are optimal-height
+# (use-optimal-row-height with a stored 15.76pt, 21 px). Tables keeps that
+# height and breaks pages after 44 rows, while Calc refits the rows from the
+# font and puts about 50 on a page, so every page break lands on another row.
+# Add hampshire once an optimal-height fixture and the row-height model that
+# matches it have landed.
 PAGED_DUMP = {
     "tables/paginated",
     "tables/paginated-columns",
@@ -366,7 +368,6 @@ PAGED_DUMP = {
     "tables/paginated-manual-breaks",
     "tables/paginated-ods-header-margin",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
-    "tables/real-hampshire-public-review-additional-postcodes",
 }
 
 
