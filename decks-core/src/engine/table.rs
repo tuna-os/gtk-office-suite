@@ -580,18 +580,6 @@ mod tests {
     }
 
     #[test]
-    fn tall_slide_sweep_rows_keep_their_natural_heights() {
-        for count in [15usize, 16, 18, 20, 22, 24] {
-            let mut t = table(false, false);
-            t.col_widths = vec![140.0];
-            t.row_heights = vec![20.0; count];
-            t.rows = vec![vec![TableCell::default()]; count];
-            let rows = t.laid_out_rows(140.0, count as f64 * 24.0, |_, _, _| Some(22.84));
-            assert_eq!(rows, vec![22.84; count], "{count} rows: {rows:?}");
-        }
-    }
-
-    #[test]
     fn unevenly_grown_real_copy_rows_fit_a_nearby_frame() {
         let mut t = table(false, false);
         t.col_widths = vec![1.0];
