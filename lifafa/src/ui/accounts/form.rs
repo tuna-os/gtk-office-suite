@@ -290,6 +290,7 @@ pub(super) fn read_account(
         graph_label_names: protocol == Protocol::Graph && widgets.form.graph_labels_row.is_active(),
         // Kept from the account as it was (`keep_from_original`).
         shared_mailbox: false,
+        goa_tuta: false,
     };
     if protocol.uses_helper() {
         drop_server_fields(&mut account);

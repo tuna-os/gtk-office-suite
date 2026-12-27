@@ -19,7 +19,7 @@ const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 /// The codes the helper may answer with (its `main.rs`), plus the ones
 /// [`crate::worker::helper`] makes itself. Anything else is
 /// `request_failed`.
-const ERROR_CODES: &[&str] = &[
+pub(in crate::worker) const ERROR_CODES: &[&str] = &[
     "helper_missing",
     "helper_failed",
     "response_too_large",

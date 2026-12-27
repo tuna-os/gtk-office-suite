@@ -401,3 +401,9 @@ src/ui/pgp_fingerprint.rs
 # both once upstream has one.
 src/ui/sidebar/open_state.rs
 src/ui/sidebar/tests.rs
+
+# GOA-backed Tuta accounts (#3428): importable_of skips already-configured
+# Protocol::Tuta accounts (which have no imap_host), rebuild_goa_list/on_import_goa
+# label and import them without reading passwords or setting oauth, and the test
+# GoaMailAccount literal initializes the `tuta` field.
+src/ui/accounts/account_list.rs
