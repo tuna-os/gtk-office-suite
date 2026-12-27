@@ -2507,6 +2507,59 @@ fn multi_section_docx_round_trips_geometry_and_headers() {
     assert!(rt.paragraphs[2].style.table_cell.is_some() && rt.paragraphs[1].style.table_cell.is_none());
 }
 
+/// A later section's header and footer lines survive a .docx save and
+/// reopen, except for box height, which .docx does not carry (#3405).
+#[test]
+fn later_section_header_and_footer_lines_round_trip() {
+    let mut d = Document::from_plain_text("first\nsecond");
+    let mut header_box = HfLine {
+        alignment: Alignment::Right,
+        look: RunStyle { font_size_hp: Some(24), bold: true, ..Default::default() },
+        float: Some(HfFloat::Top(15.0)),
+        float_width_pt: Some(72.0),
+        float_text_alignment: Alignment::Center,
+        float_height: Some(HfBoxHeight { height_pt: 36.0, pad_top_pt: 4.0 }),
+        ..Default::default()
+    };
+    let mut footer_box = HfLine {
+        alignment: Alignment::Center,
+        look: RunStyle { italic: true, ..Default::default() },
+        float: Some(HfFloat::Bottom(12.0)),
+        float_width_pt: Some(90.0),
+        float_text_alignment: Alignment::Right,
+        float_height: Some(HfBoxHeight { height_pt: 30.0, pad_top_pt: 3.0 }),
+        ..Default::default()
+    };
+    d.sections = vec![
+        DocSection {
+            id: 0,
+            range: ParagraphRange::new(0, 1),
+            geometry: PageGeometry::default(),
+            header: None,
+            footer: None,
+            header_lines: Vec::new(),
+            footer_lines: Vec::new(),
+        },
+        DocSection {
+            id: 1,
+            range: ParagraphRange::new(1, 2),
+            geometry: PageGeometry::default(),
+            header: Some("APPENDIX\ncontinued".into()),
+            footer: Some("CONFIDENTIAL\ncontinued".into()),
+            header_lines: vec![header_box.clone(), HfLine::default()],
+            footer_lines: vec![footer_box.clone(), HfLine::default()],
+        },
+    ];
+
+    header_box.float_height = None;
+    footer_box.float_height = None;
+    let rt = round_trip(&d);
+    assert_eq!(rt.sections[1].header.as_deref(), Some("APPENDIX\ncontinued"));
+    assert_eq!(rt.sections[1].footer.as_deref(), Some("CONFIDENTIAL\ncontinued"));
+    assert_eq!(rt.sections[1].header_lines, [header_box, HfLine::default()]);
+    assert_eq!(rt.sections[1].footer_lines, [footer_box, HfLine::default()]);
+}
+
 /// A document of one section writes one `w:sectPr` and no section parts,
 /// and reads back as one section.
 #[test]
