@@ -153,9 +153,11 @@ exceptions = [
     { allow = ["blessing", "WTFPL"], crate = "sqlcipher-src" },
     # Lifafa's OpenPGP v6 keys (upstream's Sequoia, hyprlab/hylki#759). The
     # LGPL's "or later" combines with Lifafa's AGPL-3.0-or-later; allowed for
-    # these two crates only.
+    # these four crates only.
     { allow = ["LGPL-2.0-or-later"], crate = "sequoia-openpgp" },
     { allow = ["LGPL-2.0-or-later"], crate = "buffered-reader" },
+    { allow = ["LGPL-2.0-or-later"], crate = "sequoia-keystore-backend" },
+    { allow = ["LGPL-2.0-or-later"], crate = "sequoia-keystore-softkeys" },
 ]
 
 [licenses.private]
