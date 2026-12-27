@@ -130,6 +130,7 @@ pub(super) fn sample_outgoing() -> OutgoingMessage {
         merged: false,
         tuta: Default::default(),
         peer_keys: Vec::new(),
+        pgp_key: None,
     }
 }
 

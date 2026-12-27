@@ -25,7 +25,7 @@ use openpgp::serialize::SerializeInto;
 use openpgp::types::RevocationStatus;
 use openpgp::KeyHandle;
 
-use super::{gpg_cannot_hold, hex};
+use super::{gpg_cannot_hold, hex, keystore};
 use crate::mail::pgp::keys::{KeyInfo, KeyValidity};
 use crate::mail::pgp::Gpg;
 
@@ -40,6 +40,9 @@ pub(crate) struct Store {
     certd: CertD,
     /// The user ids the user checked, per key.
     checked_file: PathBuf,
+    /// The keyring the store goes with, whose Sequoia key store says which
+    /// keys are the user's own.
+    gpg: Gpg,
 }
 
 /// One key the user checked: the user ids it carried then. One added later
@@ -76,6 +79,7 @@ impl Store {
             certd: CertD::with_base_dir(&dir).ok()?,
             dir,
             checked_file,
+            gpg: gpg.clone(),
         })
     }
 
@@ -185,15 +189,22 @@ impl Store {
         Ok(())
     }
 
-    /// The keys in the store, as the rest of Hylki lists keys.
+    /// The keys in the store, as the rest of Hylki lists keys: the user's
+    /// own among them, which Sequoia's key store has the secret half of.
     pub(crate) fn keys(&self) -> Vec<KeyInfo> {
         let checked = self.checked();
-        self.certs().iter().map(|c| key_info(c, &checked)).collect()
+        let held = keystore::held(&self.gpg);
+        self.certs()
+            .iter()
+            .map(|c| key_info(c, &checked, keystore::holds_secret(&held, c)))
+            .collect()
     }
 
     /// One key, by any fingerprint or key id it has.
     pub(crate) fn key(&self, id: &str) -> Option<KeyInfo> {
-        self.find(id).map(|c| key_info(&c, &self.checked()))
+        let cert = self.find(id)?;
+        let own = keystore::holds_secret(&keystore::held(&self.gpg), &cert);
+        Some(key_info(&cert, &self.checked(), own))
     }
 
     fn checked(&self) -> Checked {
@@ -269,24 +280,29 @@ fn unix(t: std::time::SystemTime) -> i64 {
 }
 
 /// A certificate as a [`KeyInfo`]: valid as far as the standard policy
-/// goes, trusted for the user ids the user checked.
-fn key_info(cert: &Cert, checked: &Checked) -> KeyInfo {
+/// goes, trusted for the user ids the user checked, or for all of them when
+/// it is the user's `own`.
+fn key_info(cert: &Cert, checked: &Checked, own: bool) -> KeyInfo {
     let policy = StandardPolicy::new();
     let uids = valid_user_ids(cert);
-    let vouched: Vec<String> = checked
-        .keys
-        .iter()
-        .find(|k| {
-            k.fingerprint
-                .eq_ignore_ascii_case(&hex(&cert.fingerprint()))
-        })
-        .map(|k| {
-            uids.iter()
-                .filter(|u| k.user_ids.contains(u))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
+    let vouched: Vec<String> = if own {
+        uids.clone()
+    } else {
+        checked
+            .keys
+            .iter()
+            .find(|k| {
+                k.fingerprint
+                    .eq_ignore_ascii_case(&hex(&cert.fingerprint()))
+            })
+            .map(|k| {
+                uids.iter()
+                    .filter(|u| k.user_ids.contains(u))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     let unchecked: Vec<String> = uids
         .iter()
         .filter(|u| !vouched.contains(u))
@@ -305,6 +321,8 @@ fn key_info(cert: &Cert, checked: &Checked) -> KeyInfo {
                 KeyValidity::Revoked
             } else if expired {
                 KeyValidity::Expired
+            } else if own {
+                KeyValidity::Ultimate
             } else if !vouched.is_empty() {
                 KeyValidity::Full
             } else {
@@ -316,14 +334,15 @@ fn key_info(cert: &Cert, checked: &Checked) -> KeyInfo {
         // say): listed, so it can be removed, and never used.
         Err(_) => (KeyValidity::Revoked, None, false, false),
     };
-    // Never one of the user's own: the store holds public halves only.
+    // One of the user's own when Sequoia's key store holds its secret half.
     KeyInfo {
         fingerprint: hex(&cert.fingerprint()),
         key_id: cert.keyid().to_hex().to_ascii_uppercase(),
         uids,
         vouched_uids: vouched,
         unchecked_uids: unchecked,
-        secret: false,
+        secret: own,
+        sequoia: true,
         can_encrypt,
         can_sign,
         created,

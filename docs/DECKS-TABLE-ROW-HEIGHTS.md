@@ -225,7 +225,22 @@ tables, from 285.6 to 576 pt at C, on both slide heights, with 7 to 24 rows
 of one or two lines, nothing fills. So what makes the real tables fill is
 something else in those decks. The sweep does not say what. It also cannot
 rule out that the real decks were drawn by a different LibreOffice from this
-run, since neither artifact names a version.
+run, since neither artifact names a version (CI run 51888116771 below used
+LibreOffice 24.2.7.2, and local LibreOffice 26.2.7.3 fills all 17 tables).
+
+Decks' own Tier A captures (`render_slide_png` at 96 DPI, `0.75 pt` a pixel)
+on `table-height-sweep` (1280 × 720 px) measure `296.25`, `319.50`,
+`342.00`, `365.25`, `387.75` and `411.00 pt` (`22.82 pt` a row on average,
+matching A). On `table-height-sweep-tall-slide` (1280 × 960 px), Decks
+previously drew `315.00`, `336.00`, `378.00`, `420.75`, `462.75` and
+`504.75 pt` (`21.03 pt` a row, `1.80 pt` a row shorter) because
+`SlideScale::table` stores top and bottom cell margins in Y model units
+(`45720 × scale.y`) while `text_render::insets` multiplied them by the
+horizontal scale (`slide_w / 960.0` = `4/3`) rather than the vertical one
+(`slide_h / 540.0` = `16/9`). Scaling vertical insets by `slide_h / 540.0`
+brings Decks' `table-height-sweep-tall-slide` heights to `342.00`, `365.25`,
+`411.00`, `456.75`, `501.75` and `547.50 pt` (`22.82 pt` a row), within
+`3.4 pt` of CI's LibreOffice `lo-1.png` sums across 24 rows.
 
 After `#3473` kept uniformly grown rows at their natural heights, Decks' own
 Tier A render (`1280 × 720`, 0.75 pt a pixel) of `table-height-sweep` draws

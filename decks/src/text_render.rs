@@ -115,6 +115,28 @@ struct Placed {
 /// (`Insets::DRAWINGML`, #1392).
 const DEFAULT_INSET: (f64, f64) = (Insets::DRAWINGML.left, Insets::DRAWINGML.top);
 
+/// Canvas pixels per model unit on each axis: equal on 16:9 slides and in the
+/// 16:9 editor, distinct on exports of slides of another shape (`Chrome::Export`),
+/// where vertical insets/margins stored in Y model units (`scale.y`) must
+/// take the vertical slide factor (`slide_h / 540.0`).
+#[derive(Clone, Copy, Debug)]
+pub struct Scale {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl From<f64> for Scale {
+    fn from(s: f64) -> Self {
+        Self { x: s, y: s }
+    }
+}
+
+impl From<(f64, f64)> for Scale {
+    fn from((x, y): (f64, f64)) -> Self {
+        Self { x, y }
+    }
+}
+
 /// Lay out a styled text box in the canvas rectangle `(x, y, w, h)` and
 /// return the paragraph layouts with their positions, in canvas pixels.
 /// `scale` is canvas pixels per model unit.
@@ -124,10 +146,10 @@ fn place(
     runs: &[Run],
     body: &TextBody,
     rect: (f64, f64, f64, f64),
-    scale: f64,
+    scale: impl Into<Scale>,
     desc: &pango::FontDescription,
 ) -> Vec<Placed> {
-    place_with(cr, (text, runs), body, rect, scale, desc, Pitch::Slide)
+    place_with(cr, (text, runs), body, rect, scale.into(), desc, Pitch::Slide)
 }
 
 /// `place`, its lines spaced by `pitch`; `(text, runs)` is the box's text.
@@ -136,10 +158,11 @@ fn place_with(
     (text, runs): (&str, &[Run]),
     body: &TextBody,
     rect: (f64, f64, f64, f64),
-    scale: f64,
+    scale: impl Into<Scale>,
     desc: &pango::FontDescription,
     pitch: Pitch,
 ) -> Vec<Placed> {
+    let scale = scale.into();
     let file = place_fitted(cr, (text, runs), body, rect, scale, desc, pitch);
     if body.columns.is_none() || (body.text_factor.stretch() - 1.0).abs() < 1e-9 || stands_in_box(body, (rect.2, rect.3), scale, file.1) {
         return file.0;
@@ -162,7 +185,7 @@ fn place_with(
 /// Whether text `content_h` tall, anchored as `body` says, stays between the
 /// top and bottom edges of its box: it may run into the box's insets, but
 /// not out of an oval's text rectangle.
-fn stands_in_box(body: &TextBody, (bw, bh): (f64, f64), scale: f64, content_h: f64) -> bool {
+fn stands_in_box(body: &TextBody, (bw, bh): (f64, f64), scale: Scale, content_h: f64) -> bool {
     let (_, t, _, b) = insets(body, (bw, bh), scale);
     let (_, ft, _, fb) = body.frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.kind.text_inset(bw, bh));
     let top = t + body.anchor.offset(bh - t - b, content_h);
@@ -176,7 +199,7 @@ fn place_fitted(
     (text, runs): (&str, &[Run]),
     body: &TextBody,
     rect: (f64, f64, f64, f64),
-    scale: f64,
+    scale: Scale,
     desc: &pango::FontDescription,
     pitch: Pitch,
 ) -> (Vec<Placed>, f64) {
@@ -203,7 +226,7 @@ fn place_fitted(
                     // fit's whole points are its own.
                     (pt / k * 100.0).round() / 100.0
                 });
-            Some(fit_like_impress(room, 0.5 / 25.4 * decks_core::engine::MODEL_UNITS_PER_INCH * scale, body.fit_base_pt(base_pt), body.autofit, &mut |trial| {
+            Some(fit_like_impress(room, 0.5 / 25.4 * decks_core::engine::MODEL_UNITS_PER_INCH * scale.x, body.fit_base_pt(base_pt), body.autofit, &mut |trial| {
                 place_inner(cr, text, runs, body, rect, scale, desc, Some(trial), pitch).1
             }))
         }
@@ -213,7 +236,7 @@ fn place_fitted(
 }
 
 /// The box's inner size after its insets, in canvas pixels.
-fn content_box(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64) {
+fn content_box(body: &TextBody, (bw, bh): (f64, f64), scale: Scale) -> (f64, f64) {
     let (l, t, r, b) = insets(body, (bw, bh), scale);
     ((bw - l - r).max(8.0), bh - t - b)
 }
@@ -234,13 +257,10 @@ fn column_height(body: &TextBody, inner_h: f64) -> f64 {
 
 /// The box's insets in canvas pixels: its own, inside the text rectangle
 /// of the shape it is drawn on, as an oval's text wraps inside the oval.
-fn insets(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64, f64, f64) {
+fn insets(body: &TextBody, (bw, bh): (f64, f64), scale: Scale) -> (f64, f64, f64, f64) {
     let (l, t, r, b) = match body.insets {
-        Some(i) => (i.left * scale, i.top * scale, i.right * scale, i.bottom * scale),
-        None => {
-            let (x, y) = (DEFAULT_INSET.0 * scale, DEFAULT_INSET.1 * scale);
-            (x, y, x, y)
-        }
+        Some(i) => (i.left * scale.x, i.top * scale.y, i.right * scale.x, i.bottom * scale.y),
+        None => (DEFAULT_INSET.0 * scale.x, DEFAULT_INSET.1 * scale.y, DEFAULT_INSET.0 * scale.x, DEFAULT_INSET.1 * scale.y),
     };
     let (fl, ft, fr, fb) = body.frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.kind.text_inset(bw, bh));
     (l + fl, t + ft, r + fr, b + fb)
@@ -697,11 +717,12 @@ fn place_inner(
     runs: &[Run],
     body: &TextBody,
     rect: (f64, f64, f64, f64),
-    scale: f64,
+    scale: impl Into<Scale>,
     desc: &pango::FontDescription,
     fit: Option<Autofit>,
     pitch: Pitch,
 ) -> (Vec<Placed>, f64) {
+    let scale = scale.into();
     let (bx, by, bw, bh) = rect;
     let floored = fit.filter(|a| a.font_scale < 1.0).map(|a| round_run_sizes(runs, a.font_scale, body));
     let runs = floored.as_deref().unwrap_or(runs);
@@ -711,7 +732,7 @@ fn place_inner(
     // Text set in columns (`numCol`) wraps to one column's width and runs
     // on into the next when it reaches the bottom, as PowerPoint and
     // Impress fill them. A paragraph moves whole to the next column.
-    let (count, gap) = body.columns.map_or((1usize, 0.0), |c| (c.count.max(1) as usize, c.gap * scale));
+    let (count, gap) = body.columns.map_or((1usize, 0.0), |c| (c.count.max(1) as usize, c.gap * scale.x));
     let inner_w = ((box_w - gap * (count - 1) as f64) / count as f64).max(8.0);
     let column_h = column_height(body, inner_h);
     let (mut column, mut tallest) = (0usize, 0.0f64);
@@ -738,7 +759,7 @@ fn place_inner(
     // pt at full spacing, its lines wrapped elsewhere (the inclusion
     // committee deck's annex).
     let spacing_k = 1.0 - fit.map_or(0.0, |a| a.line_reduction);
-    let text_scale = scale * font_k;
+    let text_scale = scale.x * font_k;
     let mut desc = desc.clone();
     if font_k != 1.0 {
         desc.set_absolute_size(desc.size() as f64 * font_k);
@@ -749,7 +770,7 @@ fn place_inner(
     let mut y = 0.0;
     for (i, (para, st)) in paras.iter().zip(&styles).enumerate() {
         let para_text: String = para.iter().map(|r| r.text.as_str()).collect();
-        let g = st.geometry(inner_w, scale, marks[i].is_some());
+        let g = st.geometry(inner_w, scale.x, marks[i].is_some());
         let layout = text_layout(cr);
         layout.set_font_description(Some(desc));
         // Impress breaks lines as its 600 dpi reference device measures the
@@ -760,7 +781,7 @@ fn place_inner(
         layout.set_width((g.text_width / ratio * pango::SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
         layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
-        set_default_tabs(&layout, st.tab_interval_in(body.text_factor) * scale);
+        set_default_tabs(&layout, st.tab_interval_in(body.text_factor) * scale.x);
         // The paragraph's own line spacing is set below, once the line's
         // own height is known.
         let fraction = match st.line_spacing {
@@ -828,7 +849,7 @@ fn place_inner(
         let exact = matches!(st.line_spacing, Some(decks_core::engine::Spacing::Units(_)));
         let (top, first_h) = if exact || line_h <= 0.0 || size_px <= 0.0 {
             let units = match st.line_spacing {
-                Some(decks_core::engine::Spacing::Units(u)) => Some(u * scale * line_k),
+                Some(decks_core::engine::Spacing::Units(u)) => Some(u * scale.x * line_k),
                 _ => None,
             };
             exact_line(&layout, units, (line_h, ascent, size_px), pitch, line_reduction)
@@ -868,7 +889,7 @@ fn place_inner(
         // that 7.2 pt at 90% where taking it of the shrunk line left 2 pt
         // and drew 9 pt type where Impress fits 6 (#3010).
         if i > 0 {
-            let before = st.space_before.resolve(size_px / font_k / scale) * scale * spacing_k;
+            let before = st.space_before.resolve(size_px / font_k / scale.x) * scale.x * spacing_k;
             y += before;
         }
         // The marker takes the first run's font, size and colour unless it
@@ -910,7 +931,7 @@ fn place_inner(
         // them, each by the largest type it sets (`slide_lines`).
         let h = if pitch == Pitch::Slide && line_h > 0.0 && size_px > 0.0 {
             let lead = lead.get(i).and_then(|r| r.as_ref());
-            first_h + later_slide_lines(&layout, (para, st, lead), desc, (text_scale, scale * spacing_k), fit.map_or(0.0, |a| a.line_reduction))
+            first_h + later_slide_lines(&layout, (para, st, lead), desc, (text_scale, scale.x * spacing_k), fit.map_or(0.0, |a| a.line_reduction))
         } else {
             unrounded_height(&layout, first_h, first_h + layout.pixel_size().1 as f64 - line_h)
         };
@@ -923,7 +944,7 @@ fn place_inner(
         // counts a paragraph's lower spacing "not in the last" (editeng's
         // `CalcHeight`), so a box's text ends at its last line, where it
         // fits a shrunk box and anchors a centred or bottom one.
-        let after = if i + 1 < paras.len() { st.space_after.resolve(size_px / font_k / scale) * scale * spacing_k } else { 0.0 };
+        let after = if i + 1 < paras.len() { st.space_after.resolve(size_px / font_k / scale.x) * scale.x * spacing_k } else { 0.0 };
         placed.push(Placed { layout, marker, x: g.text_x + col_x - overhang, y: y + top });
         y += h + after;
     }
@@ -948,9 +969,10 @@ pub fn text_body_height(
     runs: &[Run],
     body: &TextBody,
     w: f64,
-    scale: f64,
+    scale: impl Into<Scale>,
     desc: &pango::FontDescription,
 ) -> f64 {
+    let scale = scale.into();
     let (_, t, _, b) = insets(body, (w, 0.0), scale);
     place_inner(cr, text, runs, body, (0.0, 0.0, w, 0.0), scale, desc, None, Pitch::Font).1 + t + b
 }
@@ -1043,11 +1065,11 @@ pub fn draw_text_body(
     runs: &[Run],
     body: &TextBody,
     rect: (f64, f64, f64, f64),
-    scale: f64,
+    scale: impl Into<Scale>,
     desc: &pango::FontDescription,
     pitch: Pitch,
 ) {
-    for p in place_with(cr, (text, runs), body, rect, scale, desc, pitch) {
+    for p in place_with(cr, (text, runs), body, rect, scale.into(), desc, pitch) {
         if let Some(m) = &p.marker {
             show_highlighted(cr, &m.layout, m.x, p.y + m.dy);
         }
@@ -1767,7 +1789,7 @@ mod tests {
         let placed = place(&ctx(), "a", &runs("a"), &oval, (0.0, 0.0, 400.0, 200.0), 1.0, &desc());
         let inset = 200.0 * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
         assert!((placed[0].x - inset).abs() < 0.01, "{} vs {inset}", placed[0].x);
-        assert_eq!(content_box(&oval, (400.0, 200.0), 1.0).0, 400.0 - 2.0 * inset);
+        assert_eq!(content_box(&oval, (400.0, 200.0), 1.0.into()).0, 400.0 - 2.0 * inset);
         let square = TextBody { frame: Some(Frame { kind: ShapeKind::Rect, style: ShapeStyle::default() }), ..oval };
         assert_eq!(place(&ctx(), "a", &runs("a"), &square, (0.0, 0.0, 400.0, 200.0), 1.0, &desc())[0].x, 0.0, "a rectangle's is its box");
     }
@@ -2307,5 +2329,28 @@ mod tests {
             let placed = place(&ctx(), text, &rs, &body, (0.0, 0.0, emu_px(width), 400.0), 1.0, &desc());
             assert_eq!(lines_of(&placed[0]), want, "{text}");
         }
+    }
+
+    /// Top and bottom insets are stored in Y model units (`scale.y`), so on
+    /// an export whose Y scale differs from X (`Chrome::Export` on a 4:3
+    /// slide) `text_body_height` scales them with `scale.y`.
+    #[test]
+    fn vertical_insets_scale_with_y_scale() {
+        let body = TextBody {
+            insets: Some(Insets { left: 7.2, top: 2.7, right: 7.2, bottom: 2.7 }),
+            ..Default::default()
+        };
+        let rs = runs("T15 r1");
+        let h_16_9 = text_body_height(
+            &ctx(),
+            "T15 r1",
+            &rs,
+            &TextBody { insets: Some(Insets { left: 7.2, top: 3.6, right: 7.2, bottom: 3.6 }), ..Default::default() },
+            186.67,
+            (4.0 / 3.0, 4.0 / 3.0),
+            &desc(),
+        );
+        let h_4_3 = text_body_height(&ctx(), "T15 r1", &rs, &body, 186.67, (4.0 / 3.0, 16.0 / 9.0), &desc());
+        assert!((h_4_3 - h_16_9).abs() < 1e-9, "4:3 {h_4_3} vs 16:9 {h_16_9}");
     }
 }
