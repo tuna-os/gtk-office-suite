@@ -356,13 +356,19 @@ def app_argv(app, doc):
 # text and breaks after 50 rows as Calc does, not after 44; the grid fits
 # wrapped rows on open (fit_rows_to_content). Fixture:
 # tables/paginated-ods-optimal-height.
-# ukhsa is paged and in baseline-real.json. hampshire and norfolk (ODS postcode
-# lists) are on trial now that load_ods_workbook fits optimal-height rows
-# (#2922): each stays only if its render-real verdict is no worse than in
-# baseline-real.json (hampshire A green, B green, C amber; norfolk A green,
-# B green, C green). hmt, insolvency and schedule-of-musts stay on the single
-# image. schedule-of-musts needs print titles and LibreOffice's fit-to-width
-# behaviour first (#2922, comment 7643028708).
+# ukhsa is paged and in baseline-real.json. The other real Tables documents
+# stay on the single image under #2922. Tried paged, with the loader fitting
+# optimal-height rows, and both regressed their baseline-real.json Tier A
+# verdict from green to amber:
+# - hampshire: Tables writes 5 pages, Calc prints 6 (rows 1-50, 51-100,
+#   101-150, 151-200, 201-244, 245-249); paginate::pages gives 50/50/50/50/49.
+# - norfolk: the 4 pages match Calc's 4, but row heights and column widths
+#   still differ (words 0.725, 16 lost lines).
+# Each goes back once the page model matches Calc's breaks for it and a
+# render-real run shows no verdict worse than baseline-real.json. hmt and
+# insolvency also stay on the single image. schedule-of-musts needs print
+# titles and LibreOffice's fit-to-width behaviour first (#2922, comment
+# 7643028708).
 PAGED_DUMP = {
     "tables/paginated",
     "tables/paginated-columns",
@@ -373,8 +379,6 @@ PAGED_DUMP = {
     "tables/paginated-ods-header-margin",
     "tables/paginated-ods-optimal-height",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
-    "tables/real-hampshire-public-review-additional-postcodes",
-    "tables/real-norfolk-public-review-annex-c-additional-postcod",
 }
 
 
