@@ -30,7 +30,7 @@ pub fn auto_fit_column(cr: &Context, sheet: &mut SheetModel, col: usize, _scroll
 // the render lab's crop all measure from the same constants. A private copy
 // here drifted once (50/26 vs the core's values) and put every cell 10 px
 // right of where everything else thought it was.
-use tables_core::sheet::{COL_HEADER_HEIGHT, ROW_HEADER_WIDTH};
+use tables_core::sheet::{calc_optimal_row_px, CALC_STD_ROW_PX, COL_HEADER_HEIGHT, ROW_HEADER_WIDTH};
 const HEADER_BG: (f64, f64, f64) = (0.95, 0.95, 0.95);
 const HEADER_BG_DARK: (f64, f64, f64) = (0.25, 0.25, 0.25);
 const GRID_LINE: (f64, f64, f64) = (0.85, 0.85, 0.85);
@@ -468,21 +468,6 @@ const FIT_ROW_PAD: f64 = 1.5;
 /// at 36 / 53 / 70 px for 2 / 3 / 4 lines where Pango's pixel height is
 /// 33 / 50 / 66 px (tables/unheaded-bordered-musts, #1939).
 const WRAP_ROW_PAD: f64 = 3.0;
-/// Calc's standard row height, 0.178 in (12.8 pt): the least it fits an
-/// optimal-height row with text to, however small the font. HMT's core
-/// tables set 9 pt text in such rows and Calc prints them 12.8 pt apart,
-/// where the line and pad came to about 16 px (#3232).
-const CALC_STD_ROW_PX: f64 = 0.178 * 96.0;
-
-/// The height Calc fits an optimal-height row of one line of `size_pt`
-/// text to, in px. LibreOffice 26.2 converting the file headless gives
-/// 1.18 x the size + 0.84 pt whatever the face (Liberation Sans, Inter,
-/// Carlito, DejaVu Sans, IPAGothic and Loma alike, from 10.5 to 36 pt,
-/// within 0.05 pt), never under the standard row.
-fn calc_optimal_row_px(size_pt: f64) -> f64 {
-    ((1.18 * size_pt + 0.84) * 96.0 / 72.0).max(CALC_STD_ROW_PX)
-}
-
 /// Whether one line in a cell's own font size fits a row of `row_px` as
 /// Calc fits it (`calc_optimal_row_px`), so the row needn't grow for it.
 fn one_line_fits_row(font_size: Option<f64>, row_px: f64) -> bool {

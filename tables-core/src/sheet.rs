@@ -63,6 +63,21 @@ pub const DEFAULT_FONT_FAMILY: &str = "Calibri";
 /// Points.
 pub const DEFAULT_FONT_SIZE: f64 = 11.0;
 
+/// Calc's standard row height, 0.178 in (12.8 pt): the least it fits an
+/// optimal-height row with text to, however small the font. HMT's core
+/// tables set 9 pt text in such rows and Calc prints them 12.8 pt apart,
+/// where the line and pad came to about 16 px (#3232).
+pub const CALC_STD_ROW_PX: f64 = 0.178 * 96.0;
+
+/// The height Calc fits an optimal-height row of one line of `size_pt`
+/// text to, in px. LibreOffice 26.2 converting the file headless gives
+/// 1.18 x the size + 0.84 pt whatever the face (Liberation Sans, Inter,
+/// Carlito, DejaVu Sans, IPAGothic and Loma alike, from 10.5 to 36 pt,
+/// within 0.05 pt), never under the standard row.
+pub fn calc_optimal_row_px(size_pt: f64) -> f64 {
+    ((1.18 * size_pt + 0.84) * 96.0 / 72.0).max(CALC_STD_ROW_PX)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "collab", derive(serde::Serialize, serde::Deserialize))]
 pub enum SortDirection { Ascending, Descending }
@@ -3229,4 +3244,26 @@ mod sort_tests {
         assert_eq!(s.overflow_span(2, 0, 10), 1, "a merged block stops the run");
     }
 
+}
+
+#[cfg(test)]
+mod row_fit_tests {
+    use super::*;
+
+    #[test]
+    fn calc_optimal_row_px_matches_calcs_measured_points() {
+        assert!((calc_optimal_row_px(11.0) - 18.4).abs() <= 0.05);
+        assert!((calc_optimal_row_px(20.0) - 32.6).abs() <= 0.05);
+        assert!((calc_optimal_row_px(11.0) - (1.18 * 11.0 + 0.84) * 96.0 / 72.0).abs() < 1e-9);
+        assert!((calc_optimal_row_px(20.0) - (1.18 * 20.0 + 0.84) * 96.0 / 72.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn calc_optimal_row_px_clamps_small_fonts_to_calcs_standard_row() {
+        let std_px = 0.178 * 96.0;
+        assert!((CALC_STD_ROW_PX - std_px).abs() < 1e-9);
+        assert!((calc_optimal_row_px(9.0) - std_px).abs() < 1e-9);
+        assert!((calc_optimal_row_px(8.0) - std_px).abs() < 1e-9);
+        assert!(calc_optimal_row_px(36.0) > CALC_STD_ROW_PX);
+    }
 }
