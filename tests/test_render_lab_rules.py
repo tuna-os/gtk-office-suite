@@ -293,6 +293,61 @@ class MagnifierFallbackTest(unittest.TestCase):
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
+class UnprintedGlyphRescueTest(unittest.TestCase):
+    """An OCR read LibreOffice did not print is left out when nothing on
+    our side matches it. The pixel-only `same_glyphs` fallback must not
+    rescue it: counting one more word can turn a two-word line into a lost
+    line. A rescue by both-sides OCR agreement still counts as before
+    (tools/render-lab/compare.py, #3402)."""
+
+    def setUp(self):
+        import compare
+
+        self.compare = compare
+
+    def word(self, text, left, printed=True):
+        return (text, left + 5, 10, (1, 1, 1), (left, 5, 10, 10), printed)
+
+    def score(self, reread):
+        ref = [
+            self.word("missingone", 0),
+            self.word("missingtwo", 30),
+            self.word("spurious", 60, printed=False),
+        ]
+        ours = [self.word("elsewhere", 200)]
+        return self.compare.match_words(ref, ours, reread=reread)
+
+    def test_glyph_only_fallback_does_not_rescue_an_unprinted_word(self):
+        allowed = []
+
+        def reread(box, glyph_fallback=True):
+            if box[0] != 60:
+                return None
+            allowed.append(glyph_fallback)
+            # What the same_glyphs fallback alone would return.
+            return "spurious" if glyph_fallback else None
+
+        found, _, lost = self.score(reread)
+        self.assertEqual(allowed, [False], "the unprinted word must refuse the glyph-only fallback")
+        self.assertEqual(found, 0.0)
+        self.assertEqual(lost, 0, "two missed printed words are not a lost line")
+
+    def test_agreement_still_rescues_an_unprinted_word(self):
+        allowed = []
+
+        def reread(box, glyph_fallback=True):
+            if box[0] != 60:
+                return None
+            allowed.append(glyph_fallback)
+            return "spurious"  # both sides' crop reads agree on it
+
+        found, _, lost = self.score(reread)
+        self.assertEqual(allowed, [False])
+        self.assertEqual(found, 1 / 3)
+        self.assertEqual(lost, 1, "the rescued unprinted word counts as before")
+
+
+@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
 class LineRescueTest(unittest.TestCase):
     """A word both the page-wide pass and the magnifier's single-word read
     miss gets one more read as a line at a larger scale (#2759:
