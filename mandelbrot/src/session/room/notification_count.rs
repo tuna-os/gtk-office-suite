@@ -31,4 +31,15 @@ mod tests {
     fn a_read_room_has_no_count() {
         assert_eq!(notification_count(true, 3, 5), 0);
     }
+
+    /// The client-side count lives in the room info, so a change to it must
+    /// refresh the count, not only the read-change trigger.
+    #[test]
+    fn room_info_updates_refresh_the_count() {
+        let info_sync = include_str!("imp/info_sync.rs");
+        let update = info_sync
+            .split("self.update_highlight();")
+            .count();
+        assert!(update > 1, "update_with_room_info must call update_highlight");
+    }
 }
