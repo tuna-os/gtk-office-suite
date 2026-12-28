@@ -356,11 +356,9 @@ def app_argv(app, doc):
 # text and breaks after 50 rows as Calc does, not after 44; the grid fits
 # wrapped rows on open (fit_rows_to_content). Fixture:
 # tables/paginated-ods-optimal-height.
-# ukhsa is paged and in baseline-real.json. hampshire is on trial under #2922
-# and stays only if its render-real verdict is no worse than
-# baseline-real.json (A green, B green, C amber); drop it from here if the
-# run says otherwise. norfolk, hmt and insolvency stay on the single image
-# under #2922.
+# ukhsa is paged and in baseline-real.json. hampshire, norfolk, hmt and
+# insolvency stay on the single image under #2922; hampshire goes back once a
+# render-real run shows A green, B green and C amber or better.
 PAGED_DUMP = {
     "tables/paginated",
     "tables/paginated-columns",
@@ -371,7 +369,6 @@ PAGED_DUMP = {
     "tables/paginated-ods-header-margin",
     "tables/paginated-ods-optimal-height",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
-    "tables/real-hampshire-public-review-additional-postcodes",
 }
 
 
