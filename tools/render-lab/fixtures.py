@@ -1143,6 +1143,83 @@ def tables(img=None):
         "Active ODS header and footer reserve fo:min-height + margin on top of page margins, pushing rows 48..50 to page 2",
     )
 
+    # Reduced from real-hampshire-public-review-additional-postcodes (#2922):
+    # optimal-height ODS rows carry a stored 15.76pt height larger than Calc's
+    # fit for their 11 pt text (about 13.8 pt). Calc refits them to 50 rows on
+    # each of three A4 pages (1in margins), whereas the stored height would
+    # hold 44 rows a page on four pages with different breaks. Tables fits
+    # these rows when it loads the file (SheetModel::fit_unwrapped_rows).
+    ods_path = os.path.join(d, "paginated-ods-optimal-height.ods")
+    ods_styles = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">'
+        "<office:styles>"
+        '<style:default-style style:family="table-cell">'
+        '<style:text-properties style:font-name="Liberation Sans" fo:font-size="11pt"/>'
+        "</style:default-style>"
+        "</office:styles>"
+        "<office:automatic-styles>"
+        '<style:page-layout style:name="Mpm1">'
+        '<style:page-layout-properties fo:page-width="210mm" fo:page-height="297mm" '
+        'style:print-orientation="portrait" fo:margin-top="1in" fo:margin-bottom="1in" '
+        'fo:margin-left="0.7in" fo:margin-right="0.7in" style:print="charts objects drawings"/>'
+        "</style:page-layout>"
+        "</office:automatic-styles>"
+        "<office:master-styles>"
+        '<style:master-page style:name="Default" style:page-layout-name="Mpm1"/>'
+        "</office:master-styles>"
+        "</office:document-styles>"
+    )
+    ods_rows = "".join(
+        '<table:table-row table:style-name="ro1">'
+        f'<table:table-cell table:style-name="ce1" office:value-type="string"><text:p>Optimal row {r:03d}</text:p></table:table-cell>'
+        f'<table:table-cell office:value-type="float" office:value="{r * 10}"><text:p>{r * 10}</text:p></table:table-cell>'
+        "</table:table-row>"
+        for r in range(1, 151)
+    )
+    ods_content = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+        'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">'
+        "<office:automatic-styles>"
+        '<style:style style:name="co1" style:family="table-column">'
+        '<style:table-column-properties style:column-width="4cm"/></style:style>'
+        '<style:style style:name="co2" style:family="table-column">'
+        '<style:table-column-properties style:column-width="2.5cm"/></style:style>'
+        '<style:style style:name="ro1" style:family="table-row">'
+        '<style:table-row-properties style:row-height="15.76pt" style:use-optimal-row-height="true"/></style:style>'
+        '<style:style style:name="ce1" style:family="table-cell">'
+        '<style:text-properties style:font-name="Liberation Sans" fo:font-size="11pt"/></style:style>'
+        '<style:style style:name="ta1" style:family="table" style:master-page-name="Default">'
+        '<style:table-properties table:display="true"/></style:style>'
+        "</office:automatic-styles>"
+        "<office:body><office:spreadsheet>"
+        '<table:table table:name="Sheet1" table:style-name="ta1">'
+        '<table:table-column table:style-name="co1"/>'
+        '<table:table-column table:style-name="co2"/>'
+        f"{ods_rows}"
+        "</table:table>"
+        "</office:spreadsheet></office:body>"
+        "</office:document-content>"
+    )
+    with zipfile.ZipFile(ods_path, "w") as zf:
+        zf.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet", compress_type=zipfile.ZIP_STORED)
+        zf.writestr("META-INF/manifest.xml", ods_manifest)
+        zf.writestr("styles.xml", ods_styles)
+        zf.writestr("content.xml", ods_content)
+    add(
+        "tables",
+        "paginated-ods-optimal-height",
+        ods_path,
+        "Optimal-height ODS rows with stored 15.76pt refit to their 11pt font height (~18.4px), 50 rows per page over three A4 pages",
+    )
+
     wb, ws = book()
     # #1352: the reservoir list's reference PDF splits a wide sheet across
     # pages, while the editor capture includes columns from the next page.

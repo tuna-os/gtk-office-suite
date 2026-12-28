@@ -349,16 +349,16 @@ def app_argv(app, doc):
 # Fixtures whose Tier A dump is split into one image per printed page
 # (GTK_OFFICE_RENDER_PAGES). Multi-sheet and scaled workbooks still keep the
 # single-image dump while Tables dumps only the first printed sheet.
-# Real documents join only once a render-real run shows the paged score is no
-# worse than the single image (#2765). Only ukhsa is paged so far.
-# hampshire, norfolk, hmt and insolvency stay on the single image under #2922.
-# A trial of hampshire and norfolk failed the Real documents shard (tables 2/2).
-# hampshire also cannot match Calc yet: all its rows are optimal-height
-# (use-optimal-row-height with a stored 15.76pt, 21 px). Tables keeps that
-# height and breaks pages after 44 rows, while Calc refits the rows from the
-# font and puts about 50 on a page, so every page break lands on another row.
-# Add hampshire once an optimal-height fixture and the row-height model that
-# matches it have landed.
+# An ODS row marked use-optimal-row-height stores the height Calc last fitted
+# (hampshire: 15.76 pt, 21 px), not the one it prints with. The loader fits
+# its one-line rows to Calc's rule (SheetModel::fit_unwrapped_rows, called
+# from load_ods_workbook), so paginate::pages sees 18.4 px rows for 11 pt
+# text and breaks after 50 rows as Calc does, not after 44; the grid fits
+# wrapped rows on open (fit_rows_to_content). Fixture:
+# tables/paginated-ods-optimal-height.
+# ukhsa is paged and in baseline-real.json. hampshire, norfolk, hmt and
+# insolvency stay on the single image under #2922; hampshire goes back once a
+# render-real run shows A green, B green and C amber or better.
 PAGED_DUMP = {
     "tables/paginated",
     "tables/paginated-columns",
@@ -367,6 +367,7 @@ PAGED_DUMP = {
     "tables/paginated-default-col-width",
     "tables/paginated-manual-breaks",
     "tables/paginated-ods-header-margin",
+    "tables/paginated-ods-optimal-height",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
 }
 
