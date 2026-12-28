@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn a_message_draft_holds_the_text_and_nothing_else() {
-        let text = "Tom & Jerry: caf\u{e9} \u{1f41f}\nsecond line\n\nthird";
+        let text = "Tom & Jerry: Zoë \u{1f41f}\nsecond line\n\nthird";
         let draft = draft_from_message(text);
         assert_eq!(
             draft,
