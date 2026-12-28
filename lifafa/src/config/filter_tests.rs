@@ -747,6 +747,7 @@ fn settings_bundle_roundtrip_parses() {
         graph_directory_only: false,
         graph_label_names: false,
         shared_mailbox: false,
+        goa_tuta: false,
     };
     acc.aliases = Vec::new();
     let bundle = SettingsBundle {

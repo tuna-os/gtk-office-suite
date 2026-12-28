@@ -86,7 +86,7 @@ pub(super) fn forget_account_secrets(removed: &[String], config: &[AccountConfig
         for (email, account) in gone {
             match account {
                 Some(account) => {
-                    if account.protocol.uses_helper() {
+                    if account.protocol.uses_helper() && !account.is_goa_tuta() {
                         revoke_later(&account);
                     }
                     config::delete_account_secrets(&account)
@@ -447,6 +447,7 @@ impl AppModel {
                         slot.oauth_settings = account.oauth_settings.clone();
                         slot.oauth_refresh = account.oauth_refresh.clone();
                         slot.goa_id = account.goa_id.clone();
+                        slot.goa_tuta = account.goa_tuta;
                     }
                 } else {
                     let mut account = *account;

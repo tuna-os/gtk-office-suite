@@ -2,106 +2,8 @@
 # Each is a place an upstream merge can conflict. Shrink this list by sending
 # provider-neutral seams upstream; grow it only with a reviewed reason.
 # Checked by lifafa/fork/check-touchpoints.sh against fork/UPSTREAM_BASE.
-.github/workflows/build-appimage.yml
-.github/workflows/build-arm64.yml
-Cargo.lock
-Cargo.toml
-co.hyprlab.Hylki.yml
-packaging/fedora/hylki.spec
-src/app.rs
-src/app/accounts.rs
-src/app/attachments.rs
-src/app/compose_init.rs
-src/app/compose_open.rs
-src/app/demo.rs
-src/app/filter_forward.rs
-src/app/keymap.rs
-src/app/msg.rs
-src/app/outbox.rs
-src/app/palette.rs
-src/app/prefill.rs
-src/app/receipts.rs
-src/app/router.rs
-src/app/send.rs
-src/app/snooze.rs
-src/app/transfer.rs
-src/app/tray/indicator.rs
-src/app/undo.rs
-src/app/workers.rs
-src/cache/messages.rs
-src/cache/open.rs
-src/cache/outbox.rs
-src/cache/schema.rs
-src/cache/testdata/schema-new.txt
-src/cache/testdata/schema-upgraded.txt
-src/config/accounts.rs
-src/config/filter_tests.rs
-src/config/secrets.rs
-src/config/state.rs
-src/config/testdata/state.toml
-src/config/testdata/state-default.toml
-src/config/testdata/state-empty-file.toml
-src/desktop/background.rs
-src/desktop/brand.rs
-src/desktop/platform.rs
-src/main.rs
-src/mcp/server.rs
-src/models/outbox.rs
-src/models/tests.rs
-src/services/goa.rs
-src/services/oauth.rs
-src/ui.rs
-src/ui/accounts.rs
-src/ui/accounts/editor.rs
-src/ui/accounts/fields.rs
-src/ui/accounts/form.rs
-src/ui/accounts/messages.rs
-src/ui/accounts/oauth.rs
-src/ui/accounts/pages/form.rs
-src/ui/accounts/providers.rs
-src/ui/accounts/save.rs
-src/ui/accounts/setup.rs
-src/ui/attachment_io.rs
-src/ui/compose.rs
-src/ui/compose/attachments.rs
-src/ui/compose/history.rs
-src/ui/compose/host.rs
-src/ui/compose/merge.rs
-src/ui/compose/messages.rs
-src/ui/compose/model.rs
-src/ui/compose/send.rs
-src/ui/compose/types.rs
-src/ui/message_row/shared.rs
-src/ui/message_view/tests/document.rs
-src/ui/notifications.rs
-src/ui/recipient_row.rs
-src/ui/welcome.rs
-src/ui/welcome/manual.rs
-src/ui/welcome/messages.rs
-src/worker.rs
-src/worker/api.rs
-src/worker/auth.rs
-src/worker/compose/build.rs
-src/worker/compose/editable.rs
-src/worker/conn_test.rs
-src/worker/ids.rs
-src/worker/index_queue.rs
-src/worker/outbox.rs
 # Lets a clicked message pass a queued chunk of tags (SetKeywordMany).
 # Provider-neutral: drafted for upstream in fork/upstream-candidates.md.
-src/worker/preempt.rs
-src/worker/preempt/reader_tests.rs
-src/worker/test_support.rs
-tools/build-appimage.sh
-tools/build-packages.sh
-tools/local-manifest.sh
-src/contacts/categories.rs
-src/worker/imap/live_count_tests.rs
-src/mcp/tools.rs
-src/mcp/tools/bodies.rs
-src/mcp/tools/session_tests.rs
-src/ui/compose/assistant_edit.rs
-
 # Baseline: upstream files lifafa/ already modified when the check first ran
 # inside gtk-office-suite. Until then the check could not run here (no
 # merge base with upstream after the squashed import, #1957), so these went
@@ -109,64 +11,195 @@ src/ui/compose/assistant_edit.rs
 #
 # Only the `use relm4::prelude::*` line differs: the relm4 crate became the
 # in-tree runtime in src/relm (#2110).
+# Other edits made in place: dependency API updates, ports of upstream
+# changes during the first sync (#2213), and fixes made here.
+# zbus 6 (#2027): upstream is on zbus 4, whose blocking API zbus 6
+# removed. Each file swaps zbus::blocking for crate::dbus (fork-only) or an
+# async call in zbus::block_on, and zvariant names for zbus's. Drop these
+# once upstream moves to zbus 6.
+# New upstream files written against the library versions upstream is on
+# (gtk4 0.9, ureq 2, zbus 4, async-imap 0.10, relm4 macros), ported to the
+# versions here: the fork's crate::http facade, crate::dbus, gtk4 0.11's
+# Option and interface lists, async-imap's imap_proto 0.17, and widgets
+# built without view!. Drop each once upstream is on the same versions.
+# Hylki 2.0 live tests (#2767): upstream marks them a bare #[ignore]; the
+# fork gives each the reason the skip-reason check requires (the
+# environment the test needs). Drop each once upstream writes a reason.
+# Hylki 2.0 (#2767): files the sync modifies for the first time. Ratchet
+# counts #[allow] and #[ignore], so the fork's lint exceptions use #[expect]
+# and the live tests are behind the live-tests feature. Drop each once
+# upstream does the same.
+# New-mail notification invite buttons (#3041). invites.rs: answer_invite
+# becomes pub(super) so the notification's Accept/Tentative/Decline reuse the
+# card's reply path rather than a copy. showcase/messages.rs: the showcase
+# builds a MailNotice literal that needs the new preview, has_attachment and
+# invite fields. One-line changes each; upstream could take both.
+# Upstream files changed by earlier merged PRs (#3148, #3154, #3138) that the
+# list had not caught up with.
+# Upstream files changed by merged quick-reply/voice PRs (#3139 and follow-ups):
+# voice settings in the privacy config and store, is_loopback_host made
+# pub(crate) for the endpoint guard, has_signing_certificate, and the memory
+# report's window peak. The config goldens pin the voice fields' safe
+# defaults, so they change with the fields (#3195).
+# Dictated quick replies (#3040). BUILDING.md: the GStreamer headers the
+# recorder links against. print_preview/attachment.rs: its one GTK test runs
+# on suite-common's shared GTK thread, because GTK initialised on that test's
+# own thread would fail every other widget test in the process.
+# hylki.gresource.xml: the microphone button's icon, as
+# tools/gen-icon-gresource.sh bundles it.
+# PDF signatures (ADR 0019): its S/MIME mail test shares the rule that a
+# gpgsm test may not skip in CI.
+# Signing an attached PDF (#2537): the user guide's Signing a PDF section and
+# the Import Certificate… button, and the feature list's line on it.
+# pdf_page_texture takes a page number, for the page the stamp is placed on.
+# Whether Tuna's dictation input source is enabled, read beside the other
+# desktop settings, so a quick reply shows no second microphone (#3040).
+# The suite's shared notification policy (#3290): new mail and read receipts
+# ask it before they notify. The rules are in fork-only modules
+# (src/desktop/notification_policy.rs, src/app/new_mail_policy.rs).
+# Join Meeting on a Matrix room link opens the room's call screen in
+# Mandelbrot (#3283); the hand-over itself is src/desktop/mandelbrot.rs.
+# Share to Chat for a received attachment (#3279): the drawer's menu entry.
+# The rest is in src/desktop/chat_share.rs.
+# OpenPGP v6 (#759), fixed here. keys.rs and v6/store.rs: the store builds
+# KeyInfo itself, so upstream's nine-argument constructor and its #[allow],
+# which Ratchet counts, are gone. v6/verify.rs and v6/tests.rs: clear-signed
+# armor markers count only at the start of a line, so marker lines inside
+# the signed text no longer cut the block short. inbound.rs (listed above),
+# v6.rs and v6/verify.rs: mail signed with a v4 and a v6 key is judged by
+# whichever key is held. Drop each once upstream does the same.
+# Unread chips on Trash and Junk: the rule is a free function so that a test
+# can reach it, and the upstream sync that brought it has no test of it. Drop
+# both once upstream has one.
+# GOA-backed Tuta accounts (#3428): importable_of skips already-configured
+# Protocol::Tuta accounts (which have no imap_host), rebuild_goa_list/on_import_goa
+# label and import them without reading passwords or setting oauth, and the test
+# GoaMailAccount literal initializes the `tuta` field.
+.github/workflows/build-appimage.yml
+.github/workflows/build-arm64.yml
+Cargo.lock
+Cargo.toml
+co.hyprlab.Hylki.yml
+docs/BUILDING.md
+docs/DOCUMENTATION.md
+docs/FEATURES.md
+packaging/fedora/hylki.spec
+resources/hylki.gresource.xml
+src/app.rs
+src/app/about.rs
+src/app/accounts.rs
+src/app/attachments.rs
 src/app/boot.rs
+src/app/compose_init.rs
+src/app/compose_open.rs
+src/app/demo.rs
+src/app/empty_count.rs
+src/app/events_bodies.rs
+src/app/events_messages.rs
+src/app/filter_forward.rs
+src/app/invites.rs
+src/app/keymap.rs
 src/app/list_header.rs
 src/app/model.rs
+src/app/msg.rs
 src/app/notifications.rs
+src/app/outbox.rs
+src/app/palette.rs
+src/app/prefill.rs
 src/app/prefs_data.rs
 src/app/reader_toolbar.rs
 src/app/reading_pane.rs
+src/app/receipts.rs
+src/app/receipts_returned.rs
+src/app/router.rs
+src/app/send.rs
+src/app/settings_store.rs
 src/app/shortcuts.rs
+src/app/showcase/messages.rs
+src/app/snooze.rs
 src/app/split_reply.rs
 src/app/to_calendar.rs
+src/app/transfer.rs
 src/app/tray.rs
+src/app/tray/indicator.rs
+src/app/undo.rs
 src/app/unsubscribe.rs
 src/app/uri_queue.rs
 src/app/window.rs
-src/desktop/notify.rs
-src/ui/compose/cloud.rs
-src/ui/contact_sources/forms.rs
-src/ui/contact_sources/pages.rs
-src/ui/contact_tree.rs
-src/ui/contacts_page/list.rs
-src/ui/contacts_page/menus.rs
-src/ui/contacts_page/rows.rs
-src/ui/contacts_page/update_edit.rs
-src/ui/message_list.rs
-src/ui/message_list/init.rs
-src/ui/message_list/rows.rs
-src/ui/message_list/search.rs
-src/ui/message_row/faces.rs
-src/ui/message_view/faces.rs
-src/ui/message_view/menu.rs
-src/ui/preferences/messages.rs
-src/ui/preferences/navigation.rs
-
-# Other edits made in place: dependency API updates, ports of upstream
-# changes during the first sync (#2213), and fixes made here.
-src/app/about.rs
+src/app/workers.rs
 src/cache.rs
 src/cache/assistant.rs
+src/cache/messages.rs
+src/cache/open.rs
+src/cache/outbox.rs
+src/cache/schema.rs
+src/cache/testdata/schema-new.txt
+src/cache/testdata/schema-upgraded.txt
 src/cache/tests.rs
 src/calendar/eds.rs
+src/calendar/eds_cal.rs
+src/config/accounts.rs
+src/config/filter_tests.rs
+src/config/privacy.rs
+src/config/secrets.rs
+src/config/state.rs
+src/config/testdata/bundle.toml
+src/config/testdata/privacy-default.toml
+src/config/testdata/privacy-empty-file.toml
+src/config/testdata/state-default.toml
+src/config/testdata/state-empty-file.toml
+src/config/testdata/state.toml
 src/contacts/carddav.rs
+src/contacts/categories.rs
 src/contacts/contact_sources.rs
+src/contacts/directory.rs
+src/contacts/directory/eds_source.rs
 src/contacts/directory/tests.rs
+src/contacts/edit.rs
+src/contacts/eds_write.rs
 src/contacts/graph_directory.rs
 src/contacts/group_tests.rs
+src/contacts/import.rs
+src/contacts/import_tests.rs
+src/contacts/read.rs
 src/desktop.rs
+src/desktop/background.rs
+src/desktop/brand.rs
+src/desktop/launcher_badge.rs
+src/desktop/memory_report.rs
 src/desktop/nautilus_ext.rs
+src/desktop/notify.rs
+src/desktop/platform.rs
+src/desktop/power.rs
+src/desktop/session.rs
+src/desktop/sound.rs
 src/mail.rs
 src/mail/flowed.rs
 src/mail/markdown/dom.rs
 src/mail/outlook_msg.rs
+src/mail/pgp/discovery.rs
 src/mail/pgp/inbound.rs
+src/mail/pgp/keys.rs
+src/mail/pgp/v6.rs
+src/mail/pgp/v6/store.rs
+src/mail/pgp/v6/tests.rs
+src/mail/pgp/v6/verify.rs
+src/mail/preview_text.rs
 src/mail/reader/tests.rs
 src/mail/receipt.rs
 src/mail/sensitivity.rs
+src/mail/smime.rs
 src/mail/unsubscribe.rs
 src/mail/unsubscribe/action.rs
+src/mail/verification_code.rs
 src/mail/verify.rs
+src/main.rs
+src/mcp/server.rs
+src/mcp/tools.rs
+src/mcp/tools/bodies.rs
+src/mcp/tools/session_tests.rs
+src/models/outbox.rs
+src/models/tests.rs
 src/rng.rs
 src/services/avatar.rs
 src/services/cloud/dropbox.rs
@@ -174,42 +207,112 @@ src/services/cloud/http.rs
 src/services/cloud/nextcloud.rs
 src/services/cloud/onedrive.rs
 src/services/cloud/seafile.rs
+src/services/goa.rs
 src/services/grammar.rs
 src/services/grammar/harper.rs
 src/services/grammar/install.rs
 src/services/grammar/languagetool.rs
 src/services/grammar/local.rs
 src/services/graph_labels.rs
+src/services/graph_shared.rs
 src/services/logo/bimi.rs
 src/services/logo/site.rs
+src/services/ms_broker.rs
+src/services/oauth.rs
+src/services/oauth/flow.rs
 src/services/oauth/tokens.rs
 src/services/remote_content/fetch.rs
 src/services/translate.rs
 src/services/translate/services.rs
+src/ui.rs
+src/ui/accounts.rs
+src/ui/accounts/account_list.rs
+src/ui/accounts/editor.rs
+src/ui/accounts/fields.rs
+src/ui/accounts/form.rs
+src/ui/accounts/messages.rs
+src/ui/accounts/oauth.rs
 src/ui/accounts/pages.rs
 src/ui/accounts/pages/accounts.rs
 src/ui/accounts/pages/filters.rs
+src/ui/accounts/pages/form.rs
+src/ui/accounts/pages/form/encryption.rs
 src/ui/accounts/pages/senders.rs
 src/ui/accounts/pages/smart.rs
 src/ui/accounts/pages/tags.rs
+src/ui/accounts/providers.rs
+src/ui/accounts/save.rs
+src/ui/accounts/setup.rs
+src/ui/accounts/shared.rs
 src/ui/attachment_drawer.rs
+src/ui/attachment_drawer/actions.rs
 src/ui/attachment_drawer/cells.rs
+src/ui/attachment_io.rs
 src/ui/attachments_gallery.rs
 src/ui/attachments_gallery/ratio_box.rs
+src/ui/calendar_page/data.rs
+src/ui/calendar_page/editor.rs
+src/ui/calendar_page/grid_draw.rs
+src/ui/calendar_page/inspect.rs
+src/ui/calendar_page/month.rs
+src/ui/calendar_page/paint.rs
 src/ui/cloud_accounts.rs
+src/ui/code_copied.rs
 src/ui/column_bin.rs
+src/ui/compose.rs
+src/ui/compose/assistant_edit.rs
+src/ui/compose/attachments.rs
+src/ui/compose/cloud.rs
+src/ui/compose/history.rs
+src/ui/compose/host.rs
+src/ui/compose/merge.rs
+src/ui/compose/messages.rs
+src/ui/compose/model.rs
+src/ui/compose/pgp_check.rs
+src/ui/compose/send.rs
+src/ui/compose/signature.rs
+src/ui/compose/subject_check.rs
+src/ui/compose/types.rs
 src/ui/contact_sources.rs
+src/ui/contact_sources/forms.rs
+src/ui/contact_sources/pages.rs
+src/ui/contact_tree.rs
+src/ui/contacts_browser.rs
 src/ui/contacts_page.rs
+src/ui/contacts_page/list.rs
+src/ui/contacts_page/menus.rs
+src/ui/contacts_page/move_dialog.rs
+src/ui/contacts_page/rows.rs
+src/ui/contacts_page/update_edit.rs
+src/ui/context_menu/popover_sheet.rs
+src/ui/cover_slot.rs
+src/ui/dialog.rs
+src/ui/emoji/release.rs
 src/ui/fade_label.rs
 src/ui/initials.rs
 src/ui/launch.rs
 src/ui/lightbox.rs
+src/ui/message_list.rs
 src/ui/message_list/component.rs
+src/ui/message_list/init.rs
+src/ui/message_list/rows.rs
+src/ui/message_list/search.rs
+src/ui/message_row/faces.rs
+src/ui/message_row/name_fit.rs
+src/ui/message_row/shared.rs
 src/ui/message_row/swipe.rs
 src/ui/message_view/component.rs
+src/ui/message_view/faces.rs
+src/ui/message_view/menu.rs
+src/ui/message_view/tests/document.rs
+src/ui/message_view/tests/wrapper.rs
 src/ui/message_window/component.rs
+src/ui/notifications.rs
+src/ui/pgp_fingerprint.rs
 src/ui/pgp_keys.rs
 src/ui/preferences.rs
+src/ui/preferences/messages.rs
+src/ui/preferences/navigation.rs
 src/ui/preferences/pages.rs
 src/ui/preferences/pages/appearance.rs
 src/ui/preferences/pages/backup.rs
@@ -222,26 +325,53 @@ src/ui/preferences/pages/privacy.rs
 src/ui/preferences/pages/reading.rs
 src/ui/preferences/pages/sidebar.rs
 src/ui/preferences/pages/system.rs
+src/ui/print_preview/attachment.rs
+src/ui/recipient_row.rs
 src/ui/send_morph.rs
 src/ui/sender_row.rs
 src/ui/sidebar.rs
+src/ui/sidebar/account_rail.rs
+src/ui/sidebar/open_state.rs
+src/ui/sidebar/tests.rs
+src/ui/sidebar/unified_ring.rs
+src/ui/sidebar/widgets.rs
+src/ui/thumbnails.rs
 src/ui/toast_countdown.rs
+src/ui/welcome.rs
+src/ui/welcome/manual.rs
+src/ui/welcome/messages.rs
+src/worker.rs
+src/worker/api.rs
+src/worker/auth.rs
+src/worker/compose/build.rs
+src/worker/compose/editable.rs
+src/worker/compose/smime_mime.rs
+src/worker/conn_test.rs
 src/worker/graph.rs
 src/worker/graph/http.rs
+src/worker/graph/index.rs
+src/worker/ids.rs
 src/worker/imap/flag_sync.rs
 src/worker/imap/gmail.rs
+src/worker/imap/handle_read.rs
+src/worker/imap/list_attributes.rs
 src/worker/imap/live_copy_tests.rs
+src/worker/imap/live_count_tests.rs
 src/worker/imap/live_hierarchy_tests.rs
 src/worker/imap/live_receipt_tests.rs
+src/worker/imap/live_sweep_tests.rs
 src/worker/imap/live_tests.rs
 src/worker/imap/namespace.rs
 src/worker/imap/preview_fetch.rs
+src/worker/imap/send.rs
 src/worker/imap/structure.rs
 src/worker/imap/summary.rs
 src/worker/imap/text_search.rs
 src/worker/imap/wire.rs
+src/worker/index_queue.rs
 src/worker/jmap.rs
 src/worker/jmap/hierarchy_tests.rs
+src/worker/jmap/index.rs
 src/worker/jmap/offline.rs
 src/worker/jmap/push.rs
 src/worker/jmap/server_search.rs
@@ -249,154 +379,15 @@ src/worker/jmap/snooze_tests.rs
 src/worker/jmap/tests.rs
 src/worker/jmap/text_search.rs
 src/worker/jmap/wire.rs
+src/worker/outbox.rs
 src/worker/pop3/offline.rs
+src/worker/preempt.rs
+src/worker/preempt/reader_tests.rs
 src/worker/preview.rs
 src/worker/render/attachments.rs
 src/worker/strip.rs
-
-# zbus 6 (#2027): upstream is on zbus 4, whose blocking API zbus 6
-# removed. Each file swaps zbus::blocking for crate::dbus (fork-only) or an
-# async call in zbus::block_on, and zvariant names for zbus's. Drop these
-# once upstream moves to zbus 6.
-src/contacts/directory.rs
-src/contacts/directory/eds_source.rs
-src/contacts/edit.rs
-src/contacts/eds_write.rs
-src/contacts/read.rs
-src/desktop/launcher_badge.rs
-src/desktop/power.rs
-src/services/ms_broker.rs
-src/services/oauth/flow.rs
-src/ui/contacts_browser.rs
-
-# New upstream files written against the library versions upstream is on
-# (gtk4 0.9, ureq 2, zbus 4, async-imap 0.10, relm4 macros), ported to the
-# versions here: the fork's crate::http facade, crate::dbus, gtk4 0.11's
-# Option and interface lists, async-imap's imap_proto 0.17, and widgets
-# built without view!. Drop each once upstream is on the same versions.
-src/contacts/import.rs
-src/mail/pgp/discovery.rs
-src/services/graph_shared.rs
-src/ui/accounts/pages/form/encryption.rs
-src/ui/code_copied.rs
-src/ui/context_menu/popover_sheet.rs
-src/ui/cover_slot.rs
-src/ui/emoji/release.rs
-src/ui/message_row/name_fit.rs
-src/ui/sidebar/account_rail.rs
-src/worker/imap/list_attributes.rs
-# Hylki 2.0 live tests (#2767): upstream marks them a bare #[ignore]; the
-# fork gives each the reason the skip-reason check requires (the
-# environment the test needs). Drop each once upstream writes a reason.
-src/worker/imap/live_sweep_tests.rs
-src/worker/imap/send.rs
-src/contacts/import_tests.rs
-src/calendar/eds_cal.rs
-
-# Hylki 2.0 (#2767): files the sync modifies for the first time. Ratchet
-# counts #[allow] and #[ignore], so the fork's lint exceptions use #[expect]
-# and the live tests are behind the live-tests feature. Drop each once
-# upstream does the same.
-src/app/empty_count.rs
-src/desktop/sound.rs
-src/ui/accounts/shared.rs
-src/ui/calendar_page/data.rs
-src/ui/calendar_page/editor.rs
-src/ui/calendar_page/grid_draw.rs
-src/ui/calendar_page/month.rs
-src/ui/calendar_page/paint.rs
-src/ui/compose/pgp_check.rs
-src/ui/compose/subject_check.rs
-src/ui/contacts_page/move_dialog.rs
-src/ui/dialog.rs
-src/ui/message_view/tests/wrapper.rs
-src/ui/sidebar/unified_ring.rs
-src/ui/sidebar/widgets.rs
-
-# New-mail notification invite buttons (#3041). invites.rs: answer_invite
-# becomes pub(super) so the notification's Accept/Tentative/Decline reuse the
-# card's reply path rather than a copy. showcase/messages.rs: the showcase
-# builds a MailNotice literal that needs the new preview, has_attachment and
-# invite fields. One-line changes each; upstream could take both.
-src/app/invites.rs
-src/app/showcase/messages.rs
-src/app/events_bodies.rs
-
-# Upstream files changed by earlier merged PRs (#3148, #3154, #3138) that the
-# list had not caught up with.
-src/ui/compose/signature.rs
-src/worker/graph/index.rs
-src/worker/imap/handle_read.rs
-src/worker/jmap/index.rs
-
-# Upstream files changed by merged quick-reply/voice PRs (#3139 and follow-ups):
-# voice settings in the privacy config and store, is_loopback_host made
-# pub(crate) for the endpoint guard, has_signing_certificate, and the memory
-# report's window peak. The config goldens pin the voice fields' safe
-# defaults, so they change with the fields (#3195).
-src/app/settings_store.rs
-src/config/privacy.rs
-src/config/testdata/bundle.toml
-src/config/testdata/privacy-default.toml
-src/config/testdata/privacy-empty-file.toml
-src/desktop/memory_report.rs
-src/mail/smime.rs
+src/worker/test_support.rs
 src/worker/tls.rs
-
-# Dictated quick replies (#3040). BUILDING.md: the GStreamer headers the
-# recorder links against. print_preview/attachment.rs: its one GTK test runs
-# on suite-common's shared GTK thread, because GTK initialised on that test's
-# own thread would fail every other widget test in the process.
-# hylki.gresource.xml: the microphone button's icon, as
-# tools/gen-icon-gresource.sh bundles it.
-docs/BUILDING.md
-resources/hylki.gresource.xml
-src/ui/print_preview/attachment.rs
-
-# PDF signatures (ADR 0019): its S/MIME mail test shares the rule that a
-# gpgsm test may not skip in CI.
-src/worker/compose/smime_mime.rs
-
-# Signing an attached PDF (#2537): the user guide's Signing a PDF section and
-# the Import Certificate… button, and the feature list's line on it.
-docs/DOCUMENTATION.md
-docs/FEATURES.md
-# pdf_page_texture takes a page number, for the page the stamp is placed on.
-src/ui/thumbnails.rs
-
-# Whether Tuna's dictation input source is enabled, read beside the other
-# desktop settings, so a quick reply shows no second microphone (#3040).
-src/desktop/session.rs
-
-# The suite's shared notification policy (#3290): new mail and read receipts
-# ask it before they notify. The rules are in fork-only modules
-# (src/desktop/notification_policy.rs, src/app/new_mail_policy.rs).
-src/app/events_messages.rs
-src/app/receipts_returned.rs
-
-# Join Meeting on a Matrix room link opens the room's call screen in
-# Mandelbrot (#3283); the hand-over itself is src/desktop/mandelbrot.rs.
-src/ui/calendar_page/inspect.rs
-
-# Share to Chat for a received attachment (#3279): the drawer's menu entry.
-# The rest is in src/desktop/chat_share.rs.
-src/ui/attachment_drawer/actions.rs
-
-# OpenPGP v6 (#759), fixed here. keys.rs and v6/store.rs: the store builds
-# KeyInfo itself, so upstream's nine-argument constructor and its #[allow],
-# which Ratchet counts, are gone. v6/verify.rs and v6/tests.rs: clear-signed
-# armor markers count only at the start of a line, so marker lines inside
-# the signed text no longer cut the block short. inbound.rs (listed above),
-# v6.rs and v6/verify.rs: mail signed with a v4 and a v6 key is judged by
-# whichever key is held. Drop each once upstream does the same.
-src/mail/pgp/keys.rs
-src/mail/pgp/v6.rs
-src/mail/pgp/v6/store.rs
-src/mail/pgp/v6/tests.rs
-src/mail/pgp/v6/verify.rs
-
-# Unread chips on Trash and Junk: the rule is a free function so that a test
-# can reach it, and the upstream sync that brought it has no test of it. Drop
-# both once upstream has one.
-src/ui/sidebar/open_state.rs
-src/ui/sidebar/tests.rs
+tools/build-appimage.sh
+tools/build-packages.sh
+tools/local-manifest.sh

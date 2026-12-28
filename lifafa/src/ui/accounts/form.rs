@@ -290,6 +290,7 @@ pub(super) fn read_account(
         graph_label_names: protocol == Protocol::Graph && widgets.form.graph_labels_row.is_active(),
         // Kept from the account as it was (`keep_from_original`).
         shared_mailbox: false,
+        goa_tuta: false,
     };
     if protocol.uses_helper() {
         drop_server_fields(&mut account);
@@ -354,11 +355,7 @@ fn fill_pgp_key_row(widgets: &AccountsWindowWidgets, chosen: Option<&str>) {
         let mut labels = vec![i18n("Automatic")];
         let mut fingerprints: Vec<String> = Vec::new();
         for k in &keys {
-            labels.push(format!(
-                "{} ({})",
-                k.primary_uid(),
-                crate::mail::pgp::key_display(&k.key_id)
-            ));
+            labels.push(k.choice_label());
             fingerprints.push(k.fingerprint.clone());
         }
         // A chosen key gpg did not list (it failed, or the key went) stays

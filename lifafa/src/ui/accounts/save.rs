@@ -86,6 +86,7 @@ impl AccountsWindow {
         // Tuta and Proton keep the session a sign-in opened, never the
         // password (or Proton's mailbox password, which no field keeps).
         if account.protocol.uses_helper()
+            && !account.is_goa_tuta()
             && !self.take_helper_session(&mut account, editing_orig.as_ref(), widgets, &sender)
         {
             return;
@@ -337,6 +338,7 @@ fn keep_from_original(account: &mut AccountConfig, orig: &AccountConfig) {
     // would be hidden again at the next listing.
     account.folders_seeded = orig.folders_seeded;
     account.goa_id = orig.goa_id.clone();
+    account.goa_tuta = orig.goa_tuta;
     account.shared_mailbox = orig.shared_mailbox;
     account.goa_mail_disabled = orig.goa_mail_disabled;
     account.goa_enabled_before_mail_disabled = orig.goa_enabled_before_mail_disabled;

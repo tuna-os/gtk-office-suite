@@ -71,6 +71,7 @@ pub fn template(part_xml: &str) -> Option<String> {
 /// A header or footer part's text as `template` reads it, whether or not
 /// it holds a page field: a section's own header or footer, which rdocx
 /// reads only for the document's last section.
+#[cfg(test)]
 pub(crate) fn story_text(part_xml: &str) -> String {
     walk(part_xml).0
 }

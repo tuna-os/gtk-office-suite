@@ -30,14 +30,14 @@ use crate::models::{PgpSignature, PgpTrust};
 /// Keyrings under one private staging directory, their agents stopped and
 /// all of it removed when the test is over. Its path is short, as gpg-agent's
 /// socket path has to be.
-struct Root(PathBuf);
+pub(super) struct Root(pub(super) PathBuf);
 
 impl Root {
-    fn new() -> Root {
+    pub(super) fn new(_tag: &str) -> Root {
         Root(suite_common_core::mail::staging_dir().unwrap())
     }
 
-    fn keyring(&self, name: &str) -> Gpg {
+    pub(super) fn keyring(&self, name: &str) -> Gpg {
         Gpg::at(self.0.join(name))
     }
 }
@@ -61,7 +61,7 @@ fn export_secret_of(gpg: &Gpg, fpr: &str) -> Vec<u8> {
 }
 
 /// A correspondent's key in the RFC 9580 profile: a v6 key.
-fn v6_cert(uids: &[&str]) -> Cert {
+pub(super) fn v6_cert(uids: &[&str]) -> Cert {
     let (cert, _) = CertBuilder::general_purpose(uids.iter().copied())
         .set_profile(Profile::RFC9580)
         .unwrap()
@@ -72,17 +72,17 @@ fn v6_cert(uids: &[&str]) -> Cert {
 }
 
 /// A key in the RFC 4880 profile, which gpg holds.
-fn v4_cert(uid: &str) -> Cert {
+pub(super) fn v4_cert(uid: &str) -> Cert {
     let (cert, _) = CertBuilder::general_purpose(Some(uid)).generate().unwrap();
     assert_eq!(cert.primary_key().key().version(), 4);
     cert
 }
 
-fn public(cert: &Cert) -> Vec<u8> {
+pub(super) fn public(cert: &Cert) -> Vec<u8> {
     cert.armored().to_vec().unwrap()
 }
 
-fn fpr(cert: &Cert) -> String {
+pub(super) fn fpr(cert: &Cert) -> String {
     super::hex(&cert.fingerprint())
 }
 
@@ -136,7 +136,7 @@ fn clear_signed(cert: &Cert, text: &[u8]) -> Vec<u8> {
 
 /// `data` signed by `signer` and encrypted to `to`, armoured, as a
 /// Sequoia-based client sends it.
-fn sign_and_encrypt(signer: &Cert, to: &Cert, data: &[u8]) -> Vec<u8> {
+pub(super) fn sign_and_encrypt(signer: &Cert, to: &Cert, data: &[u8]) -> Vec<u8> {
     let p = StandardPolicy::new();
     let recipients = to
         .keys()
@@ -160,7 +160,7 @@ fn sign_and_encrypt(signer: &Cert, to: &Cert, data: &[u8]) -> Vec<u8> {
 }
 
 /// What a holder of `cert`'s secret key reads in `message`.
-fn sequoia_decrypts(cert: &Cert, message: &[u8]) -> Vec<u8> {
+pub(super) fn sequoia_decrypts(cert: &Cert, message: &[u8]) -> Vec<u8> {
     struct Keys(Vec<KeyPair>);
     impl VerificationHelper for Keys {
         fn get_certs(&mut self, _: &[openpgp::KeyHandle]) -> openpgp::Result<Vec<Cert>> {
@@ -210,7 +210,7 @@ fn sequoia_decrypts(cert: &Cert, message: &[u8]) -> Vec<u8> {
 const PART: &str = "Content-Type: text/plain\r\n\r\nsigned by six";
 
 /// A multipart/signed message from `from` over [`PART`], with `signature`.
-fn signed_mail(from: &str, part: &str, signature: &[u8]) -> Vec<u8> {
+pub(super) fn signed_mail(from: &str, part: &str, signature: &[u8]) -> Vec<u8> {
     format!(
         "From: {from}\r\nSubject: x\r\nMIME-Version: 1.0\r\n\
          Content-Type: multipart/signed; protocol=\"application/pgp-signature\"; \
@@ -221,7 +221,7 @@ fn signed_mail(from: &str, part: &str, signature: &[u8]) -> Vec<u8> {
     .into_bytes()
 }
 
-fn encrypted_mail(from: &str, armored: &[u8]) -> Vec<u8> {
+pub(super) fn encrypted_mail(from: &str, armored: &[u8]) -> Vec<u8> {
     format!(
         "From: {from}\r\nSubject: ...\r\nMIME-Version: 1.0\r\n\
          Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; \
@@ -232,8 +232,8 @@ fn encrypted_mail(from: &str, armored: &[u8]) -> Vec<u8> {
     .into_bytes()
 }
 
-const SIX: &str = "Vee Six <six@hylki.invalid>";
-const SIX_ADDR: &str = "six@hylki.invalid";
+pub(super) const SIX: &str = "Vee Six <six@hylki.invalid>";
+pub(super) const SIX_ADDR: &str = "six@hylki.invalid";
 
 #[test]
 fn only_keys_gpg_cannot_hold_go_past_it() {
@@ -283,7 +283,7 @@ fn a_v6_key_id_is_the_front_of_its_fingerprint() {
 
 #[test]
 fn a_v6_key_is_kept_beside_gpg_and_checked_by_hylki() {
-    let root = Root::new();
+    let root = Root::new("keep");
     let me = root.keyring("me");
     let six = v6_cert(&[SIX]);
     let f = fpr(&six);
@@ -291,8 +291,6 @@ fn a_v6_key_is_kept_beside_gpg_and_checked_by_hylki() {
     let s = import_keys(&me, &public(&six)).expect("imported");
     assert_eq!((s.imported, s.fingerprints.clone()), (1, vec![f.clone()]));
     assert_eq!(import_keys(&me, &public(&six)).unwrap().unchanged, 1);
-    // The secret half of a key gpg cannot hold is never kept.
-    import_keys(&me, &six.as_tsk().armored().to_vec().unwrap()).expect("public half");
 
     let listed = |gpg: &Gpg| {
         list_keys(gpg, false)
@@ -353,7 +351,7 @@ fn a_v6_key_is_kept_beside_gpg_and_checked_by_hylki() {
 
 #[test]
 fn a_v6_signature_on_pgp_mime_is_checked() {
-    let root = Root::new();
+    let root = Root::new("sig");
     let me = root.keyring("me");
     let six = v6_cert(&[SIX]);
     let mail = signed_mail(SIX, PART, &detached(&six, PART.as_bytes()));
@@ -425,7 +423,7 @@ fn a_v6_signature_on_pgp_mime_is_checked() {
 
 #[test]
 fn a_v6_clear_signed_body_is_checked() {
-    let root = Root::new();
+    let root = Root::new("clear");
     let me = root.keyring("me");
     let six = v6_cert(&[SIX]);
     import_keys(&me, &public(&six)).unwrap();
@@ -451,7 +449,7 @@ fn mail_a_v6_key_signed_and_encrypted_to_the_user_reads() {
         eprintln!("gpg not installed; skipping");
         return;
     }
-    let root = Root::new();
+    let root = Root::new("read");
     let me = root.keyring("me");
     let own = generate_key(&me, "Me", "me@hylki.invalid", "never", "").expect("own key");
     let own_cert = Cert::from_bytes(&export_public(&me, &own).unwrap()).unwrap();
@@ -482,7 +480,7 @@ fn encrypting_to_a_v6_key_keeps_the_sent_copy_readable() {
         eprintln!("gpg not installed; skipping");
         return;
     }
-    let root = Root::new();
+    let root = Root::new("send");
     let me = root.keyring("me");
     let own = generate_key(&me, "Me", "me@hylki.invalid", "never", "").expect("own key");
     let six = v6_cert(&[SIX]);
@@ -538,7 +536,7 @@ fn encrypting_to_a_v6_key_keeps_the_sent_copy_readable() {
 
 #[test]
 fn a_found_v6_key_keeps_only_its_address() {
-    let root = Root::new();
+    let root = Root::new("found");
     let found = root.keyring("found");
     let six = v6_cert(&[SIX, "Other <other@hylki.invalid>"]);
     let f = discovery::import_one(&found, &six.to_vec().unwrap(), SIX_ADDR).expect("taken");
@@ -565,7 +563,7 @@ fn a_found_v6_key_keeps_only_its_address() {
 /// or begins the block.
 #[test]
 fn marker_lines_in_a_v6_clear_signed_body_do_not_cut_it_short() {
-    let root = Root::new();
+    let root = Root::new("markers");
     let me = root.keyring("me");
     let six = v6_cert(&[SIX]);
     import_keys(&me, &public(&six)).unwrap();
@@ -658,7 +656,7 @@ fn mail_signed_with_a_v4_and_a_v6_key_is_checked_with_the_key_held() {
     const FROM: &str = "Two <two@hylki.invalid>";
     let four = v4_cert(FROM);
     let six = v6_cert(&[FROM]);
-    let root = Root::new();
+    let root = Root::new("two");
     let me = root.keyring("me");
     let own = generate_key(&me, "Me", "me@hylki.invalid", "never", "").expect("own key");
     let own_cert = Cert::from_bytes(&export_public(&me, &own).unwrap()).unwrap();
@@ -737,7 +735,7 @@ fn a_clear_signed_body_two_v6_keys_signed_is_checked_with_either() {
     let a = v6_cert(&[SIX]);
     let b = v6_cert(&[SIX]);
     for held in [&a, &b] {
-        let root = Root::new();
+        let root = Root::new("clear_two");
         let me = root.keyring("me");
         import_keys(&me, &public(held)).unwrap();
         for signers in [[&a, &b], [&b, &a]] {

@@ -76,6 +76,7 @@ pub(super) fn demo_account_configs() -> Vec<AccountConfig> {
         graph_directory_only: false,
         graph_label_names: false,
         shared_mailbox: false,
+        goa_tuta: false,
     };
     vec![
         mk("Jason M.", "jason@hylki.hyprlab.co", "#3584e4", Some("🚀")),
