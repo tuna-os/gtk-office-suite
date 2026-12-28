@@ -68,10 +68,13 @@ pub(super) fn demo_account_configs() -> Vec<AccountConfig> {
         folder_sort: None,
         sign_by_default: false,
         smime_sign: false,
+        smime_encrypt_when_possible: false,
+        smime_directory: String::new(),
         plain_subject: false,
         unconfidential_by_default: false,
         autocrypt: false,
         autocrypt_mutual: false,
+        encrypt_with_keys: false,
         graph_directory: false,
         graph_directory_only: false,
         graph_label_names: false,
@@ -158,6 +161,7 @@ pub(super) fn demo_filters() -> Vec<config::FilterRule> {
         forward_since: 0,
         mark_read: false,
         delete: false,
+        manual_only: false,
     };
     vec![
         mk(

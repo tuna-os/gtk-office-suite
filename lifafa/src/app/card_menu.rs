@@ -6,12 +6,14 @@ use relm4::prelude::*;
 use crate::i18n::i18n;
 use crate::models::{FolderKind, Message};
 use crate::ui::context_menu::{show_context_menu, MenuEntry};
+use crate::ui::keymap::{held_accel, held_key, Command, Shortcut};
 use crate::ui::message_actions::{KeysOf, MessageAction};
 use crate::ui::message_list::RowAction;
 use crate::ui::message_window::MessageWindowInput;
 
 use super::model::AppModel;
 use super::msg::AppMsg;
+use super::quote_selection::quote_selection_entry;
 use super::uri_queue::FILE_FOLDER;
 
 /// One entry of a card's menu that does what a list row's action does.
@@ -147,6 +149,11 @@ fn sender_style_entry(hit: &crate::ui::message_view::MenuHit, m: &Message) -> Op
     )
 }
 
+/// The key of one of the window's own actions, for its menu entry.
+fn key_hint(command: Command) -> Option<&'static str> {
+    held_key(Shortcut::Run(command)).map(held_accel)
+}
+
 /// Show Plain Text or Show Formatted Text (#747).
 fn plain_text_entry(
     hit: &crate::ui::message_view::MenuHit,
@@ -168,7 +175,7 @@ fn plain_text_entry(
             });
         })
         .icon("text-x-generic-symbolic")
-        .keys(Some("<Control><Shift>t")),
+        .keys(key_hint(Command::PlainText)),
     )
 }
 
@@ -271,7 +278,7 @@ impl AppModel {
         // buttons do; with the window gone there is nothing to anchor to.
         let parent: gtk::Widget = match popout {
             Some(key) => match self.popouts.get(&key) {
-                Some(p) => p.window.clone().upcast(),
+                Some(p) => p.place.window().clone().upcast(),
                 None => return,
             },
             None => self.window.clone().upcast(),
@@ -284,11 +291,19 @@ impl AppModel {
         if !here.is_empty() {
             sections.push(here);
         }
-        sections.push(answer_entries(&item, kind));
+        let mut answers = answer_entries(&item, kind);
+        if kind != Some(FolderKind::Templates) {
+            answers.extend(
+                hit.quote
+                    .as_deref()
+                    .map(|html| quote_selection_entry(&m, html, popout.is_some(), sender)),
+            );
+        }
+        sections.push(answers);
         let from_file = m.folder_id == FILE_FOLDER;
         if from_file {
             // A message open from a file (#398) has no server to star,
-            // tag, file or delete it on: it can only be copied into one.
+            // tag, file or delete it on: it can only be imported into one.
             sections.push(vec![self.copy_to_entry(&m, popout, (x, y), sender)]);
         } else {
             let mut flags = flag_entries(&item, &m);
@@ -307,8 +322,11 @@ impl AppModel {
             .icon("list-add-symbolic"),
         );
         last.push(
-            MenuEntry::submenu(i18n("View"), self.card_view_sections(&m, &hit, sender))
-                .icon("eye-open-negative-filled-symbolic"),
+            MenuEntry::submenu(
+                i18n("View"),
+                self.card_view_sections(&item, &m, &hit, sender),
+            )
+            .icon("eye-open-negative-filled-symbolic"),
         );
         let mut edit = Vec::new();
         if kind != Some(FolderKind::Templates) {
@@ -321,27 +339,23 @@ impl AppModel {
         if !from_file {
             edit.push(self.copy_to_entry(&m, popout, (x, y), sender));
         }
-        let more = vec![
-            edit,
-            vec![
-                item(RowAction::ViewSource, i18n("View Source"), "code"),
-                item(
-                    RowAction::SaveAsFile,
-                    i18n("Save as File…"),
-                    "document-save",
-                ),
-            ],
-            self.card_print_entries(popout, sender),
-        ];
+        let mut output = vec![item(
+            RowAction::SaveAsFile,
+            i18n("Save as File…"),
+            "document-save",
+        )];
+        output.extend(self.card_print_entries(popout, sender));
+        let more = vec![edit, output];
         last.push(MenuEntry::submenu(i18n("More"), more).icon("view-more-horizontal-symbolic"));
         sections.push(last);
         show_context_menu(&parent, x, y, sections);
     }
 
     /// How the message shows: its remote content, the sender's fonts and
-    /// colors, and the conversation's folds.
+    /// colors, the conversation's folds, and its source (#887).
     fn card_view_sections(
         &self,
+        item: &impl Fn(RowAction, String, &str) -> MenuEntry,
         m: &Message,
         hit: &crate::ui::message_view::MenuHit,
         sender: &ComponentSender<Self>,
@@ -351,10 +365,16 @@ impl AppModel {
         content.extend(plain_text_entry(hit, m, sender));
         let mut sections = vec![content];
         sections.extend(fold_entries(hit));
+        sections.push(vec![item(
+            RowAction::ViewSource,
+            i18n("View Source"),
+            "code",
+        )]);
         sections
     }
 
-    /// Copy To…, its picker over the window the menu is in.
+    /// Copy To…, or Import… for a message open from a file, its picker over
+    /// the window the menu is in.
     fn copy_to_entry(
         &self,
         m: &Message,
@@ -364,7 +384,12 @@ impl AppModel {
     ) -> MenuEntry {
         let s = sender.input_sender().clone();
         let message = m.clone();
-        MenuEntry::new(i18n("Copy To…"), move || {
+        let (label, icon) = if m.folder_id == FILE_FOLDER {
+            (i18n("Import…"), crate::ui::file_list::IMPORT_ICON)
+        } else {
+            (i18n("Copy To…"), "edit-copy-symbolic")
+        };
+        MenuEntry::new(label, move || {
             let _ = s.send(match popout {
                 Some(key) => AppMsg::PopoutCopyTo {
                     key,
@@ -380,7 +405,7 @@ impl AppModel {
                 },
             });
         })
-        .icon("edit-copy-symbolic")
+        .icon(icon)
     }
 
     /// The Tags submenu, when there are tags.
@@ -401,7 +426,7 @@ impl AppModel {
         Some(
             MenuEntry::submenu(i18n("Tags"), vec![entries])
                 .icon("tag-outline-symbolic")
-                .keys(MessageAction::Tags.keys(KeysOf::Main)),
+                .keys(MessageAction::Tags.keys()),
         )
     }
 
@@ -453,7 +478,7 @@ impl AppModel {
                     });
                 })
                 .icon("folder-symbolic")
-                .keys(MessageAction::MoveTo.keys(KeysOf::Main)),
+                .keys(MessageAction::MoveTo.keys()),
             );
         }
         acts.push(item(RowAction::Archive, i18n("Archive"), "mail-archive"));
@@ -470,7 +495,7 @@ impl AppModel {
             acts.push(
                 MenuEntry::submenu(i18n("Snooze"), menu)
                     .icon("alarm-symbolic")
-                    .keys(MessageAction::Snooze.keys(keys_of(popout))),
+                    .keys(MessageAction::Snooze.keys()),
             );
         }
         acts.push(item(RowAction::Delete, i18n("Delete"), "user-trash"));
@@ -503,6 +528,7 @@ impl AppModel {
             });
         })
         .icon(format!("{icon}-symbolic"))
+        .keys(key_hint(Command::RemoteContent).filter(|_| !showing))
     }
 
     /// Printing prints what the reader shows, the whole conversation in
@@ -535,8 +561,8 @@ impl AppModel {
         vec![
             print(i18n("Print Preview"), true)
                 .icon("printer-symbolic")
-                .keys(Some("<Control><Shift>p")),
-            print(i18n("Print…"), false).keys(Some("<Control>p")),
+                .keys(key_hint(Command::PrintPreview)),
+            print(i18n("Print…"), false).keys(key_hint(Command::Print)),
         ]
     }
 

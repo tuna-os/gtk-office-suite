@@ -31,6 +31,8 @@ pub(crate) struct CalAccount {
     pub(crate) mark: &'static str,
     /// Its calendars, task lists aside: (UID, name).
     pub(crate) calendars: Vec<(String, String)>,
+    /// Its task lists, (UID, name), which its switch shows and hides too.
+    pub(crate) task_lists: Vec<(String, String)>,
 }
 
 /// A service whose calendars a mail account could bring.
@@ -88,12 +90,20 @@ pub(crate) fn others(
             origin: origin(data),
             mark: mark(data, goa),
             calendars: vec![entry],
+            task_lists: Vec::new(),
         });
+    }
+    for c in cals.iter().filter(|c| c.tasks) {
+        if let Some(a) = by_parent.iter_mut().find(|a| a.uid == c.parent) {
+            a.task_lists.push((c.uid.clone(), c.name.clone()));
+        }
     }
     for a in &mut by_parent {
         a.calendars.sort_by_key(|(_, n)| n.to_lowercase());
+        a.task_lists.sort_by_key(|(_, n)| n.to_lowercase());
     }
-    by_parent.sort_by_key(|a| a.name.to_lowercase());
+    // One set up in two places keeps its places in the list (#845).
+    by_parent.sort_by_key(|a| (a.name.to_lowercase(), a.uid.clone()));
     by_parent
 }
 
@@ -255,13 +265,16 @@ mod tests {
         CalInfo {
             uid: uid.into(),
             name: name.into(),
+            own_name: name.into(),
             account: None,
+            address: None,
             color: "#3584e4".into(),
             writable: true,
             tasks: false,
             kind: CalKind::Remote,
             parent: parent.into(),
             drops_event_color: None,
+            repeats_tasks: false,
         }
     }
 
@@ -294,6 +307,16 @@ mod tests {
         assert_eq!(goa.calendars[0].1, "Ann");
         let dav = found.iter().find(|a| a.uid == "dav").unwrap();
         assert_eq!((dav.origin, dav.mark), (Origin::Contacts, "fastmail"));
+    }
+
+    #[test]
+    fn accounts_of_one_name_keep_their_order() {
+        let data = "[Data Source]\nDisplayName=ann@gmail.com\n\n[Collection]\nBackendName=google\n";
+        let registry = reg(&[("b", data), ("a", data), ("c", data)]);
+        let cals = vec![cal("1", "c", "Ann"), cal("2", "a", "Ann"), cal("3", "b", "Ann")];
+        let found = others(&cals, &registry, &HashSet::new(), &HashMap::new());
+        let order: Vec<&str> = found.iter().map(|a| a.uid.as_str()).collect();
+        assert_eq!(order, ["a", "b", "c"]);
     }
 
     #[test]

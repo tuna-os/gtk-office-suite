@@ -95,7 +95,7 @@ impl<E: Fn(WorkerEvent)> GraphWorker<E> {
         rx: mpsc::UnboundedReceiver<MailRequest>,
         emit: E,
     ) -> Self {
-        let cache = Cache::open()
+        let cache = Cache::open_for(account_id, &account.email)
             .map_err(|e| tracing::warn!("cache unavailable: {e}"))
             .ok();
         let mut worker = GraphWorker {
@@ -213,6 +213,9 @@ impl<E: Fn(WorkerEvent)> GraphWorker<E> {
             // Graph reports no mailbox size or limit to the user it signs in.
             MailRequest::Quota => emit(WorkerEvent::Quota(None)),
             MailRequest::CountFolder { path } => self.on_count_folder(path).await,
+            MailRequest::FindOld { path, before, gen } => {
+                self.on_find_old(path, before, gen).await
+            }
             MailRequest::FindKeywords => self.on_find_keywords().await,
             MailRequest::RefreshKeywords { .. } => self.on_refresh_keywords().await,
             // Not checked past the listing's newest page yet (#532).
@@ -254,7 +257,9 @@ impl<E: Fn(WorkerEvent)> GraphWorker<E> {
             }
             MailRequest::LoadMessages { folder_id, path }
             | MailRequest::SyncFolder { folder_id, path } => {
-                self.on_load_messages(folder_id, path, user).await
+                self.on_load_messages(folder_id, path, user).await;
+                // However it went, as on IMAP (#198).
+                (self.emit)(WorkerEvent::FolderSynced { folder_id });
             }
             MailRequest::LoadBody {
                 message_id,
@@ -338,8 +343,9 @@ impl<E: Fn(WorkerEvent)> GraphWorker<E> {
                 dest,
                 dest_folder_id,
                 message_ids,
+                marks,
             } => {
-                self.on_undo_move(path, dest, dest_folder_id, message_ids)
+                self.on_undo_move(path, dest, dest_folder_id, message_ids, marks)
                     .await
             }
             MailRequest::Unsnooze {

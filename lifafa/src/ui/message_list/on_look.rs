@@ -20,7 +20,12 @@ impl MessageList {
 
     pub(super) fn on_set_single_line(&mut self, on: bool) {
         if self.single_line != on {
+            let tree = self.tree_active();
             self.single_line = on;
+            // An opened-out conversation is a tree on one line only (#820).
+            if tree != self.tree_active() {
+                self.queue_rebuild(true);
+            }
             // The date headings line up with a single line's text.
             if on {
                 self.list_view.add_css_class("single-line");
@@ -285,7 +290,7 @@ impl MessageList {
     pub(super) fn on_pane_width(&mut self, width: i32) {
         if self.pane_width != width {
             let fits = self.single_line && !self.column_scroll;
-            let before = fits.then(|| self.fitted_widths());
+            let before = fits.then(|| (self.fitted_widths(), self.actions_fitted()));
             self.pane_width = width;
             // Too narrow for the selection bar's buttons at their full size,
             // the last of them would run off the edge of the pane.
@@ -296,7 +301,7 @@ impl MessageList {
                     bars.bulk.remove_css_class("compact");
                 }
             }
-            if before.is_some_and(|b| b != self.fitted_widths()) {
+            if before.is_some_and(|b| b != (self.fitted_widths(), self.actions_fitted())) {
                 self.sync_look();
             }
         }

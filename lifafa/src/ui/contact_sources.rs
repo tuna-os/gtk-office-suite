@@ -100,8 +100,9 @@ pub(super) struct ContactSources {
     books: Vec<crate::contacts::Book>,
     local_count: usize,
     list: gtk::ListBox,
-    add_btn: gtk::Button,
-    no_eds: gtk::Label,
+    /// Whether Evolution Data Server is there, which an LDAP directory
+    /// needs.
+    eds: bool,
     book_row: adw::ComboRow,
     /// Set while the book row's model is replaced, which fires its notify.
     book_guard: Rc<std::cell::Cell<bool>>,
@@ -459,8 +460,182 @@ impl SimpleComponent for ContactSources {
     type Root = adw::Bin;
     type Widgets = ContactSourcesWidgets;
 
+<<<<<<< ours
     fn init_root() -> Self::Root {
         adw::Bin::new()
+=======
+    view! {
+        adw::Bin {
+            #[wrap(Some)]
+            #[name = "nav"]
+            set_child = &adw::NavigationView {
+                add = &adw::NavigationPage {
+                    set_title: &i18n("Contacts"),
+                    set_tag: Some("list"),
+
+                    #[wrap(Some)]
+                    set_child = &adw::ToolbarView {
+                        #[wrap(Some)]
+                        #[name = "toasts"]
+                        set_content = &adw::ToastOverlay {
+                            #[wrap(Some)]
+                            set_child = &adw::PreferencesPage {
+                                // As Settings → Calendars' first: the whole
+                                // of Contacts on or off. Settings → Sidebar
+                                // → Footer shows the same switch.
+                                add = &adw::PreferencesGroup {
+                                    #[name = "enabled_row"]
+                                    adw::SwitchRow {
+                                        set_title: &i18n("Contacts"),
+                                        set_subtitle: &i18n("Off removes it from the sidebar."),
+                                        set_active: init.enabled,
+                                        connect_active_notify[sender] => move |row| {
+                                            let _ = sender.output(ContactSourcesOutput::SetEnabled(row.is_active()));
+                                        },
+                                    },
+                                },
+                                // Shown on Settings → Accounts (see
+                                // `ContactSourcesInput::Rehome`).
+                                #[name = "books_group"]
+                                add = &adw::PreferencesGroup {
+                                    set_title: &i18n("Contacts"),
+                                    #[wrap(Some)]
+                                    set_header_suffix = &gtk::Box {
+                                        set_orientation: gtk::Orientation::Horizontal,
+                                        set_spacing: 6,
+                                        set_valign: gtk::Align::Start,
+                                        set_halign: gtk::Align::End,
+                                        set_margin_start: 24,
+                                        // One just added in GNOME Settings,
+                                        // without leaving the page.
+                                        gtk::Button {
+                                            set_icon_name: "view-refresh-symbolic",
+                                            set_tooltip_text: Some(&i18n("Look again for address books")),
+                                            connect_clicked => ContactSourcesInput::Load,
+                                        },
+                                        gtk::Button {
+                                            set_label: &i18n("Add Address Book…"),
+                                            connect_clicked => ContactSourcesInput::Add,
+                                        },
+                                    },
+                                    #[name = "list"]
+                                    gtk::ListBox {
+                                        add_css_class: "boxed-list",
+                                        set_selection_mode: gtk::SelectionMode::None,
+                                        connect_row_activated[sender] => move |_, row| {
+                                            sender.input(ContactSourcesInput::Open(row.index() as usize));
+                                        },
+                                    },
+                                },
+                                add = &adw::PreferencesGroup {
+                                    set_title: &i18n("New Contacts"),
+                                    #[name = "book_row"]
+                                    adw::ComboRow {
+                                        set_title: &i18n("Save new contacts in"),
+                                        set_subtitle: &i18n("Unless another is picked when the contact is made."),
+                                        set_factory: Some(&book_label_factory(true)),
+                                        set_list_factory: Some(&book_label_factory(false)),
+                                        connect_selected_notify[sender] => move |row| {
+                                            sender.input(ContactSourcesInput::ChangeBook(row.selected()));
+                                        },
+                                    },
+                                },
+                                add = &adw::PreferencesGroup {
+                                    set_title: &i18n("In Mail"),
+                                    // Thunderbird's "Show only the display
+                                    // name for people in my address book".
+                                    adw::SwitchRow {
+                                        set_title: &i18n("Show names from Contacts"),
+                                        set_subtitle: &i18n("Saved addresses show the contact’s name, not the mail’s."),
+                                        set_active: init.contact_names,
+                                        connect_active_notify[sender] => move |row| {
+                                            let _ = sender.output(ContactSourcesOutput::SetContactNames(row.is_active()));
+                                        },
+                                    },
+                                    // #641: a web form sends from its own
+                                    // address, with whoever filled it in
+                                    // under Reply-To.
+                                    adw::SwitchRow {
+                                        set_title: &i18n("Show the Reply-To sender"),
+                                        set_active: init.reply_to_sender,
+                                        connect_active_notify[sender] => move |row| {
+                                            let _ = sender.output(ContactSourcesOutput::SetReplyToSender(row.is_active()));
+                                        },
+                                    },
+                                    // #708: mail through a Duck Address
+                                    // carries the other side's address
+                                    // spelled out in a relay address.
+                                    adw::SwitchRow {
+                                        set_title: &i18n("Show the address behind a Duck Address"),
+                                        set_active: init.duck_addresses,
+                                        connect_active_notify[sender] => move |row| {
+                                            let _ = sender.output(ContactSourcesOutput::SetDuckAddresses(row.is_active()));
+                                        },
+                                    },
+                                },
+                                #[name = "layout_group"]
+                                add = &adw::PreferencesGroup {
+                                    set_title: &i18n("Layout"),
+                                    // Only matters with Contacts on.
+                                    set_sensitive: init.enabled,
+                                    adw::SwitchRow {
+                                        set_title: &i18n("Keep the search field open"),
+                                        set_active: init.search_open,
+                                        connect_active_notify[sender] => move |row| {
+                                            let _ = sender.output(ContactSourcesOutput::SetSearchOpen(row.is_active()));
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+
+                #[name = "editor_page"]
+                add = &adw::NavigationPage {
+                    set_title: &i18n("Address Book"),
+                    set_tag: Some(crate::ui::preferences::CONTACTS_EDITOR),
+
+                    #[wrap(Some)]
+                    set_child = &adw::ToolbarView {
+                        add_top_bar = &adw::HeaderBar {
+                            set_show_end_title_buttons: true,
+                            #[name = "save_btn"]
+                            pack_end = &gtk::Button {
+                                set_label: &i18n("Save"),
+                                add_css_class: "suggested-action",
+                                connect_clicked => ContactSourcesInput::SaveClicked,
+                            },
+                            #[name = "remove_btn"]
+                            pack_end = &gtk::Button {
+                                set_label: &i18n("Remove"),
+                                add_css_class: "destructive-action",
+                                set_visible: false,
+                                connect_clicked => ContactSourcesInput::RemoveCurrent,
+                            },
+                        },
+
+                        #[wrap(Some)]
+                        set_content = &gtk::ScrolledWindow {
+                            set_hscrollbar_policy: gtk::PolicyType::Never,
+                            #[wrap(Some)]
+                            set_child = &adw::Clamp {
+                                set_maximum_size: 640,
+                                set_tightening_threshold: 480,
+                                set_margin_top: 24,
+                                set_margin_bottom: 24,
+                                set_margin_start: 24,
+                                set_margin_end: 24,
+                                #[wrap(Some)]
+                                #[name = "editor_slot"]
+                                set_child = &adw::Bin {},
+                            },
+                        },
+                    },
+                },
+            },
+        }
+>>>>>>> theirs
     }
 
     fn init(
@@ -474,8 +649,7 @@ impl SimpleComponent for ContactSources {
             books: Vec::new(),
             local_count: 0,
             list: widgets.list.clone(),
-            add_btn: widgets.add_btn.clone(),
-            no_eds: widgets.no_eds.clone(),
+            eds: true,
             book_row: widgets.book_row.clone(),
             book_guard: Rc::new(std::cell::Cell::new(false)),
             toasts: widgets.toasts.clone(),
@@ -538,6 +712,9 @@ impl SimpleComponent for ContactSources {
             ContactSourcesInput::EditorShown(open) => {
                 let form = open && self.save_action.borrow().is_some();
                 if !open {
+                    // Left by back or a swipe too, so the next reload has
+                    // no page to bring back (#801).
+                    self.editing = None;
                     *self.save_action.borrow_mut() = None;
                     self.editor_slot.set_child(None::<&gtk::Widget>);
                 }
@@ -552,14 +729,16 @@ impl SimpleComponent for ContactSources {
             }
             ContactSourcesInput::Loaded { sources, eds } => {
                 self.sources = sources;
-                // Every kind that can be added is kept by EDS.
-                self.add_btn.set_sensitive(eds);
-                self.no_eds.set_visible(!eds);
+                self.eds = eds;
                 self.rebuild(&sender);
                 // An open page about a source follows it, wherever it is
-                // listed now, unless it holds a form being typed in.
+                // listed now, unless it holds a form being typed in. Only
+                // one on screen: the list reloads each time it is shown,
+                // and would push a page left a moment ago back over it.
                 let at = match &self.editing {
-                    Some(Editing::Source(id)) => self.sources.iter().position(|s| s.id == *id),
+                    Some(Editing::Source(id)) if self.on_editor() => {
+                        self.sources.iter().position(|s| s.id == *id)
+                    }
                     _ => None,
                 };
                 let typing = self.save_action.borrow().is_some();

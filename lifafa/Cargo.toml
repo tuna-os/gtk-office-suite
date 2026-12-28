@@ -1,11 +1,13 @@
 [package]
 name = "hylki"
-version = "2.0.0"
+version = "2.3.2"
 edition = "2021"
-description = "A clean, fast GNOME-native email client"
+description = "A GNOME-native email client"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/hyprlab/hylki"
 homepage = "https://hylki.hyprlab.co"
+# src/bin/ holds a helper only the Flatpak installs.
+default-run = "hylki"
 
 # Its own workspace root: the suite's root Cargo.toml excludes lifafa/ (it came
 # in on gtk4 0.9, which could not share the suite's lockfile; it is on 0.11
@@ -75,6 +77,7 @@ pangocairo = "0.22"
 # unavailable". zbus waits for the answer. "async-io", not "tokio": keyring's
 # blocking calls are made from inside the worker's tokio runtime, where zbus's
 # tokio block_on would panic; async-io's blocks the thread like dbus did.
+<<<<<<< ours
 # keyring-core with the zbus store, not keyring 4's `v1` Entry over the same
 # two: that Entry connects once and keeps a failed first connection for the
 # life of the process, so a keyring still starting at login (#375) would read
@@ -84,6 +87,14 @@ pangocairo = "0.22"
 # lifafa.yml against gnome-keyring (#2024).
 keyring-core = "1"
 zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
+=======
+keyring = { version = "3", default-features = false, features = ["async-secret-service", "async-io", "crypto-rust"] }
+# Hylki's own keychain file (config/keychain.rs), encrypted under a key kept in
+# the system keyring. "async-std", not "tokio": it is used from the keyring
+# thread, which has no tokio runtime. "openssl_crypto": the openssl crate
+# native-tls already brings in, instead of a second crypto stack.
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "openssl_crypto"] }
+>>>>>>> theirs
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Wipes the passwords typed for Tuta recipients outside Tuta from memory
@@ -93,10 +104,17 @@ zeroize = "1"
 # Async mail stack (runs on a dedicated worker thread + tokio runtime)
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "io-util", "time", "macros", "io-std"] }
 futures = "0.3"
+<<<<<<< ours
 async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 async-native-tls = { version = "0.6", default-features = false, features = ["runtime-tokio"] }
 mail-parser = "0.11"
 lettre = { version = "0.11", default-features = false, features = ["tokio1-native-tls", "smtp-transport", "builder"] }
+=======
+async-imap = { version = "0.10", default-features = false, features = ["runtime-tokio"] }
+async-native-tls = { version = "0.5", default-features = false, features = ["runtime-tokio"] }
+mail-parser = "0.9"
+lettre = { version = "0.11.26", default-features = false, features = ["tokio1-native-tls", "smtp-transport", "builder"] }
+>>>>>>> theirs
 rfc2047-decoder = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # SQLCipher, built from the copy rusqlite bundles, so the mail cache is
@@ -135,12 +153,16 @@ getrandom = "0.4"
 # (the soft keys `sq key import` writes), never copied anywhere else. OpenSSL is
 # Sequoia's production backend and already linked; its bindings need libclang
 # at build time.
-sequoia-openpgp = { version = "2.5", default-features = false, features = ["crypto-openssl", "compression"] }
+sequoia-openpgp = { version = "2.6", default-features = false, features = ["crypto-openssl", "compression"] }
 openpgp-cert-d = "0.3"
 sequoia-keystore-backend = "0.7"
 sequoia-keystore-softkeys = "0.7"
+# The trust `sq pki link` and `sq pki vouch` record in the certificate store,
+# read the way sq reads it, so a key sq authenticates is trusted here too.
+sequoia-wot = { version = "0.15", default-features = false }
 
 # Gravatar (opt-in): MD5 of the email + a simple blocking HTTPS fetch
+<<<<<<< ours
 ureq = { version = "3", features = ["json"] }
 serde_json = "1"
 
@@ -156,6 +178,31 @@ pulldown-cmark = { version = "0.13.4", default-features = false, features = ["ht
 markup5ever_rcdom = "0.40"
 html5ever = "0.40"
 css-inline = { version = "0.28", default-features = false }
+=======
+# native-tls beside ureq's own rustls: an address book's server is checked
+# against the system's certificates, as mail servers are, so a home server
+# whose authority the user installed works (#882). Every other request keeps
+# the bundled roots.
+ureq = { version = "2", features = ["json", "native-tls"] }
+serde_json = "1"
+
+# GNOME Contacts integration via Evolution Data Server (D-Bus)
+zbus = "4"
+# Hylki's own address book sync, where Evolution Data Server is not installed
+# (#882): WebDAV answers are XML, and their addresses are relative. All three
+# are already in the graph (wayland-scanner, ureq, the mail stack).
+quick-xml = { version = "0.41", default-features = false }
+url = "2"
+native-tls = "0.2"
+ammonia = "4.1.10"
+# Tray icon (StatusNotifierItem / AppIndicator) for desktops that have a tray
+ksni = { version = "0.3.6", default-features = false, features = ["tokio", "blocking"] }
+gettext-rs = { version = "0.8.0", features = ["gettext-system"] }
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+markup5ever_rcdom = "0.39.0"
+html5ever = "0.39"
+css-inline = { version = "0.21.2", default-features = false }
+>>>>>>> theirs
 # A notification button that shows no window has to tell GNOME Shell its
 # launch is over (see src/desktop/startup.rs). On Wayland that takes
 # gtk_shell1, which GTK binds but keeps private, so a second binding is made on
@@ -183,8 +230,13 @@ libc = "0.2"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
-rmcp = { version = "3.8", features = ["server", "client", "transport-io", "macros"] }
+rmcp = { version = "3.9", features = ["server", "client", "transport-io", "macros"] }
 schemars = "1"
+# Certificates of people who are written to encrypted, from their organization's
+# directory (#847). GnuPG's dirmngr can ask one too, but not inside the
+# Flatpak, whose runtime leaves its LDAP helper out. Only it and its BER parser
+# are new; TLS is the system's, as for mail.
+ldap3 = { version = "0.12", default-features = false, features = ["tls-native"] }
 
 [build-dependencies]
 # Compiles resources/veem.gresource.xml (the bundled symbolic icons) into a

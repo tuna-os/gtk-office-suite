@@ -14,10 +14,14 @@ pub(crate) mod merge;
 pub(crate) mod message_file;
 pub(crate) mod mutf7;
 pub(crate) mod outlook_msg;
+pub(crate) mod passphrase;
+#[cfg(test)]
+mod passphrase_tests;
 pub(crate) mod preview_text;
 pub(crate) mod pdf_sign;
 pub(crate) mod pdf_sign_flow;
 pub(crate) mod pgp;
+pub(crate) mod protected;
 pub(crate) mod quote;
 pub(crate) mod reader;
 pub(crate) mod receipt;
@@ -27,3 +31,9 @@ pub(crate) mod unspaced;
 pub(crate) mod unsubscribe;
 pub(crate) mod verification_code;
 pub(crate) mod verify;
+
+/// Stop the GnuPG daemons that serve only this app. For the way out.
+pub(crate) fn stop_agents() {
+    smime::stop();
+    pgp::stop_own_agent();
+}

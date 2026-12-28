@@ -399,10 +399,12 @@ impl AppModel {
         let fresh: Vec<&Message> = messages
             .iter()
             .filter(|m| m.unread && !old_uids.contains(&m.uid))
+            .filter(|m| !self.imported_ids.contains(&m.message_id))
             .collect();
         let fresh_filed: Vec<&(Message, String)> = filed
             .iter()
             .filter(|(m, _)| m.unread && !old_uids.contains(&m.uid))
+            .filter(|(m, _)| !self.imported_ids.contains(&m.message_id))
             .filter(|(_, dest)| {
                 announces_filed(self.folder_by_path(account_id, dest).map(|f| f.kind))
             })
@@ -498,7 +500,10 @@ impl AppModel {
                 account_id,
                 folder_id,
                 old.as_ref(),
-                messages.iter().map(|m| (m.uid, m.unread)),
+                messages.iter().map(|m| {
+                    let new = m.unread && !self.imported_ids.contains(&m.message_id);
+                    (m.uid, new)
+                }),
             );
         }
     }
@@ -554,6 +559,8 @@ impl AppModel {
         // rather than kept from before it (#222).
         self.message_list
             .emit(MessageListInput::RecheckThreadSummaries(account_id));
+        // A reply sent or filed since may move its conversation (#809).
+        self.load_reply_times(sender);
     }
 
     /// Runs after `after_list_changed` forgets the stored conversations,

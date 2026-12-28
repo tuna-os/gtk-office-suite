@@ -1,4 +1,8 @@
+<<<<<<< ours
 //! Hylki — a clean, fast, GNOME-native email client built with Rust, GTK 4 and libadwaita.
+=======
+//! Hylki — a GNOME-native email client built with Rust + relm4.
+>>>>>>> theirs
 
 // A binary crate exports nothing, so a bare `pub` only hides how far an item
 // really reaches; `pub(crate)` or narrower says it.
@@ -163,6 +167,9 @@ fn main() {
     if primary_instance_running() && relay_to_primary(&args, view) != HandOff::NoPrimary {
         return;
     }
+    // The running app's alone, so a second launch does not take it over, and
+    // before the first web view.
+    desktop::spawn_log::listen();
     if let Some(view) = view {
         app::queue_start_view(view);
     }
@@ -171,6 +178,7 @@ fn main() {
     // directory and left there. Only the primary clears it: a second launch must
     // not pull files from under what the running instance opened.
     ui::attachment_io::purge_attachment_dir();
+    mcp::keep_saved_files_tidy();
 
     // The cache's key comes from the keyring before anything can open the
     // cache: the window, the workers and the assistant server all read it
@@ -180,12 +188,17 @@ fn main() {
     }
 
     let first_run = is_first_run();
+    if std::env::var("HYLKI_DEMO").is_err() {
+        config::settle_privacy(first_run);
+    }
+    mail::passphrase::install(ui::passphrase::Prompt);
     install_startup_handlers(&adw_app);
     let app = RelmApp::from_app(adw_app)
         .with_args(args)
         .visible_on_activate(!hidden && !first_run);
     app.run::<AppModel>(());
     app::finish_keyring_writes();
+    mail::stop_agents();
 }
 
 /// Two log sinks: stderr honours RUST_LOG as before, and the console-mode
@@ -333,6 +346,8 @@ fn install_startup_handlers(adw_app: &adw::Application) {
     suite_common::welcome::install(adw_app, suite_common::welcome::SuiteApp::Lifafa);
     // Every window's text fields open their emoji chooser at the cursor.
     adw_app.connect_startup(|_| crate::ui::emoji::follow_all());
+    // Before any window can hold a web view.
+    adw_app.connect_startup(|_| desktop::null_monitor::install());
     // GTK takes its direction from its own gtk40 catalogue ("default:LTR"
     // translated as "default:RTL"), which a Flatpak runtime or a minimal
     // install often lacks, and which a language chosen in Settings never

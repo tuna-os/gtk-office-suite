@@ -29,6 +29,27 @@ pub(crate) fn composer_key(
     }
 }
 
+/// What the body's own editing keys do, for the command palette, which has
+/// no key to hand the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyEdit {
+    Bold,
+    Italic,
+    Underline,
+    Emoji,
+    PasteText,
+}
+
+impl ComposeInput {
+    /// Whether this means nothing in a body without formatting.
+    pub(crate) fn needs_formatting(&self) -> bool {
+        matches!(
+            self,
+            ComposeInput::Body(BodyEdit::Bold | BodyEdit::Italic | BodyEdit::Underline)
+        )
+    }
+}
+
 /// Ctrl+ (or Ctrl+=, for layouts where + needs Shift), Ctrl- and Ctrl+0,
 /// keypad included, as the zoom step they ask for: the reader's keys.
 pub(super) fn zoom_key(keyval: gtk::gdk::Key, state: gtk::gdk::ModifierType) -> Option<i8> {
@@ -105,6 +126,24 @@ fn cycle_focus(root: &gtk::Widget, direction: gtk::DirectionType) {
 }
 
 impl Compose {
+    /// Whether the body takes bold, italic and the rest: not in plain text,
+    /// nor in HTML or Markdown source.
+    pub(crate) fn formats_text(&self) -> bool {
+        self.editor.is_rich()
+    }
+
+    /// Handles [`ComposeInput::Body`].
+    pub(super) fn on_body_edit(&self, edit: BodyEdit) {
+        self.editor.grab_focus();
+        match edit {
+            BodyEdit::Bold => self.editor.command("bold"),
+            BodyEdit::Italic => self.editor.command("italic"),
+            BodyEdit::Underline => self.editor.command("underline"),
+            BodyEdit::Emoji => self.editor.pick_emoji(),
+            BodyEdit::PasteText => self.editor.paste(rich_editor::PasteAs::Text),
+        }
+    }
+
     pub(super) fn install_keys(&self, root: &adw::BreakpointBin, sender: &ComponentSender<Self>) {
         // Drive the suggestion list from a single capture-phase key handler on
         // the window — the toplevel sees every key first, regardless of focus.
@@ -156,6 +195,22 @@ impl Compose {
             // keys get there first and pass them on (app/shortcuts.rs).
             if let Some(step) = zoom_key(keyval, state) {
                 s.input_sender().emit(ComposeInput::Zoom(step));
+                return Propagation::Stop;
+            }
+            // Ctrl+F finds in the text (#825). This is a composer window's;
+            // inline, the main window's Find gets there first and passes
+            // it on (app/reader_select.rs).
+            if matches!(keyval, gtk::gdk::Key::f | gtk::gdk::Key::F)
+                && state & gtk::accelerator_get_default_mod_mask()
+                    == gtk::gdk::ModifierType::CONTROL_MASK
+            {
+                editor.toggle_find();
+                return Propagation::Stop;
+            }
+            // Escape closes an open find bar before anything else, from
+            // wherever the keyboard is in the composer.
+            if keyval == gtk::gdk::Key::Escape && editor.find_open() {
+                editor.close_find();
                 return Propagation::Stop;
             }
             // Ctrl+Enter sends (#238), as it does in Gmail, Apple Mail and

@@ -428,6 +428,16 @@ impl AppModel {
             self.current_thread.clone()
         };
         let messages = dedupe_label_copies(messages, &conv, current.folder_id);
+        // The cache may not have a tag given a moment ago yet, nor the copy
+        // of a reply just sent what its card was given (#873).
+        let mut by_folder: std::collections::BTreeMap<u32, Vec<Message>> = Default::default();
+        for m in messages {
+            by_folder.entry(m.folder_id).or_default().push(m);
+        }
+        let messages: Vec<Message> = by_folder
+            .into_iter()
+            .flat_map(|(f, list)| self.apply_pending_tags(account_id, f, list))
+            .collect();
         // A reply sent from here, read back from Sent, takes over the card
         // that stood in for it, and that card's id, so the card stays where
         // it is. Its body, until its own is loaded, is the stand-in's: the
@@ -539,18 +549,45 @@ impl AppModel {
         }
     }
 
+    /// A body the user cancelled the passphrase prompt for (#792) is only a
+    /// stand-in: dropped from every cache, the next open decrypts it again.
+    pub(super) fn forget_body(&mut self, key: BodyKey) {
+        self.body_cache.remove(&key);
+        for m in self.thread_cache.values_mut().flatten() {
+            if body_key(m) == key {
+                m.body.clear();
+            }
+        }
+    }
+
+    fn passphrase_cancelled(&self, key: BodyKey) -> bool {
+        self.sender_cache
+            .get(&key)
+            .and_then(|c| c.pgp.as_ref())
+            .is_some_and(|p| p.passphrase_cancelled)
+    }
+
     /// Store the conversation on screen so returning to it is instant.
     pub(super) fn remember_thread(&mut self) {
         let Some(key) = self.thread_key else { return };
+        if self.thread_is_branch {
+            return;
+        }
         let thread = self.current_thread.clone();
         self.remember_thread_for(key, thread);
     }
 
     /// The same, for a conversation that isn't the one on screen — carrying
     /// one over a move that changed its key (#200).
-    pub(super) fn remember_thread_for(&mut self, key: BodyKey, thread: Vec<Message>) {
+    pub(super) fn remember_thread_for(&mut self, key: BodyKey, mut thread: Vec<Message>) {
         if thread.len() <= 1 {
             return;
+        }
+        for m in thread
+            .iter_mut()
+            .filter(|m| self.passphrase_cancelled(body_key(m)))
+        {
+            m.body.clear();
         }
         if self.thread_cache.insert(key, thread).is_none() {
             self.thread_cache_order.push(key);

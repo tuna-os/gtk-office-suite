@@ -2,6 +2,7 @@
 //! reader.
 
 use super::filters::CheckFilter;
+use super::layout::show_ahead;
 use super::threading::{reader_conversation, row_for_reader_key};
 use super::types::{MessageListInput, MessageListOutput};
 use super::MessageList;
@@ -133,7 +134,7 @@ impl MessageList {
                     .find(|m| (m.account_id, m.id) == *key)
                     .map(|m| Message::clone(m))
                 {
-                    let (thread, solo) = self.conversation_for(&m);
+                    let (thread, solo) = self.reader_conversation_for(&m);
                     self.emitted_thread = thread.iter().map(|t| (t.account_id, t.id)).collect();
                     let ahead = self.rows_ahead(*key);
                     let _ = sender.output(MessageListOutput::Selected {
@@ -178,6 +179,7 @@ impl MessageList {
         self.shared.selection.select_item(next as u32, true);
         self.stop_checking(sender);
         self.focus_row(next);
+        show_ahead(&self.list_view, &self.shared, Some(next), delta);
     }
 
     pub(super) fn on_set_gmail_keys(&mut self, on: bool, sender: &ComponentSender<Self>) {
@@ -201,6 +203,7 @@ impl MessageList {
             .or_else(|| self.selected_positions().first().copied());
         let next = self.conversation_step(from, delta);
         self.focus_row(next);
+        show_ahead(&self.list_view, &self.shared, Some(next), delta);
         // Drawn by the row itself: the list's focus ring is off, and
         // the window's focus-visible flag is not reliably set by a key
         // a shortcut handler consumed.
@@ -278,6 +281,7 @@ impl MessageList {
         self.list_view
             .scroll_to(next as u32, gtk::ListScrollFlags::NONE, None);
         self.reveal_first_heading(next);
+        show_ahead(&self.list_view, &self.shared, Some(next), delta);
     }
 
     pub(super) fn on_select_all_shown(&mut self, sender: &ComponentSender<Self>) {
@@ -421,7 +425,7 @@ impl MessageList {
             return;
         }
         if let Some(m) = self.shown.get(index as usize).map(|m| Message::clone(m)) {
-            let (thread, _solo) = self.conversation_for(&m);
+            let (thread, _solo) = self.reader_conversation_for(&m);
             let _ = sender.output(MessageListOutput::Activated { message: m, thread });
         }
     }
@@ -504,7 +508,7 @@ impl MessageList {
                     }
                 });
             }
-            let (thread, solo) = self.conversation_for(&m);
+            let (thread, solo) = self.reader_conversation_for(&m);
             self.emitted_thread = thread.iter().map(|t| (t.account_id, t.id)).collect();
             let ahead = self.rows_ahead(key);
             let _ = sender.output(MessageListOutput::Selected {

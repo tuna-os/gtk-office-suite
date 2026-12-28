@@ -5,11 +5,13 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-use super::hover_actions::default_hover_actions;
+use super::hover_actions::{default_hover_actions, ActionsPlace};
+use super::keys::KeyChanges;
 use super::look::{
     default_list_columns, default_text_scale, AppTheme, ClockStyle, DateStyle, ListLayout,
     MessageTheme, ReadingPane, TrayIcon,
 };
+use super::mail_age::MailAge;
 use super::prefs::{
     default_files_limit_mb, default_reader_zoom, default_swipe_sensitivity, default_undo_send_secs,
     ComposeFormat, FilesAction, FilesLarge, FoldMessages, LauncherBadge, NotificationButtons,
@@ -22,6 +24,7 @@ use super::sections::{
 use super::{config_file, default_on, is_zero, save_private_toml, write_private};
 
 mod upgrade;
+pub(crate) use upgrade::settle_privacy;
 pub(super) use upgrade::{apply_new_defaults, LegacySwitches};
 
 /// A sort a view keeps for itself: `SortOrder`'s key, and whether a heading
@@ -118,10 +121,20 @@ pub(crate) struct PrivacyFile {
     /// default, so the row goes on describing the last mail that arrived.
     #[serde(default)]
     pub(crate) thread_row_newest: bool,
+    /// Whether a reply you sent moves its conversation up the list, by the
+    /// time it was sent, as the row with `thread_row_newest` already says
+    /// (#809). Off by default.
+    #[serde(default)]
+    pub(crate) thread_sort_replies: bool,
     /// Whether a conversation's row names everyone who wrote in it, as
     /// "Ann … Carol, me", rather than only who wrote last (#752).
     #[serde(default = "default_on")]
     pub(crate) thread_senders: bool,
+    /// Whether an opened-out conversation in the one-line list puts each
+    /// reply under the message it answers, rather than in time order (#820).
+    /// Cards keep time order.
+    #[serde(default = "default_on")]
+    pub(crate) thread_tree: bool,
     /// Whether the reading pane shows a conversation newest-message-first.
     #[serde(default)]
     pub(crate) thread_newest_first: bool,
@@ -192,6 +205,18 @@ pub(crate) struct PrivacyFile {
     /// (#213), so which file came with which message is never in doubt.
     #[serde(default = "default_on")]
     pub(crate) card_attachments: bool,
+    /// Messages attached to a message are shown in full beneath it (#778).
+    #[serde(default = "default_on")]
+    pub(crate) attached_messages: bool,
+    /// Messages opened out of the list share one window, with a sidebar that
+    /// lists them (#835); off, each has a window of its own. On for everyone
+    /// once since 2.3 (see `apply_new_defaults`).
+    #[serde(default)]
+    pub(crate) message_tabs: bool,
+    /// Whether that has been turned on once for a file from before it was
+    /// the default. A new install starts with this set.
+    #[serde(default)]
+    pub(crate) message_tabs_default_applied: bool,
     /// The attachment drawer beneath the reader, gathering every attachment
     /// in the open conversation (#213).
     #[serde(default = "default_on")]
@@ -274,8 +299,7 @@ pub(crate) struct PrivacyFile {
     /// left to delete and right to archive, on reverses them.
     #[serde(default)]
     pub(crate) swipe_reversed: bool,
-    /// Whether a message row shows buttons under its text while the pointer
-    /// is on it. On for a new install; a file from before the key keeps the
+    /// Whether a message row shows action buttons. On for a new install; a file from before the key keeps the
     /// rows as they were.
     #[serde(default)]
     pub(crate) hover_actions: bool,
@@ -283,6 +307,14 @@ pub(crate) struct PrivacyFile {
     /// later version adds does not make an older one throw the file away.
     #[serde(default = "default_hover_actions")]
     pub(crate) hover_action_buttons: Vec<String>,
+    /// Whether they show only on the row under the pointer, not on every
+    /// row (#838).
+    #[serde(default = "default_on")]
+    pub(crate) actions_on_hover: bool,
+    /// Where on the row they sit (#838). At the right for a new install; a
+    /// file without the key is an older one's and keeps them under the text.
+    #[serde(default)]
+    pub(crate) actions_place: ActionsPlace,
     /// How far a trackpad's two-finger swipe has to travel before a row
     /// commits (higher = shorter swipe). Trackpads differ enough that one
     /// fixed figure suits nobody, hence the knob; mouse and touchscreen
@@ -443,10 +475,25 @@ pub(crate) struct PrivacyFile {
     /// thrown away, and its count is noise.
     #[serde(default)]
     pub(crate) trash_junk_unread: bool,
+    /// Mark messages as read when they are moved to Trash (#850).
+    /// Off by default.
+    #[serde(default)]
+    pub(crate) trash_mark_read: bool,
     /// The sidebar's New Message button (#750). Off, the + in the message
-    /// list header stands in for it all the time.
+    /// list header stands in for it all the time. Off for a new install
+    /// since 2.3; a file without the key is an older one's and keeps it on.
     #[serde(default = "default_on")]
     pub(crate) compose_button: bool,
+    /// Refresh at the foot of the account rail, above Settings, rather than
+    /// at the top of the sidebar (#780). The classic layout has it at the
+    /// top either way.
+    #[serde(default)]
+    pub(crate) refresh_bottom: bool,
+    /// A long press on an account rail item lists its folders (or, on the
+    /// unified button, each inbox) under it in the strip, as the classic
+    /// icon rail does. Off by default.
+    #[serde(default)]
+    pub(crate) rail_hold_lists: bool,
     /// Icon rail: the sections folded up by themselves when the sidebar
     /// collapses, one switch each.
     #[serde(default)]
@@ -516,6 +563,10 @@ pub(crate) struct PrivacyFile {
     /// as in `list_sorts`. A view not named here has none folded.
     #[serde(default)]
     pub(crate) list_folded_days: std::collections::BTreeMap<String, Vec<String>>,
+    /// The age mail may reach in a folder before it goes to Trash (#842), by
+    /// "email\tpath". A folder not named here keeps its mail.
+    #[serde(default)]
+    pub(crate) mail_ages: std::collections::BTreeMap<String, MailAge>,
     /// Grouping by date was turned on once for an install from before it
     /// became the default: every save writes every key, so those files
     /// carry the old `false` without anyone having chosen it. A new
@@ -526,6 +577,10 @@ pub(crate) struct PrivacyFile {
     /// search button (#446). Off by default.
     #[serde(default)]
     pub(crate) list_search_open: bool,
+    /// A Recently Read button beside the list's search button (#824). Off
+    /// by default.
+    #[serde(default)]
+    pub(crate) list_recent_button: bool,
     /// Contacts' own search field stays above its list, as
     /// `list_search_open` keeps the message list's. Off by default.
     #[serde(default)]
@@ -556,6 +611,10 @@ pub(crate) struct PrivacyFile {
     /// group on the bar while it fits.
     #[serde(default)]
     pub(crate) toolbar_fold_right: bool,
+    /// Whether a first run has given this file a new install's look (see
+    /// `settle_privacy`). False in a file from before the key.
+    #[serde(default)]
+    pub(crate) new_install_look_applied: bool,
     /// The widths columns were dragged to, in pixels, by column name.
     #[serde(default)]
     pub(crate) list_column_widths: std::collections::BTreeMap<String, i32>,
@@ -569,6 +628,9 @@ pub(crate) struct PrivacyFile {
     /// then a letter goes to a folder. Off by default.
     #[serde(default)]
     pub(crate) gmail_keys: bool,
+    /// The single keys changed in Settings (#803), for each scheme.
+    #[serde(default, skip_serializing_if = "KeyChanges::is_empty")]
+    pub(crate) key_changes: KeyChanges,
     /// How many days downloaded mail (bodies and attachment files) is kept
     /// on this computer (#394); 0 keeps it. The message index always stays.
     #[serde(default)]
@@ -850,7 +912,9 @@ impl Default for PrivacyFile {
             threads_expanded: false,
             thread_expansion: default_thread_expansion(),
             thread_row_newest: false,
+            thread_sort_replies: false,
             thread_senders: true,
+            thread_tree: true,
             thread_newest_first: false,
             fold_messages: FoldMessages::Never,
             always_show_recipients: false,
@@ -868,6 +932,9 @@ impl Default for PrivacyFile {
             reader_default: ReaderDefault::default(),
             reader_zoom: default_reader_zoom(),
             card_attachments: true,
+            attached_messages: true,
+            message_tabs: true,
+            message_tabs_default_applied: true,
             attachment_drawer: true,
             previewer_pictures: false,
             confirm_thread_delete: true,
@@ -891,6 +958,8 @@ impl Default for PrivacyFile {
             swipe_enabled: true,
             hover_actions: true,
             hover_action_buttons: default_hover_actions(),
+            actions_on_hover: true,
+            actions_place: ActionsPlace::Right,
             swipe_reversed: false,
             swipe_sensitivity: default_swipe_sensitivity(),
             compose_inline: true,
@@ -928,7 +997,10 @@ impl Default for PrivacyFile {
             seen_counts: false,
             message_totals: false,
             trash_junk_unread: false,
-            compose_button: true,
+            trash_mark_read: false,
+            compose_button: false,
+            refresh_bottom: false,
+            rail_hold_lists: false,
             rail_fold: RailFold::default(),
             app_theme: AppTheme::default(),
             text_scale: default_text_scale(),
@@ -946,8 +1018,10 @@ impl Default for PrivacyFile {
             list_sorts: Default::default(),
             list_recipients: Default::default(),
             list_folded_days: Default::default(),
+            mail_ages: Default::default(),
             date_groups_default_applied: true,
             list_search_open: false,
+            list_recent_button: false,
             contacts_search_open: false,
             contact_names: false,
             reply_to_sender: false,
@@ -956,9 +1030,11 @@ impl Default for PrivacyFile {
             list_bulk_bar_bottom: false,
             list_search_start: SearchStart::Everywhere,
             toolbar_fold_right: true,
+            new_install_look_applied: true,
             list_column_widths: Default::default(),
             single_key_shortcuts: true,
             gmail_keys: false,
+            key_changes: KeyChanges::default(),
             keep_downloads_days: 0,
             run_in_background: false,
             autostart: false,

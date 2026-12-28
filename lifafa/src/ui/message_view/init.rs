@@ -57,6 +57,7 @@ impl MessageView {
             pgp_labels: false,
             card_atts: std::collections::HashMap::new(),
             card_atts_shown: true,
+            attached: Default::default(),
             drawer_on: true,
             current: None,
             thread: Vec::new(),
@@ -95,6 +96,7 @@ impl MessageView {
             skip_freeze: false,
             drafts_view: false,
             template_folders: std::collections::HashSet::new(),
+            outbox_reason: None,
             frame_heights: std::collections::HashMap::new(),
             instant: false,
             selected_cards: Vec::new(),
@@ -126,6 +128,8 @@ impl MessageView {
             fold_preview_lines: 1,
             painted_hidden: false,
             web_released: false,
+            aside: false,
+            aside_stay: 0,
             scroll_owed: false,
             sent: std::collections::HashSet::new(),
             folds: std::collections::HashMap::new(),
@@ -265,6 +269,7 @@ impl MessageView {
                         .flatten()
                         .map(|u| u.to_string()),
                     selection: None,
+                    quote: None,
                     translate: None,
                     folds: None,
                     sender_style: None,
@@ -284,12 +289,13 @@ impl MessageView {
                         if menu_skipped(&json) {
                             return;
                         }
-                        let (key, text) = menu_lookup(&json);
+                        let (key, text, quote) = menu_lookup(&json);
                         if key.is_none() {
                             tracing::debug!("reader menu: no card at {x:.0},{y:.0} ({json:?})");
                         }
                         if selected {
                             target.selection = text;
+                            target.quote = quote;
                         }
                         s.input_sender().emit(MessageViewInput::CardMenuAt {
                             key,
@@ -332,6 +338,7 @@ impl MessageView {
                         account_id,
                         id,
                         index,
+                        inner,
                         action: ChipAction::Preview(_),
                     })) => open_sender
                         .input_sender()
@@ -339,6 +346,7 @@ impl MessageView {
                             account_id,
                             id,
                             index,
+                            inner,
                             action: ChipAction::Preview(space_time.get()),
                         }),
                     Some(Bridge::Input(input)) => open_sender.input_sender().emit(input),

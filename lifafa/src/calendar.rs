@@ -7,21 +7,28 @@
 //! `.ics` file where there is nowhere to write them.
 
 pub(crate) mod accounts;
+pub(crate) mod answer;
 mod demo;
 mod eds;
 mod eds_cal;
 pub(crate) mod edit;
 mod extract;
 mod files;
+pub(crate) mod google_colors;
 mod ical;
+pub(crate) mod import;
+pub(crate) mod labels;
 pub(crate) mod model;
 pub(crate) mod prefs;
 pub(crate) mod recur;
 pub(crate) mod store;
+pub(crate) mod tasks;
 pub(crate) mod time;
 pub(crate) mod tree;
+pub(crate) mod twins;
 
 pub(crate) use eds::{create, sources};
+pub(crate) use eds_cal::server_invites;
 pub(crate) use extract::{find, title, Found, Words};
 pub(crate) use ical::{calendar_file, is_calendar_file, new_uid};
 
@@ -66,6 +73,33 @@ pub(crate) struct AccountNames {
     pub(crate) given: HashMap<String, String>,
     /// The mail accounts' nicknames, by lowercase address.
     pub(crate) nicknames: HashMap<String, String>,
+    /// The aliases given to calendars and task lists here, by UID (#878).
+    pub(crate) aliases: std::collections::BTreeMap<String, String>,
+}
+
+impl AccountNames {
+    /// The nicknames of the mail `accounts`. An address two of them share
+    /// names neither.
+    pub(crate) fn of(accounts: &[crate::config::AccountConfig]) -> AccountNames {
+        let mut names = AccountNames::default();
+        let mut shared = Vec::new();
+        for cfg in accounts {
+            let email = cfg.email.trim().to_lowercase();
+            let label = cfg.display_label();
+            if names.nicknames.insert(email.clone(), label).is_some() {
+                shared.push(email);
+            }
+        }
+        for email in shared {
+            names.nicknames.remove(&email);
+        }
+        names
+    }
+
+    /// What the calendar `uid` is called here: its alias, else `own`.
+    fn calendar(&self, uid: &str, own: &str) -> String {
+        self.aliases.get(uid).map_or(own, String::as_str).to_string()
+    }
 }
 
 /// A calendar or a task list in EDS that can take a new item.

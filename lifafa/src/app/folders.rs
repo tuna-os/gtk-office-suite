@@ -12,6 +12,7 @@ use crate::ui::notifications::NotifyInput;
 use crate::ui::sidebar::SidebarInput;
 use crate::worker::MailRequest;
 
+use super::events_folders::renumber;
 use super::hierarchy::follow_rename;
 use super::model::AppModel;
 use super::sidebar::folder_key;
@@ -36,6 +37,23 @@ pub(super) fn apply_folder_roles(
             .cmp(&crate::worker::folder_order(b.kind))
             .then_with(|| a.path.to_lowercase().cmp(&b.path.to_lowercase()))
     });
+}
+
+/// A listing as the sidebar keeps it: without the folders the account hides,
+/// its manual roles laid over, its special folders named in the app's
+/// language. `delimiter` is the server's, where a hidden folder's own
+/// subfolders go with it.
+pub(super) fn fit_to_account(
+    account: &crate::config::AccountConfig,
+    delimiter: Option<&str>,
+    folders: &mut Vec<Folder>,
+) {
+    let hidden = &account.hidden_folders;
+    if !hidden.is_empty() {
+        folders.retain(|f| !crate::models::folder_is_hidden(&f.path, delimiter, hidden));
+    }
+    apply_folder_roles(&account.folder_roles, folders);
+    crate::models::localize_special_folder_names(folders);
 }
 
 /// The folder a sent copy is filed in (#199): the chosen one when the account
@@ -117,7 +135,7 @@ pub(super) fn same_folder_list(old: &[Folder], new: &[Folder]) -> bool {
 /// A sidebar key ("email\tpath", `key_prefix` being "email\t") after the
 /// folder `path` became `new_path`: the folder's own key and its children's
 /// follow it, any other key is left alone.
-fn rekey_folder_key(
+pub(super) fn rekey_folder_key(
     key: &mut String,
     key_prefix: &str,
     h: &FolderHierarchy,
@@ -316,6 +334,7 @@ impl AppModel {
                 self.save_sidebar_state();
                 self.rebuild_sidebar();
             }
+            self.forget_mail_ages(&email, &h, &path);
         }
         self.send_to(account_id, MailRequest::DeleteFolder { path, trash });
     }
@@ -389,8 +408,8 @@ impl AppModel {
 
     /// Bring an account's local folder list back to exactly the shape the
     /// worker reports: pin the freshest unread counts onto the folders, apply
-    /// the worker's sort, reassign index-based ids, and re-key the unread map
-    /// and the selection. Run after any optimistic mutation (move, rename,
+    /// the worker's sort, reassign index-based ids, and re-key the unread map,
+    /// the cached lists and the selection. Run after any optimistic mutation (move, rename,
     /// create) so the confirming server refresh is a recognised no-op.
     fn normalize_folders(&mut self, account_id: u32) {
         let Some(folders) = self.folders.get_mut(&account_id) else {
@@ -406,9 +425,7 @@ impl AppModel {
                 .cmp(&crate::worker::folder_order(b.kind))
                 .then_with(|| a.path.to_lowercase().cmp(&b.path.to_lowercase()))
         });
-        for (i, f) in folders.iter_mut().enumerate() {
-            f.id = i as u32 + 1;
-        }
+        let ids = renumber(folders);
         self.folder_unread.retain(|(a, _), _| *a != account_id);
         for f in folders.iter() {
             self.folder_unread.insert((account_id, f.id), f.unread);
@@ -420,6 +437,7 @@ impl AppModel {
                 }
             }
         }
+        self.renumber_lists(account_id, &ids);
     }
 
     /// The shared optimistic machinery behind both folder moves and renames:
@@ -448,9 +466,10 @@ impl AppModel {
         let h = self.drawn_hierarchy(account_id);
         // If the affected folder (or one of its children) is open, clear the
         // view — its path is about to stop existing.
-        if self.selected.as_ref().is_some_and(|s| {
+        let blanked = self.selected.as_ref().is_some_and(|s| {
             s.account_id == account_id && follow_rename(&h, &s.path, &path, &new_path).is_some()
-        }) {
+        });
+        if blanked {
             self.blank_for_folder_change();
         }
 
@@ -474,6 +493,11 @@ impl AppModel {
         // The worker runs requests in order: the reload queues behind the
         // RENAME and refills the cleared view from the folder's new name.
         if let Some(sel) = self.selected.clone().filter(|s| s.account_id == account_id) {
+            if blanked {
+                // The same mail under the new name would pass for a list
+                // already on screen.
+                self.message_cache.remove(&(account_id, sel.folder_id));
+            }
             self.send_to(
                 account_id,
                 MailRequest::LoadMessages {
@@ -578,6 +602,7 @@ impl AppModel {
             {
                 self.save_settings();
             }
+            self.rekey_mail_ages(&key_prefix, h, path, new_path);
         }
     }
 
@@ -723,6 +748,27 @@ mod tests {
             total: 0,
             childless: false,
         }
+    }
+
+    #[test]
+    fn a_listing_leaves_out_hidden_folders_and_takes_the_accounts_roles() {
+        let mut account = crate::config::blank_account();
+        account.hidden_folders = vec!["Old".into()];
+        account.folder_roles = [("archive".to_string(), "Kept".to_string())].into();
+        let listing = || {
+            ["Old", "Old.2020", "Older", "Kept"]
+                .iter()
+                .zip(1..)
+                .map(|(path, id)| folder(id, path, 0))
+                .collect::<Vec<_>>()
+        };
+        let mut folders = listing();
+        fit_to_account(&account, Some("."), &mut folders);
+        let paths: Vec<&str> = folders.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["Kept", "Older"]);
+        assert_eq!(folders[0].kind, FolderKind::Archive);
+        // The ids are the worker's: cached messages name them.
+        assert_eq!(folders[0].id, 4);
     }
 
     #[test]

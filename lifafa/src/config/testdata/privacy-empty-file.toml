@@ -18,7 +18,9 @@ threading = true
 threads_expanded = false
 thread_expansion = false
 thread_row_newest = false
+thread_sort_replies = false
 thread_senders = true
+thread_tree = true
 thread_newest_first = false
 fold_messages = "never"
 always_show_recipients = false
@@ -36,6 +38,9 @@ desktop_icons = false
 reader_default = "remember"
 reader_zoom = 100
 card_attachments = true
+attached_messages = true
+message_tabs = false
+message_tabs_default_applied = false
 attachment_drawer = true
 previewer_pictures = false
 confirm_thread_delete = true
@@ -67,6 +72,8 @@ hover_action_buttons = [
     "archive",
     "delete",
 ]
+actions_on_hover = true
+actions_place = "under"
 swipe_sensitivity = 3.5
 compose_inline = true
 compose_window_above = true
@@ -98,7 +105,10 @@ rail_dots = true
 seen_counts = false
 message_totals = false
 trash_junk_unread = false
+trash_mark_read = false
 compose_button = true
+refresh_bottom = false
+rail_hold_lists = false
 app_theme = "system"
 text_scale = 100
 theme = ""
@@ -122,6 +132,7 @@ list_sort = ""
 list_sort_reversed = false
 date_groups_default_applied = false
 list_search_open = false
+list_recent_button = false
 contacts_search_open = false
 contact_names = false
 reply_to_sender = false
@@ -130,6 +141,7 @@ list_search_bottom = false
 list_bulk_bar_bottom = false
 list_search_start = "everywhere"
 toolbar_fold_right = false
+new_install_look_applied = false
 single_key_shortcuts = false
 gmail_keys = false
 keep_downloads_days = 0
@@ -201,6 +213,8 @@ tags = true
 [list_recipients]
 
 [list_folded_days]
+
+[mail_ages]
 
 [list_column_widths]
 

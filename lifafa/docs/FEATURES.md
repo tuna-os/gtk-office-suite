@@ -40,10 +40,16 @@ The full list. The [README](../README.md) carries a shorter one.
   another client sync back automatically (IMAP IDLE plus reconciliation).
 - **Conversation threading** across folders: the count covers the whole
   conversation, and an expanded conversation shows your replies from Sent
-  and its archived messages alongside the folder's own.
+  and its archived messages alongside the folder's own. On one line, its
+  replies form a tree, each under the message it answers, with branches
+  that fold.
 - **Moving mail between accounts:** Move To lists every account's folders,
   and mail dragged onto another account's folder goes there too. Copy To
   stores a copy anywhere and leaves the original.
+- **Import Mail:** `.eml`, `.msg` and mbox files, Maildir trees and folders of
+  message files go into any IMAP or JMAP account or On This Computer, in one
+  folder or in the folders they came in, with their dates and read and
+  starred marks.
 - **Full folder management:** create, rename, move, reorder and delete
   folders, assign the special roles (Drafts, Sent, Junk, Trash, Archive),
   and hide the ones you never open. An Exchange server's calendar, contacts
@@ -52,7 +58,8 @@ The full list. The [README](../README.md) carries a shorter one.
   Reply-To, with comma-separated alternatives, or on whether the sender is in
   your Contacts (the system address books and the Hylki book, not addresses
   collected from mail); they tag mail, file it away, or both, and can be run
-  over mail that is already in a folder.
+  over a folder or the selected messages with a key. A filter can be kept for
+  those runs only.
 - **Tags:** IMAP keywords, Graph categories, or a local fallback where the
   server has neither; custom colours, drag to reorder, and number-key
   shortcuts. Gmail's labels show beside them.
@@ -69,9 +76,13 @@ The full list. The [README](../README.md) carries a shorter one.
   you keep in Favorites.
 - **Empty Trash and Junk**, by hand or automatically after a number of days,
   and move old newsletter and mailing-list mail out of the Inbox the same way.
+- **Delete old messages:** move a folder's mail past an age in days, weeks,
+  months or years to Trash, once or automatically. Starred messages stay.
 - **Attachment gallery:** every attachment in an account or folder in one
   place, with PDF first-page thumbnails, scoped by account and folder, and a
-  deep archive scan that finds old attachments without downloading them.
+  deep archive scan that finds old attachments without downloading them. A
+  file sent back and forth in a conversation can show once, with its versions
+  in order.
 - **Delete an attachment from the server:** take a large file out of a
   message and keep the rest of it, on IMAP, JMAP and Microsoft 365.
 - **Printing:** a message with its sender, recipients and date, page
@@ -153,6 +164,10 @@ The full list. The [README](../README.md) carries a shorter one.
   write it to a calendar or task list of GNOME Online Accounts or
   Evolution. Made from selected text, they take the date and times
   written in it.
+- **Back to where you were:** Alt+← and Alt+→ step through the messages
+  read, each in the list it was read in, Ctrl+Tab switches to the one read
+  before and back, and Recently Read lists the last twelve. See
+  [Going back to a message](DOCUMENTATION.md#going-back-to-a-message).
 - **Folding conversations:** a click on a message's header folds it to its
   sender and first lines, and earlier messages can start folded, so
   a long conversation opens on what is new.
@@ -173,6 +188,7 @@ The full list. The [README](../README.md) carries a shorter one.
 - **OpenPGP:** read encrypted and signed mail, sign and encrypt what you
   send, and manage keys from Settings, through the GnuPG already on your
   computer. See [OpenPGP](DOCUMENTATION.md#openpgp-encrypted-and-signed-mail).
+<<<<<<< ours
 - **S/MIME signing:** sign the mail an account sends with its S/MIME
   certificate, through gpgsm. See
   [S/MIME](DOCUMENTATION.md#smime-signed-mail).
@@ -182,6 +198,15 @@ The full list. The [README](../README.md) carries a shorter one.
   [Signing a PDF](DOCUMENTATION.md#signing-a-pdf).
 - **Sender identity:** DKIM, SPF and DMARC checked on arrival, with BIMI
   logos where a domain publishes one.
+=======
+- **S/MIME:** read encrypted and signed mail, and sign and encrypt what you
+  send, with your S/MIME certificate, through gpgsm. Recipients' certificates
+  come from their signed mail or your organization's LDAP directory. See
+  [S/MIME](DOCUMENTATION.md#smime).
+- **Sender identity:** click the badge beside the sender's name for the
+  DKIM, SPF and DMARC results. Hylki also shows BIMI logos where a domain
+  publishes one. See [Sender authentication](DOCUMENTATION.md#sender-authentication).
+>>>>>>> theirs
 - **Message previews:** the first one to three lines of each message under
   its subject in the list, or off.
 - **mid: links:** a link to another message opens it (RFC 2392).
@@ -211,7 +236,11 @@ The full list. The [README](../README.md) carries a shorter one.
   dragged wide.
 - **Swipe actions** on message rows, with an adjustable sensitivity.
 - **Single-key shortcuts:** Gmail-style `j`/`k`, `r`, `a`, `d` and friends,
-  without a modifier. See [Keyboard shortcuts](KEYBOARD_SHORTCUTS.md).
+  without a modifier, each one changeable in Settings. See
+  [Keyboard shortcuts](KEYBOARD_SHORTCUTS.md).
+- **Updates from the app:** the Flatpak, AppImage and RPM and DEB packages
+  say when a newer version is out. The Flatpak and the AppImage install it
+  and restart. See [Updates](DOCUMENTATION.md#updates).
 - **Runs in the background** (optional): closing the window keeps mail
   arriving; Hylki appears under *Background Apps* in the GNOME system menu,
   and can start at login without opening a window.
@@ -225,6 +254,10 @@ The full list. The [README](../README.md) carries a shorter one.
   Recognized on your computer, in English, German, French, Spanish, Italian,
   Dutch and Chinese mail. See [Verification codes](DOCUMENTATION.md#verification-codes).
 - **GNOME Contacts:** names and photos from your address book, optional.
+- **Address books without Evolution:** the contacts of Google, Microsoft 365,
+  Nextcloud, iCloud and CardDAV accounts, synced by Hylki itself where
+  Evolution Data Server is not installed. See
+  [Address books without Evolution](DOCUMENTATION.md#address-books-without-evolution).
 - **Hylki address book:** a book of your own, beside the ones Evolution Data
   Server keeps, with vCard (`.vcf`) and CSV import, and import straight from
   Thunderbird's address books. It works without GNOME.
@@ -233,10 +266,16 @@ The full list. The [README](../README.md) carries a shorter one.
   sentence, moved and stretched by dragging, and repeat by any rule; an
   invitation is answered, and sent, by mail from your own account. See
   [Calendar](DOCUMENTATION.md#calendar).
+- **Tasks:** Google Tasks, Microsoft To Do and CalDAV task lists in a panel
+  beside the mail, grouped by when they are due. Tasks are added in a line,
+  completed with a click, and changed or moved to another list. With a
+  setting on, the calendar's views show them on their days too, where they
+  are completed and dragged to another day like events. See
+  [Tasks](DOCUMENTATION.md#tasks).
 - **CalDAV and CardDAV accounts:** the calendars and address books of
   Nextcloud, iCloud, Fastmail or any CalDAV and CardDAV server, set up in
-  Hylki, through Evolution Data Server, listed with the mail accounts in
-  Settings → Accounts. See
+  Hylki and listed with the mail accounts in Settings → Accounts. Calendars
+  go through Evolution Data Server. See
   [CardDAV accounts](DOCUMENTATION.md#carddav-accounts) and
   [CalDAV accounts](DOCUMENTATION.md#caldav-accounts).
 - **Contact groups:** a name for several people that the composer offers

@@ -51,6 +51,7 @@ impl Sidebar {
     /// Tags across accounts go with it; each account keeps its own).
     pub(super) fn rail_has_unified(&self) -> bool {
         self.unified_on
+            && !self.sections.is_empty()
             && (self.show_unified
                 || self.sections.len() > 1
                 || !self.favorite_folders.is_empty()
@@ -67,10 +68,15 @@ impl Sidebar {
         }
     }
 
-    /// The account the launch view names, while it is still to be picked.
+    /// Where the view still to be picked belongs: the account the launch view
+    /// names, or after a reconnect the place of the view to pick again. Its
+    /// row is only there to pick with the rail on it.
     fn start_scope(&self) -> Option<RailScope> {
         if self.selected != Sel::None {
             return None;
+        }
+        if let Some(sel) = self.reannounced() {
+            return sel.rail_scope();
         }
         let (StartTarget::Inbox(email) | StartTarget::Folder(email, _)) = self.start.as_ref()?;
         self.sections
@@ -169,7 +175,7 @@ impl Sidebar {
                 .sections
                 .iter()
                 .any(|s| s.account.id == *acc && s.folders.iter().any(|f| &f.path == path)),
-            Sel::Smart(id) => self.smart_folders.iter().any(|(i, _)| i == id),
+            Sel::Smart(id) => self.smart_folders.iter().any(|f| &f.id == id),
             Sel::Favorite(acc, path) => self
                 .favorite_folders
                 .iter()
@@ -223,7 +229,8 @@ impl Sidebar {
     }
 
     /// Fill the strip, or empty and hide it while the rail is off. The
-    /// collapsed sidebar is the strip alone, Refresh at its head.
+    /// collapsed sidebar is the strip alone, Refresh at its head unless
+    /// Settings puts it at the foot.
     pub(super) fn build_account_rail(
         &mut self,
         widgets: &SidebarWidgets,
@@ -238,7 +245,11 @@ impl Sidebar {
         self.rail_badges.clear();
         self.rail_unified_badge = None;
         self.rail_outbox_badge = None;
-        let on = self.account_rail && !self.sections.is_empty();
+        self.rail_list_rows.clear();
+        self.rail_list_badges.clear();
+        self.rail_list_heading_badges.clear();
+        self.place_strip(widgets, sender);
+        let on = self.account_rail;
         rail.set_visible(on);
         widgets.rail_sep.set_visible(on && !self.collapsed);
         widgets.body_box.set_visible(!(on && self.collapsed));
@@ -263,10 +274,14 @@ impl Sidebar {
             }
         }
 
-        if self.collapsed {
+        if self.collapsed && !self.refresh_bottom {
             let head = gtk::Box::new(gtk::Orientation::Vertical, 0);
             self.build_compose_bar(&head, sender);
             rail.append(&head);
+        }
+        // Collapsed, the strip is all there is to add the first account from.
+        if self.collapsed && self.sections.is_empty() {
+            self.build_empty_state(rail, sender);
         }
 
         let list = gtk::ListBox::new();
@@ -293,15 +308,18 @@ impl Sidebar {
             badge.set_visible(self.unified_unread > 0);
             self.rail_unified_badge = Some(badge);
             let row = rail_row(&overlay, &i18n("Unified"));
+            self.hold_for_rail_list(&row, RailScope::Unified, sender);
             list.append(&row);
             self.rail_rows.push((RailScope::Unified, row));
+            self.build_rail_list(&list, RailScope::Unified, sender);
         }
-        let shown: &[SectionData] = if self.show_accounts {
-            &self.sections
+        // A copy: the lists under the circles are built from `self`.
+        let shown: Vec<SectionData> = if self.show_accounts {
+            self.sections.clone()
         } else {
-            &[]
+            Vec::new()
         };
-        for section in shown {
+        for section in &shown {
             let id = section.account.id;
             let name = account_display_name(section);
             let circle = account_circle(section, &name, RAIL_CIRCLE);
@@ -314,10 +332,14 @@ impl Sidebar {
                 format!("{name}\n{}", section.account.email)
             };
             let row = rail_row(&overlay, &tip);
-            // The account's menu, as its header has in the classic layout.
-            super::account_section::attach_account_menu(&row, section, true, true, sender);
+            // The account's menu, as its header has in the classic layout;
+            // a touch held opens the account's list instead when it has one.
+            let hold_menu = !self.rail_hold_opens_list();
+            super::account_section::attach_account_menu(&row, section, hold_menu, true, sender);
+            self.hold_for_rail_list(&row, RailScope::Account(id), sender);
             list.append(&row);
             self.rail_rows.push((RailScope::Account(id), row));
+            self.build_rail_list(&list, RailScope::Account(id), sender);
         }
         // A rule between the unified views and the accounts, drawn like the
         // one over the foot.
@@ -335,12 +357,23 @@ impl Sidebar {
             });
         }
         let rows = self.rail_rows.clone();
+        let items: Vec<_> = self
+            .rail_list_rows
+            .iter()
+            .map(|(item, row)| (item.clone(), row.downgrade()))
+            .collect();
         let s = sender.input_sender().clone();
         list.connect_row_activated(move |_, row| {
             if let Some((scope, _)) = rows.iter().find(|(_, r)| r == row) {
                 let _ = s.send(SidebarInput::RailPick(*scope));
+            } else if let Some((item, _)) = items
+                .iter()
+                .find(|(_, r)| r.upgrade().as_ref() == Some(row))
+            {
+                let _ = s.send(item.input());
             }
         });
+        self.mark_rail_lists();
         // Contacts, the calendar or the gallery open, the sidebar lists
         // none of them.
         if let Some((_, row)) = self.rail_rows.iter().find(|(s, _)| {
@@ -359,12 +392,14 @@ impl Sidebar {
 
         self.build_rail_outbox(rail, sender);
         self.build_footer(rail, true, sender);
-        self.build_rail_settings(rail);
+        self.build_rail_settings(rail, sender);
     }
 
     /// Settings, last in the strip under a rule of its own: the strip has
-    /// no Main Menu beside it, and the menu is a click further.
-    fn build_rail_settings(&self, rail: &gtk::Box) {
+    /// no Main Menu beside it, and the menu is a click further. A pending
+    /// update's indicator stands above it (see `update`), and so does
+    /// Refresh when it is placed there (see `refresh`), next to the gear.
+    fn build_rail_settings(&mut self, rail: &gtk::Box, sender: &ComponentSender<Self>) {
         let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
         sep.add_css_class("footer-separator");
         sep.add_css_class("rail-settings-rule");
@@ -375,11 +410,33 @@ impl Sidebar {
         list.add_css_class("navigation-sidebar");
         list.add_css_class("sidebar-footer");
         list.add_css_class("account-rail-list");
+        let update = self.update_rail_row();
+        if let Some(row) = &update {
+            edge_marked(row);
+            list.append(row);
+        }
+        let refresh = self.refresh_rail_row(sender);
+        if let Some(row) = &refresh {
+            edge_marked(row);
+            list.append(row);
+        }
         let row = self.footer_row("emblem-system-symbolic", &i18n("Settings"), true);
         edge_marked(&row);
         list.append(&row);
-        list.connect_row_activated(|list, _| {
-            let _ = list.activate_action("win.accounts", None);
+        let update = update.map(|row| row.downgrade());
+        let refresh = refresh.map(|row| row.downgrade());
+        let s = sender.clone();
+        list.connect_row_activated(move |list, row| {
+            if refresh.as_ref().and_then(|r| r.upgrade()).as_ref() == Some(row) {
+                let _ = s.output(SidebarOutput::RefreshRequested);
+                return;
+            }
+            let action = if update.as_ref().and_then(|r| r.upgrade()).as_ref() == Some(row) {
+                "win.updates"
+            } else {
+                "win.accounts"
+            };
+            let _ = list.activate_action(action, None);
         });
         rail.append(&list);
     }
@@ -414,6 +471,7 @@ impl Sidebar {
 
     /// Keep the strip's counts current between rebuilds.
     pub(super) fn update_rail_badges(&self, folders: &HashMap<(u32, u32), u32>, unified: u32) {
+        self.update_rail_list_badges(folders);
         if let Some(badge) = &self.rail_unified_badge {
             badge.set_text(&unified.to_string());
             badge.set_visible(unified > 0);
@@ -537,6 +595,13 @@ fn hover_label(row: &gtk::ListBoxRow, tip: &str) {
         label.add_css_class("dim-label");
         label.add_css_class("caption");
         label.set_halign(gtk::Align::Start);
+        // Refresh's says in a sentence or two why it is orange; an address
+        // stays on its line.
+        if line.contains(' ') {
+            label.set_xalign(0.0);
+            label.set_wrap(true);
+            label.set_max_width_chars(40);
+        }
         body.append(&label);
     }
     // GTK's own arrow has a fixed size, larger than this wants: the bubble

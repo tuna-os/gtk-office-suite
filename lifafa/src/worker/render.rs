@@ -31,29 +31,38 @@ fn reader_body(raw: &[u8], prefer_plain: bool) -> String {
     extract_body(raw)
 }
 
+/// The body of a message attached to another (#778), which is shown without
+/// being opened: GnuPG is never asked.
+pub(crate) fn render_attached(raw: &[u8]) -> String {
+    reader_body(raw, PREFER_PLAIN.load(Ordering::Relaxed))
+}
+
 /// What a raw message renders to: body HTML, the sender check (carrying the
-/// OpenPGP verdict, #133, when the message had any), and whether it has
+/// OpenPGP or S/MIME verdict, #133, when the message had any), and whether it has
 /// attachments. An encrypted message is decrypted through the user's GnuPG
 /// here, which may raise the agent's passphrase prompt — so this runs only
-/// for an explicit open, never for the background prefetch.
-pub(crate) fn render_raw(raw: &[u8]) -> (String, crate::models::SenderCheck, bool) {
+/// for an explicit open, never for the background prefetch. `mailbox` is the
+/// address of the account the message came to, `None` for a file.
+pub(crate) fn render_raw(
+    raw: &[u8],
+    mailbox: Option<&str>,
+) -> (String, crate::models::SenderCheck, bool) {
     let mut check = crate::mail::verify::check_sender(raw);
     let prefer_plain = PREFER_PLAIN.load(Ordering::Relaxed);
-    // Autocrypt (Level 1) takes keys only from mail whose From the
-    // receiving server authenticated: anyone can type a From, and a key
-    // taken from a forged one would be encrypted to without asking.
-    let authentic = check.trust == crate::models::SenderTrust::Pass;
-    match crate::mail::pgp::unwrap_message(raw, &crate::mail::pgp::Gpg::system()) {
+    match crate::mail::protected::unwrap_message(raw) {
         Some(mut u) => {
             // Gossip only comes from inside a decrypted message.
             let decrypted = u.inner.as_deref().filter(|_| u.status.decrypted);
-            if authentic {
-                crate::mail::pgp::discovery::observe(raw, decrypted);
-            } else {
-                // Nor does the reader offer to import it.
+            crate::mail::pgp::learn::observe(raw, decrypted, &check, mailbox);
+            if check.trust != crate::models::SenderTrust::Pass {
+                // The reader does not offer the key of a sender nobody
+                // vouched for (see also `Vouchers::gate`).
                 u.status.autocrypt = None;
             }
             let body = match &u.inner {
+                Some(inner) if u.status.remote_blocked() => {
+                    without_remote(&reader_body(inner, prefer_plain))
+                }
                 Some(inner) => reader_body(inner, prefer_plain),
                 None => wrap_plain(&pgp_notice(&u.status)),
             };
@@ -65,9 +74,7 @@ pub(crate) fn render_raw(raw: &[u8]) -> (String, crate::models::SenderCheck, boo
             (body, check, has)
         }
         None => {
-            if authentic {
-                crate::mail::pgp::discovery::observe(raw, None);
-            }
+            crate::mail::pgp::learn::observe(raw, None, &check, mailbox);
             (
                 reader_body(raw, prefer_plain),
                 check,
@@ -77,6 +84,20 @@ pub(crate) fn render_raw(raw: &[u8]) -> (String, crate::models::SenderCheck, boo
     }
 }
 
+/// A body whose remote content is never loaded, whatever the user allows:
+/// the addresses are taken out here, so that nothing made from it (the
+/// reader, a print, a quote in a reply) has any, and the mark has the reader
+/// close the message's frame to the network as well.
+fn without_remote(body: &str) -> String {
+    format!(
+        "{}{NO_REMOTE_MARK}",
+        crate::ui::message_view::strip_remote(body)
+    )
+}
+
+/// What [`without_remote`] leaves at the end of a body.
+pub(crate) const NO_REMOTE_MARK: &str = "<!--hylki-no-remote-->";
+
 /// The reader's stand-in for a message that could not be decrypted.
 fn pgp_notice(status: &crate::models::PgpStatus) -> String {
     let mut text = status.summary();
@@ -84,15 +105,48 @@ fn pgp_notice(status: &crate::models::PgpStatus) -> String {
         text.push('\n');
         text.push_str(n);
     }
+    // On a line of its own, so it selects and copies cleanly (#792).
+    if let Some(command) = &status.fix_command {
+        text.push_str("\n\n");
+        text.push_str(command);
+    }
     text
 }
 
 /// Whether a rendered body may go into the cache: never for anything
-/// OpenPGP. An encrypted message's plaintext lives only in the reader, and
+/// OpenPGP, or encrypted. An encrypted message's plaintext lives only in the reader, and
 /// a failed decryption is retried at the next open. A signed one is fetched
 /// and verified afresh each time too, so importing or trusting the sender's
 /// key changes the verdict at the next open — a cached verdict would be the
-/// keyring as it stood the first time, for ever.
+/// keyring as it stood the first time, for ever. S/MIME needs no such care
+/// (#847): what is cached is that the signature fits, and how its
+/// certificate stands is looked up each time (see `mail::smime::standing`).
 pub(super) fn body_cacheable(check: &crate::models::SenderCheck) -> bool {
-    check.pgp.is_none()
+    check.pgp.as_ref().is_none_or(status_cacheable)
+}
+
+/// What to say of the files in a message opened out of its encryption or
+/// signature, which the list could only guess at from the outside; kept in
+/// the cache too. `None` for any other message.
+pub(super) fn files_found(
+    cache: Option<&crate::cache::Cache>,
+    (account_id, path, uid): (u32, &str, u32),
+    message_id: u32,
+    check: &crate::models::SenderCheck,
+    has: bool,
+) -> Option<crate::worker::WorkerEvent> {
+    check.pgp.as_ref()?;
+    if let Some(c) = cache {
+        c.set_has_attachment(account_id, path, uid, has);
+    }
+    let path = path.to_string();
+    Some(if has {
+        crate::worker::WorkerEvent::HasAttachments { path, message_id }
+    } else {
+        crate::worker::WorkerEvent::NoAttachments { path, message_id }
+    })
+}
+
+fn status_cacheable(status: &crate::models::PgpStatus) -> bool {
+    status.smime.is_some() && !status.encrypted
 }

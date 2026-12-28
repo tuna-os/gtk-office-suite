@@ -2,7 +2,9 @@
 //! the window of rows shown, and patching one row in place. A hot path:
 //! the algorithms here are tuned and kept as they are.
 
-use super::layout::after_next_paint;
+use super::activity::order_by_activity;
+use super::branches::{branch_key, reply_row_data};
+use super::layout::{after_next_paint, show_ahead};
 use super::sort::{correspondents, message_cmp, tag_sort_key, text_key_cmp, SortOrder};
 use super::threading::{compute_thread_keys, latest_elsewhere, nested_members, thread_slot};
 use super::types::{BulkAction, MessageListInput};
@@ -29,7 +31,7 @@ const FULL_ROWS_AT_MOST: usize = 3000;
 const PREVIEW_ROWS: usize = 2000;
 
 /// One conversation while the rows are built: its key and its messages.
-type Group = ((u32, String), Vec<Rc<Message>>);
+pub(super) type Group = ((u32, String), Vec<Rc<Message>>);
 
 /// What a conversation's row says of its newest message: when it came, who
 /// sent it, its preview and its time. The newer one in another folder
@@ -360,6 +362,13 @@ impl MessageList {
         // word.
         let (latest, from, preview, latest_at) =
             newest_line(elsewhere.as_ref(), &newest_here, count);
+        // Beside everyone's names your own face says nothing: the row keeps
+        // the other side's. Naming only who wrote last, it shows that one.
+        let face = from.as_ref().filter(|_| !writers.is_empty()).and_then(|f| {
+            let elsewhere = summary.iter().flat_map(|s| s.members.iter());
+            let all = msgs.iter().map(|m| &**m).chain(elsewhere);
+            super::writers::face_of_other(all, &f.1, &self.own_addresses)
+        });
         let any_starred = count > 1 && msgs.iter().any(|m| m.starred);
         let (answered, forwarded) = (
             count > 1 && newest_here.answered,
@@ -375,6 +384,7 @@ impl MessageList {
             expanded,
             key: (count > 1).then(|| key.clone()),
             from,
+            face,
             preview,
             latest,
             latest_at,
@@ -573,6 +583,10 @@ impl MessageList {
         if sort == SortOrder::Correspondents {
             grouped = self.sort_by_correspondents(grouped);
         }
+        // Your replies from Sent move a conversation up (#809).
+        let placed = self
+            .by_activity()
+            .then(|| order_by_activity(&mut grouped, &self.reply_times));
 
         // A reply that is sliding open, or shut, keeps doing so.
         let appearing: std::collections::HashSet<(u32, u32, u32)> = (0..self.shared.model.len())
@@ -590,7 +604,7 @@ impl MessageList {
         let day_starts = by_date.then(|| crate::datefmt::day_starts(crate::datefmt::now()));
 
         let (mut shown, mut rows, any_expanded) =
-            self.flatten_groups(grouped, &passes, day_starts.as_ref(), &appearing);
+            self.flatten_groups(grouped, placed, &passes, day_starts.as_ref(), &appearing);
 
         self.follow_renumbered_selection(&shown);
         // On screen, the window: as many rows as were before (so a rebuild
@@ -625,6 +639,7 @@ impl MessageList {
     fn flatten_groups(
         &mut self,
         grouped: Vec<Group>,
+        placed: Option<Vec<i64>>,
         passes: &impl Fn(&Message) -> bool,
         day_starts: Option<&[i64; 4]>,
         appearing: &std::collections::HashSet<(u32, u32, u32)>,
@@ -654,11 +669,12 @@ impl MessageList {
             .copied()
             .chain(self.selected_id)
             .collect();
-        for (key, mut msgs) in grouped {
+        for (i, (key, mut msgs)) in grouped.into_iter().enumerate() {
             let key = &key;
+            let at = placed.as_ref().map_or(msgs[0].timestamp, |p| p[i]);
             let section = day_starts
                 .as_ref()
-                .map_or(DaySection::None, |d| DaySection::of(msgs[0].timestamp, d));
+                .map_or(DaySection::None, |d| DaySection::of(at, d));
             if section != DaySection::None && self.folded_days.contains(&section) {
                 for m in &msgs {
                     unseen.remove(&(m.account_id, m.id));
@@ -701,8 +717,7 @@ impl MessageList {
                 self.groups.insert(key.clone(), msgs);
             }
             let expanded = meta.expanded;
-            let mut it = members.into_iter();
-            let head = it.next().expect("a group holds at least one message");
+            let head = members[0].clone();
             shown.push(head.clone());
             rows.push(Rc::new(RowData {
                 msg: head,
@@ -712,23 +727,11 @@ impl MessageList {
             if expanded {
                 any_expanded = true;
                 let closing = self.collapsing_threads.contains_key(key);
-                let rest: Vec<Rc<Message>> = it.collect();
-                let n = rest.len();
-                for (j, child) in rest.into_iter().enumerate() {
-                    let slot = thread_slot(&child);
-                    shown.push(child.clone());
-                    rows.push(Rc::new(RowData {
-                        msg: child,
-                        meta: RowMeta {
-                            is_child: true,
-                            is_last: j + 1 == n,
-                            revealed: !closing,
-                            appear: appearing.contains(&slot),
-                            ..Default::default()
-                        },
-                        section,
-                    }));
-                }
+                let replies = self.reply_rows(&members);
+                shown.extend(replies.iter().map(|r| r.msg.clone()));
+                rows.extend(reply_row_data(replies, section, !closing, |m| {
+                    appearing.contains(&thread_slot(m))
+                }));
             }
         }
         *self.shared.thread_drag.borrow_mut() = thread_drag;
@@ -838,11 +841,15 @@ impl MessageList {
         // multi). Scoped to the list, so typing in the search box is unaffected.
         // Shift+Delete erases it instead, as in Thunderbird (#471).
         // Right and Left open out and fold conversations, as in a tree
-        // (#540).
+        // (#540). The keys GTK moves by itself keep the next rows in view.
         let key = gtk::EventControllerKey::new();
         let s = input.clone();
         let shared = shared.clone();
+        let view = list.downgrade();
         key.connect_key_pressed(move |_, keyval, _, state| {
+            if let (Some(delta), Some(list)) = (row_key(keyval), view.upgrade()) {
+                show_ahead(&list, &shared, None, delta);
+            }
             let shift = state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
             if shift && matches!(keyval, gtk::gdk::Key::Delete | gtk::gdk::Key::KP_Delete) {
                 let _ = s.send(MessageListInput::Bulk(BulkAction::DeleteForever));
@@ -876,9 +883,10 @@ impl MessageList {
                 );
             let _ = s.send(MessageListInput::PointerPressed { extend });
         });
-        // A plain click or tap that ends on a row, not on one of its
-        // buttons. Told in an idle: the row selects on the same release,
-        // after this capture-phase handler.
+        // A plain click or tap, told in an idle: the row selects on the
+        // same release, after this capture-phase handler. On a row, not on
+        // one of its buttons, it is the tap. On the empty space below the
+        // rows it clears the selection, as the bulk bar's button does.
         let s = input.clone();
         click.connect_released(move |gesture, _, x, y| {
             let plain = gesture.current_button() == gtk::gdk::BUTTON_PRIMARY
@@ -888,7 +896,11 @@ impl MessageList {
             let Some(list) = gesture.widget() else {
                 return;
             };
-            let mut at = list.pick(x, y, gtk::PickFlags::DEFAULT);
+            let picked = list.pick(x, y, gtk::PickFlags::DEFAULT);
+            // A row, or a button in one, is a widget of its own; the empty
+            // space picks the list itself, or nothing.
+            let on_row = picked.as_ref().is_some_and(|w| *w != list);
+            let mut at = picked;
             while let Some(w) = at.filter(|w| *w != list) {
                 if w.is::<gtk::Button>() || w.is::<gtk::CheckButton>() {
                     return;
@@ -897,8 +909,13 @@ impl MessageList {
             }
             if plain {
                 let s = s.clone();
+                let tap = if on_row {
+                    MessageListInput::RowTapped
+                } else {
+                    MessageListInput::ClearSelection
+                };
                 gtk::glib::idle_add_local_once(move || {
-                    let _ = s.send(MessageListInput::RowTapped);
+                    let _ = s.send(tap);
                 });
             }
         });
@@ -940,6 +957,18 @@ impl MessageList {
     }
 }
 
+/// Which way a key moves through the rows, for those the view handles itself.
+fn row_key(keyval: gtk::gdk::Key) -> Option<i32> {
+    use gtk::gdk::Key;
+    match keyval {
+        Key::Up | Key::KP_Up | Key::Page_Up | Key::KP_Page_Up => Some(-1),
+        Key::Down | Key::KP_Down | Key::Page_Down | Key::KP_Page_Down => Some(1),
+        Key::Home | Key::KP_Home => Some(-1),
+        Key::End | Key::KP_End => Some(1),
+        _ => None,
+    }
+}
+
 /// What Right or Left does on the row the keyboard is on (#540): Right opens
 /// a folded conversation out in the list, Left folds an open one, from its
 /// head or any of its replies. Past a conversation, the keys fold and open
@@ -977,6 +1006,9 @@ fn fold_key(
             section: here.section,
             fold: false,
         });
+    }
+    if let Some(branch) = branch_key(shared, pos, open) {
+        return Some(branch);
     }
     let mut head = pos;
     while head > 0 && shared.model.row(head).is_some_and(|r| r.meta.is_child) {

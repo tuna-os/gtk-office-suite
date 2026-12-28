@@ -32,7 +32,7 @@ pub(super) fn pgp_send_check(
         .or_else(|| crate::mail::pgp::secret_key_for(gpg, from));
     if own.is_none() {
         return Err(crate::i18n::i18n_f(
-            "There is no OpenPGP key of your own for {addr}. Generate one under Settings → OpenPGP, or choose a key in the account’s settings.",
+            "There is no OpenPGP key of your own for {addr}. Generate one under Settings → Encryption, or choose a key in the account’s settings.",
             &[("addr", from)],
         ));
     }
@@ -60,7 +60,7 @@ pub(super) fn pgp_send_check(
     for s in statuses {
         let no_key = || {
             crate::i18n::i18n_f(
-                "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch it under Settings → OpenPGP.",
+                "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch it under Settings → Encryption.",
                 &[("addr", &s.addr)],
             )
         };
@@ -73,7 +73,8 @@ pub(super) fn pgp_send_check(
             }
             (Some(source), Some(fpr)) => {
                 check.found.push((s.addr.clone(), fpr.clone()));
-                (fpr.clone(), source == KeySource::Gossip)
+                let ask = matches!(source, KeySource::Gossip | KeySource::Unconfirmed);
+                (fpr.clone(), ask)
             }
             (Some(_), None) => return Err(no_key()),
         };
@@ -115,7 +116,7 @@ pub(super) fn ask_unvouched(
         parent.as_ref(),
         Some(&i18n("Encrypt to Keys You Have Not Checked?")),
         Some(&i18n_f(
-            "Nothing confirms that the keys for {addresses} belong to them. If one is someone else’s, that person can read this message and the recipient cannot. To check a key, compare its fingerprint with its owner and trust it under Settings → OpenPGP. Send Anyway does not ask about these keys again.",
+            "Nothing confirms that the keys for {addresses} belong to them. If one is someone else’s, that person can read this message and the recipient cannot. To check a key, compare its fingerprint with its owner and trust it under Settings → Encryption. Send Anyway does not ask about these keys again.",
             &[("addresses", &addresses.join(", "))],
         )),
     );
@@ -218,7 +219,7 @@ mod tests {
     /// asking, one passed on by somebody else (gossip) is asked about
     /// until Send Anyway accepts it. Both go with the message.
     #[test]
-    fn the_send_check_asks_about_gossip_keys_only() {
+    fn the_send_check_asks_about_gossip_and_unconfirmed_keys() {
         use crate::mail::pgp::autocrypt::PeerState;
         use crate::mail::pgp::autocrypt::PreferEncrypt;
         use crate::mail::pgp::discovery::{export_minimal, import_one};
@@ -274,7 +275,21 @@ mod tests {
                 ("dave@hylki.invalid".to_string(), dave),
             ]
         );
-        assert!(check(&[dave_key]).unvouched.is_empty());
+        assert!(check(std::slice::from_ref(&dave_key)).unvouched.is_empty());
+
+        // Carol's, once unconfirmed, is asked about too, until accepted.
+        let mut peer = cache.pgp_peer("carol@hylki.invalid").expect("kept");
+        peer.unconfirmed = true;
+        cache.save_pgp_peer(&peer);
+        let carol_key = AcceptedKey {
+            addr: peer.addr.clone(),
+            fingerprint: peer.autocrypt_key.clone(),
+        };
+        assert_eq!(
+            check(std::slice::from_ref(&dave_key)).unvouched,
+            vec![carol_key.clone()]
+        );
+        assert!(check(&[carol_key, dave_key]).unvouched.is_empty());
         crate::mail::pgp::drop_test_keyring(&root.join("me").join("hylki-discovered"));
         crate::mail::pgp::drop_test_keyring(&root.join("me"));
         crate::mail::pgp::drop_test_keyring(&root.join("them"));

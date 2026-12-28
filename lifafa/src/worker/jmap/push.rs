@@ -13,7 +13,7 @@ use crate::worker::jmap::folders::{jmap_refresh_unread, refresh_jmap_folders};
 use crate::worker::jmap::index::{jmap_load_folder, JmapState};
 use crate::worker::jmap::ops::jmap_fetch_raw;
 use crate::worker::jmap::wire::{fill_template, jmap_err, jmap_wire, jmap_wired, JmapSession};
-use crate::worker::render::body_cacheable;
+use crate::worker::render::{body_cacheable, files_found};
 use crate::worker::{render_raw, WorkerEvent};
 
 /// Keep the server's EventSource open on a thread of its own and tick the
@@ -141,10 +141,11 @@ pub(super) fn serve_cached(
     true
 }
 
-/// Fetch, render and cache one body.
+/// Fetch, render and cache one body, for the account with this number and
+/// address.
 pub(super) async fn jmap_deliver_body(
     s: &JmapSession,
-    account_id: u32,
+    (account_id, mailbox): (u32, &str),
     message_id: u32,
     path: &str,
     uid: u32,
@@ -154,7 +155,8 @@ pub(super) async fn jmap_deliver_body(
 ) {
     match jmap_fetch_raw(s, state, path, uid).await {
         Ok(raw) => {
-            let (body, check, _) = render_raw(&raw);
+            let (body, check, has) = render_raw(&raw, Some(mailbox));
+            let files = files_found(cache, (account_id, path, uid), message_id, &check, has);
             if let Some(c) = cache {
                 if body_cacheable(&check) {
                     c.save_body(account_id, path, uid, &body);
@@ -171,6 +173,9 @@ pub(super) async fn jmap_deliver_body(
                 message_id,
                 check,
             });
+            if let Some(files) = files {
+                emit(files);
+            }
         }
         Err(e) => emit(WorkerEvent::net_error(i18n_f(
             "Could not load message: {e}",

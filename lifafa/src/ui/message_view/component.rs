@@ -6,6 +6,7 @@ use super::types::{MessageViewInput, MessageViewOutput};
 use super::webview::new_webview;
 use super::MessageView;
 use crate::i18n::{i18n, i18n_f};
+use crate::ui::keymap::{follow, held_is_default, Command, Shortcut};
 use adw::prelude::*;
 use crate::relm::prelude::*;
 
@@ -423,9 +424,425 @@ impl Component for MessageView {
     type Root = gtk::Stack;
     type Widgets = MessageViewWidgets;
 
+<<<<<<< ours
     fn init_root() -> Self::Root {
         gtk::Stack::new()
     }
+=======
+    view! {
+        gtk::Stack {
+            // No fade between the empty pane and a message: the reader cuts,
+            // as it does from one message to the next.
+            set_transition_type: gtk::StackTransitionType::None,
+
+            add_named[Some("empty")] = &adw::StatusPage {
+                // Drafts open in the editor, so the empty pane says so there.
+                #[watch]
+                set_icon_name: Some(if model.checked.0 > 0 {
+                    "object-select-symbolic"
+                } else if model.drafts_view {
+                    "document-edit-symbolic"
+                } else {
+                    "hylki-mail-read-symbolic"
+                }),
+                #[watch]
+                set_title: &model.empty_title(),
+                #[watch]
+                set_description: Some(if model.checked.0 > 0 {
+                    i18n("The actions above the list apply to all of them.")
+                } else if model.drafts_view {
+                    i18n("Choose a draft from the list to edit it here.")
+                } else {
+                    i18n("Choose a message from the list to read it here.")
+                }.as_str()),
+            },
+
+            add_named[Some("message")] = &gtk::Box {
+                set_orientation: gtk::Orientation::Vertical,
+                add_css_class: "reader-pane",
+
+                gtk::Revealer {
+                    set_transition_type: gtk::RevealerTransitionType::SlideDown,
+                    // A banner that comes with the message opening is just
+                    // there: sliding in, it would push the page down after
+                    // it shows.
+                    #[watch]
+                    set_transition_duration: model.banner_slide_ms(),
+                    #[watch]
+                    set_reveal_child: model.spoof_alert_shown(),
+
+                    gtk::Box {
+                        add_css_class: "spoof-alert",
+                        set_spacing: 8,
+
+                        gtk::Image { set_icon_name: Some("dialog-warning-symbolic") },
+                        gtk::Label {
+                            #[watch]
+                            set_label: model
+                                .sender_check
+                                .as_ref()
+                                .map(|c| c.summary.as_str())
+                                .unwrap_or_default(),
+                            set_hexpand: true,
+                            set_halign: gtk::Align::Start,
+                            set_wrap: true,
+                            set_xalign: 0.0,
+                        },
+                    },
+                },
+
+                // Source mode (#658): what the body shows, and the way back.
+                gtk::Revealer {
+                    set_transition_type: gtk::RevealerTransitionType::SlideDown,
+                    #[watch]
+                    set_reveal_child: model.source.is_some(),
+
+                    gtk::Box {
+                        add_css_class: "source-bar",
+                        set_spacing: 8,
+
+                        gtk::Image { set_icon_name: Some("code-symbolic") },
+                        gtk::Label {
+                            set_label: &i18n("Message Source"),
+                            set_hexpand: true,
+                            set_halign: gtk::Align::Start,
+                            set_xalign: 0.0,
+                        },
+                        gtk::Button {
+                            set_label: &i18n("Show Message"),
+                            set_valign: gtk::Align::Center,
+                            connect_clicked => MessageViewInput::CloseSource,
+                        },
+                    },
+                },
+
+                #[name = "remote_alert"]
+                gtk::Revealer {
+                    set_transition_type: gtk::RevealerTransitionType::SlideDown,
+                    #[watch]
+                    set_transition_duration: model.banner_slide_ms(),
+                    #[watch]
+                    set_reveal_child: model.blocked && model.show_banner && model.source.is_none(),
+
+                    // On a phone the buttons go under the words, in a row of
+                    // their own (`narrow_remote_alert`), so the bar stays
+                    // short and never wraps the words to three lines (#728).
+                    #[name = "remote_box"]
+                    gtk::Box {
+                        add_css_class: "remote-alert",
+                        set_spacing: 8,
+
+                        gtk::Box {
+                            set_spacing: 8,
+                            set_hexpand: true,
+
+                            gtk::Image { set_icon_name: Some("security-high-symbolic") },
+                            gtk::Label {
+                                set_label: &i18n("Remote content is blocked to protect your privacy."),
+                                set_hexpand: true,
+                                set_halign: gtk::Align::Start,
+                                set_wrap: true,
+                                // Ask for the full single-line width and wrap
+                                // only when the pane really is too narrow:
+                                // without this a wrapping label requests
+                                // minimal width and folds to two lines even
+                                // with room to spare.
+                                set_natural_wrap_mode: gtk::NaturalWrapMode::None,
+                                set_xalign: 0.0,
+                            },
+                        },
+                        #[name = "remote_buttons"]
+                        gtk::Box {
+                            set_spacing: 8,
+                            set_valign: gtk::Align::Center,
+
+                            gtk::Button {
+                                set_label: &i18n("Load"),
+                                connect_clicked => MessageViewInput::LoadRemoteOnce,
+                            },
+                            gtk::Button {
+                                set_label: &i18n("Always Allow Sender"),
+                                #[watch]
+                                set_tooltip_text: model.current.as_ref().map(|m| m.from_addr.as_str()),
+                                connect_clicked => MessageViewInput::AllowSenderAlways,
+                            },
+                        },
+                    },
+                },
+
+                // In-message find (#103): WebKit's FindController does the
+                // matching and highlighting; this bar just drives it.
+                #[name = "find_bar"]
+                gtk::Revealer {
+                    #[watch]
+                    set_transition_type: if model.find_bottom {
+                        gtk::RevealerTransitionType::SlideUp
+                    } else {
+                        gtk::RevealerTransitionType::SlideDown
+                    },
+                    #[watch]
+                    set_reveal_child: model.find_open,
+
+                    gtk::Box {
+                        add_css_class: "reader-find",
+                        #[watch]
+                        set_class_active: ("bottom", model.find_bottom),
+                        set_spacing: 6,
+
+                        #[name = "find_entry"]
+                        gtk::SearchEntry {
+                            set_hexpand: true,
+                            set_placeholder_text: Some(i18n("Find in message").as_str()),
+                            connect_search_changed[sender] => move |entry| {
+                                sender.input_sender().emit(MessageViewInput::FindChanged(entry.text().to_string()));
+                            },
+                            connect_activate[sender] => move |_| {
+                                sender.input_sender().emit(MessageViewInput::FindNext);
+                            },
+                            connect_stop_search[sender] => move |_| {
+                                sender.input_sender().emit(MessageViewInput::CloseFind);
+                            },
+                            add_controller = gtk::EventControllerFocus {
+                                connect_leave[sender] => move |ctl| {
+                                    let Some(entry) = ctl.widget().and_downcast::<gtk::SearchEntry>() else { return };
+                                    let sender = sender.clone();
+                                    crate::ui::close_if_focus_left_row(&entry, move || sender.input_sender().emit(MessageViewInput::CloseFind));
+                                },
+                            },
+                        },
+
+                        gtk::Label {
+                            add_css_class: "dim-label",
+                            #[watch]
+                            set_label: &match model.find_matches {
+                                Some((_, 0)) => i18n("No matches"),
+                                Some((cur, total)) => i18n_f("{cur} of {total}", &[("cur", &cur.to_string()), ("total", &total.to_string())]),
+                                None => String::new(),
+                            },
+                        },
+
+                        gtk::Button {
+                            set_icon_name: "pan-up-symbolic",
+                            set_tooltip_text: Some(i18n("Previous match").as_str()),
+                            add_css_class: "flat",
+                            connect_clicked => MessageViewInput::FindPrev,
+                        },
+                        gtk::Button {
+                            set_icon_name: "pan-down-symbolic",
+                            set_tooltip_text: Some(i18n("Next match").as_str()),
+                            add_css_class: "flat",
+                            connect_clicked => MessageViewInput::FindNext,
+                        },
+                        gtk::Button {
+                            set_icon_name: "window-close-symbolic",
+                            set_tooltip_text: Some(i18n("Close find").as_str()),
+                            add_css_class: "flat",
+                            connect_clicked => MessageViewInput::CloseFind,
+                        },
+                    },
+                },
+
+                gtk::Box {
+                    add_css_class: "reader-header",
+                    // The header's top padding is cut to the 4px that puts the
+                    // account chip level with the message list's first row.
+                    // That only reads as alignment when the header is against
+                    // the toolbar; under a bar it reads as cramped, so give it
+                    // its air back whenever one is showing.
+                    #[watch]
+                    set_class_active: (
+                        "under-bar",
+                        model.spoof_alert_shown()
+                            || (model.blocked && model.show_banner)
+                            || model.source.is_some()
+                            || (model.find_open && !model.find_bottom),
+                    ),
+                    // Under the split reply there is no list row to line up
+                    // with either, only the composer's grab strip: 14px more
+                    // air than the aligned case.
+                    #[watch]
+                    set_class_active: ("under-split", model.under_split),
+                    set_orientation: gtk::Orientation::Vertical,
+                    set_spacing: 12,
+
+                    gtk::Box {
+                        set_orientation: gtk::Orientation::Horizontal,
+                        set_spacing: 12,
+                        #[watch]
+                        set_visible: model.account_line_shown(),
+
+                        // Stays when the chip is hidden in Settings: it is
+                        // what pushes the switches to the line's right end.
+                        gtk::Box {
+                            set_halign: gtk::Align::Start,
+                            set_hexpand: true,
+                            set_valign: gtk::Align::Center,
+                            #[watch]
+                            set_visible: model.account_name.is_some(),
+                            #[name = "account_chip"]
+                            gtk::Label {
+                                #[watch]
+                                set_visible: model.account_chip_shown,
+                                #[watch]
+                                set_label: model.account_name.as_deref().unwrap_or_default(),
+                                add_css_class: "account-chip",
+                                add_css_class: "hylki-account-chip",
+                            },
+                        },
+
+                        // Message zoom (Ctrl+ / Ctrl-): the percentage, shown
+                        // only while it is away from the default Settings
+                        // starts at, so a chosen size says nothing about
+                        // itself. A click goes back to that default.
+                        #[name = "zoom_chip"]
+                        gtk::Label {
+                            #[watch]
+                            set_label: &format!("{}%", model.zoom),
+                            #[watch]
+                            set_visible: model.current.is_some() && model.zoom != model.zoom_default,
+                            set_valign: gtk::Align::Center,
+                            add_css_class: "caption",
+                            add_css_class: "hylki-zoom-chip",
+                            set_cursor_from_name: Some("pointer"),
+                            add_controller = gtk::GestureClick {
+                                connect_released[sender] => move |_, _, _, _| {
+                                    let _ = sender.output(MessageViewOutput::Zoom(0));
+                                },
+                            },
+                        },
+
+                        // Light / Dark Mode: the message on screen in the
+                        // other scheme, for that message alone. Sits just
+                        // before the Reader View switch, the highlights icon
+                        // for a label.
+                        gtk::Box {
+                            set_orientation: gtk::Orientation::Horizontal,
+                            set_spacing: 6,
+                            set_halign: gtk::Align::End,
+                            set_valign: gtk::Align::Center,
+                            add_css_class: "reader-toggle",
+                            set_tooltip_text: Some(i18n("Show this message in light or dark mode. Other messages are not affected.").as_str()),
+                            #[watch]
+                            set_visible: model.current.is_some() && model.theme_switch_shown,
+
+                            gtk::Image {
+                                set_icon_name: Some("highlights-symbolic"),
+                                add_css_class: "dim-label",
+                            },
+                            gtk::Switch {
+                                set_valign: gtk::Align::Center,
+                                update_property: &[gtk::accessible::Property::Label(&i18n("Light / Dark Mode"))],
+                                #[watch]
+                                set_active: model.message_flipped(),
+                                // Setting it to what is already shown (a new
+                                // message, a theme change) does nothing.
+                                connect_active_notify[sender] => move |sw| {
+                                    sender.input_sender().emit(MessageViewInput::SetMessageFlipped(sw.is_active()));
+                                },
+                            },
+                        },
+
+                        // Reader View: the message(s) as content alone. A
+                        // switch behind a pair of reading glasses on the
+                        // account chip's line, at its right end — part of
+                        // the message header, not the action row.
+                        gtk::Box {
+                            set_orientation: gtk::Orientation::Horizontal,
+                            set_spacing: 6,
+                            set_halign: gtk::Align::End,
+                            set_valign: gtk::Align::Center,
+                            add_css_class: "reader-toggle",
+                            set_tooltip_text: Some(i18n("Reader View shows the text alone, without the sender’s layout, colors and fonts.").as_str()),
+                            #[watch]
+                            set_visible: model.current.is_some() && model.reader_switch_shown,
+
+                            gtk::Image {
+                                set_icon_name: Some("glasses-symbolic"),
+                                add_css_class: "dim-label",
+                            },
+                            gtk::Switch {
+                                set_valign: gtk::Align::Center,
+                                update_property: &[gtk::accessible::Property::Label(&i18n("Reader View"))],
+                                #[watch]
+                                set_active: model.reader_mode,
+                                // The owner decides what a flip does, so it
+                                // never renders on its own: the main window
+                                // saves the choice and hands it back to every
+                                // reader, a message's own window applies it
+                                // to itself alone.
+                                connect_active_notify[sender] => move |sw| {
+                                    let _ = sender.output(MessageViewOutput::ReaderMode(sw.is_active()));
+                                },
+                            },
+                        },
+                    },
+
+                    gtk::Label {
+                        #[watch]
+                        set_label: &model.current.as_ref().map(|m| model.shown_subject(m)).unwrap_or_default(),
+                        set_halign: gtk::Align::Start,
+                        set_wrap: true,
+                        // Break mid-word for unbreakable tokens (e.g. an
+                        // undecodable subject or a long URL) so an extreme
+                        // subject can never force the pane — and with it the
+                        // window controls — wider than the screen.
+                        set_wrap_mode: gtk::pango::WrapMode::WordChar,
+                        set_xalign: 0.0,
+                        set_selectable: true,
+                        add_css_class: "reader-subject",
+                    },
+
+                    // Tag chips (#71) for a lone full-bleed message, whose
+                    // header is these widgets; cards draw theirs in the
+                    // document. Filled by post_view.
+                    #[local_ref]
+                    header_tags -> gtk::Box {
+                        set_spacing: 4,
+                        set_halign: gtk::Align::Start,
+                        #[watch]
+                        set_visible: model.header_tags_shown(),
+                    },
+                },
+
+
+                #[name = "body_stack"]
+                gtk::Stack {
+                    // The message's ground, painted on the stack itself so every
+                    // page sits on it — the spinner box is centred and paints
+                    // only its own few square inches.
+                    add_css_class: "reader-cover",
+                    // A cut: the spinner shows with its message, under the
+                    // pane's still or as the reveal after it, never dissolved
+                    // over the message before.
+                    set_vexpand: true,
+                    // init adds the WebView and source pages and selects the body.
+                    #[watch(skip_init)]
+                    set_visible_child_name: model.body_page(),
+
+                    #[name = "loading_page"]
+                    add_named[Some("loading")] = &gtk::Box {
+                        add_css_class: "reader-loading",
+                        set_focusable: true,
+                        set_orientation: gtk::Orientation::Vertical,
+                        set_halign: gtk::Align::Center,
+                        set_valign: gtk::Align::Center,
+                        set_spacing: 14,
+
+                        gtk::Spinner {
+                            set_spinning: true,
+                            set_width_request: 36,
+                            set_height_request: 36,
+                        },
+                        gtk::Label {
+                            // Dimming comes from the cover's own foreground, which
+                            // is picked for the message theme — `dim-label` would
+                            // fade it against the app's instead.
+                            set_label: &i18n("Loading…"),
+                        },
+                    },
+                },
+            },
+>>>>>>> theirs
 
     fn update_view(&self, widgets: &mut Self::Widgets, _sender: ComponentSender<Self>) {
         widgets.apply(self);
@@ -448,7 +865,19 @@ impl Component for MessageView {
         model.watch_theme(&sender);
 
         let header_tags = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+<<<<<<< ours
         let widgets = build_widgets(&root, &sender, &model, &header_tags);
+=======
+        let widgets = view_output!();
+        follow(&widgets.zoom_chip, |chip| {
+            let text = if held_is_default(Shortcut::Run(Command::Zoom(0))) {
+                i18n("Message zoom. Click or press Ctrl+0 to go back to the default.")
+            } else {
+                i18n("Message zoom. Click to go back to the default.")
+            };
+            chip.set_tooltip_text(Some(&text));
+        });
+>>>>>>> theirs
         model.find_entry = Some(widgets.find_entry.clone());
         model.find_bar = Some((
             widgets.find_bar.clone(),
@@ -528,6 +957,8 @@ impl Component for MessageView {
             } => self.on_folded(account_id, id, folded),
             MessageViewInput::Mapped => self.on_mapped(),
             MessageViewInput::Backgrounded => self.on_backgrounded(),
+            MessageViewInput::SetAside(aside) => self.on_set_aside(aside, &sender),
+            MessageViewInput::ReleaseAside(stay) => self.on_release_aside(stay),
             MessageViewInput::SetChecked {
                 count,
                 conversations,
@@ -538,7 +969,16 @@ impl Component for MessageView {
             }
             MessageViewInput::SetPgpLabels(on) => self.on_set_pgp_labels(on),
             MessageViewInput::SetFitWide(on) => self.on_set_fit_wide(on),
-            MessageViewInput::SetCardAttachments(map) => self.on_set_card_attachments(map),
+            MessageViewInput::SetCardAttachments(map) => self.on_set_card_attachments(map, &sender),
+            MessageViewInput::SetHasFiles(key, has) => self.on_set_has_files(key, has),
+            MessageViewInput::SetAttachedShown(on) => self.on_set_attached_shown(on, &sender),
+            MessageViewInput::AttachedRead(done) => self.on_attached_read(done),
+            MessageViewInput::AttachedFolded {
+                account_id,
+                id,
+                index,
+                closed,
+            } => self.on_attached_folded((account_id, id), index, closed),
             MessageViewInput::SetCardAttachmentsShown(on) => self.on_set_card_attachments_shown(on),
             MessageViewInput::SetAttachmentDrawer(on) => self.on_set_attachment_drawer(on),
             MessageViewInput::ScrollToAttachments { account_id, id } => {
@@ -549,8 +989,9 @@ impl Component for MessageView {
                 account_id,
                 id,
                 index,
+                inner,
                 action,
-            } => self.on_attachment_action(account_id, id, index, action, &sender),
+            } => self.on_attachment_action(account_id, id, index, inner, action, &sender),
             MessageViewInput::SetBannerShown(show) => {
                 self.show_banner = show;
             }
@@ -584,7 +1025,10 @@ impl Component for MessageView {
                 self.on_toggle_sender_style(account_id, id)
             }
             MessageViewInput::ShowPlainText { key, body } => self.on_show_plain_text(key, body),
-            MessageViewInput::ForgetPlainText => self.plain_text.clear(),
+            MessageViewInput::ForgetPlainText => {
+                self.plain_text.clear();
+                self.reread_attached(&sender);
+            }
             MessageViewInput::TogglePlainText(key) => self.on_toggle_plain_text(key, &sender),
             MessageViewInput::SetSenderCheck(check) => {
                 self.sender_check = Some(*check);
@@ -594,7 +1038,12 @@ impl Component for MessageView {
                 account_id,
                 id,
                 check,
-            } => self.on_sender_check_for(account_id, id, check),
+            } => self.on_sender_check_for(account_id, id, check, &sender),
+            MessageViewInput::SmimeRechecked {
+                account_id,
+                id,
+                status,
+            } => self.on_smime_rechecked(account_id, id, *status),
             MessageViewInput::SetUnsubscribed(lists) => self.on_set_unsubscribed(lists),
             MessageViewInput::SetReceiptMarks(marks) => self.on_set_receipt_marks(marks),
             MessageViewInput::Translate { account_id, id } => {
@@ -729,6 +1178,7 @@ impl Component for MessageView {
                 self.drafts_view = on;
             }
             MessageViewInput::SetTemplateFolders(folders) => self.on_set_template_folders(folders),
+            MessageViewInput::SetOutboxReason(reason) => self.outbox_reason = reason,
             MessageViewInput::TemplateAction {
                 account_id,
                 id,

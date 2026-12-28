@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use super::maildir::tests::Scratch;
 use super::*;
+use crate::worker::{MailFlag, SeenMarks, Stored};
 
 const RAW: &[u8] = b"From: Ann <ann@example.org>\r\n\
 To: me@example.com\r\n\
@@ -44,6 +45,7 @@ fn import(w: &mut LocalWorker<impl Fn(WorkerEvent)>, path: &str, seen: bool) {
             raw: RAW.to_vec(),
             seen,
             flagged: false,
+            from_file: None,
         },
     );
 }
@@ -113,6 +115,7 @@ References: <kept-1@example.org>\r\n\r\nThe reply\r\n";
             raw: REPLY.to_vec(),
             seen: true,
             flagged: false,
+            from_file: None,
         },
     );
     assert!(w.folder(INBOX).is_none());
@@ -177,7 +180,7 @@ fn mail_moved_in_is_stored_listed_and_answered() {
         e,
         WorkerEvent::RawImported {
             token: 7,
-            result: Ok(())
+            result: Ok(Stored::New)
         }
     )));
     // The folder it asked for was made, and listed.
@@ -277,6 +280,7 @@ fn a_move_takes_the_rendered_body_along_and_undo_brings_it_back() {
             dest: INBOX.into(),
             dest_folder_id: inbox,
             message_ids: vec!["kept-1@example.org".into()],
+            marks: SeenMarks::default(),
         },
     );
     let list = last_list(&events, inbox);
@@ -284,6 +288,54 @@ fn a_move_takes_the_rendered_body_along_and_undo_brings_it_back() {
     // Numbers are not given again: it comes back as the Inbox's second.
     assert_eq!(list[0].uid, 2);
     assert!(w.cache.as_ref().unwrap().load_body(1, INBOX, 2).is_some());
+}
+
+/// Mail marked read on its way to Trash is unread again after an undo and
+/// read after a redo; what was read before the move stays read (#850).
+#[test]
+fn an_undo_puts_back_the_unread_mark_a_move_to_trash_took() {
+    let dir = Scratch::new();
+    let (mut w, events) = worker(&dir);
+    import(&mut w, INBOX, false);
+    let (inbox, trash) = (w.folder_id(INBOX), w.folder_id("Trash"));
+    let id = "kept-1@example.org".to_string();
+    run(
+        &mut w,
+        MailRequest::SetFlags {
+            path: INBOX.into(),
+            uids: vec![1],
+            flag: MailFlag::Seen,
+            on: true,
+        },
+    );
+    run(
+        &mut w,
+        MailRequest::MoveMessages {
+            path: INBOX.into(),
+            uids: vec![1],
+            dest: "Trash".into(),
+        },
+    );
+    let mut back = |from: &str, to: &str, folder: u32, marks: SeenMarks| {
+        run(
+            &mut w,
+            MailRequest::UndoMove {
+                path: from.into(),
+                dest: to.into(),
+                dest_folder_id: folder,
+                message_ids: vec![id.clone()],
+                marks,
+            },
+        );
+        last_list(&events, folder)[0].unread
+    };
+    let undo = SeenMarks::unread([id.clone()]);
+    assert!(back("Trash", INBOX, inbox, undo.clone()), "undone");
+    assert!(!back(INBOX, "Trash", trash, undo.inverse()), "redone");
+    assert!(
+        !back("Trash", INBOX, inbox, SeenMarks::default()),
+        "was read"
+    );
 }
 
 #[test]
@@ -427,4 +479,24 @@ fn what_is_left_to_copy_is_reported() {
     super::copy::set_pending(9001, 0);
     w.report_copies();
     assert_eq!(progress(&events).len(), 2);
+}
+
+/// Old mail (#842) goes by the date the list shows: the message is from
+/// 2025, though its file was made just now.
+#[test]
+fn old_mail_goes_by_the_messages_date() {
+    let dir = Scratch::new();
+    let (mut w, events) = worker(&dir);
+    import(&mut w, "Lists", true);
+    let sent = 1_751_359_957;
+    let mut find = |before| {
+        let path = "Lists".to_string();
+        run(&mut w, MailRequest::FindOld { path, before, gen: 3 });
+        match events.borrow().last() {
+            Some(WorkerEvent::OldFound { gen: 3, uids }) => uids.clone().map(|u| u.len()),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(find(sent), Some(0));
+    assert_eq!(find(sent + 1), Some(1));
 }

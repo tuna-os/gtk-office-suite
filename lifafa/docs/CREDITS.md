@@ -107,9 +107,12 @@ shows. Want to join them? See [CONTRIBUTING.md](CONTRIBUTING.md).
   syncing; and background syncing that steps aside for a message being
   opened, with a probe that measures how long its body takes to arrive.
 - [**Yo'av Moshe**](https://github.com/bjesus) ([#389](https://github.com/hyprlab/hylki/pull/389),
-  [#751](https://github.com/hyprlab/hylki/pull/751)):
+  [#751](https://github.com/hyprlab/hylki/pull/751), [#883](https://github.com/hyprlab/hylki/pull/883),
+  [#889](https://github.com/hyprlab/hylki/pull/889)):
   a test suite that no longer depends on the list-preview setting of the
-  person running it, and calendar subscriptions behind a password.
+  person running it, calendar subscriptions behind a password, the plain
+  reason for an S/MIME message whose key is missing on Arch Linux, and the
+  builds for Arch packagers.
 - [**Fabio Rotondo**](https://github.com/fsoft72) ([#379](https://github.com/hyprlab/hylki/pull/379),
   [#380](https://github.com/hyprlab/hylki/pull/380), [#383](https://github.com/hyprlab/hylki/pull/383),
   [#384](https://github.com/hyprlab/hylki/pull/384), [#386](https://github.com/hyprlab/hylki/pull/386),
@@ -163,13 +166,17 @@ shows. Want to join them? See [CONTRIBUTING.md](CONTRIBUTING.md).
   [#600](https://github.com/hyprlab/hylki/pull/600),
   [#601](https://github.com/hyprlab/hylki/pull/601),
   [#602](https://github.com/hyprlab/hylki/pull/602),
-  [#603](https://github.com/hyprlab/hylki/pull/603)): the gap above a message
+  [#603](https://github.com/hyprlab/hylki/pull/603),
+  [#793](https://github.com/hyprlab/hylki/pull/793), and a private report):
+  the gap above a message
   card reached with `w` or `b`, Drafts shown from the cache after a send from a
   Microsoft account, OpenPGP checks of the Bcc keys, the signer and unchecked
   keys, a warning before opening a program or a script, trackers taken off
   links, owner-only exports and local mail files with the Flatpak attachment
   purge, a settings export without OAuth client secrets, the encrypted
-  mail cache, Autocrypt with recipient key lookups, and encrypted drafts.
+  mail cache, Autocrypt with recipient key lookups, encrypted drafts, a
+  test suite that passes inside the GNOME SDK, and a verification code
+  search that a long one-line message can no longer stall.
 - [**Alp Sahin**](https://github.com/AlpSha) ([#593](https://github.com/hyprlab/hylki/issues/593)):
   text in the accent's foreground color on the accent, and a theme picked in
   Settings shown over the colors of a user's `gtk.css`.
@@ -181,9 +188,11 @@ shows. Want to join them? See [CONTRIBUTING.md](CONTRIBUTING.md).
 - [**reqhald**](https://github.com/reqhald) ([#665](https://github.com/hyprlab/hylki/pull/665)):
   the composer drawn without flicker or garbled text on the NVIDIA driver.
 - [**Peter Hagen**](https://github.com/PeterHagen) ([#664](https://github.com/hyprlab/hylki/pull/664),
-  [#663](https://github.com/hyprlab/hylki/pull/663)): shared mailboxes nested
-  under their Shared and user rows in the Folders tree, and address book names
-  shown whole in their dropdowns.
+  [#663](https://github.com/hyprlab/hylki/pull/663), [#797](https://github.com/hyprlab/hylki/pull/797)):
+  shared mailboxes nested under their Shared and user rows in the Folders
+  tree, address book names shown whole in their dropdowns, the keyboard
+  handed back to the message list after a sidebar pick, and a click below
+  the messages that clears the selection.
 - [**José Miguel Sarasola**](https://github.com/alosarjos) ([#694](https://github.com/hyprlab/hylki/issues/694),
   [#695](https://github.com/hyprlab/hylki/pull/695), [#696](https://github.com/hyprlab/hylki/issues/696),
   [#697](https://github.com/hyprlab/hylki/pull/697), [#698](https://github.com/hyprlab/hylki/pull/698)):
@@ -210,6 +219,33 @@ shows. Want to join them? See [CONTRIBUTING.md](CONTRIBUTING.md).
 - [**lancelee25**](https://github.com/lancelee25) ([#735](https://github.com/hyprlab/hylki/pull/735), [#736](https://github.com/hyprlab/hylki/pull/736), [#764](https://github.com/hyprlab/hylki/pull/764)):
   NetEase accounts that open their folders, Trash, Archive, Junk and folders
   of your own on a POP3 account, and the Simplified Chinese translation.
+- [**inryoku**](https://github.com/yukionr) ([#799](https://github.com/hyprlab/hylki/pull/799),
+  [#796](https://github.com/hyprlab/hylki/pull/796), [#795](https://github.com/hyprlab/hylki/pull/795),
+  [#833](https://github.com/hyprlab/hylki/pull/833), [#854](https://github.com/hyprlab/hylki/pull/854),
+  [#855](https://github.com/hyprlab/hylki/pull/855), [#856](https://github.com/hyprlab/hylki/pull/856),
+  [#867](https://github.com/hyprlab/hylki/pull/867), [#868](https://github.com/hyprlab/hylki/pull/868),
+  [#869](https://github.com/hyprlab/hylki/pull/869), [#866](https://github.com/hyprlab/hylki/pull/866),
+  [#881](https://github.com/hyprlab/hylki/pull/881), [#891](https://github.com/hyprlab/hylki/pull/891)):
+  previews that open with dashes kept at startup, task dates kept on the
+  day picked in the panel's time zone, month view clicks kept to the date
+  and the count, every cached inbox shown at once at launch, old downloads
+  removed when a limit is set, big folders synced much faster, senders
+  verified when a mailing service signed too, no forgery warning for a broken
+  DMARC record, unrelated senders under one suffix told apart, the
+  guide to the sender badge, the "or" between shortcuts in every language, a
+  sidebar whose text no longer flashes when an account reconnects, and the
+  Japanese translation.
+- [**Gabriele Monaco**](https://github.com/glemco) ([#834](https://github.com/hyprlab/hylki/pull/834), [#837](https://github.com/hyprlab/hylki/pull/837),
+  [#850](https://github.com/hyprlab/hylki/pull/850), [#857](https://github.com/hyprlab/hylki/pull/857),
+  [#864](https://github.com/hyprlab/hylki/pull/864)):
+  Ctrl+T for conversation grouping, with the open message kept in view, mail
+  marked read as it goes to Trash, people's names kept in replies and in the
+  reader, the next messages kept in sight when moving through the list by
+  keyboard, and a review of the Italian translation.
+- [**Guillaume Fourrier**](https://github.com/EkilDeew) ([#839](https://github.com/hyprlab/hylki/pull/839)):
+  a keychain of Hylki's own for its passwords and sign-in tokens.
+- [**Edwin Krisnha**](https://github.com/edwinkrisnha) ([#872](https://github.com/hyprlab/hylki/pull/872)):
+  a crash found and stopped when every display goes away on Wayland.
 
 ## Reports, design and ideas
 
@@ -260,6 +296,7 @@ report, all in 1.38; and to everyone who files issues and ideas.
 Every language Hylki speaks was given to it by somebody:
 
 - **Catalan:** [jolupa](https://github.com/jolupa)
+- **Czech:** [Radomil Martinec](https://github.com/radomilcz)
 - **Danish:** [Anders](https://github.com/aoedk)
 - **Dutch:** [BastianC](https://github.com/bastiancolpaert)
 - **French:** [frenchy82](https://github.com/frenchy82)
@@ -268,13 +305,17 @@ Every language Hylki speaks was given to it by somebody:
 - **Greek:** [Yiannis Ioannides](https://github.com/yioannides), with the bulk
   of one round's strings generated by [somePaulo](https://github.com/somepaulo)
 - **Hungarian:** [Laszlo Lang](https://github.com/7system7)
-- **Italian:** [Jimmy](https://github.com/amivaleo)
+- **Italian:** [Jimmy](https://github.com/amivaleo) and
+  [Gabriele Monaco](https://github.com/glemco)
+- **Japanese:** [inryoku](https://github.com/yukionr)
 - **Polish:** [Tomasz Bojanowski](https://github.com/TomaszBojanowski)
 - **Portuguese (Portugal and Brazil):** [Paulo Fino](https://github.com/somepaulo),
   with Brazilian Portuguese strings from [Jeferson Araujo](https://github.com/jepharaujo)
+  and [Sobeitnow](https://github.com/sobeitnow0)
 - **Russian:** [Ilya Semenkovich](https://github.com/iliasen) and
   [FLASH911](https://github.com/FLASH911)
-- **Simplified Chinese:** [lancelee25](https://github.com/lancelee25)
+- **Simplified Chinese:** [lancelee25](https://github.com/lancelee25) and
+  [Leo Huo](https://github.com/lanbinleo)
 - **Spanish:** [Daniel Miguel](https://github.com/danielmigueltejedor) and
   [Miguel Angel Nieto](https://github.com/miguelangelnieto)
 - **Turkish:** [f4646](https://github.com/f4646)

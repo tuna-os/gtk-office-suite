@@ -5,13 +5,11 @@
 use std::time::{Duration as StdDuration, Instant};
 
 use adw::prelude::*;
-use gtk::gio;
 use gtk::glib;
 use relm4::prelude::*;
 
 use super::{CalendarInput, CalendarOutput, CalendarPage, Cmd};
 use crate::calendar::edit::Change;
-use crate::calendar::model::Comp;
 use crate::calendar::store::{self, CalInfo, Loaded};
 use crate::i18n::{i18n, i18n_f, ni18n_f};
 
@@ -21,10 +19,51 @@ use crate::i18n::{i18n, i18n_f, ni18n_f};
 pub(crate) struct Undo {
     pub(crate) calendar: String,
     pub(crate) changes: Vec<Change>,
+    /// Occurrences deleted as a guest, shown again.
+    pub(crate) dropped: Option<crate::calendar::prefs::Dropped>,
 }
+
+/// An occurrence just deleted, watched for in the reads that follow: a
+/// server can take a change without an error and hand the event back,
+/// as Google does with one a guest deletes from a meeting (#815).
+#[derive(Debug, Clone)]
+pub(crate) struct Removing {
+    pub(crate) calendar: String,
+    pub(crate) uid: String,
+    /// The occurrence, or empty for the whole event.
+    pub(crate) rid: String,
+    /// Where it was (Unix seconds), to find it again.
+    pub(crate) start: i64,
+    pub(crate) end: i64,
+    pub(crate) title: String,
+    pub(crate) since: Instant,
+    /// When the deletion was written: only a read begun after it counts.
+    pub(crate) written: Option<Instant>,
+}
+
+/// How long after a deletion a read that still has the event counts as the
+/// server putting it back: EDS reads the server's copy straight after
+/// writing, and a slow server may take a while.
+const REMOVAL_WATCH: StdDuration = StdDuration::from_secs(60);
 
 /// How long the calendar list is trusted before a visit lists it again.
 const LIST_AGAIN: StdDuration = StdDuration::from_secs(20);
+
+/// Read `cal` in the background, then its events' colors where they are
+/// kept elsewhere (Google's), so that a slow answer holds nothing up.
+fn read(backend: store::Backend, cal: CalInfo, s: relm4::Sender<Cmd>) {
+    std::thread::spawn(move || {
+        let r = store::load(backend, &cal);
+        let _ = s.send(Cmd::Loaded(cal.uid.clone(), r));
+        sync_colors(backend, &cal, &s);
+    });
+}
+
+fn sync_colors(backend: store::Backend, cal: &CalInfo, s: &relm4::Sender<Cmd>) {
+    if store::sync_colors(backend, cal) {
+        let _ = s.send(Cmd::Changed(cal.uid.clone()));
+    }
+}
 
 impl CalendarPage {
     pub(super) fn on_shown(&mut self, sender: &ComponentSender<Self>) {
@@ -32,6 +71,7 @@ impl CalendarPage {
         if stale {
             self.list(sender, false);
         }
+        self.want_tasks(sender);
         self.refresh();
         let views = self.parts.views.clone();
         gtk::glib::idle_add_local_once(move || {
@@ -97,11 +137,15 @@ impl CalendarPage {
                 .filter(|c| c.writable)
                 .map(|c| c.uid.clone())
                 .collect();
+            ctx.me = super::organizer::with_calendars(std::mem::take(&mut ctx.me), &self.calendars);
         }
         self.parts.side.set_calendars(&self.calendars, &self.hidden);
         let mut pending = Vec::new();
         for c in self.calendars.clone() {
             if self.loaded.contains_key(&c.uid) {
+                // A color given at Google moves no revision here.
+                let (backend, s) = (self.backend, sender.command_sender().clone());
+                std::thread::spawn(move || sync_colors(backend, &c, &s));
                 continue;
             }
             self.load(&c, sender);
@@ -119,19 +163,17 @@ impl CalendarPage {
             });
         }
         self.refresh();
-        for path in std::mem::take(&mut self.imports) {
-            self.import_file(path, sender);
+        for file in std::mem::take(&mut self.imports) {
+            self.import(file, sender);
         }
+        let out = sender.output_sender().clone();
+        crate::ui::calendar_twins::check(&self.parts.views, move || {
+            let _ = out.send(CalendarOutput::AccountsChanged);
+        });
     }
 
     fn load(&self, cal: &CalInfo, sender: &ComponentSender<Self>) {
-        let backend = self.backend;
-        let cal = cal.clone();
-        let s = sender.command_sender().clone();
-        std::thread::spawn(move || {
-            let r = store::load(backend, &cal);
-            let _ = s.send(Cmd::Loaded(cal.uid.clone(), r));
-        });
+        read(self.backend, cal.clone(), sender.command_sender().clone());
     }
 
     pub(super) fn on_loaded(&mut self, uid: String, r: Result<Loaded, String>, sender: &ComponentSender<Self>) {
@@ -152,7 +194,9 @@ impl CalendarPage {
                     }
                 }
                 self.errors.remove(&uid);
-                self.loaded.insert(uid, l);
+                self.loaded.insert(uid.clone(), l);
+                self.check_removals(&uid, sender);
+                self.prune_dropped(&uid);
             }
             Err(e) => {
                 tracing::warn!(calendar = %uid, "calendar did not load: {e}");
@@ -188,34 +232,22 @@ impl CalendarPage {
     }
 
     /// Listen for the calendar's revision moving.
+<<<<<<< ours
     #[expect(deprecated)] // signal_subscribe: its replacement needs gio 0.21
+=======
+>>>>>>> theirs
     fn watch(&mut self, uid: &str, bus: &str, path: &str, sender: &ComponentSender<Self>) {
         if self.watched.contains_key(uid) {
             return;
         }
-        let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
-            return;
-        };
         let s = sender.command_sender().clone();
         let id = uid.to_string();
-        let sub = conn.signal_subscribe(
-            Some(bus),
-            Some("org.freedesktop.DBus.Properties"),
-            Some("PropertiesChanged"),
-            Some(path),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |_, _, _, _, _, params| {
-                let changed = params
-                    .child_value(1)
-                    .iter()
-                    .any(|e| e.child_value(0).str() == Some("Revision"));
-                if changed {
-                    let _ = s.send(Cmd::Changed(id.clone()));
-                }
-            },
-        );
-        self.watched.insert(uid.to_string(), sub);
+        let sub = store::on_change(bus, path, move || {
+            let _ = s.send(Cmd::Changed(id.clone()));
+        });
+        if let Some(sub) = sub {
+            self.watched.insert(uid.to_string(), sub);
+        }
     }
 
     /// Read a changed calendar again, once a burst of changes is over:
@@ -232,10 +264,7 @@ impl CalendarPage {
         let backend = self.backend;
         let s = sender.command_sender().clone();
         glib::timeout_add_local_once(StdDuration::from_millis(400), move || {
-            std::thread::spawn(move || {
-                let r = store::load(backend, &cal);
-                let _ = s.send(Cmd::Loaded(cal.uid.clone(), r));
-            });
+            read(backend, cal, s);
         });
     }
 
@@ -246,7 +275,7 @@ impl CalendarPage {
             return;
         }
         if let Some(l) = self.loaded.get_mut(uid) {
-            apply_local(&mut l.book, &changes);
+            store::apply_local(&mut l.book, &changes);
         }
         self.undo = undo;
         self.refresh();
@@ -277,6 +306,21 @@ impl CalendarPage {
                 error: true,
             });
             self.undo = None;
+            // The error says it already.
+            self.removing.retain(|r| r.calendar != uid);
+        } else {
+            let now = Instant::now();
+            let mut watching = false;
+            for r in self.removing.iter_mut().filter(|r| r.calendar == uid && r.written.is_none()) {
+                r.written = Some(now);
+                watching = true;
+            }
+            // A read already under way began too early to tell.
+            if watching && self.reloading.contains(&uid) {
+                if let Some(cal) = self.calendars.iter().find(|c| c.uid == uid).cloned() {
+                    self.load(&cal, sender);
+                }
+            }
         }
         // What the calendar holds now: the change as the server kept it,
         // or as it was before a change that failed.
@@ -288,7 +332,76 @@ impl CalendarPage {
         let Some(u) = self.undo.take() else {
             return;
         };
+        self.removing.retain(|r| r.calendar != u.calendar);
+        if let Some(d) = &u.dropped {
+            self.set_dropped(|v| v.retain(|x| x != d));
+        }
         self.write(&u.calendar, u.changes, None, sender);
+    }
+
+    /// Watch for `occ` coming back after it was deleted.
+    pub(super) fn expect_gone(&mut self, occ: &crate::calendar::model::Occ, whole: bool) {
+        self.removing.retain(|r| r.since.elapsed() < REMOVAL_WATCH);
+        self.removing.push(Removing {
+            calendar: occ.key.calendar.clone(),
+            uid: occ.key.uid.clone(),
+            rid: if whole { String::new() } else { occ.key.rid.clone() },
+            start: occ.start,
+            end: occ.end.max(occ.start + 1),
+            title: if occ.comp.summary.is_empty() { i18n("Untitled") } else { occ.comp.summary.clone() },
+            since: Instant::now(),
+            written: None,
+        });
+    }
+
+    /// Say so when a calendar just read still has an event deleted from it.
+    fn check_removals(&mut self, uid: &str, sender: &ComponentSender<Self>) {
+        self.removing.retain(|r| r.since.elapsed() < REMOVAL_WATCH);
+        let Some(l) = self.loaded.get_mut(uid) else {
+            return;
+        };
+        let read_at = l.read_at;
+        let mut back = Vec::new();
+        self.removing.retain(|r| {
+            let after = r.written.zip(read_at).is_some_and(|(w, at)| at >= w);
+            if r.calendar != uid || !after {
+                return true;
+            }
+            let there = if r.rid.is_empty() {
+                l.book.series.contains_key(&r.uid)
+            } else {
+                l.book
+                    .occurrences(uid, &mut l.zones, r.start, r.end)
+                    .iter()
+                    .any(|o| o.key.uid == r.uid && o.key.rid == r.rid)
+            };
+            if there {
+                back.push(r.title.clone());
+            }
+            !there
+        });
+        if back.is_empty() {
+            return;
+        }
+        // Undo would only delete it again.
+        if self.undo.as_ref().is_some_and(|u| u.calendar == uid) {
+            self.undo = None;
+        }
+        let name = self
+            .calendars
+            .iter()
+            .find(|c| c.uid == uid)
+            .map(CalInfo::full_name)
+            .unwrap_or_default();
+        for title in back {
+            let _ = sender.output(CalendarOutput::Notice {
+                text: i18n_f(
+                    "Could not delete “{title}”: {calendar} kept it",
+                    &[("title", &title), ("calendar", &name)],
+                ),
+                error: true,
+            });
+        }
     }
 
     /// Show a toast that says what was done, with Undo when it can be.
@@ -303,33 +416,5 @@ impl CalendarPage {
             });
         }
         self.parts.toasts.add_toast(t);
-    }
-}
-
-/// `changes` made to a calendar's loaded copy, as the store will make them.
-pub(crate) fn apply_local(book: &mut crate::calendar::model::Book, changes: &[Change]) {
-    for c in changes {
-        match c {
-            Change::Create(node) | Change::Replace(node) => {
-                if let Some(comp) = Comp::read(node) {
-                    book.add(comp);
-                }
-            }
-            Change::Remove { uid } => {
-                book.series.remove(uid);
-            }
-            Change::RemoveOne { uid, rid } => {
-                if let Some(s) = book.series.get_mut(uid) {
-                    s.changed.retain(|c| c.rid.as_ref() != Some(rid));
-                    if let Some(m) = s.master.as_ref() {
-                        let mut node = m.node.clone();
-                        node.push(rid.line("EXDATE"));
-                        if let Some(comp) = Comp::read(&node) {
-                            s.master = Some(std::sync::Arc::new(comp));
-                        }
-                    }
-                }
-            }
-        }
     }
 }

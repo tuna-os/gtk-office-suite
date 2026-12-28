@@ -29,7 +29,7 @@ use super::list_header::ListHeaderWidgets;
 use super::msg::AppMsg;
 use super::popout::PopOut;
 use super::reader_toolbar::ReaderToolbarWidgets;
-use super::send_morph::{MorphPending, Provisional, SentFile};
+use super::send_morph::{MorphPending, Provisional, SentFile, StandIn};
 use super::tags::TagScan;
 use super::transfer::{Transfer, TransferTally};
 use super::types::{FolderMessages, SelectedFolder, UnifiedView};
@@ -53,6 +53,8 @@ type TemplatePick = (Option<u32>, HashSet<(u32, u32)>);
 pub(crate) struct AppModel {
     /// One mail worker per account (account_id → request sender).
     pub(super) workers: HashMap<u32, UnboundedSender<MailRequest>>,
+    /// Counts the times every worker was replaced; see `AppMsg::FromWorker`.
+    pub(super) worker_generation: u64,
     /// `mid:` lookups out at the servers (#130): the Message-ID and how many
     /// accounts have yet to answer, so a miss is reported once, at the end.
     pub(super) mid_searches: HashMap<String, usize>,
@@ -65,6 +67,11 @@ pub(crate) struct AppModel {
     pub(super) empty_ask: Option<super::empty_count::EmptyAsk>,
     /// Counts those, so a stale wait cannot ask a later one.
     pub(super) empty_ask_gen: u32,
+    /// Folders whose old mail is being counted or moved (#842).
+    pub(super) old_mail: super::old_mail::OldMail,
+    /// The age mail may reach in a folder before it goes to Trash, by the
+    /// folder's sidebar key.
+    pub(super) mail_ages: std::collections::BTreeMap<String, config::MailAge>,
     pub(super) config: Vec<AccountConfig>,
     /// Demo mode's stand-in account configs (the sample accounts live only
     /// at the backend): what the Accounts panel edits, kept in memory so a
@@ -95,6 +102,9 @@ pub(crate) struct AppModel {
     /// The cards standing in for replies sent from here until their copies
     /// are read back from Sent, by (account, id).
     pub(super) provisionals: HashMap<(u32, u32), Provisional>,
+    /// The replies sent from here this session, by their stand-in's key,
+    /// and the copy each turned out to have (send_morph.rs).
+    pub(super) stand_ins: HashMap<(u32, u32), StandIn>,
     /// The files each reply sent from here went with, by its card, which
     /// lists them until its copy's own attachments are read back.
     pub(super) sent_files: HashMap<(u32, u32), Vec<SentFile>>,
@@ -152,6 +162,8 @@ pub(crate) struct AppModel {
     pub(super) menu: gtk::gio::Menu,
     /// The burger menu's help section, rebuilt when Console mode toggles.
     pub(super) help_menu: gtk::gio::Menu,
+    /// Where an update of Hylki itself stands (updates.rs).
+    pub(super) updates: super::updates::Updates,
     /// Whether the status bar is down, so the menu offers to hide it (#294).
     pub(super) status_bar_shown: bool,
     /// All known accounts, ordered by id.
@@ -213,6 +225,11 @@ pub(crate) struct AppModel {
     pub(super) reader_tag_btn: gtk::Button,
     /// The toolbar's Snooze button (#527), the anchor its menu pops from.
     pub(super) reader_snooze_btn: gtk::Button,
+    /// The toolbar's Go Back button (#824), the anchor Recently Read
+    /// pops from.
+    pub(super) history_btn: gtk::Button,
+    /// The messages read this session (#824).
+    pub(super) read_history: super::read_history::ReadHistory,
     /// The reader toolbar's Move To… button (#164): the folder picker
     /// anchors to it.
     pub(super) reader_move_btn: gtk::Button,
@@ -316,9 +333,14 @@ pub(crate) struct AppModel {
     /// top so they never meet a server's UIDs.
     pub(super) next_local_id: u32,
     /// The bytes of each message open from a file, by (account, id), kept
-    /// while its window is open: Save as File, View Source and Copy To
+    /// while its window is open: Save as File, View Source and Import
     /// have no server to ask (#398).
     pub(super) file_raws: HashMap<(u32, u32), super::message_files::FileMessage>,
+    /// Mail being imported from files (#398).
+    pub(super) mail_import: Option<super::mail_import::MailImport>,
+    /// The Message-IDs imported this session: unread ones among them are
+    /// not announced as new mail.
+    pub(super) imported_ids: std::collections::HashSet<String>,
     /// Mbox files open as a list of their messages, by path (#398).
     pub(super) file_lists: super::message_files::FileLists,
     /// Saves as File waiting on their messages, by their first `ExportRaw`
@@ -393,8 +415,10 @@ pub(crate) struct AppModel {
     /// pointer leaving it folds it away again.
     pub(super) peek_by_hover: bool,
     /// When the hover last floated the peek out: a click on the button as
-    /// the panel slides over it is the same wish, not a second one.
-    pub(super) peek_hover_at: Option<std::time::Instant>,
+    /// the panel slides over it is the same wish, not a second one. Shared
+    /// with the panel's header, which holds such a click off its own
+    /// buttons.
+    pub(super) peek_hover_at: std::rc::Rc<std::cell::Cell<Option<std::time::Instant>>>,
     pub(super) peek_refresh_spinner: gtk::Spinner,
     /// Preference: resting on the sidebar button opens the peek by itself.
     pub(super) sidebar_hover_expand: bool,
@@ -435,9 +459,17 @@ pub(crate) struct AppModel {
     pub(super) message_totals: bool,
     /// Preference: Trash and Junk wear unread chips like other folders.
     pub(super) trash_junk_unread: bool,
+    /// Preference: mark as read when moved to Trash.
+    pub(super) trash_mark_read: bool,
     /// Preference: the sidebar's New Message button (#750); off, the list
     /// header's + is always there instead.
     pub(super) compose_button: bool,
+    /// Preference: the account rail has Refresh at its foot, not the
+    /// sidebar's header (#780).
+    pub(super) refresh_bottom: bool,
+    /// Preference: a long press on an account rail item lists its folders
+    /// under it, as the classic rail does.
+    pub(super) rail_hold_lists: bool,
     /// Main menu → Layout → New Message Button, its state the preference.
     pub(super) compose_button_action: gtk::gio::SimpleAction,
     /// Each folder's unread count when last looked at, keyed as in
@@ -455,6 +487,9 @@ pub(crate) struct AppModel {
     pub(super) theme: String,
     /// Held so the in-flight collapse/expand width animation isn't dropped.
     pub(super) sidebar_anim: Option<adw::TimedAnimation>,
+    /// What the docked sidebar's dragged edge adds to its usual width, in
+    /// pixels (#769); shared with the edge and the window's floor.
+    pub(super) sidebar_extra: std::rc::Rc<std::cell::Cell<f64>>,
     pub(super) current: Option<Message>,
     /// Sender addresses allowed to auto-load remote content (lowercased).
     pub(super) allowed_senders: Vec<String>,
@@ -561,6 +596,8 @@ pub(crate) struct AppModel {
     pub(super) list_folded_days: std::collections::BTreeMap<String, Vec<String>>,
     /// The list's search field stays open (#446).
     pub(super) list_search_open: bool,
+    /// The list header has a Recently Read button (#824).
+    pub(super) list_recent_button: bool,
     /// Contacts' search field stays open.
     pub(super) contacts_search_open: bool,
     /// Saved contacts go by their address-book names (#541).
@@ -660,6 +697,9 @@ pub(crate) struct AppModel {
     pub(super) thread_cache_order: Vec<BodyKey>,
     /// Which conversation `current_thread` is, for storing it back.
     pub(super) thread_key: Option<BodyKey>,
+    /// `current_thread` is a branch of a reply tree (#820), not a whole
+    /// conversation: it is not stored.
+    pub(super) thread_is_branch: bool,
     /// Whether conversation threads start expanded in the message list.
     pub(super) threads_expanded: bool,
     /// Reading pane shows conversations newest-message-first.
@@ -799,6 +839,9 @@ pub(crate) struct AppModel {
     pub(super) cache: Option<crate::cache::Cache>,
     /// A manual "Apply Filters" run (#198), while one is under way.
     pub(super) filter_run: Option<FilterRun>,
+    /// The number of the last run started, so a late timeout or a closed
+    /// dialog ends its own run and not the next one.
+    pub(super) filter_run_id: u64,
     /// Inbox UIDs whose filter move has been requested but not yet observed
     /// (the message still showed up in the last sync). A sync racing the
     /// server-side move must neither re-request the move nor re-notify.
@@ -812,10 +855,10 @@ pub(crate) struct AppModel {
     /// Send ticket to the forward a filter sent under it.
     pub(super) auto_forward_tickets:
         std::collections::HashMap<u64, super::filter_forward::SentForward>,
-    /// Folders other than an Inbox that the filters run over on their next
-    /// load, (account, folder): where a forward a manual run started has
-    /// just gone, so the rest of its rule can follow.
-    pub(super) filter_followups: std::collections::HashSet<(u32, u32)>,
+    /// Messages (by UID, per account and folder) whose forward, started by
+    /// a manual run, has just gone: the folder's next load runs the rules
+    /// on them once more, so the rest of the rule can follow.
+    pub(super) filter_followups: super::filter_run::Picked,
     /// Per (account, folder): the body-search hits of the last sync (#191),
     /// uid → lowercased alternatives the server found in the message. What
     /// [`apply_filters`] consults for "Message body" conditions.
@@ -844,6 +887,8 @@ pub(crate) struct AppModel {
     pub(super) reader_default: config::ReaderDefault,
     /// Each conversation message lists its own attachments (#213).
     pub(super) card_attachments: bool,
+    /// Attached messages are shown beneath their carrier (#778).
+    pub(super) attached_messages: bool,
     /// The attachment drawer beneath the reader is shown at all (#213).
     pub(super) drawer_enabled: bool,
     /// Space sends pictures and PDFs to the file previewer too (#625).
@@ -854,8 +899,14 @@ pub(crate) struct AppModel {
     /// Whether a conversation's row speaks for the newest message anywhere in
     /// the account, the replies you sent included (#236). Off by default.
     pub(super) thread_row_newest: bool,
+    /// Whether a reply you sent moves its conversation up the list (#809).
+    pub(super) thread_sort_replies: bool,
+    pub(super) reply_times_load: super::reply_times::ReplyTimesLoad,
     /// Whether a conversation's row names everyone who wrote in it (#752).
     pub(super) thread_senders: bool,
+    /// Whether an opened-out conversation in the one-line list is a reply
+    /// tree (#820).
+    pub(super) thread_tree: bool,
     /// Whether deleting a whole selected conversation asks for confirmation.
     pub(super) confirm_thread_delete: bool,
     /// Whether the current `list_selection` came from card clicks in the
@@ -865,10 +916,8 @@ pub(crate) struct AppModel {
     pub(super) selection_from_cards: bool,
     /// Message rows take a sideways swipe to archive / delete (#92).
     pub(super) swipe_enabled: bool,
-    /// Message rows show buttons under their text on hover.
-    pub(super) hover_actions: bool,
-    /// Those buttons, in order.
-    pub(super) hover_action_buttons: Vec<config::HoverAction>,
+    /// The buttons message rows show, where and when.
+    pub(super) row_actions: config::RowActions,
     /// The message list's swipe-gesture sides are swapped (#swipe).
     pub(super) swipe_reversed: bool,
     /// How far a trackpad two-finger swipe has to travel to fire the action
@@ -976,20 +1025,23 @@ pub(crate) struct AppModel {
     pub(super) calendar_page: Controller<crate::ui::calendar_page::CalendarPage>,
     /// Whether the content area shows the calendar.
     pub(super) showing_calendar: bool,
-    /// Whether the calendar's day panel is wanted on the window's right
-    /// (it never shows over the calendar itself).
-    pub(super) day_panel: bool,
-    /// No room for the day panel beside the panes at their floors: it
-    /// floats over them, shown only while asked for.
-    pub(super) day_panel_float: bool,
-    /// The floating day panel is out. Never saved: the docked panel's
-    /// setting is `day_panel`.
-    pub(super) day_panel_peek: bool,
-    /// The headers of the gallery and Contacts that carry the window's
-    /// controls, which go to the day panel while it shows.
+    /// The task lists, in the panel on the window's right (#783).
+    pub(super) task_panel: Controller<crate::ui::task_panel::TaskPanel>,
+    /// The panel wanted on the window's right (see `side_panel`).
+    pub(super) side_panel: Option<crate::calendar::prefs::SidePanel>,
+    /// No room for the panel beside the panes at their floors: it floats
+    /// over them, shown only while asked for.
+    pub(super) side_panel_float: bool,
+    /// The floating panel that is out. Never saved: the docked panel's
+    /// setting is `side_panel`.
+    pub(super) side_panel_peek: Option<crate::calendar::prefs::SidePanel>,
+    /// The stack the two panels are in.
+    pub(super) side_panel_stack: std::cell::OnceCell<gtk::Stack>,
+    /// The headers of the gallery, Contacts and the calendar that carry the
+    /// window's controls, which go to the side panel while it shows.
     pub(super) controls_headers: std::cell::OnceCell<Vec<adw::HeaderBar>>,
-    /// Whether the day panel has the controls, as last set.
-    pub(super) panel_controls: std::cell::Cell<Option<bool>>,
+    /// The panel on screen, as the widgets were last set for.
+    pub(super) side_panel_synced: std::cell::Cell<Option<Option<crate::calendar::prefs::SidePanel>>>,
     /// True when the attachments gallery replaces the mail panes.
     pub(super) showing_gallery: bool,
     /// Whether the Outbox is showing instead of the mail panes.
@@ -1038,6 +1090,10 @@ pub(crate) struct AppModel {
     pub(super) gallery_scan_left: HashMap<(u32, String), u32>,
     /// Messages popped out into their own windows, keyed by (account, message).
     pub(super) popouts: HashMap<(u32, u32), PopOut>,
+    /// The window listing the messages opened out of the list, while one is
+    /// open, and whether they open there (#835, Settings).
+    pub(super) message_tabs: Option<std::rc::Rc<crate::ui::message_window::MessageTabs>>,
+    pub(super) message_tabs_on: bool,
     /// Sources asked for and not here yet, with where each goes (#658).
     pub(super) sources_wanted: Vec<((u32, u32), super::source::SourceTarget)>,
     /// The conversation currently shown in the reader (newest first), with bodies

@@ -300,7 +300,12 @@ fn item() -> OutboxItem {
         send_at: None,
         last_error: String::new(),
         forwards: String::new(),
+<<<<<<< ours
         delivery: Default::default(),
+=======
+        sent_raw: None,
+        bcc_of: None,
+>>>>>>> theirs
         status: String::new(),
     }
 }
@@ -558,6 +563,10 @@ fn the_reply_to_sender_names_the_mail_when_asked() {
     // A Reply-To without a name goes by its address.
     m.reply_to_name.clear();
     assert_eq!(m.sender(), ("jane@x.example", "jane@x.example"));
+
+    // The header's own name for it is no part of the address (#857).
+    m.reply_to = "\"Doe, Jane\" <jane@x.example>, desk@site.example".into();
+    assert_eq!(m.shown_from_addr(), "jane@x.example");
 
     // One that only repeats From changes nothing.
     m.reply_to = "No-Reply@site.example".into();

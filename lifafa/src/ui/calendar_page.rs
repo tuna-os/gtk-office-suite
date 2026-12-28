@@ -22,6 +22,7 @@ use crate::calendar::store::{Backend, CalInfo, Loaded};
 use crate::calendar::AccountNames;
 use crate::i18n::i18n;
 use crate::models::InvitePerson;
+use crate::ui::keymap::{keys_tooltip, Command, Shortcut};
 
 mod actions;
 mod agenda;
@@ -31,9 +32,13 @@ mod editor;
 mod event_color;
 mod grid;
 mod grid_draw;
+mod guest;
+mod import;
 mod inspect;
 mod manage;
+pub(crate) use import::Incoming;
 mod month;
+mod organizer;
 mod panel;
 mod phone;
 mod paint;
@@ -41,12 +46,16 @@ mod quick;
 mod reminders;
 mod repeat;
 mod side;
+mod task_view;
 mod year;
 
 use ctx::{add_months, week_of, Act, Ctx, Shared};
 use side::{Side, SideAct};
 
+pub(crate) use ctx::{long_day, weekday_name};
 pub(crate) use inspect::Ask;
+pub(crate) use task_view::TaskAct;
+pub(crate) use side::check_css;
 
 /// An hour as the calendar writes it: "9 AM" or "09:00".
 pub(crate) fn hour_name(hour: u32) -> String {
@@ -58,8 +67,9 @@ pub(crate) struct CalendarInit {
     pub(crate) names: AccountNames,
     /// The user's addresses, for their own answers to meetings.
     pub(crate) me: Vec<String>,
-    /// Who a meeting made here is organized by.
-    pub(crate) organizer: Option<InvitePerson>,
+    /// The identities mail can go out as, the first account's first: a
+    /// meeting is organized by the one its calendar belongs to (#814).
+    pub(crate) senders: Vec<InvitePerson>,
 }
 
 #[derive(Debug)]
@@ -87,6 +97,12 @@ pub(crate) enum CalendarInput {
     PanelToday,
     /// Open the calendar on the day panel's day.
     PanelOpen,
+    /// Open the calendar on a day of the panel's list (#791).
+    PanelOpenOn(NaiveDate),
+    /// The panel's clock: drop what has ended from Coming Up.
+    PanelTick,
+    /// The panel's New Event…: on the panel's day.
+    PanelNewEvent,
     /// Whether the calendar is switched on at all (Settings → Calendar);
     /// off, it shows no reminders and reads nothing in the background.
     Enabled(bool),
@@ -104,6 +120,7 @@ pub(crate) enum CalendarInput {
     Today,
     Step(i32),
     Search(String),
+    OpenSearch,
     QuickAdd(String),
     NewEvent,
     DeleteSelected,
@@ -113,12 +130,16 @@ pub(crate) enum CalendarInput {
     Hidden(Vec<String>),
     Identities {
         me: Vec<String>,
-        organizer: Option<InvitePerson>,
+        senders: Vec<InvitePerson>,
         names: AccountNames,
     },
-    /// A calendar file opened with Hylki (#767): ask which calendar takes
-    /// its events, once the calendars are listed.
-    ImportFile(std::path::PathBuf),
+    /// A calendar file opened with Hylki (#767) or an attachment's (#804):
+    /// ask which calendar takes its events, once the calendars are listed.
+    Import(Incoming),
+    /// The task panel's tasks, for the views (#783).
+    Tasks(std::sync::Arc<crate::ui::task_panel::Feed>),
+    /// What the task panel did, to say here, and whether it can be undone.
+    TaskToast(String, bool),
     /// A screenshot's staging (demo only): `edit` opens the first event on
     /// screen in the editor, `inspect` shows its details.
     Showcase(String),
@@ -174,8 +195,17 @@ pub(crate) enum CalendarOutput {
     Compose { to: Vec<String>, subject: String },
     /// Settings → Calendars, where CalDAV accounts are added.
     AddAccount,
+    /// The page of the calendars on this computer there, whose switches
+    /// leave them out (#800).
+    LeaveOut,
+    /// Which of an account's copies show was chosen (#845).
+    AccountsChanged,
     /// Show the calendar (from the day panel).
     Open,
+    /// Show or hide the task panel beside the calendar.
+    ToggleTasks,
+    /// Something for the task panel to do with a task shown here (#783).
+    Task(TaskAct),
 }
 
 /// The widgets the page keeps hold of.
@@ -200,6 +230,8 @@ pub(crate) struct Parts {
     side_search: gtk::Box,
     /// The search's button in the header, hidden beside the account rail.
     search_btn: gtk::ToggleButton,
+    /// The task panel's button in the header.
+    tasks_btn: gtk::ToggleButton,
 }
 
 pub(crate) struct CalendarPage {
@@ -220,9 +252,11 @@ pub(crate) struct CalendarPage {
     /// Reloads waiting out a burst of changes.
     reloading: HashSet<String>,
     names: AccountNames,
-    organizer: Option<InvitePerson>,
+    senders: Vec<InvitePerson>,
     /// The last change made, and what undoes it.
     undo: Option<data::Undo>,
+    /// Deletions to check against the next reads (#815).
+    removing: Vec<data::Removing>,
     listed_at: Option<std::time::Instant>,
     /// Occurrences on screen, for the selection and the day lists.
     shown: Rc<Vec<Occ>>,
@@ -232,10 +266,14 @@ pub(crate) struct CalendarPage {
     panel_day: NaiveDate,
     /// Occurrences in the day panel, for its selection.
     panel_shown: Rc<Vec<Occ>>,
+    /// When the first event in the panel's list for today ends.
+    panel_expires: Option<i64>,
     /// Settings → Calendar's switch for the whole calendar.
     enabled: bool,
     /// Calendar files opened before the calendars were listed (#767).
-    imports: Vec<std::path::PathBuf>,
+    imports: Vec<Incoming>,
+    /// The task panel's tasks, shown in the views with the setting on.
+    tasks: std::sync::Arc<crate::ui::task_panel::Feed>,
 }
 
 impl Component for CalendarPage {
@@ -264,6 +302,7 @@ impl Component for CalendarPage {
             work: (prefs.work_start, prefs.work_end),
             dim_past: prefs.dim_past,
             me: init.me.clone(),
+            tasks: HashMap::new(),
             act: Rc::new(move |a| {
                 let _ = input.send(CalendarInput::Act(a));
             }),
@@ -286,15 +325,18 @@ impl Component for CalendarPage {
             watched: HashMap::new(),
             reloading: HashSet::new(),
             names: init.names,
-            organizer: init.organizer,
+            senders: init.senders,
             undo: None,
+            removing: Vec::new(),
             listed_at: None,
             shown: Rc::new(Vec::new()),
             reminded_to: None,
             panel_day: today,
             panel_shown: Rc::new(Vec::new()),
+            panel_expires: None,
             enabled: crate::config::load_privacy().show_calendar,
             imports: Vec::new(),
+            tasks: std::sync::Arc::default(),
         };
         reminders::start(&sender);
         model.show_view();
@@ -325,7 +367,10 @@ impl Component for CalendarPage {
                 self.refresh_panel();
                 self.parts.panel.grid.scroll_to_start(true);
             }
-            CalendarInput::PanelOpen => self.panel_open(&sender),
+            CalendarInput::PanelOpen => self.panel_open(self.panel_day, &sender),
+            CalendarInput::PanelOpenOn(day) => self.panel_open(day, &sender),
+            CalendarInput::PanelTick => self.panel_tick(),
+            CalendarInput::PanelNewEvent => self.new_event_on(self.panel_day, &sender),
             CalendarInput::Enabled(on) => self.enabled = on,
             CalendarInput::NewEventDone(r, span) => self.new_event_done(r, span, &sender),
             CalendarInput::EditorDone {
@@ -341,7 +386,7 @@ impl Component for CalendarPage {
                 if self.view != v {
                     self.view = v;
                     self.prefs.view = v;
-                    self.prefs.save();
+                    CalendarPrefs::update(|p| p.view = v);
                     self.show_view();
                 }
             }
@@ -386,6 +431,7 @@ impl Component for CalendarPage {
             }
             CalendarInput::QuickAdd(text) => self.quick_add(&text, &sender),
             CalendarInput::NewEvent => self.new_event_now(&sender),
+            CalendarInput::OpenSearch => self.open_search(),
             CalendarInput::DeleteSelected => {
                 if self.ctx.borrow().selected.is_some() {
                     self.on_ask(Ask::Delete, &sender);
@@ -396,26 +442,34 @@ impl Component for CalendarPage {
                     sender.input(CalendarInput::Act(Act::Open(key)));
                 }
             }
-            CalendarInput::Prefs(p) => self.set_prefs(p),
+            CalendarInput::Prefs(p) => {
+                let was = self.prefs.calendar_tasks;
+                self.set_prefs(p);
+                if self.prefs.calendar_tasks != was {
+                    let _ = sender.output(CalendarOutput::Task(TaskAct::Want(self.prefs.calendar_tasks)));
+                }
+            }
+            CalendarInput::Tasks(feed) => self.on_tasks(feed),
+            CalendarInput::TaskToast(text, undo) => self.task_toast(&text, undo, &sender),
             CalendarInput::Hidden(list) => self.set_hidden(list),
             CalendarInput::Phone(on) => self.parts.phone.set(on),
-            CalendarInput::ImportFile(path) => {
+            CalendarInput::Import(file) => {
                 if self.calendars.is_empty() {
                     // Listed again, so a computer with no calendar at all
                     // still hears that there is nowhere to import to.
-                    self.imports.push(path);
+                    self.imports.push(file);
                     self.list(&sender, false);
                 } else {
-                    self.import_file(path, &sender);
+                    self.import(file, &sender);
                 }
             }
             CalendarInput::Identities {
                 me,
-                organizer,
+                senders,
                 names,
             } => {
-                self.ctx.borrow_mut().me = me;
-                self.organizer = organizer;
+                self.ctx.borrow_mut().me = organizer::with_calendars(me, &self.calendars);
+                self.senders = senders;
                 self.names = names;
             }
         }
@@ -472,10 +526,24 @@ fn build(root: &gtk::Box, ctx: &Shared, prefs: &CalendarPrefs, sender: &Componen
     }
     header.pack_start(&nav);
 
+    // Rightmost, beside the panel it opens, as in the reader's toolbar.
+    let tasks_btn = gtk::ToggleButton::new();
+    tasks_btn.set_icon_name("hylki-tasks-symbolic");
+    keys_tooltip(
+        &tasks_btn,
+        Shortcut::Run(Command::TaskPanel),
+        i18n("Task Panel (Ctrl+Shift+O)"),
+        i18n("Task Panel"),
+    );
+    let s = sender.output_sender().clone();
+    tasks_btn.connect_clicked(move |_| {
+        let _ = s.send(CalendarOutput::ToggleTasks);
+    });
+    header.pack_end(&tasks_btn);
     let quick = gtk::MenuButton::new();
     quick.set_icon_name("list-add-symbolic");
     quick.set_tooltip_text(Some(&i18n("New Event (Ctrl+N)")));
-    quick.set_popover(Some(&quick_add_popover(sender)));
+    quick.set_popover(Some(&quick::quick_add_popover(sender, || CalendarInput::NewEvent)));
     crate::ui::context_menu::sheet_on_phone(&quick);
     header.pack_end(&quick);
     let search_btn = gtk::ToggleButton::new();
@@ -552,8 +620,6 @@ fn build(root: &gtk::Box, ctx: &Shared, prefs: &CalendarPrefs, sender: &Componen
     let year = year::YearGrid::new(ctx.clone());
     let agenda = agenda::Agenda::new(ctx.clone());
     let views = gtk::Stack::new();
-    views.set_transition_type(gtk::StackTransitionType::Crossfade);
-    views.set_transition_duration(120);
     views.add_named(&grid.root, Some("grid"));
     views.add_named(&month.root, Some("month"));
     views.add_named(&year.root, Some("year"));
@@ -606,50 +672,8 @@ fn build(root: &gtk::Box, ctx: &Shared, prefs: &CalendarPrefs, sender: &Componen
         main,
         side_search: gtk::Box::new(gtk::Orientation::Vertical, 0),
         search_btn,
+        tasks_btn,
     }
-}
-
-/// The quick-add popover: one line read as an event.
-fn quick_add_popover(sender: &ComponentSender<CalendarPage>) -> gtk::Popover {
-    let pop = gtk::Popover::new();
-    let bx = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    bx.set_width_request(340);
-    let entry = gtk::Entry::new();
-    entry.set_placeholder_text(Some(&i18n("Lunch with Sam tomorrow at 12:30")));
-    bx.append(&entry);
-    let hint = gtk::Label::new(Some(&i18n("Type what and when, then press Enter.")));
-    hint.add_css_class("dim-label");
-    hint.add_css_class("caption");
-    hint.set_xalign(0.0);
-    hint.set_wrap(true);
-    bx.append(&hint);
-    let full = gtk::Button::with_label(&i18n("New Event…"));
-    full.add_css_class("flat");
-    full.set_halign(gtk::Align::Start);
-    bx.append(&full);
-    pop.set_child(Some(&bx));
-    let s = sender.input_sender().clone();
-    let p = pop.clone();
-    entry.connect_activate(move |e| {
-        let text = e.text().to_string();
-        if text.trim().is_empty() {
-            return;
-        }
-        e.set_text("");
-        crate::ui::context_menu::popdown(&p);
-        let _ = s.send(CalendarInput::QuickAdd(text));
-    });
-    let s = sender.input_sender().clone();
-    let p = pop.clone();
-    full.connect_clicked(move |_| {
-        crate::ui::context_menu::popdown(&p);
-        let _ = s.send(CalendarInput::NewEvent);
-    });
-    let e = entry.clone();
-    pop.connect_show(move |_| {
-        e.grab_focus();
-    });
-    pop
 }
 
 /// The calendar's keys: Ctrl+1 to Ctrl+5 for the views, T for today, the
@@ -777,7 +801,8 @@ impl CalendarPage {
     }
 
     /// Every visible occurrence in `[from, to)`, sorted by start, declined
-    /// meetings left out unless the settings keep them.
+    /// meetings left out unless the settings keep them, and those deleted
+    /// as a guest.
     fn occurrences(&mut self, from: i64, to: i64) -> Vec<Occ> {
         let me = self.ctx.borrow().me.clone();
         let mut out = Vec::new();
@@ -787,9 +812,8 @@ impl CalendarPage {
             }
             out.extend(l.book.occurrences(uid, &mut l.zones, from, to));
         }
-        if !self.prefs.show_declined {
-            out.retain(|o| o.comp.my_status(&me) != Some("DECLINED"));
-        }
+        out.extend(self.task_occs(from, to));
+        out.retain(|o| self.prefs.shows(o, &me));
         out.sort_by(|a, b| {
             (a.start, b.end - b.start, &a.comp.summary).cmp(&(b.start, a.end - a.start, &b.comp.summary))
         });
@@ -833,7 +857,7 @@ impl CalendarPage {
                 } else {
                     (i18n("Nothing Coming Up"), i18n("No events in the next 60 days."))
                 };
-                self.parts.agenda.set(&occs, first, n, (&empty.0, &empty.1));
+                self.parts.agenda.set(&occs, first, n, (&empty.0, &empty.1), None);
             }
         }
     }
@@ -897,9 +921,8 @@ impl CalendarPage {
                     .filter(|o| wanted(&o.comp)),
             );
         }
-        if !self.prefs.show_declined {
-            found.retain(|o| o.comp.my_status(&me) != Some("DECLINED"));
-        }
+        found.retain(|o| self.prefs.shows(o, &me));
+        found.extend(self.task_results(&wanted));
         // What is coming first, soonest first, then what has been, the
         // latest day first: a long past would otherwise bury the next one.
         let now = crate::datefmt::now();

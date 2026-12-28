@@ -1,6 +1,7 @@
 //! Writing through Evolution Data Server over D-Bus: finding the address
 //! book factory, opening a book, and adding an address.
 
+use super::book::{Find, OpenBook};
 use super::details::parse_vcard_fields;
 use super::photos::local_changed;
 use super::read::{is_local_book, read_contacts};
@@ -10,6 +11,26 @@ use super::vcard::is_group_vcard;
 // Writing (EDS D-Bus)
 // ---------------------------------------------------------------------------
 
+/// The session bus's own list of names, `None` when it gives no answer.
+type BusList =
+    fn(&zbus::blocking::fdo::DBusProxy<'_>) -> zbus::fdo::Result<Vec<zbus::names::OwnedBusName>>;
+
+fn bus_names(list: BusList) -> Option<Vec<String>> {
+    let conn = zbus::blocking::Connection::session().ok()?;
+    let proxy = zbus::blocking::fdo::DBusProxy::new(&conn).ok()?;
+    let names = list(&proxy).ok()?;
+    Some(names.iter().map(|n| n.as_str().to_string()).collect())
+}
+
+/// The newest of `names` that is `prefix` and an interface version.
+fn newest(names: &[String], prefix: &str) -> Option<String> {
+    names
+        .iter()
+        .filter_map(|n| Some((n.strip_prefix(prefix)?.parse::<u32>().ok()?, n)))
+        .max_by_key(|(version, _)| *version)
+        .map(|(_, n)| n.clone())
+}
+
 /// Find a versioned EDS bus name (`<prefix><digits>`, e.g. `…AddressBook10`)
 /// by asking the session bus itself.
 ///
@@ -17,6 +38,7 @@ use super::vcard::is_group_vcard;
 /// and holds none of the host's EDS service files, so the file scan below
 /// finds nothing there. The bus, however, lists the host's EDS names (the
 /// `--talk-name=org.gnome.evolution.dataserver.*` grant makes them visible),
+<<<<<<< ours
 /// so query it first and keep the file scan as a fallback.
 fn bus_dest(prefix: &str) -> Option<String> {
     let (listed, activatable) = zbus::block_on(async {
@@ -38,27 +60,53 @@ fn bus_dest(prefix: &str) -> Option<String> {
         })
         .max_by_key(|(ver, _)| *ver)
         .map(|(_, n)| n)
+=======
+/// so query it first and keep the file scan as a fallback. `None` when the
+/// bus could not be asked; a name it does not list is one it cannot start.
+fn bus_dest(prefix: &str) -> Option<Option<String>> {
+    let mut names = bus_names(|p| p.list_activatable_names())?;
+    names.extend(bus_names(|p| p.list_names())?);
+    Some(newest(&names, prefix))
+}
+
+/// Whether the bus can start an EDS name; `None` when it gives no answer.
+/// One that only runs does not count: EDS goes on running after its package
+/// is removed, until the user logs out, and syncs nothing for Hylki (#882).
+pub(super) fn can_start(prefix: &str) -> Option<bool> {
+    let names = bus_names(|p| p.list_activatable_names())?;
+    Some(newest(&names, prefix).is_some())
+>>>>>>> theirs
 }
 
 /// The EDS name for `prefix`, from the bus or else the service files, looked
 /// up once per run: callers ask on every contact write and directory search,
 /// some of them on the UI thread, and the name does not change under a
 /// running session. Only a name found is kept, so EDS starting late is
-/// still picked up.
+/// still picked up. `None` once EDS is not installed (any more).
 pub(super) fn remembered(
     prefix: &'static str,
     from_files: fn() -> Option<String>,
 ) -> Option<String> {
     static FOUND: std::sync::Mutex<Vec<(&'static str, String)>> = std::sync::Mutex::new(Vec::new());
+    if !super::registry::eds_present() {
+        return None;
+    }
     if let Some((_, name)) = FOUND.lock().ok()?.iter().find(|(p, _)| *p == prefix) {
         return Some(name.clone());
     }
-    let name = bus_dest(prefix).or_else(from_files)?;
+    let name = bus_dest(prefix).unwrap_or_else(from_files)?;
     tracing::debug!("EDS: {prefix} is {name}");
     if let Ok(mut found) = FOUND.lock() {
         found.push((prefix, name.clone()));
     }
     Some(name)
+}
+
+/// Whether Hylki is told to do without EDS though it is installed
+/// (`HYLKI_NO_EDS=1`), to try what someone without it gets.
+pub(super) fn left_out() -> bool {
+    static LEFT_OUT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LEFT_OUT.get_or_init(|| std::env::var_os("HYLKI_NO_EDS").is_some_and(|v| v != "0"))
 }
 
 /// Discover the versioned AddressBook factory bus name (e.g. `…AddressBook10`).
@@ -170,34 +218,30 @@ pub(crate) fn add_or_merge(book_uid: &str, name: &str, email: &str) -> Result<Ad
         return add_or_merge_local(name, email);
     }
 
+<<<<<<< ours
     let dest = factory_dest().ok_or("Evolution Data Server is not available")?;
     let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
     let (bus, path) = open_book(&conn, &dest, book_uid)?;
+=======
+    let book = OpenBook::open(book_uid)?;
+>>>>>>> theirs
 
     // 2. A contact with the same name in this book → merge the email into it.
     if !name.trim().is_empty() {
-        let query = format!("(is \"full_name\" \"{}\")", sexpr_escape(name.trim()));
-        let uids = book_get_uids(&conn, &bus, &path, &query)?;
         // A list of the same name is not that person.
-        for uid in &uids {
-            let vcard = book_get_contact(&conn, &bus, &path, uid)?;
+        for uid in &book.find(Find::Name(name.trim()))? {
+            let vcard = book.get(uid)?;
             if is_group_vcard(&vcard) {
                 continue;
             }
             let merged = add_email_to_vcard(&vcard, email.trim());
-            book_call(&conn, &bus, &path, "ModifyContacts", &(vec![merged], 0u32))?;
+            book.modify(vec![merged])?;
             return Ok(AddOutcome::Merged(name.trim().to_string()));
         }
     }
 
     // 3. Create a new contact.
-    book_call(
-        &conn,
-        &bus,
-        &path,
-        "CreateContacts",
-        &(vec![vcard_for(name, email)], 0u32),
-    )?;
+    book.create(vec![vcard_for(name, email)])?;
     Ok(AddOutcome::Created)
 }
 
@@ -357,4 +401,25 @@ pub(super) fn vcard_for(name: &str, email: &str) -> String {
         "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:{name}\r\nN:;{name};;;\r\n\
          EMAIL;TYPE=INTERNET:{email}\r\nEND:VCARD\r\n"
     )
+}
+
+#[cfg(test)]
+mod bus_name_tests {
+    use super::newest;
+
+    #[test]
+    fn the_newest_version_of_a_name_wins() {
+        let names = [
+            "org.example.Sources5",
+            "org.example.Sources12",
+            "org.example.SourcesOther",
+            "org.example.Calendar8",
+        ]
+        .map(String::from);
+        assert_eq!(
+            newest(&names, "org.example.Sources").as_deref(),
+            Some("org.example.Sources12")
+        );
+        assert_eq!(newest(&names, "org.example.AddressBook"), None);
+    }
 }

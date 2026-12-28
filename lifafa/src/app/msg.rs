@@ -7,7 +7,10 @@
 
 use std::collections::HashMap;
 
+<<<<<<< ours
 use crate::relm::prelude::*;
+=======
+>>>>>>> theirs
 
 use crate::config::{self, AccountConfig};
 use crate::models::{
@@ -17,9 +20,11 @@ use crate::ui::attachments_gallery::GalleryRequest;
 use crate::ui::message_list::{BulkAction, DateBound, QuickFilter, RowAction};
 use crate::ui::preferences::PrefOutput;
 use crate::ui::sidebar::CtxAction;
+use crate::worker::send_journal::Written;
 use crate::worker::OutgoingMessage;
 
 use super::attachments::AttachmentTarget;
+use super::filter_run::FilterScope;
 use super::hand_off::{FileHandOff, HandOffTarget};
 use super::types::UnifiedView;
 use crate::ui::keymap::{Shortcut, WindowCompose};
@@ -40,6 +45,14 @@ pub(crate) enum AppMsg {
     },
     /// Edit the queued message currently open in the reader.
     EditCurrentOutbox,
+    /// The queued message to edit was encrypted: what is in it, or why it
+    /// could not be decrypted, and whether that was S/MIME.
+    OutboxDecrypted {
+        account_id: u32,
+        id: u32,
+        smime: bool,
+        raw: Result<Vec<u8>, String>,
+    },
     /// Try to send the queued message currently open in the reader.
     SendCurrentOutbox,
     /// Send Later (#145): the half-minute clock that sends due queued mail.
@@ -143,6 +156,8 @@ pub(crate) enum AppMsg {
         account_id: u32,
         text: String,
         connectivity: bool,
+        /// The bar stays down until closed (#802).
+        stays: bool,
     },
     /// An LDAP directory could not be asked (#307), said once per failure.
     DirectoryError(String),
@@ -160,18 +175,26 @@ pub(crate) enum AppMsg {
     // ---- on_calendar (calendar.rs) ----
     /// Show the calendar (sidebar "Calendar" row, #715).
     ShowCalendar,
-    /// A calendar file handed to the app (#767): show the calendar and
-    /// offer to import it.
-    ImportCalendarFile(std::path::PathBuf),
+    /// A calendar file handed to the app (#767), or an attachment's (#804):
+    /// show the calendar and offer to import it.
+    ImportCalendar(crate::ui::calendar_page::Incoming),
     /// What the calendar asks of the rest of the app.
     Calendar(crate::ui::calendar_page::CalendarOutput),
+
+    // ---- on_side_panel (side_panel.rs) ----
     /// Show or hide the calendar's day panel (Ctrl+Shift+D).
     ToggleDayPanel,
-    /// Whether the day panel floats over the panes, there being no room
+    /// Show or hide the task panel (Ctrl+Shift+O, #783).
+    ToggleTaskPanel,
+    /// Whether the side panel floats over the panes, there being no room
     /// to dock it beside them.
-    DayPanelFloat(bool),
-    /// The floating day panel was put away from the panel itself.
-    DayPanelDismissed,
+    SidePanelFloat(bool),
+    /// The floating side panel was put away from the panel itself.
+    SidePanelDismissed,
+    /// What the task panel asks of the rest of the app.
+    Tasks(crate::ui::task_panel::TaskOutput),
+
+    // ---- on_gallery (gallery.rs) ----
     /// Download an attachment the gallery knows of but has never fetched.
     GalleryFetch {
         account_id: u32,
@@ -212,6 +235,9 @@ pub(crate) enum AppMsg {
         name: String,
         path: String,
     },
+    /// A sidebar pick by click or touch: the keyboard goes back to the
+    /// message list.
+    ReclaimListFocus,
 
     // ---- on_sidebar (sidebar.rs) ----
     /// An account section opened or folded in the sidebar.
@@ -494,6 +520,9 @@ pub(crate) enum AppMsg {
     /// Ctrl+Shift+T: the open message's plain text, or its formatted text
     /// (#747).
     TogglePlainText,
+    /// Ctrl+I: load the reader's blocked remote content, as the banner's
+    /// Load does (#785).
+    LoadRemoteContent,
 
     // ---- on_attachments (attachments.rs) ----
     /// Download a specific message's attachments (from a popout window).
@@ -517,6 +546,7 @@ pub(crate) enum AppMsg {
         account_id: u32,
         id: u32,
         index: usize,
+        inner: Option<usize>,
         action: crate::ui::message_view::ChipAction,
     },
     /// An attachment opened from the reader was saved in another app, at this
@@ -793,7 +823,12 @@ pub(crate) enum AppMsg {
     /// Right-click on the sidebar's Contacts row: the external app.
     LaunchGnomeContacts,
     /// Contact editor writes (run on a background thread against EDS).
-    SaveContact { book_uid: String, vcard: String },
+    SaveContact {
+        book_uid: String,
+        /// The card as the editor opened with it.
+        from: String,
+        vcard: String,
+    },
     /// A new contact, into the book picked in the editor (`None`: the
     /// default one).
     CreateContact {
@@ -962,6 +997,9 @@ pub(crate) enum AppMsg {
     CustomizeToolbar,
     /// Settings, at Message List → Columns (#443).
     CustomizeColumns,
+    /// Settings → System with Customize Shortcuts open, from the
+    /// shortcut list (#803).
+    CustomizeShortcuts,
 
     // ---- on_tray (tray.rs) ----
     /// The welcome wizard's first page picked a language: save it and
@@ -974,6 +1012,14 @@ pub(crate) enum AppMsg {
     RestartNow,
     /// Quit was chosen from the tray icon's menu.
     QuitFromTray,
+
+    // ---- on_updates (updates.rs) ----
+    /// Updates of Hylki itself.
+    Updates(super::updates::UpdateMsg),
+
+    // ---- on_old_mail (old_mail.rs) ----
+    /// A folder's old mail going to Trash (#842).
+    OldMail(super::old_mail::OldMailMsg),
     /// "View all unread" was chosen from the tray icon's menu: go to All
     /// Inboxes, or without it to the first inbox holding unread mail.
     TrayViewUnread,
@@ -992,18 +1038,22 @@ pub(crate) enum AppMsg {
     PrintMessage,
     /// A single-key shortcut fired.
     Shortcut(Shortcut),
+    /// A step through the messages read (#824).
+    History(super::read_history::HistoryStep),
     /// The zoom keys in the main window: the inline composer's while it has
     /// the focus and its format zooms, else the message's.
     ZoomKey(i8),
-    /// Ctrl+Shift+A or Ctrl+Shift+C in the main window: the inline
-    /// composer's while it has the focus, else the accounts switch or the
-    /// console.
-    ComposerKey(gtk::gdk::Key),
+    /// The key of the accounts switch, the New Message button or the console
+    /// in the main window: the inline composer's while it has the focus and
+    /// the key is one of its own.
+    ComposerKey(crate::ui::keymap::Command),
     /// Message zoom (Ctrl+ / Ctrl- / Ctrl+0): a step up, a step down, or
     /// back to the default, for this session.
     ZoomMessage(i8),
     /// Ctrl+C while the reader's view does not hold the keyboard.
     CopyReaderSelection,
+    /// Ctrl+T: group the list by conversation, or list messages separately.
+    ToggleThreading,
 
     // ---- on_prefs_reader (prefs_reader.rs) ----
     /// Settings → Reading: the zoom every launch starts at.
@@ -1028,7 +1078,7 @@ pub(crate) enum AppMsg {
     // ---- on_undo (undo.rs) ----
     /// Ctrl+Z: undo the most recent action.
     Undo,
-    /// Ctrl+Shift+Z / Ctrl+Y: put back what undo took away.
+    /// Ctrl+Shift+Z: put back what undo took away.
     Redo,
     /// An undone move landed and the folder has been reloaded: put the
     /// user on the restored messages (by Message-ID).
@@ -1140,6 +1190,8 @@ pub(crate) enum AppMsg {
     ShowSettingsPage(String),
     /// Settings → Calendars' add page for a CalDAV account (#715).
     AddCalendarAccount,
+    /// Its page of the calendars on this computer (#800).
+    ShowLocalCalendars,
     /// Open the settings window on the user's preferred view (the menu entry).
     OpenSettings,
     /// The Settings window showed a category; remembered for reopening.
@@ -1185,24 +1237,50 @@ pub(crate) enum AppMsg {
     },
     /// An mbox file's list window closed.
     FileListClosed(std::path::PathBuf),
-    /// Copy All To… in an mbox file's list, its button at (`x`, `y`).
-    FileListCopyAll {
+    /// Import All… in an mbox file's list, its button at (`x`, `y`).
+    FileListImportAll {
         path: std::path::PathBuf,
         x: f64,
         y: f64,
     },
-    /// Copy messages open from a file into `dest`, with the read and
+
+    // ---- on_mail_import (mail_import.rs) ----
+    /// Import Mail… (#398): the window to choose files and folders in.
+    ImportMail,
+    /// The import window's answer.
+    MailImportChosen(Box<crate::ui::mail_import::ImportRequest>),
+    /// Import messages open from a file into `dest`, with the read and
     /// starred state their file gave them.
-    CopyFilesTo {
+    ImportFilesTo {
         keys: Vec<(u32, u32)>,
         account_id: u32,
         dest: String,
+    },
+    /// A message of the import is read, off the main loop; `None` for one
+    /// its mbox file marks as deleted.
+    ImportRead {
+        token: u64,
+        read: Result<Option<super::mail_import::ReadMail>, String>,
+    },
+    /// Stop Import: what is not imported yet is left alone.
+    StopMailImport,
+    /// An import into On This Computer is done.
+    MailImported {
+        account_id: u32,
+        stored: usize,
+        held: usize,
+        failed: usize,
+        error: Option<String>,
     },
 
     // ---- on_uri_queue (uri_queue.rs) ----
     /// Save the message or conversation open in the reader as a file
     /// (#398), from the command palette.
     SaveAsFileCurrent,
+    /// A save still fetching its messages shows its toast (#398).
+    SaveSlow(u64),
+    /// Cancel on a save's toast (#398).
+    StopSave(u64),
     /// A card's Show Plain Text or Show Formatted Text (#747).
     PlainText {
         message: Box<crate::models::Message>,
@@ -1277,9 +1355,8 @@ pub(crate) enum AppMsg {
     /// A message's Undo Send delay is over, or Send now was asked for it in
     /// the Outbox: it goes to its worker (#434).
     DispatchSend(u64),
-    /// A message's copy is in the Outbox under this id, or could not be
-    /// written there (#678).
-    Journaled { ticket: u64, id: Option<u32> },
+    /// What became of writing a message's copy to the Outbox (#678).
+    Journaled { ticket: u64, written: Written },
     /// Undo on a message still waiting out its delay (#434).
     UndoSend(u64),
     /// The worker is done with a message on its way out (#434).
@@ -1290,6 +1367,12 @@ pub(crate) enum AppMsg {
     /// An account's worker panicked (#684): its sends are kept and it is
     /// started again.
     WorkerStopped { account_id: u32 },
+    /// What a worker said, with the generation of workers it belongs to: a
+    /// worker of an earlier one may serve an account id now another's.
+    FromWorker {
+        generation: u64,
+        msg: Box<AppMsg>,
+    },
     /// A message nothing could keep, back for a composer (#340).
     Unsent {
         account_id: u32,
@@ -1372,6 +1455,7 @@ pub(crate) enum AppMsg {
     ImportGoaAccount(Box<AccountConfig>),
     /// An account was removed in Settings: its secrets and its config go.
     AccountRemoved { email: String },
+<<<<<<< ours
     /// A helper account's helper rotated its session: keep the new one.
     HelperSessionRotated { email: String },
     /// Import mail from another program into On This Computer (#552):
@@ -1380,6 +1464,11 @@ pub(crate) enum AppMsg {
         sources: Vec<std::path::PathBuf>,
         mbox: bool,
     },
+=======
+    /// Import mail from another program into On This Computer (#552), each
+    /// message into the folder it was kept in.
+    ImportLocalMail(Vec<std::path::PathBuf>),
+>>>>>>> theirs
     /// GNOME Online Accounts changed on the session bus. Carries the fresh live
     /// state, already fetched (debounced) on the watcher thread so the GTK main
     /// thread never does D-Bus I/O — re-reconcile against it.
@@ -1396,15 +1485,15 @@ pub(crate) enum AppMsg {
     ExportLogTo(std::path::PathBuf),
 
     // ---- on_filter_run (filter_run.rs) ----
-    /// Run the filter rules over mail that is already in these (account,
-    /// folder) pairs (#198), rather than waiting for the next arrival. An
-    /// empty list means every account's Inbox.
-    ApplyFilters(Vec<(u32, u32)>),
-    /// A manual filter run has waited long enough: report what it managed.
-    FilterRunTimeout,
-    /// The progress dialog of a manual filter run was dismissed: it goes on
-    /// in the background and reports in the status bar instead (#198).
-    FilterRunToBackground,
+    /// Run the filter rules over mail that is already here (#198), rather
+    /// than waiting for the next arrival.
+    ApplyFilters(FilterScope),
+    /// The manual filter run of this number has waited long enough: report
+    /// what it managed.
+    FilterRunTimeout(u64),
+    /// The progress dialog of that run was dismissed: it goes on in the
+    /// background and reports in the status bar instead (#198).
+    FilterRunToBackground(u64),
     /// A folder's load has been to the server and back (#198).
     FolderSynced { account_id: u32, folder_id: u32 },
 
@@ -1436,6 +1525,8 @@ pub(crate) enum AppMsg {
     UnifiedStarredLoaded {
         rows: HashMap<u32, Vec<(String, Message)>>,
     },
+    /// What each account's sent mail answers, and when (#809).
+    ReplyTimesLoaded(crate::ui::message_list::ReplyTimes),
 
     // ---- on_move_tag (move_tag.rs) ----
     /// Put a tag on one message, or take it off (row menu, palette, card).
@@ -1512,6 +1603,16 @@ pub(crate) enum AppMsg {
         y: f64,
         hit: crate::ui::message_view::MenuHit,
         popout: Option<(u32, u32)>,
+    },
+
+    // ---- on_quote_selection (quote_selection.rs) ----
+    /// Quote Selection in a message's menu (#775): an answer to `message`
+    /// that quotes only `html`, the text selected in it.
+    QuoteSelection {
+        quote_in: super::quote_selection::QuoteIn,
+        message: Box<Message>,
+        html: String,
+        window: bool,
     },
 
     // ---- on_prefs_data (prefs_data.rs) ----
@@ -1618,13 +1719,14 @@ pub(crate) enum AppMsg {
     /// or why not.
     RawImported {
         token: u64,
-        result: Result<(), String>,
+        result: Result<crate::worker::Stored, String>,
     },
     /// An encrypted draft decrypted for its editor (the pending sealed
     /// draft's `token`): the message with its protected headers, or why
-    /// it could not be.
+    /// it could not be. `smime`: with that rather than OpenPGP.
     DraftDecrypted {
         token: u64,
+        smime: bool,
         raw: Result<Vec<u8>, String>,
     },
 
@@ -1684,6 +1786,12 @@ pub(crate) enum AppMsg {
         path: String,
         message_id: u32,
         items: Vec<Attachment>,
+    },
+    /// The attachments of a message could not be downloaded.
+    AttachmentsFailed {
+        account_id: u32,
+        path: String,
+        message_id: u32,
     },
     /// A message has attachments that are not on disk yet: fetch them.
     AttachmentsPending {

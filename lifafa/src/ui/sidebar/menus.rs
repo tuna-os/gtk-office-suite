@@ -94,19 +94,7 @@ pub(super) fn folder_menu_items(
     });
     // Rules normally only meet mail arriving in the Inbox; from here they
     // can be held up against whatever is already in this folder (#198).
-    // Not on Drafts, Templates, Junk or Trash: filing mail *out* of those is
-    // never what a rule about incoming mail meant. Nor on Snoozed, whose
-    // mail is on its way back to where it came from.
-    let filterable = !matches!(
-        f.kind,
-        FolderKind::Drafts
-            | FolderKind::Templates
-            | FolderKind::Snoozed
-            | FolderKind::Junk
-            | FolderKind::Trash
-            | FolderKind::Starred
-    );
-    if has_filters && filterable {
+    if has_filters && f.kind.takes_filters() {
         items.push((
             i18n_noop("Apply Filters"),
             CtxAction::ApplyFilters {
@@ -120,6 +108,16 @@ pub(super) fn folder_menu_items(
         items.push((
             i18n_noop("Edit Filter…"),
             CtxAction::EditFilter {
+                account_id: id,
+                path: f.path.clone(),
+            },
+        ));
+    }
+    // Mail past an age of the folder's own goes to Trash (#842).
+    if crate::app::takes_an_age(f.kind) {
+        items.push((
+            i18n_noop("Delete Old Messages…"),
+            CtxAction::DeleteOldMail {
                 account_id: id,
                 path: f.path.clone(),
             },

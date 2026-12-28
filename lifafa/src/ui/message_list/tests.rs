@@ -5,9 +5,9 @@ use super::filters::{QuickFilter, QuickFilterContext, QuickFilters};
 use super::sort::{column_sort, correspondents, message_cmp, text_key_cmp, SortOrder};
 use super::threading::{
     compute_thread_keys, heads_its_row, latest_elsewhere, nested_members, reader_conversation,
-    row_for_reader_key, thread_slot, unasked_threads,
+    row_for_reader_key, row_holding, thread_slot, unasked_threads,
 };
-use super::writers::thread_writers;
+use super::writers::{face_of_other, thread_writers};
 use crate::models::Message;
 use crate::ui::message_row::{
     row_edits, swap_wanted, swipe_progress_px, writers_lines, writers_tip, DaySection, RowData,
@@ -169,7 +169,7 @@ fn a_row_speaks_for_the_reply_filed_in_sent() {
     );
 }
 
-fn msg(id: u32, message_id: &str, references: &str) -> Message {
+pub(super) fn msg(id: u32, message_id: &str, references: &str) -> Message {
     Message {
         id,
         account_id: 1,
@@ -317,6 +317,35 @@ fn a_conversation_names_everyone_who_wrote() {
     let lines = writers_lines(&thread_writers(&six), 800);
     assert_eq!(lines.first().unwrap(), "P0 … P2, P3, P4, P5");
     assert_eq!(lines.last().unwrap(), "P0 … P5");
+}
+
+/// Answering a message leaves the other side's face on the row.
+#[test]
+fn your_reply_does_not_take_over_the_face() {
+    let from = |id, addr: &str, ts| Message {
+        from_name: addr.to_uppercase(),
+        from_addr: addr.into(),
+        timestamp: ts,
+        ..msg(id, "", "")
+    };
+    let own = ["me@example.com".to_string(), "alias@example.com".into()].into();
+    let all = [
+        from(1, "mark@example.com", 10),
+        from(2, "Me@example.com", 20),
+        from(3, "sophie@example.com", 30),
+        from(4, "alias@example.com", 40),
+    ];
+    let face = |msgs: &[Message]| {
+        let last = &msgs.last().unwrap().from_addr;
+        face_of_other(msgs.iter(), last, &own).map(|(_, addr)| addr)
+    };
+    assert_eq!(face(&all[..2]).as_deref(), Some("mark@example.com"));
+    // The latest of several others, as the row had it before you answered.
+    assert_eq!(face(&all).as_deref(), Some("sophie@example.com"));
+    // They wrote last: the row's own way of showing them stands.
+    assert_eq!(face(&all[..3]), None);
+    // Nobody but you.
+    assert_eq!(face(&all[3..]), None);
 }
 
 /// #309: a conversation opens out into its parts in other folders, but
@@ -652,6 +681,38 @@ fn a_hidden_reply_selects_its_conversation_row() {
     assert_eq!(row((1, 9)), Some(1));
     // And one from neither is no row at all.
     assert_eq!(row((1, 42)), None);
+}
+
+/// PR #834: switching conversations on or off finds the open message again,
+/// at its own row or at the row of the conversation that took it in.
+#[test]
+fn the_open_message_is_found_when_conversations_are_switched() {
+    let all = [
+        msg(1, "head@them", ""),
+        msg(2, "reply@them", "head@them"),
+        msg(9, "other@them", ""),
+    ];
+    let threads = compute_thread_keys(&all, &[]);
+    let separate = Default::default();
+
+    // Grouped, the reply has no row of its own: its conversation's is it.
+    let grouped = [&all[2], &all[0]];
+    let at = |key, m| row_holding(key, grouped.into_iter(), m, &threads);
+    assert_eq!(at((1, 2), Some(&all[1])), Some(1));
+    assert_eq!(at((1, 1), Some(&all[0])), Some(1));
+    assert_eq!(at((1, 9), Some(&all[2])), Some(0));
+    // A message the list does not hold is in none of its rows.
+    assert_eq!(at((1, 42), None), None);
+
+    // Opened out, or listed separately, the reply's own row wins.
+    let open = [&all[0], &all[1], &all[2]];
+    let m = Some(&all[1]);
+    assert_eq!(row_holding((1, 2), open.into_iter(), m, &threads), Some(1));
+    assert_eq!(row_holding((1, 2), open.into_iter(), m, &separate), Some(1));
+    // With no conversations, a message without a row is not found at
+    // another's.
+    let without = [&all[0], &all[2]];
+    assert_eq!(row_holding((1, 2), without.into_iter(), m, &separate), None);
 }
 
 /// #435: each day falls under its heading, the boundaries at midnight,

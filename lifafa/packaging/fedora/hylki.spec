@@ -5,14 +5,19 @@
 %global debug_package %{nil}
 
 Name:           hylki
-Version:        2.0.0
+Version:        2.3.2
 Release:        1%{?dist}
+<<<<<<< ours
 Summary:        A clean, fast GNOME-native email client
 # The Tuta helper, /usr/bin/hylki-tuta (tuta-helper from tuta-unofficial-sdk,
 # staged under that name), is GPL-3.0-or-later. So is the Proton
 # helper, /usr/bin/hylki-proton, which links Go modules under MIT, BSD-2-Clause
 # and BSD-3-Clause.
 License:        AGPL-3.0-or-later AND GPL-3.0-or-later AND MIT AND BSD-2-Clause AND BSD-3-Clause
+=======
+Summary:        A GNOME-native email client
+License:        AGPL-3.0-or-later
+>>>>>>> theirs
 URL:            https://hylki.hyprlab.co
 Source0:        %{name}-%{version}-bin.tar
 
@@ -21,9 +26,14 @@ Recommends:     gnome-keyring
 # The GNOME Files right-click entry (Settings -> System -> GNOME Files) is
 # a Python extension; this is the loader Files needs for it.
 Recommends:     nautilus-python
+<<<<<<< ours
 # Dictating a quick reply (#3040) records through autoaudiosrc and the
 # PulseAudio source, which are GStreamer plugins no linked library names.
 Recommends:     gstreamer1-plugins-good
+=======
+# S/MIME mail is read, signed and encrypted through gpgsm, a package of its own.
+Recommends:     gnupg2-smime
+>>>>>>> theirs
 
 # Renamed from "veem" in 1.6.0 and from "vireo" in 1.35.0 — upgrades
 # replace the old package; user data carries over on first start.

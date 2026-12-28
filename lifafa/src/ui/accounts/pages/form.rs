@@ -68,6 +68,9 @@ pub(in crate::ui::accounts) struct EditorForm {
     pub(in crate::ui::accounts) mode_picture_btn: gtk::ToggleButton,
     pub(in crate::ui::accounts) emoji_row: adw::ActionRow,
     pub(in crate::ui::accounts) emoji_clear_btn: gtk::Button,
+    /// Whether the emoji shown is in one color, `None` with no emoji: the
+    /// look its chooser opens on (#821).
+    pub(in crate::ui::accounts) emoji_style: std::rc::Rc<std::cell::Cell<Option<bool>>>,
     pub(in crate::ui::accounts) picture_row: adw::ActionRow,
     pub(in crate::ui::accounts) avatar_clear_btn: gtk::Button,
     pub(in crate::ui::accounts) aliases_group: adw::PreferencesGroup,
@@ -76,6 +79,7 @@ pub(in crate::ui::accounts) struct EditorForm {
     pub(in crate::ui::accounts) syncing_group: adw::PreferencesGroup,
     pub(in crate::ui::accounts) openpgp_group: adw::PreferencesGroup,
     pub(in crate::ui::accounts) smime_group: adw::PreferencesGroup,
+    pub(in crate::ui::accounts) smime_directory_group: adw::PreferencesGroup,
     pub(in crate::ui::accounts) sig_choice_row: adw::ComboRow,
     pub(in crate::ui::accounts) sig_name_row: adw::EntryRow,
     pub(in crate::ui::accounts) sig_sender_row: adw::EntryRow,
@@ -109,14 +113,20 @@ pub(in crate::ui::accounts) struct EditorForm {
     pub(in crate::ui::accounts) hidden_empty: gtk::Label,
     pub(in crate::ui::accounts) pgp_key_row: adw::ComboRow,
     pub(in crate::ui::accounts) sign_default_row: adw::SwitchRow,
+    pub(in crate::ui::accounts) encrypt_with_keys_row: adw::SwitchRow,
     pub(in crate::ui::accounts) hide_subject_row: adw::SwitchRow,
     pub(in crate::ui::accounts) tuta_group: adw::PreferencesGroup,
     pub(in crate::ui::accounts) confidential_default_row: adw::SwitchRow,
     pub(in crate::ui::accounts) autocrypt_row: adw::SwitchRow,
     pub(in crate::ui::accounts) autocrypt_mutual_row: adw::SwitchRow,
     pub(in crate::ui::accounts) smime_sign_row: adw::SwitchRow,
+<<<<<<< ours
     pub(in crate::ui::accounts) smime_certificate_row: adw::ActionRow,
     pub(in crate::ui::accounts) smime_import_button: gtk::Button,
+=======
+    pub(in crate::ui::accounts) smime_encrypt_row: adw::SwitchRow,
+    pub(in crate::ui::accounts) smime_directory_row: adw::EntryRow,
+>>>>>>> theirs
     pub(in crate::ui::accounts) keyring_note: gtk::Label,
 }
 
@@ -860,6 +870,7 @@ impl EditorForm {
         preferences_group_29.set_title(&i18n("Special Folders"));
         preferences_group_29.set_description(Some(
                         i18n("Follows the server’s own markings unless you pick a folder. Nothing already on the server moves.").as_str()
+<<<<<<< ours
                     ));
         let folder_sent_row = adw::ComboRow::default();
         folder_sent_row.set_title(&i18n("Sent"));
@@ -893,6 +904,100 @@ impl EditorForm {
                     .input_sender()
                     .emit(AccountsInput::SetServerSavesSent(row.is_active()));
             });
+=======
+                    ),
+
+                    #[name = "folder_sent_row"]
+                    adw::ComboRow { set_title: &i18n("Sent") },
+                    #[name = "folder_sent_copy_row"]
+                    adw::ComboRow {
+                        set_title: &i18n("Save a copy of sent mail in"),
+                        set_subtitle: &i18n(SENT_COPY_HINT),
+                    },
+                    // Replies beside what they answer (#468), as
+                    // Evolution offers. Microsoft 365 files its
+                    // own copy and POP3 has no folders, so the
+                    // row is for IMAP and JMAP only.
+                    #[name = "reply_copies_row"]
+                    adw::ComboRow {
+                        set_title: &i18n("Save a copy of replies in"),
+                        set_subtitle: &i18n(REPLY_COPIES_HINT),
+                    },
+                    // Gmail files a copy of anything sent through
+                    // its SMTP, so Hylki's append makes a second
+                    // one. Off by default: a server that does not
+                    // do it, paired with a Hylki that has stopped
+                    // appending, keeps no sent mail at all.
+                    #[name = "server_saves_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Server saves its own copy of sent mail"),
+                        set_subtitle: &i18n("For Gmail and others that file sent mail themselves."),
+                        connect_active_notify[sender] => move |row| {
+                            sender.input_sender().emit(AccountsInput::SetServerSavesSent(row.is_active()));
+                        },
+                    },
+                    #[name = "folder_drafts_row"]
+                    adw::ComboRow { set_title: &i18n("Drafts") },
+                    // Nothing on a server marks a Templates folder
+                    // (#360): one called Templates is found, any
+                    // other is pointed at here.
+                    #[name = "folder_templates_row"]
+                    adw::ComboRow { set_title: &i18n("Templates") },
+                    #[name = "folder_trash_row"]
+                    adw::ComboRow { set_title: &i18n("Trash") },
+                    #[name = "folder_junk_row"]
+                    adw::ComboRow { set_title: &i18n("Junk") },
+                    #[name = "folder_archive_row"]
+                    adw::ComboRow { set_title: &i18n("Archive") },
+                    // Snoozed mail waits here (#527), found by name
+                    // like Templates.
+                    #[name = "folder_snoozed_row"]
+                    adw::ComboRow { set_title: &i18n("Snoozed") },
+                },
+
+                // Hidden folders (#239): what "Hide Folder" in the
+                // sidebar took out of sight, each with the way back.
+                #[name = "hidden_group"]
+                adw::PreferencesGroup {
+                    set_title: &i18n("Hidden Folders"),
+                    set_description: Some(
+                        i18n("Hidden folders are not synced. Hide one from its right-click menu in the sidebar.").as_str()
+                    ),
+                    #[name = "hidden_list"]
+                    gtk::ListBox {
+                        add_css_class: "boxed-list",
+                        set_selection_mode: gtk::SelectionMode::None,
+                    },
+                    #[name = "hidden_empty"]
+                    gtk::Label {
+                        set_label: &i18n("No hidden folders."),
+                        add_css_class: "dim-label",
+                        set_xalign: 0.0,
+                    },
+                },
+
+                // OpenPGP and S/MIME, built in `encryption`.
+                add: &encryption.openpgp_group,
+                add: &encryption.smime_group,
+                add: &encryption.smime_directory_group,
+
+                // For a GOA-imported account this removes it from
+                // Hylki only — it stays in GNOME Online Accounts and
+                // returns to the import list.
+                add = &adw::PreferencesGroup {
+                    // Not for a GNOME Online Account: GNOME holds its
+                    // sign-in, and Google and Microsoft have no password.
+                    #[name = "keyring_note"]
+                    gtk::Label {
+                        set_wrap: true,
+                        set_xalign: 0.0,
+                        add_css_class: "dim-label",
+                        add_css_class: "caption",
+                        set_label: &i18n("Your password is kept in the system keyring, never in plain text."),
+                    },
+                },
+            }
+>>>>>>> theirs
         }
         preferences_group_29.add(&server_saves_row);
         let folder_drafts_row = adw::ComboRow::default();
@@ -974,9 +1079,15 @@ impl EditorForm {
         // emoji there is, and held about 190 MB from the moment the Settings
         // window was built, whether or not anyone opened it.
         let emoji_sender = sender.input_sender().clone();
-        crate::ui::emoji::lazy_button(&emoji_btn, move |emoji| {
-            emoji_sender.emit(AccountsInput::SetEmoji(emoji.to_string()));
-        });
+        let style_sender = sender.input_sender().clone();
+        let emoji_style = std::rc::Rc::new(std::cell::Cell::new(None));
+        let shown_style = emoji_style.clone();
+        crate::ui::emoji::lazy_button(
+            &emoji_btn,
+            move || shown_style.get(),
+            move |emoji| emoji_sender.emit(AccountsInput::SetEmoji(emoji.to_string())),
+            move |one| style_sender.emit(AccountsInput::SetEmojiStyle(one)),
+        );
         Self {
             page,
             provider_mark,
@@ -1028,6 +1139,7 @@ impl EditorForm {
             mode_picture_btn,
             emoji_row,
             emoji_clear_btn,
+            emoji_style,
             picture_row,
             avatar_clear_btn,
             aliases_group,
@@ -1036,6 +1148,7 @@ impl EditorForm {
             syncing_group,
             openpgp_group: encryption.openpgp_group,
             smime_group: encryption.smime_group,
+            smime_directory_group: encryption.smime_directory_group,
             sig_choice_row,
             sig_name_row,
             sig_sender_row,
@@ -1069,14 +1182,20 @@ impl EditorForm {
             hidden_empty,
             pgp_key_row: encryption.pgp_key_row,
             sign_default_row: encryption.sign_default_row,
+            encrypt_with_keys_row: encryption.encrypt_with_keys_row,
             hide_subject_row: encryption.hide_subject_row,
             autocrypt_row: encryption.autocrypt_row,
             autocrypt_mutual_row: encryption.autocrypt_mutual_row,
             smime_sign_row: encryption.smime_sign_row,
+<<<<<<< ours
             smime_certificate_row: encryption.smime_certificate_row,
             smime_import_button: encryption.smime_import_button,
             tuta_group,
             confidential_default_row,
+=======
+            smime_encrypt_row: encryption.smime_encrypt_row,
+            smime_directory_row: encryption.smime_directory_row,
+>>>>>>> theirs
             keyring_note,
         }
     }

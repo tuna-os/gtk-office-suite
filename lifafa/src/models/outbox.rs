@@ -35,9 +35,17 @@ pub(crate) struct OutboxItem {
     /// The Message-ID of the message a forward forwards, to mark once it
     /// goes (#454); a reply's original is in its own In-Reply-To.
     pub(crate) forwards: String,
+<<<<<<< ours
     /// How a Tuta account sends it, as the composer chose; the default for
     /// every other account. Never holds a password.
     pub(crate) delivery: super::TutaDelivery,
+=======
+    /// The copy to file in Sent, when it is not `raw` (#847).
+    pub(crate) sent_raw: Option<Vec<u8>>,
+    /// This is a Bcc recipient's own copy of the message with this id,
+    /// which has gone: nothing is filed in Sent for it.
+    pub(crate) bcc_of: Option<u32>,
+>>>>>>> theirs
     /// Set only for a message still on its way out (#434), never stored:
     /// what it is doing ("Sending…"), shown instead of how long it waited.
     pub(crate) status: String,
@@ -137,7 +145,10 @@ impl OutboxItem {
                     n => format!(" · {n} attempts"),
                 };
                 let reason = if self.last_error.trim().is_empty() {
-                    self.preview.trim().to_string()
+                    match self.preview.trim() {
+                        p if crate::models::preview_is_encrypted(p) => i18n("Encrypted message"),
+                        p => p.to_string(),
+                    }
                 } else {
                     self.last_error
                         .trim_start_matches(SEND_UNCERTAIN_MARK)
@@ -171,6 +182,7 @@ impl OutboxItem {
 
 /// Folder id for the Outbox's synthetic rows. Real folders are numbered from 1
 /// by the worker, so this can't collide.
+<<<<<<< ours
 pub(super) const OUTBOX_FOLDER_ID: u32 = u32::MAX;
 
 // Fork-only modules, declared here so that models.rs and message.rs stay
@@ -179,3 +191,6 @@ mod tuta_delivery;
 mod tuta_key;
 pub(crate) use tuta_delivery::*;
 pub(crate) use tuta_key::*;
+=======
+pub(crate) const OUTBOX_FOLDER_ID: u32 = u32::MAX;
+>>>>>>> theirs

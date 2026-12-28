@@ -1,7 +1,8 @@
 //! Each recipient's OpenPGP key, on their pill (Autocrypt Level 1's
 //! recommendation, plus keys from the user's keyring and WKD): looked up in
 //! the background once the recipients stop changing, and Encrypt turned on
-//! when every recipient and the account agree to it.
+//! when every recipient and the account agree to it, or when every
+//! recipient has a key and the account asks for that (#759).
 
 use super::messages::ComposeInput;
 use super::Compose;
@@ -37,6 +38,10 @@ fn badge_for(status: &KeyStatus, encrypting: bool) -> KeyBadge {
             class: if encrypting { "key-missing" } else { "key-none" },
             tooltip: i18n("No OpenPGP key: mail to this recipient cannot be encrypted."),
         },
+        Some(KeySource::Unconfirmed) => found(
+            "key-weak",
+            i18n("OpenPGP key from their mail (Autocrypt), not yet confirmed as theirs."),
+        ),
         Some(_) if status.recommendation == Recommendation::Discourage => found(
             "key-weak",
             i18n("OpenPGP key from older mail: their recent mail came without it, so they may no longer read encrypted mail."),
@@ -168,6 +173,16 @@ fn look_up(job: Lookup, out: relm4::Sender<ComposeInput>) {
     }
 }
 
+/// A key to encrypt to that is worth turning Encrypt on for: not one
+/// passed on in someone else's mail, not confirmed as theirs, nor one their
+/// recent mail dropped.
+fn has_key(status: &KeyStatus) -> bool {
+    matches!(
+        status.source,
+        Some(KeySource::Keyring | KeySource::Autocrypt | KeySource::Wkd | KeySource::Keyserver)
+    ) && status.recommendation != Recommendation::Discourage
+}
+
 impl Compose {
     /// Handles [`ComposeInput::RecipientsChanged`]: the badges known
     /// already go on new pills at once, and a lookup is due once the
@@ -179,7 +194,11 @@ impl Compose {
     ) {
         self.key_generation += 1;
         self.show_key_badges(widgets);
-        if !crate::mail::pgp::available() && std::env::var_os("HYLKI_DEMO").is_none() {
+        if !crate::mail::pgp::available()
+            && !self.smime.encrypt
+            && !self.encrypts_when_possible(widgets)
+            && std::env::var_os("HYLKI_DEMO").is_none()
+        {
             return;
         }
         let generation = self.key_generation;
@@ -190,7 +209,7 @@ impl Compose {
     }
 
     /// The recipients of every field, lowercased, To first.
-    fn recipient_addresses(widgets: &ComposeWidgets) -> Vec<String> {
+    pub(super) fn recipient_addresses(widgets: &ComposeWidgets) -> Vec<String> {
         let mut addrs: Vec<String> = Vec::new();
         for row in [&widgets.to_row, &widgets.cc_row, &widgets.bcc_row] {
             for a in row.addresses() {
@@ -216,6 +235,14 @@ impl Compose {
         if addrs.is_empty() {
             return;
         }
+        let follows = self.encrypts_when_possible(widgets);
+        if self.smime.encrypt || follows {
+            self.look_up_certificates(generation, addrs.clone(), widgets, sender);
+            // OpenPGP goes first when both would do.
+            if !follows || !crate::mail::pgp::available() {
+                return;
+            }
+        }
         let idx = widgets.from_row.selected() as usize;
         let Some(account) = self.accounts.get(idx) else {
             return;
@@ -237,20 +264,29 @@ impl Compose {
 
     /// Handles [`ComposeInput::KeysFound`]: the badges, and Encrypt turned
     /// on when Autocrypt recommends it for every recipient (which takes
-    /// both sides preferring it) and the user has not chosen otherwise.
+    /// both sides preferring it), or when the account encrypts whenever
+    /// every recipient has a key (#759). Encrypt that came on this way goes
+    /// off again when that stops being true; one the user set stays.
     pub(super) fn on_keys_found(
         &mut self,
         generation: u64,
         badges: bool,
         statuses: Vec<KeyStatus>,
         widgets: &ComposeWidgets,
+        sender: &ComponentSender<Self>,
     ) {
         self.key_badges = badges;
         for s in statuses {
             self.key_statuses.insert(s.addr.clone(), s);
         }
         self.show_key_badges(widgets);
-        if generation != self.key_generation || self.encrypt_touched || self.encrypt || !badges {
+        if generation != self.key_generation || self.encrypt_touched {
+            return;
+        }
+        if self.encrypt && self.auto_encrypt.is_none() {
+            return;
+        }
+        if self.smime.encrypt && !self.smime.follows {
             return;
         }
         let current: Option<Vec<KeyStatus>> = Self::recipient_addresses(widgets)
@@ -260,14 +296,38 @@ impl Compose {
         let Some(current) = current else {
             return;
         };
-        if crate::mail::pgp::discovery::overall(&current) == Recommendation::Encrypt {
+        let idx = widgets.from_row.selected() as usize;
+        let with_keys = self
+            .accounts
+            .get(idx)
+            .is_some_and(|a| a.encrypt_with_keys);
+        let wanted = badges
+            && (crate::mail::pgp::discovery::overall(&current) == Recommendation::Encrypt
+                || (with_keys && current.iter().all(has_key)));
+        if wanted && !self.encrypt {
+            if self.smime.encrypt {
+                self.set_smime_encrypt(false, widgets, sender);
+            }
+            self.auto_encrypt = Some(self.sign);
             self.encrypt_expected = Some(true);
             widgets.encrypt_btn.set_active(true);
+        } else if !wanted && self.encrypt {
+            let signed_before = self.auto_encrypt.take().unwrap_or(true);
+            self.encrypt_expected = Some(false);
+            widgets.encrypt_btn.set_active(false);
+            if !signed_before && self.sign {
+                self.sign_expected = Some(false);
+                widgets.sign_btn.set_active(false);
+            }
         }
     }
 
     /// Put each recipient's badge on their pill, from what is known.
     pub(super) fn show_key_badges(&self, widgets: &ComposeWidgets) {
+        if self.smime.encrypt {
+            self.show_certificate_badges(widgets);
+            return;
+        }
         let badge = |addr: &str| -> Option<KeyBadge> {
             if !self.key_badges {
                 return None;

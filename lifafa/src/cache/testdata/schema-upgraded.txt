@@ -1,4 +1,4 @@
-user_version 25
+user_version 28
 
 table account_owner
 CREATE TABLE account_owner (
@@ -102,6 +102,15 @@ CREATE TABLE draft_copies (
     PRIMARY KEY (account_id, folder_path, uid)
 )
 
+table filed_mail
+CREATE TABLE filed_mail (
+    account_id  INTEGER NOT NULL,
+    folder_path TEXT    NOT NULL,
+    uid         INTEGER NOT NULL,
+    seen_at     INTEGER NOT NULL,
+    PRIMARY KEY (account_id, folder_path, uid)
+)
+
 table folders
 CREATE TABLE folders (
     account_id INTEGER NOT NULL,
@@ -199,7 +208,11 @@ CREATE TABLE outbox (
     queued_at   INTEGER NOT NULL,
     attempts    INTEGER NOT NULL DEFAULT 0,
     last_error  TEXT    NOT NULL DEFAULT ''
+<<<<<<< ours
 , send_at INTEGER, forwards TEXT NOT NULL DEFAULT '', delivery TEXT NOT NULL DEFAULT '')
+=======
+, send_at INTEGER, forwards TEXT NOT NULL DEFAULT '', sent_raw BLOB, bcc_of INTEGER)
+>>>>>>> theirs
 
 table pgp_peers
 CREATE TABLE pgp_peers (
@@ -214,7 +227,10 @@ CREATE TABLE pgp_peers (
     gossip_digest       TEXT    NOT NULL DEFAULT '',
     found_key           TEXT    NOT NULL DEFAULT '',
     found_by            TEXT    NOT NULL DEFAULT '',
-    found_checked       INTEGER NOT NULL DEFAULT 0
+    found_checked       INTEGER NOT NULL DEFAULT 0,
+    -- The Autocrypt key was learned before v28 and not seen since in mail a
+    -- known server checked.
+    unconfirmed         INTEGER NOT NULL DEFAULT 0
 )
 
 table refs_repair
@@ -241,6 +257,7 @@ CREATE TABLE sender_checks (
     receipt     TEXT NOT NULL DEFAULT '',
     authority   TEXT,
     from_domain TEXT NOT NULL DEFAULT '',
+    smime       TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (account_id, folder_path, uid)
 )
 
@@ -275,6 +292,9 @@ index sqlite_autoindex_bodies_1
 
 
 index sqlite_autoindex_draft_copies_1
+
+
+index sqlite_autoindex_filed_mail_1
 
 
 index sqlite_autoindex_folders_1

@@ -49,8 +49,9 @@ mod types;
 use cloud::not_signed_in;
 pub(crate) use format::forget_zoom;
 use format::{markdown_body, session_zoom, theme_switch, zoom_chip, SHOWCASE_PLAIN_LOG};
-use host::{fold_on_first_map, pgp_tooltip, set_toggle_icon, size_for_host, COMPOSE_MIN_WIDTH};
-pub(crate) use keys::composer_key;
+use host::{fold_on_first_map, set_toggle_icon, size_for_host, COMPOSE_MIN_WIDTH};
+pub(crate) use keys::{composer_key, BodyEdit};
+pub(crate) use merge_fields::FieldTarget;
 pub(crate) use messages::{ComposeInput, ComposeOutput};
 pub(crate) use model::Compose;
 use send::{pick_send_time, start_autosave};
@@ -59,7 +60,7 @@ use showcase::showcase_hooks;
 pub(crate) use signature::sig_html;
 use subject::wire_subject;
 use suggest::{load_suggestions, wire_recipient_rows};
-pub(crate) use types::{ComposeAccount, ComposeInit, ComposePrefill, Original};
+pub(crate) use types::{ComposeAccount, ComposeInit, ComposePrefill, Field, Original};
 
 /// The composer's widgets: the ones the rest of the module reaches by field,
 /// and the ones that follow the model, which `apply` sets from it at build and
@@ -542,8 +543,353 @@ impl Component for Compose {
         adw::BreakpointBin::new()
     }
 
+<<<<<<< ours
     fn update_view(&self, widgets: &mut Self::Widgets, _sender: ComponentSender<Self>) {
         widgets.apply(self);
+=======
+    view! {
+        // Host-agnostic root: the same pane is shown inline (in a reader Revealer)
+        // or set as the content of an app-owned window. Hosting/close is the app's
+        // job (see ComposeOutput::ToggleWindow / Close).
+        adw::BreakpointBin {
+            // The floor the pane can shrink to (inline in a narrow reader,
+            // or a small window): below the measured full-toolbar width the
+            // breakpoint set in `init` folds the actions into the ⋯ menu.
+            set_size_request: (COMPOSE_MIN_WIDTH, 200),
+
+            // The overlay carries the drop surfaces shown while files are
+            // dragged over the composer (drop_zones.rs).
+            #[wrap(Some)]
+            #[name = "drop_overlay"]
+            set_child = &gtk::Overlay {
+                #[wrap(Some)]
+                #[name = "toolbar_root"]
+                set_child = &adw::ToolbarView {
+                    #[name = "header"]
+                    add_top_bar = &adw::HeaderBar {
+                        add_css_class: "compose-toolbar",
+                        set_show_start_title_buttons: false,
+                        set_show_end_title_buttons: false,
+                        // No "Hylki" branding on the compose bar.
+                        #[wrap(Some)]
+                        set_title_widget = &gtk::Label {
+                            set_label: "",
+                        },
+
+                        pack_start = &gtk::Button {
+                            set_label: &i18n("Cancel"),
+                            connect_clicked => ComposeInput::Cancel,
+                        },
+                        // Save Draft stays, label and all, however narrow the
+                        // pane: it is the one action worth a click in a hurry.
+                        // Save as Template (#360) beside it, as Send Later
+                        // is beside Send; a template being edited has the
+                        // one way to be saved.
+                        pack_start = &gtk::Box {
+                            add_css_class: "linked",
+                            gtk::Button {
+                                set_label: &if model.template { i18n("Save Template") } else { i18n("Save Draft") },
+                                set_tooltip_text: Some(
+                                    if model.template { i18n("Save to Templates") } else { i18n("Save to Drafts") }.as_str()
+                                ),
+                                connect_clicked => ComposeInput::SaveDraft,
+                            },
+                            #[name = "save_menu_btn"]
+                            gtk::MenuButton {
+                                set_icon_name: "pan-down-symbolic",
+                                set_tooltip_text: Some(i18n("More ways to save").as_str()),
+                                set_can_focus: false,
+                                set_visible: !model.template,
+                                #[wrap(Some)]
+                                set_popover = &gtk::Popover {
+                                    gtk::Box {
+                                        set_orientation: gtk::Orientation::Vertical,
+                                        add_css_class: "context-menu-list",
+                                        gtk::Button {
+                                            add_css_class: "flat",
+                                            add_css_class: "context-menu-item",
+                                            set_halign: gtk::Align::Fill,
+                                            set_tooltip_text: Some(i18n("Keep a copy in Templates to start new messages from").as_str()),
+                                            #[wrap(Some)]
+                                            set_child = &gtk::Label { set_label: &i18n("Save as Template"), set_halign: gtk::Align::Start },
+                                            connect_clicked[sender] => move |b| {
+                                                crate::ui::context_menu::dismiss(b);
+                                                sender.input_sender().emit(ComposeInput::SaveAsTemplate);
+                                            },
+                                        },
+                                        // Only while editing an existing draft: the
+                                        // message is moved to Trash, not saved, and
+                                        // the editor closes.
+                                        gtk::Button {
+                                            add_css_class: "flat",
+                                            add_css_class: "context-menu-item",
+                                            set_halign: gtk::Align::Fill,
+                                            set_tooltip_text: Some(i18n("Move this draft to Trash").as_str()),
+                                            #[watch]
+                                            set_visible: model.draft_origin.is_some(),
+                                            #[wrap(Some)]
+                                            set_child = &gtk::Label { set_label: &i18n("Delete Draft"), set_halign: gtk::Align::Start },
+                                            connect_clicked[sender] => move |b| {
+                                                crate::ui::context_menu::dismiss(b);
+                                                sender.input_sender().emit(ComposeInput::DeleteDraft);
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                        // Send, with Send Later beside it (#145): presets, or a
+                        // date and time of your own.
+                        pack_end = &gtk::Box {
+                            add_css_class: "linked",
+                            add_css_class: "send-split",
+                            gtk::Button {
+                                #[watch]
+                                set_label: &if model.send_at.is_some() { i18n("Schedule") } else { i18n("Send") },
+                                add_css_class: "suggested-action",
+                                #[watch]
+                                set_sensitive: !model.smime.checking,
+                                connect_clicked => ComposeInput::Send,
+                            },
+                            // A floating divider, not a seam: the box paints the
+                            // accent behind it so the two read as one control.
+                            gtk::Separator {
+                                set_orientation: gtk::Orientation::Vertical,
+                            },
+                            #[name = "send_menu_btn"]
+                            gtk::MenuButton {
+                                set_icon_name: "pan-down-symbolic",
+                                add_css_class: "suggested-action",
+                                set_tooltip_text: Some(i18n("Send options").as_str()),
+                                set_can_focus: false,
+                                set_popover: Some(&send_menu),
+                            },
+                        },
+                        // The folded toolbar (narrow pane): every action that is
+                        // not Cancel or Send lives in this menu.
+                        #[name = "overflow_btn"]
+                        pack_end = &gtk::Button {
+                            set_icon_name: "view-more-horizontal-symbolic",
+                            set_tooltip_text: Some(i18n("Actions").as_str()),
+                            #[watch]
+                            set_visible: model.narrow,
+                            connect_clicked => ComposeInput::OverflowMenu,
+                        },
+                        // In place of OpenPGP's while S/MIME encrypts (#847).
+                        pack_end = &gtk::Button {
+                            set_icon_name: "channel-secure-symbolic",
+                            add_css_class: "smime-on",
+                            #[watch]
+                            set_tooltip_text: Some(&model.smime.tooltip()),
+                            #[watch]
+                            set_visible: model.smime.encrypt && !model.narrow,
+                            connect_clicked[send_menu] => move |_| send_menu.popup(),
+                        },
+                        // OpenPGP (#133): only offered where a gpg exists.
+                        #[name = "encrypt_btn"]
+                        pack_end = &gtk::ToggleButton {
+                            set_icon_name: "channel-secure-symbolic",
+                            add_css_class: "pgp-toggle",
+                            #[watch]
+                            set_tooltip_text: Some(&model.pgp_button_tooltip(&i18n("Encrypt with OpenPGP to every recipient’s key"), model.encrypt)),
+                            #[watch]
+                            set_visible: model.pgp_buttons_shown(),
+                            connect_toggled[sender] => move |b| {
+                                sender.input_sender().emit(ComposeInput::ToggleEncrypt(b.is_active()));
+                            },
+                        },
+                        #[name = "sign_btn"]
+                        pack_end = &gtk::ToggleButton {
+                            set_icon_name: "security-high-symbolic",
+                            add_css_class: "pgp-toggle",
+                            #[watch]
+                            set_tooltip_text: Some(&model.pgp_button_tooltip(&i18n("Sign with your OpenPGP key"), model.sign)),
+                            #[watch]
+                            set_visible: model.pgp_buttons_shown(),
+                            connect_toggled[sender] => move |b| {
+                                sender.input_sender().emit(ComposeInput::ToggleSign(b.is_active()));
+                            },
+                        },
+                        pack_end = &gtk::Button {
+                            set_icon_name: "mail-attachment-symbolic",
+                            set_tooltip_text: Some(i18n("Attach files").as_str()),
+                            #[watch]
+                            set_visible: !model.narrow,
+                            connect_clicked => ComposeInput::AttachFiles,
+                        },
+                        // Cloud attachments (#144): only with an account set up.
+                        pack_end = &gtk::Button {
+                            set_icon_name: "cloud-symbolic",
+                            set_tooltip_text: Some(i18n("Upload to cloud storage and share a link").as_str()),
+                            #[watch]
+                            set_visible: !model.cloud_accounts.is_empty() && !model.narrow,
+                            #[watch]
+                            set_sensitive: model.cloud_busy == 0,
+                            connect_clicked => ComposeInput::CloudAttach,
+                        },
+                        pack_end = &gtk::Button {
+                            set_icon_name: "x-office-address-book-symbolic",
+                            set_tooltip_text: Some(i18n("Open Contacts").as_str()),
+                            #[watch]
+                            set_visible: !model.narrow,
+                            connect_clicked => ComposeInput::OpenContacts,
+                        },
+                        // Promote inline reply → window, or collapse window → inline.
+                        // Icon set in `init` and on SetWindowed.
+                        #[name = "toggle_btn"]
+                        pack_end = &gtk::Button {
+                            set_tooltip_text: Some(i18n("Open in window").as_str()),
+                            #[watch]
+                            set_visible: model.can_toggle && !model.narrow,
+                            connect_clicked => ComposeInput::ToggleWindowed,
+                        },
+                        // The compact reply's From/To/Subject rows (#154): folded
+                        // away by default, one press brings them back.
+                        #[name = "fields_btn"]
+                        pack_end = &gtk::ToggleButton {
+                            set_icon_name: "pan-down-symbolic",
+                            add_css_class: "fields-chevron",
+                            set_tooltip_text: Some(i18n("Show From, To and Subject").as_str()),
+                            set_can_focus: false,
+                            #[watch]
+                            set_visible: model.compact && !model.windowed,
+                            connect_toggled[sender] => move |b| {
+                                sender.input_sender().emit(ComposeInput::ShowFields(b.is_active()));
+                            },
+                        },
+                    },
+                    // Send Later (#145): says when a scheduled message goes, with a
+                    // way back to sending at once.
+                    add_top_bar = &gtk::Box {
+                        add_css_class: "schedule-bar",
+                        set_spacing: 8,
+                        set_margin_start: 12,
+                        set_margin_end: 12,
+                        set_margin_top: 4,
+                        set_margin_bottom: 4,
+                        #[watch]
+                        set_visible: model.send_at.is_some(),
+                        gtk::Image { set_icon_name: Some("alarm-symbolic") },
+                        gtk::Label {
+                            set_hexpand: true,
+                            set_halign: gtk::Align::Start,
+                            set_ellipsize: gtk::pango::EllipsizeMode::End,
+                            #[watch]
+                            set_label: &model.send_at.map(|t| i18n_f("Scheduled for {when}", &[("when", &crate::datefmt::date_time(t))])).unwrap_or_default(),
+                        },
+                        gtk::Button {
+                            add_css_class: "flat",
+                            set_label: &i18n("Send Now"),
+                            connect_clicked => ComposeInput::ClearSendAt,
+                        },
+                    },
+                    // Cloud attachments (#144): the download passwords, which
+                    // stay out of the message and go to the recipient some other way.
+                    add_top_bar = &gtk::Box {
+                        set_spacing: 8,
+                        set_margin_start: 12,
+                        set_margin_end: 12,
+                        set_margin_top: 4,
+                        set_margin_bottom: 4,
+                        #[watch]
+                        set_visible: !model.cloud_passwords.is_empty(),
+                        gtk::Image { set_icon_name: Some("dialog-password-symbolic") },
+                        gtk::Label {
+                            set_hexpand: true,
+                            set_halign: gtk::Align::Start,
+                            set_wrap: true,
+                            set_selectable: true,
+                            #[watch]
+                            set_label: &model.cloud_passwords.iter().map(|(n, p)| i18n_f("Download password for {name}: {password}", &[("name", n), ("password", p)])).collect::<Vec<_>>().join("\n"),
+                        },
+                        gtk::Button {
+                            add_css_class: "flat",
+                            set_label: &i18n("Copy"),
+                            connect_clicked => ComposeInput::CopyCloudPasswords,
+                        },
+                    },
+
+                    #[wrap(Some)]
+                    set_content = &gtk::Box {
+                        set_orientation: gtk::Orientation::Vertical,
+                        set_spacing: 12,
+                        add_css_class: "compose-pane",
+
+                        // From and To are always offered, inline included — a
+                        // forward is unaddressable without To (#25, #52). Cc, Bcc,
+                        // and (for replies/forwards) the prefilled Subject wait
+                        // behind the To row's "More" button; per-row visibility is
+                        // set in `init`.
+                        #[name = "fields_list"]
+                        gtk::ListBox {
+                            add_css_class: "boxed-list",
+                            add_css_class: "compose-fields",
+                            set_selection_mode: gtk::SelectionMode::None,
+
+                            #[name = "from_row"]
+                            adw::ComboRow {
+                                set_title: &i18n("From"),
+                                connect_selected_notify => ComposeInput::AccountChanged,
+                            },
+                            // The From as text (#347): any name and address,
+                            // sent through the account chosen above.
+                            #[name = "custom_from_row"]
+                            adw::EntryRow {
+                                set_title: &i18n("From"),
+                                set_input_purpose: gtk::InputPurpose::Email,
+                                set_visible: false,
+                            },
+                            #[name = "to_row"]
+                            RecipientRow {
+                                set_title: &i18n("To"),
+                                set_input_purpose: gtk::InputPurpose::Email,
+                            },
+                            #[name = "cc_row"]
+                            RecipientRow {
+                                set_title: &i18n("Cc"),
+                                set_input_purpose: gtk::InputPurpose::Email,
+                            },
+                            #[name = "bcc_row"]
+                            RecipientRow {
+                                set_title: &i18n("Bcc"),
+                                set_input_purpose: gtk::InputPurpose::Email,
+                            },
+                            #[name = "reply_to_row"]
+                            adw::EntryRow {
+                                set_title: &i18n("Reply-To"),
+                                set_input_purpose: gtk::InputPurpose::Email,
+                            },
+                            #[name = "subject_row"]
+                            adw::EntryRow {
+                                set_title: &i18n("Subject"),
+                            },
+                        },
+
+                        // Attachments in up to three equal columns (#299),
+                        // filling left to right and wrapping.
+                        #[name = "attach_box"]
+                        gtk::FlowBox {
+                            set_selection_mode: gtk::SelectionMode::None,
+                            set_column_spacing: 6,
+                            set_row_spacing: 6,
+                            set_homogeneous: true,
+                            set_max_children_per_line: 3,
+                            add_css_class: "attach-flow",
+                            set_visible: false,
+                        },
+
+                        // Holder for the shared rich-text editor (toolbar + body),
+                        // appended in `init`.
+                        #[name = "editor_holder"]
+                        gtk::Box {
+                            set_orientation: gtk::Orientation::Vertical,
+                            set_vexpand: true,
+                        },
+                    },
+                },
+            },
+        }
+>>>>>>> theirs
     }
 
     fn init(
@@ -753,6 +1099,7 @@ impl Component for Compose {
             sign_expected: None,
             encrypt_touched: false,
             encrypt_expected: None,
+            auto_encrypt: None,
             reply_to_encrypted: prefill_encrypt,
             key_statuses: Default::default(),
             key_generation: 0,
@@ -777,11 +1124,9 @@ impl Component for Compose {
             preview_content,
             encrypt: false,
             request_receipt,
-            smime: false,
-            smime_touched: false,
-            smime_check: send_menu::smime_check(&sender),
+            smime: smime::SmimeState::new(prefill.smime_encrypt && !prefill_encrypt, &sender),
             pgp_key_choice: None,
-            pgp_key_menu: pgp_key_choice::key_menu(),
+            own_keys: Vec::new(),
             pgp_keys_generation: 0,
             importance,
             pgp_checking: false,
@@ -818,14 +1163,14 @@ impl Component for Compose {
             // Through the buttons, so the toggles and the model agree.
             model.encrypt_expected = Some(true);
             widgets.encrypt_btn.set_active(true);
-        } else if sign_default && crate::mail::pgp::available() {
+        } else if sign_default && !model.smime.encrypt && crate::mail::pgp::available() {
             // A draft does not record whether it was signed, so a reopened
             // one starts as its account says, like any new message.
             model.sign_expected = Some(true);
             widgets.sign_btn.set_active(true);
         }
-        model.follow_account_smime(&widgets);
         model.load_own_keys(&widgets, &sender);
+        pgp_key_choice::key_menu_on_right_click(&widgets, &sender);
         widgets.editor_holder.append(&model.editor.widget);
         widgets.toolbar_root.add_top_bar(&model.tuta_bar.root);
         if prefill.assistant {
@@ -833,6 +1178,7 @@ impl Component for Compose {
             widgets.toolbar_root.add_top_bar(&banner);
             model.assistant_banner = Some(banner);
         }
+        model.start_smime(prefill.from_smime, &widgets, &sender);
         widgets.toolbar_root.add_top_bar(&model.edit_bar);
 
         // The inline/window toggle: only reply/forward panes can toggle. Its icon
@@ -1037,6 +1383,8 @@ impl Component for Compose {
                 }
 
                 ComposeInput::Zoom(step) => self.on_zoom(step),
+                ComposeInput::Find => self.editor.toggle_find(),
+                ComposeInput::Body(edit) => self.on_body_edit(edit),
                 ComposeInput::EditorDark(on) => self.on_editor_dark(on),
                 ComposeInput::SetThemeSwitchShown(on) => self.theme_switch.set_visible(on),
                 ComposeInput::SetEditorTheme(pick) => self.on_set_editor_theme(pick),
@@ -1058,8 +1406,12 @@ impl Component for Compose {
                 ComposeInput::CustomFrom(on) => self.on_custom_from(on, widgets),
 
                 ComposeInput::AccountChanged => {
+<<<<<<< ours
                     self.on_account_changed(widgets);
                     self.follow_tuta_account(widgets, &sender);
+=======
+                    self.on_account_changed(widgets, &sender);
+>>>>>>> theirs
                     self.load_own_keys(widgets, &sender);
                     // Another From may have another key and preference.
                     sender.input(ComposeInput::RecipientsChanged);
@@ -1069,9 +1421,13 @@ impl Component for Compose {
                     generation,
                     keys,
                     account_key,
-                } => self.on_own_keys(generation, keys, account_key, &sender),
+                } => self.on_own_keys(generation, keys, account_key),
 
                 ComposeInput::ChoosePgpKey(fpr) => self.on_choose_pgp_key(fpr),
+
+                ComposeInput::PgpKeyMenu { encrypt } => {
+                    self.show_key_menu(encrypt, widgets, &sender)
+                }
 
                 ComposeInput::InsertSignature(place) => self.on_insert_signature(place, widgets),
 
@@ -1122,7 +1478,7 @@ impl Component for Compose {
                     self.completion.popdown();
                 }
 
-                ComposeInput::ToggleSign(on) => self.on_toggle_sign(on, widgets),
+                ComposeInput::ToggleSign(on) => self.on_toggle_sign(on, widgets, &sender),
 
                 ComposeInput::FormatMenu => self.on_format_menu(&sender),
 
@@ -1168,12 +1524,17 @@ impl Component for Compose {
                     };
                     self.editor.show_preview(Some(&html));
                 }
+<<<<<<< ours
                 ComposeInput::ToggleEncrypt(on) => self.on_toggle_encrypt(on, widgets),
                 ComposeInput::ToggleConfidential(on) => self.on_toggle_confidential(on, widgets),
                 ComposeInput::RecipientsChanged => {
                     self.on_recipients_changed(widgets, &sender);
                     self.on_tuta_recipients_changed(widgets, &sender);
                 }
+=======
+                ComposeInput::ToggleEncrypt(on) => self.on_toggle_encrypt(on, widgets, &sender),
+                ComposeInput::RecipientsChanged => self.on_recipients_changed(widgets, &sender),
+>>>>>>> theirs
                 ComposeInput::LookUpKeys(generation) => {
                     self.on_look_up_keys(generation, widgets, &sender)
                 }
@@ -1181,6 +1542,7 @@ impl Component for Compose {
                     generation,
                     badges,
                     statuses,
+<<<<<<< ours
                 } => self.on_keys_found(generation, badges, statuses, widgets),
                 ComposeInput::TutaLookup(token) => self.on_tuta_lookup(token, widgets, &sender),
                 ComposeInput::TutaKnown {
@@ -1198,8 +1560,11 @@ impl Component for Compose {
                 }
                 // Whatever was asked next is sent behind it.
                 ComposeInput::ConsentOrdinary => self.tuta.ordinary_consent = true,
+=======
+                } => self.on_keys_found(generation, badges, statuses, widgets, &sender),
+>>>>>>> theirs
                 ComposeInput::ToggleReceipt(on) => self.on_toggle_receipt(on),
-                ComposeInput::ToggleSmime(on) => self.on_toggle_smime(on, widgets),
+                ComposeInput::Smime(input) => self.on_smime(input, widgets, &sender),
                 ComposeInput::SetImportance(importance) => self.on_set_importance(importance),
                 ComposeInput::PgpChecked { checked, result } => {
                     self.on_pgp_checked(checked, result, widgets, &sender)

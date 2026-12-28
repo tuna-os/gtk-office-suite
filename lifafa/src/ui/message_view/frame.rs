@@ -4,7 +4,9 @@
 use super::dark::{adapt_colors_for_dark, pin_color_scheme};
 use super::html::{attr_escape, body_html};
 use super::remote::{route_remote, strip_remote};
-use super::style::{auto_direction, inject_csp, inject_reader_style, reader_style_css};
+use super::style::{
+    auto_direction, inject_csp, inject_reader_style, reader_style_css, ready_for_style,
+};
 use super::types::CardAttachment;
 use adw::prelude::*;
 use relm4::prelude::*;
@@ -145,6 +147,10 @@ thread_local! {
     pub(super) static LIVE_ATTS: std::cell::RefCell<
         std::collections::HashMap<(u32, u32), Vec<CardAttachment>>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
+    /// The messages attached to each card's (#778), already rendered.
+    /// Empty in tests.
+    pub(super) static LIVE_ATTACHED: std::cell::RefCell<std::collections::HashMap<(u32, u32), String>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
     /// Each card's Unsubscribe banner, already rendered, handed to the
     /// builder the same way. Empty in tests: no banners.
     pub(super) static LIVE_UNSUB: std::cell::RefCell<std::collections::HashMap<(u32, u32), String>> =
@@ -181,6 +187,9 @@ thread_local! {
     /// The cards that open folded (#326). Empty in tests.
     pub(super) static LIVE_FOLDED: std::cell::RefCell<std::collections::HashSet<(u32, u32)>> =
         std::cell::RefCell::new(std::collections::HashSet::new());
+    /// Each Outbox card's reason it was not sent (#802). Empty in tests.
+    pub(super) static LIVE_UNSENT: std::cell::RefCell<std::collections::HashMap<(u32, u32), String>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
     /// The cards showing a template (#360), which wear its banner. Empty in
     /// tests.
     pub(super) static LIVE_TEMPLATES: std::cell::RefCell<std::collections::HashSet<(u32, u32)>> =
@@ -200,23 +209,20 @@ pub(crate) fn ground_rgba(hex: &str) -> gtk::gdk::RGBA {
     gtk::gdk::RGBA::new(v(1), v(3), v(5), 1.0)
 }
 
-/// One message body as a sandboxed iframe: its own document (so CSS can't leak to
-/// other messages) with no `allow-scripts` (so the email can't run JavaScript).
-/// `allow-same-origin` lets the wrapper script measure its height.
-// Positional, as `conversation_document` and the tests call it: each
-// argument is one independent setting of the render.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn message_frame(
+/// The document a message's frame holds: its body made safe to show, and
+/// drawn as the reader is set.
+pub(super) fn frame_document(
     body: &str,
     restrict: bool,
     dark: bool,
-    key: (u32, u32),
-    height: Option<u32>,
     style: &crate::config::ReaderStyle,
     accent: &str,
     reader: bool,
     zoom: u32,
 ) -> String {
+    // Decrypted mail that may have been altered loads nothing from the
+    // network, whatever the user allows (#847).
+    let restrict = restrict || body.contains(crate::worker::NO_REMOTE_MARK);
     // Reader View: the message rebuilt from its content alone, in the
     // reader's own sheet. It carries no colors of the sender's to adapt
     // and needs none of the reader's color override over it; the reader's
@@ -238,6 +244,7 @@ pub(super) fn message_frame(
     } else {
         style
     };
+    let doc = ready_for_style(doc, style);
     // Allowed remote content goes through the app's cache (#474), so a
     // message shown again, or fetched ahead, paints without the network.
     let doc = if restrict {
@@ -270,7 +277,27 @@ pub(super) fn message_frame(
         css.push_str(&format!("html{{zoom:{};}}", zoom as f64 / 100.0));
     }
     let doc = inject_reader_style(&doc, &css);
-    let doc = auto_direction(&inject_csp(&doc, !restrict, dark));
+    auto_direction(&inject_csp(&doc, !restrict, dark))
+}
+
+/// One message body as a sandboxed iframe: its own document (so CSS can't leak to
+/// other messages) with no `allow-scripts` (so the email can't run JavaScript).
+/// `allow-same-origin` lets the wrapper script measure its height.
+// Positional, as `conversation_document` and the tests call it: each
+// argument is one independent setting of the render.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn message_frame(
+    body: &str,
+    restrict: bool,
+    dark: bool,
+    key: (u32, u32),
+    height: Option<u32>,
+    style: &crate::config::ReaderStyle,
+    accent: &str,
+    reader: bool,
+    zoom: u32,
+) -> String {
+    let doc = frame_document(body, restrict, dark, style, accent, reader, zoom);
     format!(
         // `allow-same-origin` lets our wrapper script measure the frame height;
         // `allow-popups` lets `_blank` links reach the policy handler (which opens

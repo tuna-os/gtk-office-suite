@@ -87,25 +87,9 @@ impl AppModel {
     }
 
     /// The mail accounts' nicknames by address, for the calendars of the
-    /// same accounts in EDS. An address two mail accounts share names
-    /// neither.
+    /// same accounts in EDS.
     pub(super) fn calendar_account_names(&self) -> crate::calendar::AccountNames {
-        let mut names = crate::calendar::AccountNames::default();
-        let mut shared = Vec::new();
-        for cfg in self.effective_config() {
-            let email = cfg.email.trim().to_lowercase();
-            if names
-                .nicknames
-                .insert(email.clone(), cfg.display_label())
-                .is_some()
-            {
-                shared.push(email);
-            }
-        }
-        for email in shared {
-            names.nicknames.remove(&email);
-        }
-        names
+        crate::calendar::AccountNames::of(self.effective_config())
     }
 
     /// A body fetched for Create Event or Create Task has arrived.
@@ -146,9 +130,12 @@ impl AppModel {
                 text,
             } => self.make_calendar_item(*message, kind, Some(text), &sender),
             // The calendar shows what was just added.
-            ToCalendar::Saved(_, Ok(())) => self
+            ToCalendar::Saved(ItemKind::Event, Ok(())) => self
                 .calendar_page
                 .emit(crate::ui::calendar_page::CalendarInput::Reload),
+            ToCalendar::Saved(ItemKind::Task, Ok(())) => {
+                self.task_panel.emit(crate::ui::task_panel::TaskInput::Reload);
+            }
             ToCalendar::Saved(kind, Err(e)) => self.notice_error(match kind {
                 ItemKind::Event => i18n_f("Could not add the event: {e}", &[("e", &e)]),
                 ItemKind::Task => i18n_f("Could not add the task: {e}", &[("e", &e)]),
@@ -185,6 +172,7 @@ impl AppModel {
             found,
             last_source: crate::config::load_calendar_choice(kind == ItemKind::Task),
             last_alarms: crate::config::load_event_alarms(),
+            editing: None,
         };
         // A pop-out's menu opens the dialog over the pop-out.
         let parent = crate::relm::main_application()
