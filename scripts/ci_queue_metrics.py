@@ -39,10 +39,12 @@ on parsed job dicts: each job carries the run's `event` and `workflow_name`
 """
 
 import argparse
+import http.client
 import json
 import os
 import statistics
 import sys
+import time as _time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -52,11 +54,18 @@ WAIT_JOBS = ("test", "Mandelbrot gate")
 RENDER_WORKFLOWS = ("render-parity", "render-real")
 THRESHOLD_MIN = 10.0
 API = "https://api.github.com"
+RETRY_STATUSES = (500, 502, 503, 504)
+MAX_ATTEMPTS = 4  # in total, the first request included
+BACKOFF_START = 2  # seconds; doubles after each failed attempt
 SEARCH_LIMIT = 1000  # a run list with a `created` filter returns no more
 
 
 class RateLimited(Exception):
     """The API refused a request because the token's budget is spent."""
+
+
+class ApiUnavailable(Exception):
+    """A request kept failing with a transient error (5xx, timeout, connection)."""
 
 
 class ArtifactRequestLimit(Exception):
@@ -453,19 +462,36 @@ def _is_rate_limit(error):
     return b"rate limit" in error.read().lower()
 
 
+def _sleep(seconds):
+    _time.sleep(seconds)
+
+
 def _get(url, token):
+    """GET one API page. Transient failures (HTTP 500/502/503/504, timeouts,
+    connection errors) are retried with exponential backoff, MAX_ATTEMPTS in
+    total; 4xx and rate limits are not."""
     req = urllib.request.Request(url, headers={
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            return json.load(resp)
-    except urllib.error.HTTPError as error:
-        if _is_rate_limit(error):
-            raise RateLimited(f"HTTP {error.code} from {url}") from error
-        raise
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as error:
+            if _is_rate_limit(error):
+                raise RateLimited(f"HTTP {error.code} from {url}") from error
+            if error.code not in RETRY_STATUSES:
+                raise
+            failure, cause = f"HTTP {error.code}", error
+        except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError) as error:
+            # urllib wraps only connect-time failures in URLError; a reset or a
+            # truncated body while reading the response arrives unwrapped.
+            failure, cause = f"{type(error).__name__}: {error}", error
+        if attempt == MAX_ATTEMPTS:
+            raise ApiUnavailable(f"{failure} from {url} after {attempt} attempts") from cause
+        _sleep(BACKOFF_START * 2 ** (attempt - 1))
 
 
 def _paginate(path, params, key, token):
@@ -615,6 +641,9 @@ def main(argv=None):
               "lower --max-job-requests or --max-artifact-requests for the selected report also helps.",
               file=sys.stderr)
         return 3
+    except ApiUnavailable as error:
+        print(f"the API kept failing, no report: {error}", file=sys.stderr)
+        return 5
     except ArtifactRequestLimit as error:
         print(f"stopped at the artifact request cap, no report: {error}", file=sys.stderr)
         return 4

@@ -56,6 +56,12 @@ the 14-day before-window total. Measure the before window, 2026-12-12 through
 expire, so compare artifacts created per day and their retention, not only the
 repository-wide total.
 
+The script retries transient API errors (HTTP 500, 502, 503 and 504, timeouts,
+and connection errors) up to four attempts in total, with backoff. It never
+retries a 4xx or a rate limit. When the retries run out it exits with code 5
+and names the URL, page number and final status; code 3 is a rate limit and
+code 4 the artifact request cap.
+
 Artifact uploads keep `if: always()`: a timed-out or cancelled job can be the
 one whose diagnostics are needed, and retention is now short. Per-cell
 artifacts are not consolidated unless the measurement shows they matter;
