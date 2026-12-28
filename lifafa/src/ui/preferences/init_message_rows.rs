@@ -24,10 +24,13 @@ impl Preferences {
         p.fold_messages_row
             .set_selected(fold_messages_index(init.fold_messages));
         p.card_attachments_row.set_active(init.card_attachments);
+        p.attached_messages_row.set_active(init.attached_messages);
         p.attachment_drawer_row.set_active(init.attachment_drawer);
         p.thread_expansion_row.set_active(init.thread_expansion);
         p.thread_row_newest_row.set_active(init.thread_row_newest);
+        p.thread_sort_replies_row.set_active(init.thread_sort_replies);
         p.thread_senders_row.set_active(init.thread_senders);
+        p.thread_tree_row.set_active(init.thread_tree);
         p.confirm_thread_delete_row
             .set_active(init.confirm_thread_delete);
         p.reply_position_row.set_model(Some(&gtk::StringList::new(&[
@@ -49,12 +52,14 @@ impl Preferences {
             i18n("Manually").as_str(),
         ])));
         no_truncate(&p.read_mark_row);
+        p.trash_mark_read_row.set_active(init.trash_mark_read);
         p.read_mark_row
             .set_selected(read_mark_index(init.read_mark));
         p.always_show_recipients_row
             .set_active(init.always_show_recipients);
         p.pgp_labels_row.set_active(init.pgp_labels);
         p.fit_wide_row.set_active(init.fit_wide_mail);
+        p.message_tabs_row.set_active(init.message_tabs);
         let find_place = &p.find_place_row;
         find_place.set_model(Some(&gtk::StringList::new(&[
             &i18n("Top of the message"),
@@ -88,6 +93,11 @@ impl Preferences {
         p.reader_zoom_row
             .set_model(Some(&gtk::StringList::new(&zoom_labels)));
         no_truncate(&p.reader_zoom_row);
+        super::init_rows::default_key_subtitle(
+            &p.reader_zoom_row,
+            crate::ui::keymap::Command::Zoom(0),
+            || i18n("Ctrl+0 returns to the default."),
+        );
         p.reader_zoom_row.set_selected(
             crate::config::READER_ZOOM_STEPS
                 .iter()

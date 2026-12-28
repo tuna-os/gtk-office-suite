@@ -214,7 +214,8 @@ impl Compose {
             outbox_origin: self.outbox_origin,
             sign: self.sign,
             encrypt: self.encrypt,
-            smime_sign: self.smime,
+            smime_sign: self.smime.sign,
+            smime_encrypt: self.smime.encrypt,
             calendar: None,
             request_receipt: self.request_receipt,
             importance: self.importance,
@@ -273,9 +274,13 @@ impl Compose {
     }
 
     /// Handles [`ComposeInput::AccountChanged`].
-    pub(super) fn on_account_changed(&mut self, widgets: &ComposeWidgets) {
+    pub(super) fn on_account_changed(
+        &mut self,
+        widgets: &ComposeWidgets,
+        sender: &ComponentSender<Self>,
+    ) {
         self.follow_account_signing(widgets);
-        self.follow_account_smime(widgets);
+        self.follow_account_smime(widgets, sender);
         let idx = widgets.from_row.selected() as usize;
         // Another account may suggest from elsewhere: what a
         // directory answered for the last one is not kept.
@@ -318,16 +323,35 @@ impl Compose {
     }
 
     /// Handles [`ComposeInput::ToggleEncrypt`].
-    pub(super) fn on_toggle_encrypt(&mut self, on: bool, widgets: &ComposeWidgets) {
+    pub(super) fn on_toggle_encrypt(
+        &mut self,
+        on: bool,
+        widgets: &ComposeWidgets,
+        sender: &ComponentSender<Self>,
+    ) {
         self.encrypt = on;
+        if on {
+            self.smime.encrypt = false;
+        }
         // Anything but the composer's own setting is the user's choice,
         // which Autocrypt then leaves alone.
-        if self.encrypt_expected.take() != Some(on) {
+        let by_user = self.encrypt_expected.take() != Some(on);
+        if by_user {
             self.encrypt_touched = true;
+            self.auto_encrypt = None;
+            // Which key, when there is a choice: in view as it is made.
+            if on {
+                self.show_key_menu(true, widgets, sender);
+            }
         }
         self.editor.pause_grammar(on);
         if on && !self.sign {
             self.sign = true;
+            // Sign that came on with automatic encryption is not the
+            // user's, and goes off with it.
+            if !by_user {
+                self.sign_expected = Some(true);
+            }
             widgets.sign_btn.set_active(true);
         }
         self.show_key_badges(widgets);
@@ -335,12 +359,21 @@ impl Compose {
     }
 
     /// Handles [`ComposeInput::ToggleSign`].
-    pub(super) fn on_toggle_sign(&mut self, on: bool, widgets: &ComposeWidgets) {
+    pub(super) fn on_toggle_sign(
+        &mut self,
+        on: bool,
+        widgets: &ComposeWidgets,
+        sender: &ComponentSender<Self>,
+    ) {
         self.sign = on;
         // Anything but the composer's own setting is a choice for
         // this message, which a later From change must not undo.
         if self.sign_expected.take() != Some(on) {
             self.sign_touched = true;
+            // Encrypt turning Sign on has listed the keys already.
+            if on && !self.encrypt {
+                self.show_key_menu(false, widgets, sender);
+            }
         }
         self.show_smime(widgets);
     }
@@ -408,6 +441,16 @@ impl Compose {
                 return;
             }
         };
+
+        let from_addr = from_alias
+            .as_deref()
+            .and_then(|f| crate::worker::parse_recipients(f).into_iter().next())
+            .map(|(_, addr)| addr)
+            .or_else(|| self.accounts.get(idx).map(|a| a.email.clone()))
+            .unwrap_or_default();
+        if self.smime_check_pending(from_addr, [&to, &cc, &bcc], widgets, sender) {
+            return;
+        }
 
         // Pull the body out of the editor (async), then finish
         // sending via SendBody. The send-time reader also recuts any

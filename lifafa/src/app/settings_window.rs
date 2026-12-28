@@ -9,6 +9,7 @@ use crate::ui::accounts::{AccountsOutput, AccountsWindow};
 use crate::ui::preferences::{PrefInit, PrefInput, PrefOutput, Preferences};
 
 use super::demo::demo_mode;
+use super::filter_run::FilterScope;
 use super::model::AppModel;
 use super::msg::AppMsg;
 use crate::ui::dialog::confirm_destructive;
@@ -117,11 +118,15 @@ impl AppModel {
             reader_default: self.reader_default,
             reader_zoom: self.zoom_default,
             card_attachments: self.card_attachments,
+            attached_messages: self.attached_messages,
+            message_tabs: self.message_tabs_on,
             attachment_drawer: self.drawer_enabled,
             previewer_pictures: self.previewer_pictures,
             thread_expansion: self.thread_expansion,
             thread_row_newest: self.thread_row_newest,
+            thread_sort_replies: self.thread_sort_replies,
             thread_senders: self.thread_senders,
+            thread_tree: self.thread_tree,
             confirm_thread_delete: self.confirm_thread_delete,
             message_theme: self.message_theme,
             override_fonts: self.override_fonts,
@@ -179,13 +184,15 @@ impl AppModel {
             seen_counts: self.seen_counts,
             message_totals: self.message_totals,
             trash_junk_unread: self.trash_junk_unread,
+            trash_mark_read: self.trash_mark_read,
             compose_button: self.compose_button,
+            refresh_bottom: self.refresh_bottom,
+            rail_hold_lists: self.rail_hold_lists,
             rail_fold: self.rail_fold,
             reader_toolbar: self.reader_toolbar.clone(),
             focus: self.focus,
             swipe_enabled: self.swipe_enabled,
-            hover_actions: self.hover_actions,
-            hover_action_buttons: self.hover_action_buttons.clone(),
+            row_actions: self.row_actions.clone(),
             swipe_reversed: self.swipe_reversed,
             swipe_sensitivity: self.swipe_sensitivity,
             compose_inline: self.compose_inline,
@@ -217,6 +224,7 @@ impl AppModel {
             list_pills_below: self.list_pills_below,
             list_follows_window: self.mail_split.follows(),
             list_search_open: self.list_search_open,
+            list_recent_button: self.list_recent_button,
             contacts_search_open: self.contacts_search_open,
             contact_names: self.contact_names,
             reply_to_sender: self.reply_to_sender,
@@ -432,9 +440,7 @@ impl AppModel {
                     account,
                 },
                 AccountsOutput::Removed { email } => AppMsg::AccountRemoved { email },
-                AccountsOutput::ImportMail { sources, mbox } => {
-                    AppMsg::ImportLocalMail { sources, mbox }
-                }
+                AccountsOutput::ImportMail(sources) => AppMsg::ImportLocalMail(sources),
                 AccountsOutput::Reordered(emails) => AppMsg::AccountsReordered(emails),
                 AccountsOutput::EnabledChanged { email, enabled } => {
                     AppMsg::AccountEnabledChanged { email, enabled }
@@ -446,7 +452,7 @@ impl AppModel {
                 AccountsOutput::AddBlacklist(addr) => AppMsg::AddBlacklist(addr),
                 AccountsOutput::RemoveBlacklist(addr) => AppMsg::RemoveBlacklist(addr),
                 AccountsOutput::SetFilters(rules) => AppMsg::SetFilters(rules),
-                AccountsOutput::ApplyFilters => AppMsg::ApplyFilters(Vec::new()),
+                AccountsOutput::ApplyFilters => AppMsg::ApplyFilters(FilterScope::Inboxes),
                 AccountsOutput::SetTags(tags) => AppMsg::SetTags(tags),
                 AccountsOutput::SetSmartFolders(folders) => AppMsg::SetSmartFolders(folders),
                 AccountsOutput::FindTags => AppMsg::FindTags,
@@ -503,6 +509,9 @@ impl AppModel {
         if self.prefs.is_none() {
             self.build_settings_window(sender, on_accounts);
         } else if hidden {
+            if let Some(p) = &self.prefs {
+                p.emit(PrefInput::CloseHostedPages);
+            }
             // Accounts, filters, tags and senders may have changed since: a
             // fresh panel over today's state — or the kept one, when
             // nothing did, with any editor it was left in closed. Without
@@ -615,10 +624,22 @@ impl AppModel {
                     p.emit(PrefInput::ShowPageById(id));
                 }
             }
+            AppMsg::CustomizeShortcuts => {
+                self.open_settings_window(&sender, false, false);
+                if let Some(p) = &self.prefs {
+                    p.emit(PrefInput::OpenKeysEditor);
+                }
+            }
             AppMsg::AddCalendarAccount => {
                 if let Some(p) = &self.prefs {
                     p.emit(PrefInput::ShowPageById("accounts".into()));
                     p.emit(PrefInput::AddCalendarAccount);
+                }
+            }
+            AppMsg::ShowLocalCalendars => {
+                if let Some(p) = &self.prefs {
+                    p.emit(PrefInput::ShowPageById("accounts".into()));
+                    p.emit(PrefInput::ShowLocalCalendars);
                 }
             }
 

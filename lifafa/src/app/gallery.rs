@@ -113,6 +113,15 @@ impl AppModel {
                 folder_path,
                 uid,
             } => {
+                // An account that is off has nobody to answer.
+                if !self.workers.contains_key(&account_id) {
+                    self.gallery.emit(GalleryInput::FetchFailed {
+                        account_id,
+                        path: folder_path,
+                        uid,
+                    });
+                    return;
+                }
                 // The gallery knows this file exists because the scan described
                 // it, but its bytes were never downloaded. Reuse the reader's
                 // own fetch: it stores what comes back, so the next visit finds
@@ -172,14 +181,19 @@ impl AppModel {
                     limit: req.limit,
                     offset: req.offset,
                     data_cap: GALLERY_DATA_CAP,
+                    group_versions: req.group_versions,
                 };
-                let items = cache.gallery_page(&q);
+                if let Some(key) = req.versions_of {
+                    let items = cache.gallery_versions(&q, &key);
+                    self.gallery.emit(GalleryInput::Versions { key, items });
+                    return;
+                }
                 // Only worth counting for the first page: the total cannot
                 // change while the user scrolls one set of results.
-                let total = if req.offset == 0 {
-                    cache.gallery_total(&q)
+                let (items, total) = if req.offset == 0 {
+                    cache.gallery_page_and_total(&q)
                 } else {
-                    self.gallery_total
+                    (cache.gallery_page(&q), self.gallery_total)
                 };
                 self.gallery_total = total;
                 self.gallery.emit(GalleryInput::Page {
@@ -258,7 +272,11 @@ impl AppModel {
             .content_stack
             .add_named(self.calendar_page.widget(), Some("calendar"));
         let mut headers = Vec::new();
-        for root in [gallery_tv.upcast_ref::<gtk::Widget>(), self.contacts_page.widget().upcast_ref()] {
+        for root in [
+            gallery_tv.upcast_ref::<gtk::Widget>(),
+            self.contacts_page.widget().upcast_ref(),
+            self.calendar_page.widget().upcast_ref(),
+        ] {
             super::calendar::window_control_headers(root, &mut headers);
         }
         let _ = self.controls_headers.set(headers);

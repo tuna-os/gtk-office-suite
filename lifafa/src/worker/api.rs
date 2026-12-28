@@ -2,6 +2,8 @@
 //! UI sends ([`MailRequest`]), the events the worker answers with
 //! ([`WorkerEvent`]), and the outgoing message a send carries.
 
+use std::collections::HashSet;
+
 use crate::config::AccountConfig;
 use crate::models::{Account, Folder, KeywordFinding, MailboxQuota, Message, ThreadSummary};
 use crate::worker::accent_for;
@@ -25,7 +27,58 @@ impl MailFlag {
     }
 }
 
+/// Messages put back to read or unread as an undo moves them, by
+/// Message-ID: mail marked read on its way to Trash comes back unread
+/// (#850), and a redo marks it read again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SeenMarks {
+    pub(crate) message_ids: HashSet<String>,
+    pub(crate) seen: bool,
+}
+
+impl SeenMarks {
+    /// These messages, unread.
+    pub(crate) fn unread(message_ids: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            message_ids: message_ids.into_iter().collect(),
+            seen: false,
+        }
+    }
+
+    pub(crate) fn covers(&self, message_id: &str) -> bool {
+        self.message_ids.contains(message_id)
+    }
+
+    /// The marks that put these back.
+    pub(crate) fn inverse(&self) -> Self {
+        Self {
+            message_ids: self.message_ids.clone(),
+            seen: !self.seen,
+        }
+    }
+}
+
 /// A request from the UI to the worker.
+/// What a message imported from a file carries beside its read and starred
+/// state. One its folder already holds is left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FromFile {
+    pub(crate) answered: bool,
+    /// When it was sent, which the server files it under rather than the
+    /// time of the import.
+    pub(crate) received: Option<i64>,
+    /// The folder was made for the import: there is nothing to look for.
+    pub(crate) new_folder: bool,
+}
+
+/// How a [`MailRequest::ImportRaw`] went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stored {
+    New,
+    /// Its folder held it already, and it was left out.
+    AlreadyThere,
+}
+
 #[derive(Debug)]
 pub(crate) enum MailRequest {
     /// Load the message summaries for a folder.
@@ -171,12 +224,14 @@ pub(crate) enum MailRequest {
     CreateFolder { path: String },
     /// Undo a move: find the messages (by Message-ID header — their UIDs
     /// changed in transit) in `path`, where a move just put them, and move
-    /// them back to `dest`, then reload that folder so they reappear.
+    /// them back to `dest`, read or unread as `marks` says, then reload that
+    /// folder so they reappear.
     UndoMove {
         path: String,
         dest: String,
         dest_folder_id: u32,
         message_ids: Vec<String>,
+        marks: SeenMarks,
     },
     /// Bring snoozed mail back (#527): find `message_ids` in the Snoozed
     /// folder `path`, mark them unread, move them to `dest` and reload it.
@@ -260,13 +315,16 @@ pub(crate) enum MailRequest {
         raw: Vec<u8>,
         seen: bool,
         flagged: bool,
+        /// Set for mail imported from a file.
+        from_file: Option<FromFile>,
     },
-    /// Import mail from another program into On This Computer (#552):
-    /// Maildir trees, or with `mbox`, mbox files. Only that account's
-    /// worker answers it.
+    /// Import mail files and folders into On This Computer (#552), all of
+    /// it into the folder `into`, or each message into the folder it was
+    /// kept in. Only that account's worker answers it, with
+    /// [`WorkerEvent::MailImported`].
     ImportMail {
         sources: Vec<std::path::PathBuf>,
-        mbox: bool,
+        into: Option<String>,
     },
     /// Take one attachment out of a message on the server (#289), found by
     /// its name and, among files sharing the name, its decoded size.
@@ -294,6 +352,11 @@ pub(crate) enum MailRequest {
     /// Empty Trash / Empty Junk question (#676). Always answered with
     /// [`WorkerEvent::FolderCounted`], `None` when the server gives no number.
     CountFolder { path: String },
+    /// Which messages of the folder `path` were received before `before` (a
+    /// Unix time), the starred left out (#842). Changes nothing: the app
+    /// counts them, or moves them to Trash itself. Always answered with
+    /// [`WorkerEvent::OldFound`] carrying `gen`.
+    FindOld { path: String, before: i64, gen: u32 },
     /// Bring every folder's cached keywords in line with the server (#166):
     /// a tag set or cleared on another device reaches the tag views here
     /// without the folder it sits in being opened. `keywords` are the
@@ -420,11 +483,14 @@ pub(crate) struct OutgoingMessage {
     /// Encrypt to every recipient's key (and the sender's): multipart/encrypted,
     /// signed inside when `sign` is set too.
     pub(crate) encrypt: bool,
-    /// Sign with the S/MIME certificate for the From address (#478), when
-    /// neither `sign` nor `encrypt` is set. Only a composer sets it, from
+    /// Sign with the S/MIME certificate for the From address (#478), unless
+    /// the message goes out with OpenPGP. Only a composer sets it, from
     /// the account's choice: mail sent with nobody at the keyboard (a
     /// filter's forward, a receipt) would wait on a passphrase prompt.
     pub(crate) smime_sign: bool,
+    /// Encrypt to every recipient's S/MIME certificate and the sender's own
+    /// (#847), signed inside when `smime_sign` is set too. `encrypt` wins.
+    pub(crate) smime_encrypt: bool,
     /// Send Later (#145): unix seconds to send at. `None` sends now. A time
     /// already past sends now too.
     pub(crate) send_at: Option<i64>,
@@ -581,6 +647,9 @@ pub(crate) enum WorkerEvent {
     Quota(Option<MailboxQuota>),
     /// The answer to [`MailRequest::CountFolder`].
     FolderCounted { path: String, count: Option<u32> },
+    /// The answer to [`MailRequest::FindOld`]; `None` when the server could
+    /// not be asked.
+    OldFound { gen: u32, uids: Option<Vec<u32>> },
     /// The answer to [`MailRequest::RefreshKeywords`]: the folders whose
     /// cached keywords changed (empty when nothing did).
     KeywordsSynced {
@@ -684,7 +753,16 @@ pub(crate) enum WorkerEvent {
     /// The answer to [`MailRequest::ImportRaw`].
     RawImported {
         token: u64,
-        result: Result<(), String>,
+        result: Result<Stored, String>,
+    },
+    /// An import into On This Computer is done: how many messages were
+    /// stored, were already there, and could not be stored, with the first
+    /// reason why.
+    MailImported {
+        stored: usize,
+        held: usize,
+        failed: usize,
+        error: Option<String>,
     },
     /// The answer to [`MailRequest::DeleteAttachment`]: the message that was
     /// `uid` in `path` is now `new_uid` there, `None` when the copy could not
@@ -744,6 +822,12 @@ pub(crate) enum WorkerEvent {
         path: String,
         message_id: u32,
         items: Vec<crate::models::Attachment>,
+    },
+    /// The files a `LoadAttachments` asked for could not be had (the error is
+    /// reported apart): whoever waits on them stops waiting.
+    AttachmentsFailed {
+        path: String,
+        message_id: u32,
     },
     /// The message has attachments that aren't cached; the UI should offer to
     /// download them rather than fetching automatically.
@@ -824,9 +908,13 @@ pub(crate) enum WorkerEvent {
     },
     /// `connectivity` marks connection/sync errors that should auto-clear once
     /// a later connect or sync succeeds.
+    /// `stays` keeps the status bar down until it is closed: the reason a
+    /// send failed is read after the composer has gone, and five seconds
+    /// was not enough for it (#802).
     Error {
         text: String,
         connectivity: bool,
+        stays: bool,
     },
     /// The worker panicked and is gone: nothing it was asked will be
     /// answered (#684).
@@ -839,6 +927,17 @@ impl WorkerEvent {
         WorkerEvent::Error {
             text: text.into(),
             connectivity: false,
+            stays: false,
+        }
+    }
+
+    /// A send that did not go through, which keeps the bar down until it is
+    /// closed (#802).
+    pub(super) fn send_error(text: impl Into<String>) -> Self {
+        WorkerEvent::Error {
+            text: text.into(),
+            connectivity: false,
+            stays: true,
         }
     }
 
@@ -847,17 +946,24 @@ impl WorkerEvent {
         WorkerEvent::Error {
             text: text.into(),
             connectivity: true,
+            stays: false,
         }
     }
 
     /// The account as the sidebar shows it: sent first, before any network.
     pub(super) fn account(account_id: u32, account: &AccountConfig) -> Self {
-        WorkerEvent::Account(Account {
+        WorkerEvent::Account(Account::from_config(account_id, account))
+    }
+}
+
+impl Account {
+    pub(crate) fn from_config(account_id: u32, account: &AccountConfig) -> Self {
+        Self {
             id: account_id,
             name: account.name.clone(),
             email: account.email.clone(),
             label: account.display_label(),
             accent: accent_for(account_id).into(),
-        })
+        }
     }
 }

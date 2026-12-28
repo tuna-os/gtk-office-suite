@@ -193,7 +193,11 @@ impl Compose {
 
     /// A composer an assistant never sees into.
     fn sealed(&self) -> bool {
+<<<<<<< ours
         self.encrypt || self.from_encrypted || self.tuta.sealed()
+=======
+        self.encrypts() || self.from_encrypted
+>>>>>>> theirs
     }
 
     /// The account the composer sends from now.

@@ -30,6 +30,9 @@ impl AppModel {
                 let key = self.event_key(account_id, &path, message_id);
                 if let Some(k) = key {
                     self.sender_cache.insert(k, check.clone());
+                    if check.pgp.as_ref().is_some_and(|p| p.passphrase_cancelled) {
+                        self.forget_body(k);
+                    }
                 }
                 // Learn the account's provider from it. Cards already shown
                 // with a verdict this changes are shown again.
@@ -100,6 +103,21 @@ impl AppModel {
                 message_id,
                 items,
             } => self.on_attachments_arrived(account_id, path, message_id, items, sender),
+
+            AppMsg::AttachmentsFailed {
+                account_id,
+                path,
+                message_id,
+            } => {
+                let key = self.event_key(account_id, &path, message_id);
+                if self.showing_gallery {
+                    self.gallery.emit(GalleryInput::FetchFailed {
+                        account_id,
+                        path,
+                        uid: key.map_or(message_id, |k| k.2),
+                    });
+                }
+            }
 
             AppMsg::AttachmentsPending {
                 account_id,

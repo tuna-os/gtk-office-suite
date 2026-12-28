@@ -6,6 +6,7 @@ use adw::prelude::*;
 use crate::relm::prelude::*;
 
 use crate::desktop::single_instance::StartView;
+use crate::ui::calendar_page::Incoming;
 use crate::i18n::i18n_f;
 use crate::worker::MailRequest;
 
@@ -150,7 +151,9 @@ static MID_PENDING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::n
 
 /// The Message-ID a `mid:` URI (RFC 2392) names, normalized the way the cache
 /// stores them: percent-decoded, angle brackets and whitespace stripped,
-/// lowercased, and without any `/cid` part. `None` for anything else.
+/// lowercased, and without any `/cid` part. `None` for anything else, an id
+/// with a control character among them: none has one, and a line break in it
+/// would go on to the servers' line protocols.
 fn parse_mid(uri: &str) -> Option<String> {
     let rest = uri
         .strip_prefix("mid:")
@@ -173,7 +176,7 @@ fn parse_mid(uri: &str) -> Option<String> {
         .trim_end_matches('>')
         .trim()
         .to_ascii_lowercase();
-    (!id.is_empty()).then_some(id)
+    (!id.is_empty() && !id.contains(char::is_control)).then_some(id)
 }
 
 /// Route a message file (.eml) to the app (from main's `connect_open`, #398).
@@ -204,11 +207,34 @@ pub(crate) fn is_message_file(path: &std::path::Path) -> bool {
 /// `connect_open`, #767): what opening an `.ics` with Hylki as the desktop's
 /// calendar application does.
 pub(crate) fn queue_calendar_file(path: std::path::PathBuf) {
-    send_or_park(&CALENDAR_PENDING, path, AppMsg::ImportCalendarFile);
+    // Read now, while the launch that handed the path in is still waiting on
+    // this `open`: a file staged for it (a document portal entry, another
+    // app's temporary copy) can be gone by the time the calendar asks for it
+    // (#804). An unreadable one goes on as a path, so the import says why.
+    let file = match std::fs::read_to_string(&path) {
+        Ok(text) => Incoming::Text {
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            text,
+        },
+        Err(_) => Incoming::File(path),
+    };
+    send_or_park(&CALENDAR_PENDING, file, AppMsg::ImportCalendar);
+}
+
+/// Route an attachment's calendar file to the calendar's import (#804).
+pub(crate) fn queue_calendar_text(name: &str, text: String) {
+    let file = Incoming::Text {
+        name: name.to_string(),
+        text,
+    };
+    send_or_park(&CALENDAR_PENDING, file, AppMsg::ImportCalendar);
 }
 
 /// Calendar files that arrived before the component was up (see `MAILTO_PENDING`).
-static CALENDAR_PENDING: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+static CALENDAR_PENDING: std::sync::Mutex<Vec<Incoming>> = std::sync::Mutex::new(Vec::new());
 
 /// Whether a file handed in is a calendar to import (#767), see
 /// `calendar::is_calendar_file`.
@@ -255,13 +281,13 @@ fn view_msg(view: StartView) -> AppMsg {
 }
 
 /// The sidebar row of the view a fresh launch asked for, which the sidebar
-/// starts on (#767). Contacts is left out: its sidebar swaps to the address
-/// books on the way in, which the sidebar does only when it moves there.
-pub(super) fn opening_view() -> Option<crate::ui::sidebar::Sel> {
+/// starts on (#767). Left on nothing, its first fill picks All Inboxes and
+/// takes the app there, as it should with Contacts switched off.
+pub(super) fn opening_view(contacts_enabled: bool) -> Option<crate::ui::sidebar::Sel> {
     match parked(&VIEW_PENDING).last()? {
         StartView::Calendar => Some(crate::ui::sidebar::Sel::Calendar),
         StartView::Attachments => Some(crate::ui::sidebar::Sel::Attachments),
-        StartView::Contacts => None,
+        StartView::Contacts => contacts_enabled.then_some(crate::ui::sidebar::Sel::Contacts),
     }
 }
 
@@ -288,7 +314,9 @@ impl AppModel {
     /// The messages the router sends here (see `AppModel::route`).
     pub(super) fn on_uri_queue(&mut self, msg: AppMsg, sender: ComponentSender<Self>) {
         match msg {
-            AppMsg::SaveAsFileCurrent => self.save_open_as_file(),
+            AppMsg::SaveAsFileCurrent => self.save_open_as_file(&sender),
+            AppMsg::SaveSlow(save) => self.save_slow(save),
+            AppMsg::StopSave(save) => self.stop_save(save),
 
             AppMsg::OpenMid(uri) => self.open_mid(uri, sender),
 
@@ -333,7 +361,7 @@ impl AppModel {
         // across accounts, and answers at once. Only a miss asks the
         // servers, one HEADER search per folder per account.
         let Some(id) = parse_mid(&uri) else {
-            tracing::warn!("mid: link not understood: {uri}");
+            tracing::warn!("mid: link not understood: {uri:?}");
             return;
         };
         let hits: Vec<(u32, String, u32)> = crate::cache::Cache::open()
@@ -391,14 +419,17 @@ impl AppModel {
         for path in parked(&FILE_PENDING).drain(..) {
             sender.input(AppMsg::OpenMessageFile(path));
         }
-        for path in parked(&CALENDAR_PENDING).drain(..) {
-            sender.input(AppMsg::ImportCalendarFile(path));
+        for file in parked(&CALENDAR_PENDING).drain(..) {
+            sender.input(AppMsg::ImportCalendar(file));
         }
         for paths in parked(&ATTACH_PENDING).drain(..) {
             sender.input(AppMsg::OpenWithFiles(paths));
         }
         for view in parked(&VIEW_PENDING).drain(..) {
-            sender.input(view_msg(view));
+            // Contacts switched off: a usual start, as in `opening_view`.
+            if view != StartView::Contacts || self.contacts_enabled {
+                sender.input(view_msg(view));
+            }
         }
     }
 }
@@ -490,6 +521,29 @@ mod tests {
         assert_eq!(super::parse_mid("mid:"), None);
         assert_eq!(super::parse_mid("mid:not-an-id"), None);
         assert_eq!(super::parse_mid("mailto:a@b.c"), None);
+    }
+
+    /// Nothing of a link that carries a line break is searched for, as it
+    /// is written and as GFile hands it over.
+    #[test]
+    fn mid_links_with_control_characters_are_refused() {
+        use gtk::prelude::FileExt;
+        for link in [
+            "mid:x%22%0D%0Aa1%20noop%0D%0A@b",
+            "mid:x%0Aa1%20noop%0A@b",
+            "mid:a%0D@b",
+            "mid:a%00@b",
+            "mid:a@b%0D%0Aa1%20noop%0D%0Ac",
+        ] {
+            assert_eq!(super::parse_mid(link), None, "{link}");
+            let opened = gtk::gio::File::for_uri(link).uri();
+            assert_eq!(super::parse_mid(&opened), None, "{opened}");
+        }
+        // A quote is part of an id like any other character.
+        assert_eq!(
+            super::parse_mid("mid:%22a%20b%22@example.com").as_deref(),
+            Some("\"a b\"@example.com")
+        );
     }
 
     #[test]

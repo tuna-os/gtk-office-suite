@@ -173,26 +173,11 @@ pub(super) fn can_seal(account: &AccountConfig, msg: &OutgoingMessage, from_addr
 /// The To and Cc addresses, and the Bcc ones that are neither of those
 /// nor the sender: gpg is given these as hidden recipients, so the key ids
 /// in the message do not say who else got it.
-fn split_recipients(msg: &OutgoingMessage, from_addr: &str) -> (Vec<String>, Vec<String>) {
-    let addrs = |field: &str| -> Vec<String> {
-        parse_recipients(field)
-            .into_iter()
-            .map(|(_, a)| a.trim().to_ascii_lowercase())
-            .filter(|a| !a.is_empty())
-            .collect()
-    };
-    let mut visible = addrs(&msg.to);
-    visible.extend(addrs(&msg.cc));
-    visible.sort();
-    visible.dedup();
-    let from = from_addr.trim().to_ascii_lowercase();
-    let mut hidden: Vec<String> = addrs(&msg.bcc)
-        .into_iter()
-        .filter(|a| !visible.contains(a) && *a != from)
-        .collect();
-    hidden.sort();
-    hidden.dedup();
-    (visible, hidden)
+pub(super) fn split_recipients(
+    msg: &OutgoingMessage,
+    from_addr: &str,
+) -> (Vec<String>, Vec<String>) {
+    crate::worker::split_addresses(&msg.to, &msg.cc, &msg.bcc, from_addr)
 }
 
 /// The key a recipient is encrypted to: the user's keyring first, by
@@ -242,7 +227,7 @@ pub(super) fn pgp_wrap(
     let key = signing_key(account, msg, from_addr);
     let no_key = || {
         i18n_f(
-            "no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP",
+            "no OpenPGP key of your own for {addr}; generate one in Settings → Encryption",
             &[("addr", from_addr)],
         )
     };

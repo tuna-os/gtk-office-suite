@@ -8,6 +8,7 @@ use crate::i18n::{i18n, i18n_f, ni18n_f};
 use crate::models::{FolderHierarchy, FolderKind};
 use crate::worker::folders::restore_folders;
 use crate::worker::imap::folders::{cached_folder_kind, refresh_folders};
+use crate::worker::imap::from_file::append_from_file;
 use crate::worker::imap::gmail::{
     drop_gmail_label_copies, gmail_erase, gmail_labels_wanted, gmail_trash, store_gmail_labels,
     tag_labels,
@@ -18,11 +19,13 @@ use crate::worker::imap::mutate::{
 };
 use crate::worker::imap::namespace::inside_inbox;
 use crate::worker::imap::retry::load_messages_retry;
-use crate::worker::imap::snooze::find_by_message_ids;
+use crate::worker::imap::snooze::{find_by_message_ids, set_marks};
 use crate::worker::imap::strip_attachment::strip_imap_attachment;
 use crate::worker::imap::wire::{append_msg, search_uids, sel, uid_set};
 use crate::worker::strip::{cache_rewritten, strip_refused};
-use crate::worker::{has_gmail_labels, MailFlag, WorkerEvent};
+use crate::worker::{
+    cached_in, has_gmail_labels, FromFile, MailFlag, SeenMarks, Stored, WorkerEvent,
+};
 
 /// Whether a refused move is a draft on its way to Trash. Deleting a
 /// draft means it should be gone, and some servers take it out of Drafts
@@ -352,16 +355,32 @@ impl<E: Emit> ImapWorker<E> {
         raw: Vec<u8>,
         seen: bool,
         flagged: bool,
+        from_file: Option<FromFile>,
     ) -> After {
+        let cached = cached_in(self.cache.as_ref(), self.account_id, &path, &raw);
         let session = &mut self.session;
         let emit = &self.emit;
         let sess = ensured(session);
-        let flags = import_flags(seen, flagged);
-        let result = append_msg(sess, &path, flags.as_deref(), &raw)
-            .await
-            .map_err(|e| e.to_string());
-        emit(WorkerEvent::RawImported { token, result });
-        After::Done
+        let result = match from_file {
+            Some(f) => append_from_file(sess, &path, &raw, (seen, flagged), f, &cached).await,
+            None => {
+                let flags = import_flags(seen, flagged, false);
+                append_msg(sess, &path, flags.as_deref(), &raw)
+                    .await
+                    .map(|()| Stored::New)
+            }
+        };
+        // A refusal is about this message or its folder; anything else is
+        // the connection's, and the next message needs a new one.
+        let lost = matches!(&result, Err(e) if !matches!(
+            e,
+            async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_)
+        ));
+        emit(WorkerEvent::RawImported {
+            token,
+            result: result.map_err(|e| e.to_string()),
+        });
+        After::lost_if(lost)
     }
 
     /// Take one attachment out of a message on the server (#289).
@@ -547,6 +566,7 @@ impl<E: Emit> ImapWorker<E> {
         dest: String,
         dest_folder_id: u32,
         message_ids: Vec<String>,
+        marks: SeenMarks,
     ) -> After {
         let account_id = self.account_id;
         let account = &self.account;
@@ -563,6 +583,9 @@ impl<E: Emit> ImapWorker<E> {
                 Err(e) => failed = Some(e.to_string()),
             }
             if failed.is_none() && !uids.is_empty() {
+                if let Err(e) = set_marks(sess, &path, &message_ids, &marks).await {
+                    tracing::warn!("undo: could not set the read marks in {path:?}: {e}");
+                }
                 if let Err(e) = move_messages(sess, &path, &uids, &dest).await {
                     failed = Some(e.to_string());
                 } else if let Some(c) = cache.as_ref() {

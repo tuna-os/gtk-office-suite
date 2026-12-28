@@ -54,6 +54,7 @@ mod text_search;
 mod wire;
 
 use crate::worker::outbox::{delete_queued, emit_outbox};
+pub(super) use ops::crlf_line_endings;
 pub(super) use wire::test_jmap;
 
 /// A JMAP account's worker: the session and index state, the push channel,
@@ -98,7 +99,7 @@ impl<E: Fn(WorkerEvent)> JmapWorker<E> {
         rx: mpsc::UnboundedReceiver<MailRequest>,
         emit: E,
     ) -> Self {
-        let cache = Cache::open()
+        let cache = Cache::open_for(account_id, &account.email)
             .map_err(|e| tracing::warn!("cache unavailable: {e}"))
             .ok();
 
@@ -244,6 +245,9 @@ impl<E: Fn(WorkerEvent)> JmapWorker<E> {
             }
             MailRequest::Quota => self.on_quota().await,
             MailRequest::CountFolder { path } => self.on_count_folder(path).await,
+            MailRequest::FindOld { path, before, gen } => {
+                self.on_find_old(path, before, gen).await
+            }
             MailRequest::FindKeywords => self.on_find_keywords().await,
             MailRequest::RefreshKeywords { .. } => self.on_refresh_keywords().await,
             // Not checked past the listing's newest page yet (#532).
@@ -277,7 +281,9 @@ impl<E: Fn(WorkerEvent)> JmapWorker<E> {
             }
             MailRequest::LoadMessages { folder_id, path }
             | MailRequest::SyncFolder { folder_id, path } => {
-                self.on_load_messages(folder_id, path, user).await
+                self.on_load_messages(folder_id, path, user).await;
+                // However it went, as on IMAP (#198).
+                (self.emit)(WorkerEvent::FolderSynced { folder_id });
             }
             MailRequest::LoadBody {
                 message_id,
@@ -346,8 +352,9 @@ impl<E: Fn(WorkerEvent)> JmapWorker<E> {
                 dest,
                 dest_folder_id,
                 message_ids,
+                marks,
             } => {
-                self.on_undo_move(path, dest, dest_folder_id, message_ids)
+                self.on_undo_move(path, dest, dest_folder_id, message_ids, marks)
                     .await
             }
             MailRequest::Unsnooze {
@@ -415,7 +422,11 @@ impl<E: Fn(WorkerEvent)> JmapWorker<E> {
                 raw,
                 seen,
                 flagged,
-            } => self.on_import_raw(token, path, raw, seen, flagged).await,
+                from_file,
+            } => {
+                self.on_import_raw(token, path, raw, seen, flagged, from_file)
+                    .await
+            }
         }
     }
 }

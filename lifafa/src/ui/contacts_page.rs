@@ -67,6 +67,7 @@ pub(crate) struct ContactsPageWidgets {
     detail_box: gtk::Box,
 }
 
+<<<<<<< ours
 impl ContactsPageWidgets {
     /// Everything that was `#[watch]`ed: set from the model.
     fn apply(&self, model: &ContactsPage) {
@@ -76,6 +77,20 @@ impl ContactsPageWidgets {
                 String::new()
             } else {
                 i18n("Add a contact with the + button, or import vCard or CSV files. The address books of GNOME Contacts are listed here too.")
+=======
+                #[wrap(Some)]
+                set_content = &adw::StatusPage {
+                    set_icon_name: Some("x-office-address-book-symbolic"),
+                    #[watch]
+                    set_title: &if model.loading { i18n("Loading Contacts…") } else { i18n("No Contacts") },
+                    #[watch]
+                    set_description: Some(if model.loading {
+                        String::new()
+                    } else {
+                        i18n("Add a contact with the + button, or import vCard or CSV files. The address books of your online accounts are listed here too.")
+                    }.as_str()),
+                },
+>>>>>>> theirs
             },
         ));
         // On a phone one pane at a time (#728).

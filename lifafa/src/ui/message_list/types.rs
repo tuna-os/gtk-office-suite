@@ -32,6 +32,8 @@ pub(crate) enum BulkAction {
     Snooze,
     /// Out of the Snoozed folder now.
     Unsnooze,
+    /// The filters, over the selection alone (#888).
+    ApplyFilters,
 }
 
 /// A row's slot and the keywords and labels it now has.
@@ -107,8 +109,15 @@ pub(crate) enum MessageListInput {
     /// Whether a conversation's row speaks for the newest message anywhere in
     /// the account, the replies you sent included (#236).
     SetThreadRowNewest(bool),
+    /// Whether a reply you sent moves its conversation up (#809).
+    SetThreadSortReplies(bool),
+    /// What each account's sent mail answers, and when (#809).
+    SetReplyTimes(super::activity::ReplyTimes),
     /// Whether a conversation's row names everyone who wrote in it (#752).
     SetThreadSenders(bool),
+    /// Whether an opened-out conversation in the one-line list is a reply
+    /// tree (#820).
+    SetThreadTree(bool),
     /// Gmail's keys (#392): Enter on a row the cursor is on opens it in the
     /// reader rather than a window of its own.
     SetGmailKeys(bool),
@@ -345,6 +354,13 @@ pub(crate) enum MessageListInput {
     DebugRowMenu,
     /// Expand/collapse a conversation thread.
     ToggleThread((u32, String)),
+    /// Fold away, or open again, the replies under a reply in a reply tree
+    /// (#820); `focus` selects it first.
+    ToggleBranch { key: (u32, u32), focus: bool },
+    /// A folded branch's replies have slid shut: drop them.
+    FinishFoldBranch((u32, u32)),
+    /// Open out every conversation in the list (true), or fold them all.
+    OpenAllConversations(bool),
     /// Right or Left on a conversation in the list (#540): open it out or
     /// fold it. `head` is where its row is when the key was pressed on one
     /// of its replies, which go with the fold, so the keyboard moves there.
@@ -447,8 +463,8 @@ pub(crate) enum MessageListInput {
     SetSwipeReversed(bool),
     /// Turn the swipe gesture on or off (#92).
     SetSwipeEnabled(bool),
-    /// The buttons rows show on hover, none to show none.
-    SetHoverActions(Vec<crate::config::HoverAction>),
+    /// The buttons rows show, where and when.
+    SetRowActions(crate::config::RowActions),
     /// How far a trackpad two-finger swipe has to travel to fire the action.
     SetSwipeSensitivity(f64),
     /// The list shows Trash or Junk: menus offer "Move to Inbox" (#138).

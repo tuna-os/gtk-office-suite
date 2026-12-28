@@ -27,6 +27,9 @@ fn smart(any: bool, conditions: Vec<SmartCondition>) -> SmartFolder {
     SmartFolder {
         id: "x".into(),
         name: "Test".into(),
+        emoji: None,
+        emoji_plain: false,
+        icon: None,
         account_email: String::new(),
         folder: Some(SmartFolderKind::Sent),
         any,
@@ -186,6 +189,7 @@ fn smart_folders_file_round_trips() {
         FilterMatch::Contains
     );
     assert!(short.folders[0].folder.is_none() && !short.folders[0].any);
+    assert!(short.folders[0].emoji.is_none());
     assert!(!short.folders[0].conditions[0].not);
     // A negation is written only where there is one.
     let not = smart(
@@ -219,6 +223,7 @@ pub(super) fn rule(field: FilterField, matcher: FilterMatch, value: &str) -> Fil
         forward_since: 0,
         mark_read: false,
         delete: false,
+        manual_only: false,
     }
 }
 
@@ -739,10 +744,13 @@ fn settings_bundle_roundtrip_parses() {
         folder_sort: None,
         sign_by_default: false,
         smime_sign: false,
+        smime_encrypt_when_possible: false,
+        smime_directory: String::new(),
         plain_subject: false,
         unconfidential_by_default: false,
         autocrypt: false,
         autocrypt_mutual: false,
+        encrypt_with_keys: false,
         graph_directory: false,
         graph_directory_only: false,
         graph_label_names: false,
@@ -956,6 +964,20 @@ fn has_action_counts_every_kind() {
     assert!(d.has_action());
 }
 
+/// #888: a rule kept for manual runs says so on disk, and any other is
+/// written as before.
+#[test]
+fn manual_only_is_written_only_when_on() {
+    let mut r = rule(FilterField::Subject, FilterMatch::Contains, "digest");
+    let plain = toml::to_string(&r).unwrap();
+    assert!(!plain.contains("manual_only"), "{plain}");
+    assert!(!toml::from_str::<FilterRule>(&plain).unwrap().manual_only);
+    r.manual_only = true;
+    let text = toml::to_string(&r).unwrap();
+    assert!(text.contains("manual_only = true"), "{text}");
+    assert_eq!(toml::from_str::<FilterRule>(&text).unwrap(), r);
+}
+
 #[test]
 fn forward_start_resets_when_the_destinations_change() {
     let old = vec!["a@x.org".to_string()];
@@ -970,4 +992,28 @@ fn forward_start_resets_when_the_destinations_change() {
     // An unset start counts as none; no destinations means no start.
     assert_eq!(forward_start(Some((0, &old)), &old, 500), 500);
     assert_eq!(forward_start(Some((100, &old)), &[], 500), 0);
+}
+
+/// Reply-To is kept with its name (#857): "is" and "ends with" still hold
+/// the address alone up, each of them when there are several.
+#[test]
+fn filter_reply_to_matchers_look_at_each_address() {
+    let hit = |matcher, value: &str| {
+        FilterCondition {
+            field: FilterField::ReplyTo,
+            matcher,
+            value: value.into(),
+        }
+        .matches(&FilterInput {
+            from_addr: "ann@x.example",
+            reply_to: "\"Desk, Help\" <Desk@x.example>, b@y.example",
+            ..Default::default()
+        })
+    };
+    assert!(hit(FilterMatch::Equals, "desk@x.example"));
+    assert!(hit(FilterMatch::EndsWith, "@x.example"));
+    assert!(hit(FilterMatch::StartsWith, "desk@"));
+    assert!(hit(FilterMatch::Equals, "b@y.example"));
+    assert!(hit(FilterMatch::Contains, "help"));
+    assert!(!hit(FilterMatch::Equals, "ann@x.example"));
 }

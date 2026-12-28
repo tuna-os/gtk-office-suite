@@ -1,7 +1,8 @@
 //! The pop-out's longer `update` arms: a member's body and flags arriving,
 //! its attachments, and the actions that close or move it.
 
-use super::types::MessageWindowOutput;
+use super::keys::key_controller;
+use super::types::{MessageWindowInput, MessageWindowOutput};
 use super::MessageWindow;
 use crate::models::{Attachment, Message};
 use adw::prelude::*;
@@ -15,6 +16,28 @@ use crate::ui::message_list::RowAction;
 use crate::ui::message_view::{ChipAction, MessageViewInput};
 
 impl MessageWindow {
+    /// Put the page in its place, and hand that what works through the
+    /// window: the keys, the focus and the sidebar's coming and going.
+    pub(super) fn settle(&self, sender: &ComponentSender<Self>) {
+        self.place.set_page(&self.page);
+        self.relayout_toolbar();
+        self.sync_toolbar();
+        self.place.add_keys(key_controller(
+            sender,
+            &self.place,
+            self.single_key.clone(),
+            self.gmail_keys.clone(),
+        ));
+        let view = self.view.sender().clone();
+        self.place.on_focus(move || {
+            let _ = view.send(MessageViewInput::FocusBody);
+        });
+        let s = sender.input_sender().clone();
+        self.place.on_sidebar(move || {
+            let _ = s.send(MessageWindowInput::FitFold);
+        });
+    }
+
     pub(super) fn on_invite_action(
         &mut self,
         message: Box<Message>,
@@ -42,14 +65,10 @@ impl MessageWindow {
         });
     }
 
-    pub(super) fn on_set_sender_check(
-        &mut self,
-        check: Box<crate::models::SenderCheck>,
-        root: &adw::Window,
-    ) {
+    pub(super) fn on_set_sender_check(&mut self, check: Box<crate::models::SenderCheck>) {
         // Decrypted, the window is named by the subject inside (#493).
         if let Some(subject) = check.pgp.as_ref().and_then(|p| p.subject.as_deref()) {
-            root.set_title(Some(subject));
+            self.place.set_title(subject);
         }
         // Light the popout's header seal too (#88).
         self.view.emit(MessageViewInput::SenderCheckFor {
@@ -125,15 +144,15 @@ impl MessageWindow {
         &mut self,
         account_id: u32,
         id: u32,
-        index: usize,
+        (index, inner): (usize, Option<usize>),
         action: ChipAction,
-        root: &adw::Window,
     ) {
-        let Some(files) = self
+        let window = self.place.window();
+        let Some((files, index)) = self
             .attachments
             .iter()
             .find(|(k, _)| *k == (account_id, id))
-            .map(|(_, f)| f)
+            .and_then(|(_, f)| crate::app::carried_files(f.clone(), index, inner))
         else {
             return;
         };
@@ -146,16 +165,10 @@ impl MessageWindow {
         };
         if action == ChipAction::Save {
             // A failed write is dropped.
-            save_attachment_as(&att.name, att.data, Some(root.upcast_ref()), |_| {});
+            save_attachment_as(&att.name, att.data, Some(window.upcast_ref()), |_| {});
         } else if let Some(time) = preview {
             // Space on a chip (#625).
-            crate::desktop::previewer::show(
-                files.clone(),
-                index,
-                Some(root.upcast_ref()),
-                time,
-                None,
-            );
+            crate::desktop::previewer::show(files, index, Some(window.upcast_ref()), time, None);
         } else if crate::ui::attachment_drawer::previewable(&att) {
             // The lightbox pages through this message's previewable
             // files, starting at the one clicked.
@@ -168,7 +181,7 @@ impl MessageWindow {
                 .saturating_sub(1);
             self.lightbox.emit(LightboxInput::Show { items, start });
         } else {
-            crate::ui::attachment_io::open_bytes(&att.name, &att.data, Some(root.upcast_ref()));
+            crate::ui::attachment_io::open_bytes(&att.name, &att.data, Some(window.upcast_ref()));
         }
     }
 
@@ -182,17 +195,17 @@ impl MessageWindow {
         });
     }
 
-    pub(super) fn on_spam(&mut self, sender: &ComponentSender<Self>, root: &adw::Window) {
+    pub(super) fn on_spam(&mut self, sender: &ComponentSender<Self>) {
         let action = if self.in_junk {
             RowAction::NotSpam
         } else {
             RowAction::Spam
         };
         self.emit_action(action, sender);
-        root.close();
+        self.place.close();
     }
 
-    pub(super) fn on_move_to(&mut self, sender: &ComponentSender<Self>, root: &adw::Window) {
+    pub(super) fn on_move_to(&mut self, sender: &ComponentSender<Self>) {
         // Under the Move To button, or under the ⋯ that stands in
         // for it while the toolbar is folded.
         let button = self
@@ -200,7 +213,7 @@ impl MessageWindow {
             .filter(|b| b.is_mapped())
             .unwrap_or(&self.bar.overflow);
         let Some(point) = button.compute_point(
-            root,
+            self.place.window(),
             &gtk::graphene::Point::new(button.width() as f32 / 2.0, button.height() as f32),
         ) else {
             return;

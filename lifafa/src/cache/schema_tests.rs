@@ -1,40 +1,12 @@
 //! The cache's schema and its upgrades, pinned: the tables and indexes a
 //! database ends up with, and what each version gate drops or rewrites.
 
-use std::path::PathBuf;
-
 use rusqlite::Connection;
 
 use super::at_rest::Protection;
+use super::test_util::TempDb;
 use super::{Cache, SCHEMA};
 use crate::config::golden::assert_golden;
-
-/// A database file of its own in the temp dir, removed (with its WAL
-/// sidecars) when dropped.
-struct TempDb(PathBuf);
-
-impl TempDb {
-    fn new(name: &str) -> TempDb {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        TempDb(std::env::temp_dir().join(format!(
-            "hylki-schema-{name}-{}-{nanos}.db",
-            std::process::id()
-        )))
-    }
-}
-
-impl Drop for TempDb {
-    fn drop(&mut self) {
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            let mut path = self.0.as_os_str().to_os_string();
-            path.push(suffix);
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
 
 /// The user version, then every table and index with its SQL, by name.
 fn dump(conn: &Connection) -> String {
@@ -70,6 +42,99 @@ fn a_new_database_gets_the_whole_schema() {
     assert_golden("cache/testdata/schema-new.txt", &fresh);
     // The demo's in-memory cache runs the same schema.
     assert_eq!(dump(&Cache::in_memory().unwrap().conn), fresh);
+}
+
+#[test]
+fn startup_keeps_preview_separators_and_drops_mime_noise() {
+    let db = TempDb::new("previews");
+    {
+        let cache = Cache::open_at(&db.0, Protection::Plain).unwrap();
+        cache.conn.execute_batch(FIXTURE).unwrap();
+        cache
+            .conn
+            .execute_batch(
+                "UPDATE messages SET preview = CASE uid
+                WHEN 1 THEN '------=_part Content-Type: text/plain'
+                WHEN 2 THEN '-------- お知らせ'
+                WHEN 4 THEN '-- Regards'
+                WHEN 5 THEN '-----'
+                ELSE preview END",
+            )
+            .unwrap();
+    }
+
+    let cache = Cache::open_at(&db.0, Protection::Plain).unwrap();
+    let rows = cache.load_messages(1, "INBOX", 1);
+    let preview = |uid| rows.iter().find(|m| m.uid == uid).unwrap().preview.as_str();
+    assert_eq!(preview(2), "-------- お知らせ");
+    assert_eq!(preview(4), "-- Regards");
+    assert_eq!(preview(5), "-----");
+    assert_eq!(preview(1), "");
+    assert_eq!(preview(3), "");
+}
+
+#[test]
+fn startup_only_clears_dash_prefixes_with_mime_evidence() {
+    let db = TempDb::new("dash-prefix");
+    {
+        let cache = Cache::open_at(&db.0, Protection::Plain).unwrap();
+        cache.conn.execute_batch(FIXTURE).unwrap();
+        cache
+            .conn
+            .execute_batch(
+                "UPDATE messages SET preview = CASE uid
+                 WHEN 1 THEN '--------お知らせ'
+                 WHEN 2 THEN '--署名'
+                 WHEN 3 THEN '--news-- About Content-Type: text/html'
+                 WHEN 4 THEN '--b2=_cipkABCD'
+                 ELSE '--part Content-Type: text/html' END",
+            )
+            .unwrap();
+    }
+    let cache = Cache::open_at(&db.0, Protection::Plain).unwrap();
+    let rows = cache.load_messages(1, "INBOX", 1);
+    let preview = |uid| rows.iter().find(|m| m.uid == uid).unwrap().preview.as_str();
+    assert_eq!(preview(1), "--------お知らせ");
+    assert_eq!(preview(2), "--署名");
+    assert_eq!(preview(3), "--news-- About Content-Type: text/html");
+    assert_eq!(preview(4), "");
+    assert_eq!(preview(5), "");
+}
+
+#[test]
+fn worker_connections_do_not_repeat_startup_writes() {
+    let db = TempDb::new("workers");
+    let session = Default::default();
+    let first = Cache::open_in_session(&db.0, Protection::Plain, &session).unwrap();
+    first.conn.execute_batch(FIXTURE).unwrap();
+    let worker = Cache::open_in_session(&db.0, Protection::Plain, &session).unwrap();
+    assert_eq!(worker.conn.total_changes(), 0);
+    assert_eq!(worker.count_messages(1, "INBOX"), 5);
+    worker
+        .conn
+        .execute("UPDATE folders SET unread = 2", [])
+        .unwrap();
+    assert_eq!(first.load_folders(1)[0].unread, 2);
+
+    // Encrypting swaps in a file of the same version, without the log.
+    drop((first, worker));
+    let rewritten = Cache::open_in_session(&db.0, Protection::Plain, &session).unwrap();
+    let mode: String = rewritten
+        .conn
+        .query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "delete");
+    drop(rewritten);
+    let reopened = Cache::open_in_session(&db.0, Protection::Plain, &session).unwrap();
+    let mode: String = reopened
+        .conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "wal");
+
+    // A new launch must still repair the previous run's previews.
+    let next = Cache::open_in_session(&db.0, Protection::Plain, &Default::default()).unwrap();
+    assert!(next.conn.total_changes() > 0);
 }
 
 /// The three tables as layout v6 created them, before the columns that
@@ -399,4 +464,130 @@ fn v23_drops_the_one_click_handles_the_rules_no_longer_offer() {
         Some("https://list.example/u/3")
     );
     assert!(stored(5).is_none());
+}
+
+/// v28: a key an older build learned from mail stays, marked unconfirmed
+/// until mail a known server checked brings it again.
+#[test]
+fn v28_marks_the_keys_learned_from_mail() {
+    use crate::mail::pgp::autocrypt::PreferEncrypt;
+    let db = TempDb::new("v28");
+    {
+        let conn = Connection::open(&db.0).unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE pgp_peers DROP COLUMN unconfirmed;
+             INSERT INTO pgp_peers VALUES
+                ('ada@x', 9, 9, 'A', 'a', 1, 8, 'G', 'g', 'W', 'wkd', 5),
+                ('bob@x', 0, 0, '', '', 0, 8, 'H', 'h', 'W', 'wkd', 5);
+             PRAGMA user_version = 26;",
+        )
+        .unwrap();
+    }
+    let cache = Cache::open_at(&db.0, Protection::Plain).unwrap();
+    let mut ada = cache.pgp_peer("ada@x").expect("kept");
+    assert!(ada.unconfirmed);
+    assert_eq!(
+        (ada.autocrypt_key.as_str(), ada.gossip_key.as_str()),
+        ("A", "G")
+    );
+    assert_eq!(ada.prefer_encrypt, PreferEncrypt::Mutual);
+    let bob = cache.pgp_peer("bob@x").expect("kept");
+    assert!(!bob.unconfirmed, "it has no key of that kind");
+    assert_eq!(bob.gossip_key, "H");
+
+    // Once confirmed it stays so at the next start.
+    ada.take_autocrypt(10, "A", "a", PreferEncrypt::Mutual);
+    assert!(!ada.unconfirmed);
+    cache.save_pgp_peer(&ada);
+    drop(cache);
+    let cache = Cache::open_at(&db.0, Protection::Plain).unwrap();
+    assert_eq!(cache.pgp_peer("ada@x"), Some(ada));
+}
+
+/// The servers that checked an account's cached mail, by its address.
+#[test]
+fn checked_sites_are_the_accounts_own() {
+    let cache = Cache::in_memory().unwrap();
+    cache
+        .claim_accounts(&[(1, "Me@x".into()), (2, "other@x".into())])
+        .unwrap();
+    for (account, uid, authority, from) in [
+        (1, 1, Some("mx.x"), "a.example"),
+        (1, 2, Some("mx.x"), "a.example"),
+        (1, 3, None, "b.example"),
+        (1, 4, None, ""),
+        (2, 5, Some("mx.y"), "c.example"),
+    ] {
+        let check = crate::models::SenderCheck {
+            authority: authority.map(str::to_string),
+            from_domain: from.into(),
+            ..Default::default()
+        };
+        cache.save_sender_check(account, "INBOX", uid, &check);
+    }
+    let mut mine = cache.checked_sites("me@x").unwrap();
+    mine.sort();
+    assert_eq!(
+        mine,
+        [
+            (None, "b.example".to_string()),
+            (Some("mx.x".to_string()), "a.example".to_string()),
+        ]
+    );
+    assert_eq!(cache.checked_sites("OTHER@x").unwrap().len(), 1);
+    assert!(cache.checked_sites("gone@x").unwrap().is_empty());
+}
+
+/// An S/MIME signature is kept with its message and judged when served
+/// (#847); the messages an earlier build made nothing of are dropped once.
+#[test]
+fn smime_mail_is_cached_and_v26_reads_the_old_again() {
+    use crate::models::{
+        Attachment, PgpStatus, SenderCheck, SmimeDetails, SmimeSigned, SmimeVerdict,
+    };
+    let status = |encrypted| PgpStatus {
+        encrypted,
+        smime: Some(SmimeDetails {
+            signed: Some(SmimeSigned {
+                verdict: SmimeVerdict::Altered,
+                from: "bob@hylki.invalid".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let check = |encrypted| SenderCheck {
+        pgp: Some(status(encrypted)),
+        ..Default::default()
+    };
+    let cache = Cache::in_memory().unwrap();
+    cache.save_sender_check(1, "INBOX", 1, &check(false));
+    cache.save_sender_check(1, "INBOX", 2, &check(true));
+    let back = cache.load_sender_check(1, "INBOX", 1).unwrap().pgp.unwrap();
+    assert_eq!(back.css_class(), "pgp-bad");
+    assert_eq!(back.sender_addr, "bob@hylki.invalid");
+    // Nothing of a decrypted message is served from the disk.
+    assert_eq!(cache.load_sender_check(1, "INBOX", 2).unwrap().pgp, None);
+
+    let db = TempDb::new("smime-v26");
+    {
+        let cache = Cache::open_at(&db.0, Protection::Plain).unwrap();
+        let file = |name: &str| Attachment {
+            name: name.into(),
+            data: vec![1u8].into(),
+        };
+        for (uid, name) in [(1, "smime.p7m"), (2, "report.pdf"), (3, "SMIME.p7s")] {
+            cache.save_body(1, "INBOX", uid, "<p>x</p>");
+            cache.save_attachments(1, "INBOX", uid, &[file(name)]);
+        }
+        cache
+            .conn
+            .execute_batch("PRAGMA user_version = 25;")
+            .unwrap();
+    }
+    let cache = Cache::open_at(&db.0, Protection::Plain).unwrap();
+    let kept = |uid| cache.load_body(1, "INBOX", uid).is_some();
+    assert_eq!([kept(1), kept(2), kept(3)], [false, true, false]);
 }

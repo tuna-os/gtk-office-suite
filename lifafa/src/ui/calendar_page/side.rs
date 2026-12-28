@@ -23,6 +23,8 @@ pub(crate) enum SideAct {
     Only(String),
     ShowAll,
     Look(String),
+    /// Ask for a name of the user's own for it (#878).
+    Alias(String),
     Delete(String),
     Refresh(String),
     NewCalendar,
@@ -257,7 +259,7 @@ impl Side {
         let mut css = String::new();
         for c in calendars {
             let i = index.get(c.uid.as_str()).copied().unwrap_or(0);
-            css.push_str(&check_css(i, &c.color));
+            css.push_str(&check_css(&format!("cal-c-{i}"), &c.color));
         }
         self.css.load_from_string(&css);
 
@@ -434,7 +436,9 @@ fn groups(calendars: &[CalInfo]) -> Vec<(String, Vec<&CalInfo>)> {
             CalKind::Birthdays | CalKind::Other => i18n("Other"),
             CalKind::Remote => c.account.clone().unwrap_or_else(|| i18n("Online")),
         };
-        match groups.iter_mut().find(|(h, _)| *h == heading) {
+        // Two accounts can go by one name, and are two all the same.
+        let apart = |v: &[&CalInfo]| c.kind == CalKind::Remote && v[0].parent != c.parent;
+        match groups.iter_mut().find(|(h, v)| *h == heading && !apart(v)) {
             Some((_, v)) => v.push(c),
             None => groups.push((heading, vec![c])),
         }
@@ -480,13 +484,13 @@ fn new_column() -> gtk::Box {
     col
 }
 
-/// A check in its calendar's color.
-fn check_css(i: usize, color: &str) -> String {
+/// A check of `class` in its calendar's color.
+pub(crate) fn check_css(class: &str, color: &str) -> String {
     let fg = super::paint::Rgba::hex(color);
     let mark = if fg.luminance() > 0.62 { "black" } else { "white" };
     format!(
-        "checkbutton.cal-c-{i} check {{ border-color: {color}; box-shadow: inset 0 0 0 2px {color}; }}\n\
-         checkbutton.cal-c-{i} check:checked {{ background-color: {color}; color: {mark}; box-shadow: none; }}\n"
+        "checkbutton.{class} check {{ border-color: {color}; box-shadow: inset 0 0 0 2px {color}; }}\n\
+         checkbutton.{class} check:checked {{ background-color: {color}; color: {mark}; box-shadow: none; }}\n"
     )
 }
 
@@ -504,6 +508,9 @@ fn calendar_menu(w: &gtk::Widget, x: f64, y: f64, c: &CalInfo, on: Rc<dyn Fn(Sid
         i18n("Color…")
     };
     entries.push(MenuEntry::new(look, move || o(SideAct::Look(uid.clone()))));
+    let uid = c.uid.clone();
+    let o = on.clone();
+    entries.push(MenuEntry::new(i18n("Set Alias…"), move || o(SideAct::Alias(uid.clone()))));
     if c.kind != CalKind::Local {
         let uid = c.uid.clone();
         let o = on.clone();

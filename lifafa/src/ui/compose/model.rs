@@ -106,11 +106,8 @@ pub(crate) struct Compose {
     pub(super) from_encrypted: bool,
     /// Ask for a read receipt (#520).
     pub(super) request_receipt: bool,
-    /// S/MIME (#478): sign this message, as its account says until the
-    /// user unticks it; the Send menu's check for it.
-    pub(super) smime: bool,
-    pub(super) smime_touched: bool,
-    pub(super) smime_check: gtk::CheckButton,
+    /// S/MIME (#478, #847): sign and encrypt, instead of OpenPGP.
+    pub(super) smime: super::smime::SmimeState,
     /// How important the message is marked (#563).
     pub(super) importance: crate::models::Importance,
     /// The OpenPGP send check is running on a worker thread.
@@ -130,6 +127,10 @@ pub(crate) struct Compose {
     /// The state the composer itself last put the Encrypt toggle in, until
     /// its `toggled` arrives (as `sign_expected`).
     pub(super) encrypt_expected: Option<bool>,
+    /// Encrypt was turned on by the recipients' keys, not by the user:
+    /// `Some(whether Sign was on before)`. It goes off again when a
+    /// recipient without a key is added.
+    pub(super) auto_encrypt: Option<bool>,
     /// It answers an encrypted message, which Autocrypt's recommendation
     /// counts.
     pub(super) reply_to_encrypted: bool,
@@ -145,11 +146,11 @@ pub(crate) struct Compose {
     /// The keys Hylki found for recipients outside the user's keyring, as
     /// the last passing send check resolved them: (address, fingerprint).
     pub(super) peer_keys: Vec<(String, String)>,
-    /// The OpenPGP key picked in the Send menu for this message (#759),
-    /// over the account's; the menu's list of keys; and the generation
-    /// that list's answer has to match.
+    /// The OpenPGP key this message is signed with (#759), over the
+    /// account's; the From identity's keys when there are two or more to
+    /// choose from; and the generation that list's answer has to match.
     pub(super) pgp_key_choice: Option<String>,
-    pub(super) pgp_key_menu: gtk::Box,
+    pub(super) own_keys: Vec<crate::mail::pgp::KeyInfo>,
     pub(super) pgp_keys_generation: u64,
     /// What this message is written in. Plain text hides the
     /// formatting toolbar and sends no HTML part (#180); Markdown and HTML

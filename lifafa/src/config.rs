@@ -1,7 +1,8 @@
 //! Hylki's settings: the files under `~/.config/hylki/` (accounts, the
 //! preferences in privacy.toml, filters, tags, sidebar and window state, and
-//! smaller ones), the secrets kept in the system keyring, and where the
-//! config, cache and data directories are.
+//! smaller ones), the secrets kept in the system keyring and copied into
+//! Hylki's own keychain, and where the config, cache and data directories
+//! are.
 //!
 //! Each file has its own child module; every public item is re-exported
 //! here, so callers name them as `config::Item`.
@@ -15,8 +16,11 @@ mod filters;
 mod focus;
 mod forwarded;
 mod hover_actions;
+mod keychain;
+mod keys;
 mod launch_files;
 mod look;
+mod mail_age;
 mod prefs;
 mod privacy;
 mod remembered;
@@ -37,8 +41,10 @@ pub(crate) use filters::*;
 pub(crate) use focus::*;
 pub(crate) use forwarded::*;
 pub(crate) use hover_actions::*;
+pub(crate) use keys::*;
 pub(crate) use launch_files::*;
 pub(crate) use look::*;
+pub(crate) use mail_age::*;
 pub(crate) use prefs::*;
 pub(crate) use privacy::*;
 pub(crate) use remembered::*;

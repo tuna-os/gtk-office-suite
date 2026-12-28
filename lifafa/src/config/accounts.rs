@@ -412,6 +412,14 @@ pub(crate) struct AccountConfig {
     /// signed or encrypted with OpenPGP goes out that way instead.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) smime_sign: bool,
+    /// New mail from this account is encrypted with S/MIME whenever every
+    /// recipient has a certificate (#847).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) smime_encrypt_when_possible: bool,
+    /// The LDAP directory to look for recipients' certificates in (#847),
+    /// as an `ldap://` or `ldaps://` address with its base. Empty: none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) smime_directory: String,
     /// Encrypted mail from this account keeps its subject outside, where
     /// anyone who handles the message can read it, rather than inside with
     /// "..." outside (#493). Off by default, as in Thunderbird. Kept the
@@ -434,6 +442,10 @@ pub(crate) struct AccountConfig {
     /// say the same is encrypted by default.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) autocrypt_mutual: bool,
+    /// New mail from this account is encrypted whenever every recipient
+    /// has an OpenPGP key (#759), whatever they say they prefer.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) encrypt_with_keys: bool,
     /// The composer's recipient suggestions also search the organization's
     /// directory through Microsoft Graph (#410). Only for a Microsoft 365
     /// account signed in within Hylki: the scopes it needs are asked for
@@ -806,10 +818,13 @@ pub(crate) fn blank_account() -> AccountConfig {
         folder_sort: None,
         sign_by_default: false,
         smime_sign: false,
+        smime_encrypt_when_possible: false,
+        smime_directory: String::new(),
         plain_subject: false,
         unconfidential_by_default: false,
         autocrypt: false,
         autocrypt_mutual: false,
+        encrypt_with_keys: false,
         graph_directory: false,
         graph_directory_only: false,
         graph_label_names: false,
@@ -889,7 +904,7 @@ pub(crate) fn load() -> Option<Vec<AccountConfig>> {
                 cfg.accounts.len(),
                 path.display()
             );
-            crate::mail::pgp::discovery::note_accounts(&cfg.accounts);
+            crate::mail::pgp::learn::note_accounts(&cfg.accounts);
             Some(cfg.accounts)
         }
         Ok(_) => None,
@@ -913,7 +928,7 @@ pub(crate) fn load() -> Option<Vec<AccountConfig>> {
 /// queued after this call sees them.
 pub(crate) fn save(accounts: &[AccountConfig]) -> std::io::Result<()> {
     write_config(accounts)?;
-    crate::mail::pgp::discovery::note_accounts(accounts);
+    crate::mail::pgp::learn::note_accounts(accounts);
     prune_avatars(accounts);
     let accounts = accounts.to_vec();
     keyring_later(move || store_secrets(&accounts));

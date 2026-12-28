@@ -24,15 +24,19 @@ use crate::ui::dialog::confirm_destructive;
 /// Remove downloaded mail older than `days` (#394), off the main thread;
 /// 0 keeps it all. An account keeping a period offline (#536) keeps that
 /// period, or the prune would remove what its download brings back, and
-/// On This Computer (#552) keeps it all, for the same reason.
+/// On This Computer (#552) keeps it all, for the same reason. Mail filed on
+/// a POP3 account stays, as it may be on no server.
 pub(super) fn prune_downloads(days: u32) {
     if days == 0 {
         return;
     }
+    // Without the account list we cannot tell which downloads must stay.
+    let Some(accounts) = config::load() else {
+        return;
+    };
     let now = crate::datefmt::now();
     let before = now - i64::from(days) * 86_400;
-    let keep: Vec<(u32, i64)> = config::load()
-        .unwrap_or_default()
+    let keep: Vec<(u32, i64)> = accounts
         .iter()
         .enumerate()
         .filter_map(|(i, a)| {
@@ -44,8 +48,11 @@ pub(super) fn prune_downloads(days: u32) {
             Some((i as u32 + 1, since?))
         })
         .collect();
+    let pop3 = crate::cache::pop3_accounts(&accounts);
     std::thread::spawn(move || {
-        match crate::cache::Cache::open().and_then(|c| c.remove_downloaded_sparing(before, &keep)) {
+        match crate::cache::Cache::open()
+            .and_then(|c| c.remove_downloaded_sparing(before, &keep, &pop3))
+        {
             Ok(0) => {}
             Ok(n) => {
                 tracing::info!("storage: removed {n} downloaded message(s) older than {days} days")
@@ -74,6 +81,23 @@ impl AttachmentTarget {
             self.uid,
             self.name.clone(),
         )
+    }
+}
+
+/// The files a card's chip is one of, and its place among them: the
+/// message's own, or with `inner` those of the message attached at `index`
+/// (#778).
+pub(crate) fn carried_files(
+    files: Vec<Attachment>,
+    index: usize,
+    inner: Option<usize>,
+) -> Option<(Vec<Attachment>, usize)> {
+    match inner {
+        None => Some((files, index)),
+        Some(inner) => {
+            let carrier = files.get(index)?;
+            Some((crate::worker::attachments_of(&carrier.data).0, inner))
+        }
     }
 }
 
@@ -144,6 +168,10 @@ impl AppModel {
                 m.has_attachment = has;
             }
         }
+        self.message_view.emit(MessageViewInput::SetHasFiles(
+            (account_id, folder_id, uid),
+            has,
+        ));
         self.message_list.emit(MessageListInput::SetHasAttachment {
             account_id,
             folder_id,
@@ -153,8 +181,9 @@ impl AppModel {
     }
 
     /// Hand the reader what each message on screen has attached (#213), as
-    /// far as the cache knows: names and sizes only, never the bytes — the
-    /// document lists them, and the app opens or saves them on request.
+    /// far as the cache knows: names and sizes, and the bytes only of an
+    /// attached message, which it shows (#778). The document lists the
+    /// files, and the app opens or saves them on request.
     pub(super) fn push_card_attachments(&self) {
         use crate::ui::message_view::CardAttachment;
         let mut map: HashMap<(u32, u32), Vec<CardAttachment>> = HashMap::new();
@@ -163,13 +192,7 @@ impl AppModel {
                 .member_key(key)
                 .and_then(|k| self.attachment_cache.get(&k))
             {
-                Some(items) => items
-                    .iter()
-                    .map(|a| CardAttachment {
-                        name: a.name.clone(),
-                        size: a.data.len() as u64,
-                    })
-                    .collect(),
+                Some(items) => items.iter().map(CardAttachment::of).collect(),
                 None => self.sent_card_files(key).unwrap_or_default(),
             };
             if !atts.is_empty() {
@@ -327,7 +350,7 @@ impl AppModel {
                 message,
                 attachment,
             } => {
-                let Some(window) = self.popouts.get(&key).map(|p| p.window.clone()) else {
+                let Some(window) = self.popouts.get(&key).map(|p| p.place.window().clone()) else {
                     return;
                 };
                 let Some(path) = self.resolve_folder_path(&message) else {
@@ -352,6 +375,7 @@ impl AppModel {
                 account_id,
                 id,
                 index,
+                inner,
                 action,
             } => {
                 let Some(items) = self
@@ -360,6 +384,9 @@ impl AppModel {
                     .cloned()
                     .or_else(|| self.sent_file_bytes((account_id, id)))
                 else {
+                    return;
+                };
+                let Some((items, index)) = carried_files(items, index, inner) else {
                     return;
                 };
                 let Some(att) = items.get(index).cloned() else {

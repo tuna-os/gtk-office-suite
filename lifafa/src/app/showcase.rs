@@ -31,6 +31,7 @@ impl AppModel {
         probes::probe_zoom(sender);
         probes::probe_delete_attachment(sender);
         self.probe_select();
+        self.probe_branches();
         self.probe_translate();
         self.probe_card_delete();
         probes::probe_inbox(sender);
@@ -73,6 +74,7 @@ impl AppModel {
                 self.stage_account_rail(sender);
                 self.stage_row_menu();
                 list::stage_apply_filters(sender);
+                list::stage_old_mail(sender);
                 list::stage_toolbar_gap(sender);
                 list::stage_toolbar_menu(widgets, sender);
                 list::stage_reader_menu(sender);

@@ -5,6 +5,7 @@ use rusqlite::params;
 
 use crate::models::Attachment;
 
+use super::offline::filed_here;
 use super::schema::DOWNLOADED_TABLES;
 use super::Cache;
 
@@ -27,19 +28,31 @@ impl Cache {
 
     /// Remove downloaded mail (#394): the bodies and attachment files of
     /// messages older than `before` (a Unix time), or of every message with
-    /// `None`. Opening one fetches it again. The message index stays, so the
-    /// list and search are as they were. Returns how many bodies went.
-    pub(crate) fn remove_downloaded(&self, before: Option<i64>) -> rusqlite::Result<usize> {
+    /// `None`. Opening one fetches it again. What the `pop3` accounts hold
+    /// outside their inbox stays, as it may be on no server. The message
+    /// index stays, so the list and search are as they were. Returns how
+    /// many bodies went.
+    pub(crate) fn remove_downloaded(
+        &self,
+        before: Option<i64>,
+        pop3: &[u32],
+    ) -> rusqlite::Result<usize> {
         let tx = self.conn.unchecked_transaction()?;
         let mut removed = 0;
         for table in DOWNLOADED_TABLES {
             let n = match before {
-                None => tx.execute(&format!("DELETE FROM {table}"), [])?,
+                // Without a WHERE SQLite empties the table at once.
+                None if pop3.is_empty() => tx.execute(&format!("DELETE FROM {table}"), [])?,
+                None => tx.execute(
+                    &format!("DELETE FROM {table} WHERE NOT {}", filed_here(table, pop3)),
+                    [],
+                )?,
                 Some(ts) => tx.execute(
                     &format!(
                         "DELETE FROM {table} WHERE EXISTS (SELECT 1 FROM messages m \
                          WHERE m.account_id = {table}.account_id AND m.folder_path = {table}.folder_path \
-                         AND m.uid = {table}.uid AND m.ts < ?1)"
+                         AND m.uid = {table}.uid AND m.ts < ?1) AND NOT {}",
+                        filed_here(table, pop3)
                     ),
                     [ts],
                 )?,
@@ -212,13 +225,14 @@ impl Cache {
         folder_path: &str,
         uid: u32,
     ) -> Option<crate::models::SenderCheck> {
-        self.conn
+        let (mut check, smime) = self
+            .conn
             .query_row(
-                "SELECT trust, summary, findings, pgp, unsubscribe, invite, label, receipt, authority, from_domain FROM sender_checks \
+                "SELECT trust, summary, findings, pgp, unsubscribe, invite, label, receipt, authority, from_domain, smime FROM sender_checks \
                  WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3",
                 params![account_id, folder_path, uid],
                 |row| {
-                    Ok(crate::models::SenderCheck {
+                    let check = crate::models::SenderCheck {
                         trust: crate::models::SenderTrust::from_tag(&row.get::<_, String>(0)?),
                         summary: row.get(1)?,
                         findings: row
@@ -237,10 +251,18 @@ impl Cache {
                         read: None,
                         authority: row.get(8)?,
                         from_domain: row.get(9)?,
-                    })
+                    };
+                    Ok((check, row.get::<_, String>(10)?))
                 },
             )
-            .ok()
+            .ok()?;
+        // An S/MIME one is made of what was stored and how the certificate
+        // stands now (#847), which gpgsm says.
+        if let Ok(signed) = serde_json::from_str(&smime) {
+            let gpgsm = crate::mail::smime::Gpgsm::system();
+            check.pgp = Some(crate::mail::smime::judge(&signed, &gpgsm));
+        }
+        Some(check)
     }
 
     pub(crate) fn save_sender_check(
@@ -250,10 +272,17 @@ impl Cache {
         uid: u32,
         check: &crate::models::SenderCheck,
     ) {
+        // A message only signed with S/MIME: the one kind whose body is
+        // cached, and so the one whose verdict is served from here.
+        let signed = check
+            .pgp
+            .as_ref()
+            .filter(|p| !p.encrypted)
+            .and_then(|p| p.smime.as_ref()?.signed.as_ref());
         if let Err(e) = self.conn.execute(
             "INSERT OR REPLACE INTO sender_checks \
-             (account_id, folder_path, uid, trust, summary, findings, pgp, unsubscribe, invite, label, receipt, authority, from_domain) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             (account_id, folder_path, uid, trust, summary, findings, pgp, unsubscribe, invite, label, receipt, authority, from_domain, smime) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 account_id,
                 folder_path,
@@ -264,6 +293,7 @@ impl Cache {
                 check
                     .pgp
                     .as_ref()
+                    .filter(|_| signed.is_none())
                     .and_then(|p| serde_json::to_string(p).ok())
                     .unwrap_or_default(),
                 check
@@ -287,7 +317,10 @@ impl Cache {
                     .and_then(|r| serde_json::to_string(r).ok())
                     .unwrap_or_default(),
                 check.authority,
-                check.from_domain
+                check.from_domain,
+                signed
+                    .and_then(|s| serde_json::to_string(s).ok())
+                    .unwrap_or_default(),
             ],
         ) {
             tracing::warn!("cache save_sender_check failed: {e}");

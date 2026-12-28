@@ -62,13 +62,16 @@ fn info(e: &Entry) -> CalInfo {
     CalInfo {
         uid: e.uid.clone(),
         name: e.name.clone(),
+        own_name: e.name.clone(),
         account: None,
+        address: None,
         color: e.color.clone(),
         writable: true,
         tasks: false,
         kind: CalKind::Local,
         parent: String::new(),
         drops_event_color: None,
+        repeats_tasks: false,
     }
 }
 
@@ -126,6 +129,7 @@ pub(crate) fn load(cal: &CalInfo) -> Result<Loaded, String> {
         zones,
         writable: Some(true),
         watch: None,
+        read_at: None,
     })
 }
 

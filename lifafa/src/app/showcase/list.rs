@@ -4,15 +4,17 @@
 use adw::prelude::*;
 use relm4::prelude::*;
 
+use crate::app::filter_run::FilterScope;
 use crate::app::model::AppModel;
 use crate::app::msg::AppMsg;
+use crate::app::showcase::input_after;
 use crate::app::AppModelWidgets;
 use crate::models::FolderKind;
 use crate::ui::attachments_gallery::GalleryInput;
 use crate::ui::message_list::MessageListInput;
 use crate::ui::message_view::MessageViewInput;
 use crate::ui::showcase::showcase_capture;
-use crate::ui::sidebar::SidebarInput;
+use crate::ui::sidebar::{CtxAction, SidebarInput};
 
 impl AppModel {
     /// HYLKI_SHOWCASE_HEIGHTS=1 logs the allocated height of the
@@ -294,20 +296,35 @@ impl AppModel {
     }
 }
 
-/// HYLKI_SHOWCASE_APPLY_FILTERS=inboxes|<account>:<folder>
+/// HYLKI_SHOWCASE_APPLY_FILTERS=inboxes|shown|<account>:<folder>
 /// starts a manual filter run at 5s (#198), the way Apply Now
-/// and the folder menu's Apply Filters do, and the run's
-/// report lands in the status bar a beat later.
+/// and the folder menu's Apply Filters do, or (shown) the
+/// key, whose report lands in the status bar a beat later.
 pub(super) fn stage_apply_filters(sender: &ComponentSender<AppModel>) {
     if let Ok(spec) = std::env::var("HYLKI_SHOWCASE_APPLY_FILTERS") {
         let s = sender.clone();
         gtk::glib::timeout_add_seconds_local_once(5, move || {
-            let targets = spec
+            let folder = spec
                 .split_once(':')
-                .and_then(|(a, f)| Some(vec![(a.parse().ok()?, f.parse().ok()?)]))
-                .unwrap_or_default();
-            s.input(AppMsg::ApplyFilters(targets));
+                .and_then(|(a, f)| Some(FilterScope::Folder(a.parse().ok()?, f.parse().ok()?)));
+            s.input(AppMsg::ApplyFilters(match folder {
+                Some(folder) => folder,
+                None if spec == "shown" => FilterScope::OnShow,
+                None => FilterScope::Inboxes,
+            }));
         });
+    }
+}
+
+/// HYLKI_SHOWCASE_OLD_MAIL=<account>:<folder path> opens Delete Old Messages…
+/// on that folder at 3s (#842); with HYLKI_SHOWCASE_TOP the dialog is what is
+/// captured.
+pub(super) fn stage_old_mail(sender: &ComponentSender<AppModel>) {
+    let spec = std::env::var("HYLKI_SHOWCASE_OLD_MAIL").ok();
+    let spec = spec.as_deref().and_then(|v| v.split_once(':'));
+    if let Some((Ok(account_id), path)) = spec.map(|(a, p)| (a.parse(), p.to_string())) {
+        let action = CtxAction::DeleteOldMail { account_id, path };
+        input_after(sender, 3, AppMsg::SidebarContext(action));
     }
 }
 
@@ -368,7 +385,8 @@ pub(super) fn stage_print(sender: &ComponentSender<AppModel>) {
 }
 
 /// HYLKI_SHOWCASE_POPOUT=1 opens the open message in a window
-/// of its own at 6s; HYLKI_SHOWCASE_TOP captures it.
+/// of its own at 6s, and a higher number that many messages, the
+/// folder's newest after it (#835); HYLKI_SHOWCASE_TOP captures it.
 pub(super) fn stage_popout(sender: &ComponentSender<AppModel>) {
     if std::env::var("HYLKI_SHOWCASE_POPOUT").is_ok() {
         let s = sender.input_sender().clone();

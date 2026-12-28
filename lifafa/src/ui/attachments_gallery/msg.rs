@@ -17,6 +17,11 @@ pub(crate) struct GalleryRequest {
     pub(crate) sort: GallerySort,
     pub(crate) offset: u32,
     pub(crate) limit: u32,
+    /// One row per file, as its newest version (#841).
+    pub(crate) group_versions: bool,
+    /// Instead of a page, every version of the file with this
+    /// [`GalleryItem::version_key`], answered with [`GalleryInput::Versions`].
+    pub(crate) versions_of: Option<String>,
 }
 
 /// One attachment in the gallery: account, folder, message UID, file name.
@@ -47,6 +52,24 @@ pub(crate) enum GalleryInput {
         total: u32,
         offset: u32,
     },
+    /// The versions of the file `key` names, oldest first (#841).
+    Versions {
+        key: String,
+        items: Vec<GalleryItem>,
+    },
+    /// Show each file once, as its newest version in a conversation.
+    SetGroupVersions(bool),
+    /// Fold the versions of row `index` of the table out, or away.
+    ToggleVersions(usize),
+    /// Open the lightbox on version `version` of item `index`.
+    ShowVersion {
+        index: usize,
+        version: usize,
+    },
+    /// The lightbox: step to an older (-1) or newer (1) version.
+    StepVersion(i32),
+    /// The lightbox: show this version, picked from the list.
+    PickVersion(usize),
     SetLoading(bool),
     /// The scroll came near the end — ask for the next page if there is one.
     LoadMore,
@@ -57,9 +80,15 @@ pub(crate) enum GalleryInput {
     /// How many messages the scan still has to describe, across every folder in
     /// scope; 0 once the archive is fully indexed.
     ScanStatus(u32),
-    /// A file the gallery knew of but had not downloaded is being fetched, so
-    /// the lightbox can show a spinner instead of an empty frame.
+    /// A file the gallery knew of but had not downloaded is being fetched.
+    /// One at a time: the next is asked for once this one is answered.
     SetFetching(bool),
+    /// That file could not be had.
+    FetchFailed {
+        account_id: u32,
+        path: String,
+        uid: u32,
+    },
     /// A message's attachments arrived: fill in the bytes for every loaded row
     /// of that message, so its thumbnail and preview appear in place.
     Fetched {
@@ -142,9 +171,9 @@ pub(crate) enum GalleryInput {
         x: f64,
         y: f64,
     },
-    /// A lightbox-size PDF render finished (keyed by content hash) — show it
-    /// if that PDF is still the one being previewed.
-    PreviewRendered(u64),
+    /// The PDF being previewed was opened, or could not be:
+    /// [`crate::ui::pdf_pages::PdfPages::open`]'s answer.
+    PreviewOpened(u32, bool),
     /// Showcase only (HYLKI_SHOWCASE_GALLERY_FOLDERS): drop the footer's
     /// folder popover open so a capture can see it.
     ShowcaseFolders,

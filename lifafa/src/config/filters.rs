@@ -68,6 +68,10 @@ pub(crate) struct FilterRule {
     /// destination folder.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) delete: bool,
+    /// Left alone as mail arrives (#888): only a run asked for by hand
+    /// (Apply Now, Apply Filters, the key) uses the rule.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) manual_only: bool,
 }
 
 fn is_zero_i64(v: &i64) -> bool {
@@ -239,6 +243,8 @@ struct FilterRuleDisk {
     mark_read: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     delete: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    manual_only: bool,
 }
 
 impl From<FilterRuleDisk> for FilterRule {
@@ -266,6 +272,7 @@ impl From<FilterRuleDisk> for FilterRule {
             forward_since: d.forward_since,
             mark_read: d.mark_read,
             delete,
+            manual_only: d.manual_only,
         }
     }
 }
@@ -294,6 +301,7 @@ impl From<FilterRule> for FilterRuleDisk {
             forward_since: r.forward_since,
             mark_read: r.mark_read,
             delete: r.delete,
+            manual_only: r.manual_only,
         }
     }
 }
@@ -441,12 +449,13 @@ impl FilterCondition {
             }
         }
         .to_lowercase();
-        // The recipients are a list. "Contains" reads it whole, names
-        // included; the other matchers hold each recipient up on its own,
-        // so "is x@y" matches mail sent to x@y and someone else, and "ends
-        // with @y" finds any one recipient there, not only the last (#201).
-        let hays = if self.field == FilterField::Recipients && self.matcher != FilterMatch::Contains
-        {
+        // The recipients are a list, and so is Reply-To. "Contains" reads it
+        // whole, names included; the other matchers hold each recipient up on
+        // its own, so "is x@y" matches mail sent to x@y and someone else, and
+        // "ends with @y" finds any one recipient there, not only the last
+        // (#201).
+        let list = matches!(self.field, FilterField::Recipients | FilterField::ReplyTo);
+        let hays = if list && self.matcher != FilterMatch::Contains {
             mailboxes(&hay)
         } else {
             vec![hay]
@@ -461,20 +470,11 @@ impl FilterCondition {
 /// `Ann <ann@shop.example>, bob@shop.example` gives `ann`, `ann@shop.example`
 /// and `bob@shop.example`.
 fn mailboxes(list: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for part in list.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        match (part.rfind('<'), part.rfind('>')) {
-            (Some(lt), Some(gt)) if lt < gt => {
-                let name = part[..lt].trim().trim_matches('"').trim();
-                if !name.is_empty() {
-                    out.push(name.to_string());
-                }
-                out.push(part[lt + 1..gt].trim().to_string());
-            }
-            _ => out.push(part.to_string()),
-        }
-    }
-    out
+    crate::worker::parse_recipients(list)
+        .into_iter()
+        .flat_map(|(name, addr)| [name, addr])
+        .filter(|piece| !piece.is_empty())
+        .collect()
 }
 
 impl FilterRule {
@@ -516,6 +516,7 @@ impl FilterRule {
             forward_since: 0,
             mark_read: false,
             delete: false,
+            manual_only: false,
         };
         rule.set_conditions(conditions);
         rule

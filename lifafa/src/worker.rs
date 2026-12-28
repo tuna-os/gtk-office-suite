@@ -21,6 +21,7 @@ use crate::i18n::{i18n, i18n_f};
 
 mod api;
 mod auth;
+mod bcc_copies;
 mod chores;
 mod compose;
 mod conn_test;
@@ -31,6 +32,7 @@ mod headers;
 mod helper;
 mod ids;
 mod imap;
+pub(crate) mod import_plan;
 mod index_queue;
 mod jmap;
 mod lane;
@@ -54,15 +56,16 @@ pub(crate) mod tls;
 mod tuta;
 
 pub(crate) use api::{
-    begin_text_search, text_search_is_current, CalendarPart, KeyringRead, MailFlag, MailRequest,
-    OutgoingMessage, WorkerEvent, TEXT_SEARCH_LIMIT,
+    begin_text_search, text_search_is_current, CalendarPart, FromFile, KeyringRead, MailFlag,
+    MailRequest, OutgoingMessage, SeenMarks, Stored, WorkerEvent, TEXT_SEARCH_LIMIT,
 };
 pub(crate) use api::{ServerFound, ServerSearch};
 pub(crate) use auth::{forget_access_token, oauth_token_blocking};
 pub(crate) use compose::build::sent_body_preview;
-pub(crate) use compose::editable::{decrypt_draft, editable_from_raw, EditableMessage};
+pub(crate) use compose::editable::{addr_list, decrypt_draft, editable_from_raw, EditableMessage};
 pub(crate) use compose::recipients::{
-    clean_recipient_field, format_recipient, invalid_recipient, parse_recipients,
+    bare_recipient, clean_recipient_field, format_recipient, header_recipient, invalid_recipient,
+    parse_recipients, split_addresses, split_recipient_list,
 };
 pub(crate) use conn_test::{basic_auth_disabled, test_alias_smtp_blocking, test_connection_blocking, ConnTest};
 pub(crate) use folders::folder_order;
@@ -81,10 +84,11 @@ use lane::cache_lane;
 use mock::run_mock;
 pub(crate) use outbox::{answered_copies, keep_after_stop, park_for_next_launch, reply_copy_path};
 use pop3::run_pop3;
-pub(crate) use render::attachments::{extract_attachments_of, guess_mime};
+pub(crate) use pop3::INBOX as POP3_INBOX;
+pub(crate) use render::attachments::{attachments_of, extract_attachments_of, guess_mime};
 pub(crate) use render::body::{extract_body, extract_plain, plain_document, wrap_plain};
 pub(crate) use render::body::{is_plain_version, PLAIN_VERSION_MARK};
-pub(crate) use render::{render_raw, set_prefer_plain};
+pub(crate) use render::{render_attached, render_raw, set_prefer_plain, NO_REMOTE_MARK};
 pub(crate) use summary::summary_from_raw;
 pub(crate) use tls::is_hostname_mismatch;
 pub(crate) use tuta::{ask_recipients, TutaRecipientsAsk};
@@ -93,6 +97,25 @@ pub(crate) use tuta::{ask_recipients, TutaRecipientsAsk};
 /// reports (#442).
 fn offline_text() -> String {
     i18n("no network connection")
+}
+
+/// The message `raw` as the cache lists it in this folder already, for an
+/// import to leave it out.
+fn cached_in(
+    cache: Option<&crate::cache::Cache>,
+    account_id: u32,
+    path: &str,
+    raw: &[u8],
+) -> Vec<u32> {
+    let (Some(cache), Some(id)) = (cache, import_plan::message_id_of(raw)) else {
+        return Vec::new();
+    };
+    cache
+        .locate_by_message_id(&id)
+        .into_iter()
+        .filter(|(a, p, _)| *a == account_id && p == path)
+        .map(|(_, _, uid)| uid)
+        .collect()
 }
 
 /// Run blocking work (an HTTP request, a cache query) off the async
@@ -129,10 +152,11 @@ pub(crate) fn spawn(
     let (ui_tx, lane_rx) = mpsc::unbounded_channel();
     {
         let protocol = account.as_ref().map(|a| a.protocol);
+        let owner = account.as_ref().map(|a| a.email.clone());
         let emit = emit.clone();
         std::thread::Builder::new()
             .name(format!("hylki-cache-{account_id}"))
-            .spawn(move || cache_lane(account_id, protocol, lane_rx, tx, emit))
+            .spawn(move || cache_lane(account_id, protocol, owner, lane_rx, tx, emit))
             .expect("failed to spawn cache lane thread");
     }
 

@@ -59,6 +59,9 @@ finish-args:
   # the host's gpg-agent (passphrases, pinentry) over its socket.
   - --filesystem=~/.gnupg
   - --filesystem=xdg-run/gnupg
+  # With no agent running on the host, gpg starts one in the sandbox, and
+  # its pinentry asks for the passphrase through GNOME Shell's prompt (#792).
+  - --talk-name=org.gnome.keyring.SystemPrompter
   # Keys gpg cannot hold (OpenPGP v6, #759) go into the certificate store
   # `sq` and `gpg-sq` share.
   - --filesystem=xdg-data/pgp.cert.d:create
@@ -96,6 +99,9 @@ finish-args:
   # writes goes through portals or the narrower entries above (a more
   # specific entry wins over this one).
   - --filesystem=home:ro
+  # The user's font settings (#859). home:ro can read them already, but only
+  # this entry puts them where fontconfig looks inside the sandbox.
+  - --filesystem=xdg-config/fontconfig:ro
   - --filesystem=/run/media:ro
   - --filesystem=/media:ro
 
@@ -248,6 +254,10 @@ modules:
       - cargo --offline fetch --manifest-path Cargo.toml --verbose
       - cargo --offline build --release --verbose
       - install -Dm755 target/release/hylki /app/bin/hylki
+      # Found ahead of the runtime's flatpak-spawn, which it runs: WebKit
+      # aborts the app when one of its processes fails to start, so a failed
+      # start is tried again (#774).
+      - install -Dm755 target/release/hylki-flatpak-spawn /app/bin/flatpak-spawn
       # Translations: each po/<lang>.po becomes a message catalogue under
       # /app/share/locale (kept in the app: separate-locales above),
       # and the launcher and metainfo get their translated fields merged in
@@ -275,8 +285,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/hyprlab/hylki.git
-        tag: v2.0.0
-        commit: 75810b741cc8b7c9da3e6d03277936dd8953ea75
+        tag: v2.3.2
+        commit: 96233eb4f617dffccb9272be960624e116af7317
       # Vendored crate sources for the offline Flatpak build. Generate with:
       #   flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json
       - cargo-sources.json

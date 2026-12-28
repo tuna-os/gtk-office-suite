@@ -24,10 +24,13 @@ pub(super) fn sample_account() -> AccountConfig {
         folder_sort: None,
         sign_by_default: false,
         smime_sign: false,
+        smime_encrypt_when_possible: false,
+        smime_directory: String::new(),
         plain_subject: false,
         unconfidential_by_default: false,
         autocrypt: false,
         autocrypt_mutual: false,
+        encrypt_with_keys: false,
         graph_directory: false,
         graph_directory_only: false,
         graph_label_names: false,
@@ -123,6 +126,7 @@ pub(super) fn sample_outgoing() -> OutgoingMessage {
         sign: false,
         encrypt: false,
         smime_sign: false,
+        smime_encrypt: false,
         send_at: None,
         calendar: None,
         request_receipt: false,
@@ -151,7 +155,12 @@ pub(super) fn queued(from: &str, rcpts: &[&str]) -> crate::models::OutboxItem {
         last_error: String::new(),
         send_at: None,
         forwards: String::new(),
+<<<<<<< ours
         delivery: Default::default(),
+=======
+        sent_raw: None,
+        bcc_of: None,
+>>>>>>> theirs
         status: String::new(),
     }
 }

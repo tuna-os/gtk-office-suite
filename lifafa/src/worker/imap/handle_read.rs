@@ -8,6 +8,7 @@ use super::{ensured, After, Emit, ImapWorker};
 use crate::cache::Cache;
 use crate::i18n::{i18n, i18n_f};
 use crate::models::{KeywordFinding, Message, SenderCheck};
+use crate::worker::chores::imap_old_query;
 use crate::worker::imap::backfill::Backfill;
 use crate::worker::imap::bodies::settle_missing_bodies;
 use crate::worker::imap::connect::connect;
@@ -20,6 +21,7 @@ use crate::worker::imap::prefetch::{
 use crate::worker::imap::retry::{
     load_bodies_retry, load_body_retry, load_messages_retry, load_raw_retry, load_source_retry,
 };
+use crate::worker::imap::snooze::search_message_ids;
 use crate::worker::imap::structure::structure_attachments;
 use crate::worker::imap::sweep::{emit_body_hits, selected_chip_count, selected_total};
 use crate::worker::imap::watch::{watch_active_folder, watchable};
@@ -385,6 +387,7 @@ impl<E: Emit> ImapWorker<E> {
                     "Could not load attachments: {e}",
                     &[("e", &(e).to_string())],
                 )));
+                emit(WorkerEvent::AttachmentsFailed { path, message_id });
             }
         }
         After::Done
@@ -431,11 +434,13 @@ impl<E: Emit> ImapWorker<E> {
         let account = &self.account;
         let session = &mut self.session;
         let emit = &self.emit;
-        // A folder at a time: SELECT, then a HEADER search. Servers
+        // A folder at a time: EXAMINE, then a HEADER search: the id comes
+        // from a link, and looking for it changes nothing. Servers
         // whose header index lags (see UndoMove below) are the reason
         // the cache is asked first; this is the fallback for a message
         // Hylki has never listed.
         let sess = ensured(session);
+        let wanted = std::slice::from_ref(&message_id);
         let mut hit: Option<(String, u32)> = None;
         match list_folders(
             account_id,
@@ -447,15 +452,13 @@ impl<E: Emit> ImapWorker<E> {
         {
             Ok(folders) => {
                 for f in folders {
-                    if sel(sess, &f.path).await.is_err() {
+                    if exam(sess, &f.path).await.is_err() {
                         continue;
                     }
-                    let Ok(set) =
-                        search_uids(sess, format!("HEADER Message-ID \"{message_id}\"")).await
-                    else {
+                    let Ok(uids) = search_message_ids(sess, wanted).await else {
                         continue;
                     };
-                    if let Some(uid) = set.into_iter().max() {
+                    if let Some(uid) = uids.into_iter().max() {
                         hit = Some((f.path.clone(), uid));
                         break;
                     }
@@ -694,6 +697,25 @@ impl<E: Emit> ImapWorker<E> {
             }
         };
         (self.emit)(WorkerEvent::FolderCounted { path, count });
+        After::Done
+    }
+
+    /// A folder's old mail (#842), searched for on the server, so mail the
+    /// index does not hold yet counts too.
+    pub(super) async fn on_find_old(&mut self, path: String, before: i64, gen: u32) -> After {
+        let sess = ensured(&mut self.session);
+        let mut uids = None;
+        if let Some(query) = imap_old_query(before) {
+            let found = match exam(sess, &path).await {
+                Ok(_) => search_uids(sess, query).await,
+                Err(e) => Err(e),
+            };
+            match found {
+                Ok(set) => uids = Some(set.into_iter().collect()),
+                Err(e) => tracing::warn!("old mail: could not search {path}: {e}"),
+            }
+        }
+        (self.emit)(WorkerEvent::OldFound { gen, uids });
         After::Done
     }
 

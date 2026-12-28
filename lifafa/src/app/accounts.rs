@@ -465,16 +465,20 @@ impl AppModel {
                 }
             }
 
-            AppMsg::ImportLocalMail { sources, mbox } => {
+            AppMsg::ImportLocalMail(sources) => {
                 let local = self
                     .config
                     .iter()
                     .position(|c| c.is_local() && c.enabled)
                     .map(|i| i as u32 + 1);
                 match local {
-                    Some(id) => {
-                        self.send_to(id, crate::worker::MailRequest::ImportMail { sources, mbox })
-                    }
+                    Some(id) => self.send_to(
+                        id,
+                        crate::worker::MailRequest::ImportMail {
+                            sources,
+                            into: None,
+                        },
+                    ),
                     None => self.notice_error(i18n("On This Computer is switched off")),
                 }
             }
@@ -486,10 +490,13 @@ impl AppModel {
                 self.config.retain(|c| c.email != email);
                 self.account_order.retain(|e| *e != email);
                 self.collapsed.retain(|e| *e != email);
+                self.forget_account_mail_ages(&email);
                 if let Err(e) = config::save(&self.config) {
                     tracing::error!("could not save config: {e}");
                 }
                 self.save_sidebar_state();
+                // The accounts come back under new numbers (#824).
+                self.read_history.clear();
                 self.reconnect_all(&sender);
             }
 
@@ -508,6 +515,7 @@ impl AppModel {
             }
 
             AppMsg::GoaChanged(live) => {
+                super::contacts::sync_own_contact_books(&sender);
                 // An account added there shows in Settings' import list.
                 if let Some(acc) = &self.accounts_win {
                     acc.emit(crate::ui::accounts::AccountsInput::RefreshGoa);
@@ -529,6 +537,7 @@ impl AppModel {
                         self.folders_expanded.retain(|e| e != email);
                         self.filtered_expanded_accounts.retain(|e| e != email);
                         self.tags_expanded_accounts.retain(|e| e != email);
+                        self.forget_account_mail_ages(email);
                     }
                     self.save_sidebar_state();
                 }
@@ -543,6 +552,11 @@ impl AppModel {
 
             AppMsg::SetAccount(account) => {
                 if let Some(existing) = self.accounts.iter_mut().find(|a| a.id == account.id) {
+                    // A worker reports its account again at every reconnect
+                    // (#891): the same one changes nothing on screen.
+                    if *existing == account {
+                        return;
+                    }
                     *existing = account;
                 } else {
                     // Layout not remembered: an account starts folded up,

@@ -20,8 +20,8 @@ use super::{
 };
 use crate::ui::preferences::CONTACTS_EDITOR as EDITOR;
 
-/// After a CardDAV save: show the account at once, wait for EDS to look at
-/// the server, and say what it found. Blocking; `signing_in` when a new
+/// After a CardDAV save: show the account at once, wait for the server to be
+/// looked at, and say what was found. Blocking; `signing_in` when a new
 /// password was given.
 pub(super) fn report_carddav(
     s: &crate::relm::Sender<ContactSourcesInput>,
@@ -119,7 +119,7 @@ impl ContactSources {
         self.toasts.add_toast(toast);
     }
 
-    fn on_editor(&self) -> bool {
+    pub(super) fn on_editor(&self) -> bool {
         self.nav
             .visible_page()
             .and_then(|p| p.tag())
@@ -149,6 +149,8 @@ impl ContactSources {
         toasts: adw::ToastOverlay,
         input: relm4::Sender<ContactSourcesInput>,
     ) -> adw::PreferencesGroup {
+        // An open page cannot change navigation.
+        self.close_editor();
         self.nav.remove(&self.editor_page);
         nav.add(&self.editor_page);
         watch_editor(&nav, input);
@@ -158,7 +160,7 @@ impl ContactSources {
         self.books_group.clone()
     }
 
-    pub(super) fn close_editor(&mut self) {
+    pub(crate) fn close_editor(&mut self) {
         self.editing = None;
         if self.on_editor() {
             self.nav.pop();
@@ -251,10 +253,19 @@ impl ContactSources {
             AddWhat::Ldap => {
                 let page = gtk::Box::new(gtk::Orientation::Vertical, 24);
                 page.append(&kind_picker(kind, sender.input_sender().clone()));
-                let (form, save) = ldap_form(Directory::empty(), sender.input_sender().clone());
-                page.append(&form);
-                *self.save_action.borrow_mut() = Some(save);
-                self.save_btn.set_visible(true);
+                if self.eds {
+                    let (form, save) = ldap_form(Directory::empty(), sender.input_sender().clone());
+                    page.append(&form);
+                    *self.save_action.borrow_mut() = Some(save);
+                } else {
+                    let note = adw::PreferencesGroup::new();
+                    note.set_description(Some(&i18n(
+                        "LDAP directories need the evolution-data-server package, which is not installed.",
+                    )));
+                    page.append(&note);
+                    *self.save_action.borrow_mut() = None;
+                }
+                self.save_btn.set_visible(self.eds);
                 self.editor_slot.set_child(Some(&page));
             }
             AddWhat::Online => {
@@ -423,7 +434,8 @@ impl ContactSources {
         let Some(source) = self.sources.get(i) else {
             return;
         };
-        let body = match source.kind {
+        let body = match &source.kind {
+            Kind::CardDav(a) if a.own => i18n("Nothing on the server changes."),
             Kind::Ldap(_) => {
                 i18n("Evolution and other apps stop seeing it too. Nothing on the server changes.")
             }
@@ -445,7 +457,7 @@ impl ContactSources {
         );
     }
 
-    /// Remove source `i` from EDS, off the main thread, with its switch.
+    /// Remove source `i`, off the main thread, with its switch.
     pub(super) fn remove_source(&mut self, i: usize, sender: &ComponentSender<Self>) {
         let Some(source) = self.sources.get(i).cloned() else {
             return;

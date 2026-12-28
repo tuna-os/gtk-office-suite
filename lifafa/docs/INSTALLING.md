@@ -192,15 +192,21 @@ it and use the stable AppImage.
 Arch and Snap packages were discontinued after 1.7.0. Use the Flatpak (it
 works on every distribution) or [build from source](BUILDING.md).
 
+If you package Hylki for Arch, each release on GitHub from 2.4.0 on has
+`hylki-<version>-arch-<arch>.tar.zst` for x86_64 and aarch64: the program built
+against Arch's own libraries, with its launchers, icons and translations. See
+[Arch binary tarball](BUILDING.md#arch-binary-tarball).
+
 ## Runtime requirements
 
 A Secret Service provider (e.g. gnome-keyring, preinstalled on GNOME) is needed
-for password storage. Address books other than Hylki's own (GNOME Contacts,
-[CardDAV accounts](DOCUMENTATION.md#carddav-accounts) and LDAP directories)
-are kept by Evolution Data Server, which GNOME installs; on other desktops
+for password storage. Online calendars, task lists and LDAP directories are
+kept by Evolution Data Server, which GNOME installs; on other desktops
 install the `evolution-data-server` package. The Flatpak uses the system's,
-so it is needed there too. Everything else the Flatpak carries; a source, RPM
+so it is needed there too. Address books work
+[without it](DOCUMENTATION.md#address-books-without-evolution). Everything else the Flatpak carries; a source, RPM
 or Debian install also wants `gnupg2` (`gnupg` on Debian) for
-[OpenPGP](DOCUMENTATION.md#openpgp-encrypted-and-signed-mail) and
+[OpenPGP](DOCUMENTATION.md#openpgp-encrypted-and-signed-mail),
+`gnupg2-smime` (`gpgsm` on Debian) for [S/MIME](DOCUMENTATION.md#smime) and
 `nautilus-python` (`python3-nautilus`) for the
 [Files entry](DOCUMENTATION.md#send-with-hylki-from-gnome-files).

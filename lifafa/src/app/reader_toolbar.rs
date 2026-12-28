@@ -8,7 +8,7 @@ use crate::config;
 use crate::i18n::{i18n, i18n_f};
 use crate::models::{FolderKind, Message};
 use crate::ui::context_menu::{show_context_menu, MenuEntry};
-use crate::ui::message_actions::{KeysOf, MessageAction};
+use crate::ui::message_actions::MessageAction;
 use crate::ui::preferences::PrefInput;
 
 use super::model::AppModel;
@@ -223,7 +223,7 @@ impl AppModel {
         };
         let item = |action: MessageAction, msg: fn() -> AppMsg, enabled: bool| {
             action_entry(sender, action.label(), action.icon(), msg, enabled)
-                .keys(action.keys(KeysOf::Main))
+                .keys(action.keys())
         };
         let mut sections = Vec::new();
         for group in groups {
@@ -248,7 +248,7 @@ impl AppModel {
                             section.push(
                                 MenuEntry::submenu(A::Snooze.label(), self.snooze_sections(sender))
                                     .icon(format!("{}-symbolic", A::Snooze.icon()))
-                                    .keys(A::Snooze.keys(KeysOf::Main)),
+                                    .keys(A::Snooze.keys()),
                             );
                         }
                     }
@@ -278,7 +278,7 @@ impl AppModel {
                             section.push(
                                 MenuEntry::submenu(A::Tags.label(), vec![entries])
                                     .icon("tag-outline-symbolic")
-                                    .keys(A::Tags.keys(KeysOf::Main)),
+                                    .keys(A::Tags.keys()),
                             );
                         }
                     }
@@ -295,6 +295,11 @@ impl AppModel {
                     T::Print => {
                         section.push(item(A::PrintPreview, || AppMsg::PrintPreview, has_current))
                     }
+                    // Its menu, as its right-click opens it (#824).
+                    T::Back => section.push(
+                        MenuEntry::submenu(i18n("Recently Read"), self.history_sections(sender))
+                            .icon("go-previous-symbolic"),
+                    ),
                 }
             }
             if !section.is_empty() {
@@ -709,8 +714,13 @@ impl AppModel {
         let full = header.measure(gtk::Orientation::Horizontal, -1).1;
         let mut controls = 0;
         measure_controls(&header, &mut controls);
-        let buttons = toolbar_buttons(widgets);
+        let mut buttons = toolbar_buttons(widgets);
         let (packed_sum, button_w) = button_widths(&buttons);
+        // Go Back (#824) is made in code and packed by the relayout below:
+        // the row was measured without it.
+        if let Some(revealer) = self.history_btn.parent() {
+            buttons.push((config::ToolbarItem::Back, revealer));
+        }
         let base = if full <= 0 {
             0
         } else {

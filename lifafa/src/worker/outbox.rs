@@ -8,7 +8,8 @@ use crate::cache::Cache;
 use crate::config::{AccountConfig, ReplyCopies};
 use crate::i18n::{i18n, i18n_f};
 use crate::models::{Folder, FolderKind};
-use crate::worker::compose::build::{build_email, restore_msgid_case};
+use crate::worker::compose::build::{build_outgoing, restore_msgid_case};
+use crate::worker::compose::smime_mime::Built;
 use crate::worker::ids::first_msgid;
 use crate::worker::{offline_text, OutgoingMessage, WorkerEvent};
 
@@ -71,7 +72,7 @@ pub(super) fn send_failed(
 ) {
     let journaled = msg.outbox_origin.is_some_and(super::send_journal::in_hand);
     let queued = (!refused || msg.merged || journaled)
-        && queue_outbox_message(cache, account_id, account, msg, sent_path, error, None);
+        && queue_outbox_message(cache, account_id, account, msg, sent_path, error, None).is_some();
     crate::desktop::send_log::note_message(
         &account.email,
         msg,
@@ -82,13 +83,9 @@ pub(super) fn send_failed(
         },
     );
     if queued && error == offline_text() {
-        // Nothing failed: the message waits for the network, which the
-        // Refresh button already shows is down (#442).
-        emit(WorkerEvent::Notice(i18n(
-            "No network connection. The message is in the Outbox and will be sent when the connection is back.",
-        )));
+        emit(waits_for_network());
     } else {
-        emit(WorkerEvent::error(if queued && refused {
+        emit(WorkerEvent::send_error(if queued && refused {
             // A merge's message the server would not take: retrying will
             // not help unless it is edited, or the server's limit resets.
             i18n_f(
@@ -110,6 +107,7 @@ pub(super) fn send_failed(
     emit_outbox(cache, account_id, emit);
 }
 
+<<<<<<< ours
 /// The third way a send can end, beside [`send_failed`]'s two: it may have
 /// gone out. A provider that reports this (Tuta's `send_uncertain`: the
 /// connection broke after the submit left) cannot say which, and a retry
@@ -153,6 +151,14 @@ pub(super) fn uncertain_text() -> String {
 /// (see [`crate::models::SEND_UNCERTAIN_MARK`]).
 pub(super) fn uncertain_mark(why: &str) -> String {
     format!("{}{why}", crate::models::SEND_UNCERTAIN_MARK)
+=======
+/// Nothing failed: the message waits for the network, which the Refresh
+/// button already shows is down (#442).
+pub(super) fn waits_for_network() -> WorkerEvent {
+    WorkerEvent::Notice(i18n(
+        "No network connection. The message is in the Outbox and will be sent when the connection is back.",
+    ))
+>>>>>>> theirs
 }
 
 /// Send Later (#145): park the message in the Outbox until `at`. The bytes are
@@ -170,7 +176,8 @@ pub(super) fn schedule_send(
     at: i64,
     emit: &impl Fn(WorkerEvent),
 ) {
-    let queued = queue_outbox_message(cache, account_id, account, msg, sent_path, "", Some(at));
+    let queued =
+        queue_outbox_message(cache, account_id, account, msg, sent_path, "", Some(at)).is_some();
     crate::desktop::send_log::note_message(
         &account.email,
         msg,
@@ -195,7 +202,8 @@ pub(super) fn schedule_send(
     emit_outbox(cache, account_id, emit);
 }
 
-fn queue_outbox_message(
+/// Hold a message in the Outbox; its id there.
+pub(super) fn queue_outbox_message(
     cache: Option<&Cache>,
     account_id: u32,
     account: &AccountConfig,
@@ -203,10 +211,8 @@ fn queue_outbox_message(
     sent_path: Option<&str>,
     error: &str,
     send_at: Option<i64>,
-) -> bool {
-    let Some(cache) = cache else {
-        return false;
-    };
+) -> Option<u32> {
+    let cache = cache?;
     // A message journaled at Send (#678) is in the Outbox already, as these
     // very bytes: it only needs its time, or the reason it is still there.
     if let Some(id) = msg
@@ -218,21 +224,18 @@ fn queue_outbox_message(
             None => cache.record_outbox_failure(id, error),
         }
         super::send_journal::release(id);
-        return true;
+        return Some(id);
     }
-    if build_for_outbox(account, msg)
-        .and_then(|built| built.insert(cache, account_id, msg, sent_path, error, send_at))
-        .is_none()
-    {
-        return false;
-    }
+    let id = build_for_outbox(account, msg)
+        .ok()?
+        .insert(cache, account_id, msg, sent_path, error, send_at)?;
     // Queue first, drop the version it was edited from second: a crash in
     // between leaves the message queued twice, which is recoverable, rather
     // than not at all.
     if let Some(old) = msg.outbox_origin {
         cache.delete_outbox(old);
     }
-    true
+    Some(id)
 }
 
 /// A message built for the Outbox, not yet stored.
@@ -242,19 +245,32 @@ pub(super) struct BuiltForOutbox {
     recipients: String,
     preview: String,
     raw: Vec<u8>,
+    /// The copy for Sent and each Bcc recipient's own, when it goes out as
+    /// several messages (#847).
+    copies: Option<BuiltCopies>,
 }
+
+/// The copy for Sent, and each Bcc recipient with theirs.
+type BuiltCopies = (Vec<u8>, Vec<(String, Vec<u8>)>);
 
 /// Build once, here: the composed attachments are read from disk now, while
 /// their files certainly exist. A retry sends these bytes verbatim.
 pub(super) fn build_for_outbox(
     account: &AccountConfig,
     msg: &OutgoingMessage,
-) -> Option<BuiltForOutbox> {
-    let email = match build_email(account, msg) {
-        Ok(email) => email,
+) -> Result<BuiltForOutbox, String> {
+    let (email, copies) = match build_outgoing(account, msg) {
+        Ok(Built::One(email)) => (email, None),
+        Ok(Built::Copies(c)) => {
+            let own = |m: &lettre::Message| {
+                let to = m.envelope().to().iter().map(|a| a.to_string()).collect();
+                (to, m.formatted())
+            };
+            (c.main, Some((c.sent, c.bcc.iter().map(own).collect())))
+        }
         Err(e) => {
             tracing::warn!("could not build the message for the outbox: {e}");
-            return None;
+            return Err(e.to_string());
         }
     };
     let envelope = email.envelope().clone();
@@ -264,13 +280,19 @@ pub(super) fn build_for_outbox(
         .map(|s| s.trim().to_string())
         .collect::<Vec<_>>()
         .join(", ");
-    let preview: String = msg.body.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(BuiltForOutbox {
+    // Encrypted, its text is kept nowhere in the clear.
+    let preview: String = if msg.encrypt || msg.smime_encrypt {
+        crate::models::ENCRYPTED_PREVIEW.to_string()
+    } else {
+        msg.body.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    Ok(BuiltForOutbox {
         from: envelope.from().map(|f| f.to_string()).unwrap_or_default(),
         rcpts: envelope.to().iter().map(|a| a.to_string()).collect(),
         recipients,
         preview: preview.chars().take(160).collect(),
         raw: email.formatted(),
+        copies,
     })
 }
 
@@ -300,9 +322,21 @@ impl BuiltForOutbox {
         if !msg.forwards.is_empty() {
             cache.set_outbox_forwards(id, &msg.forwards);
         }
+<<<<<<< ours
         // How a Tuta message is to go, which its flush reads back. A row that
         // lacks it is not sent outside Tuta as ordinary mail.
         cache.set_outbox_delivery(id, msg.tuta.stored());
+=======
+        if let Some((sent, copies)) = &self.copies {
+            // Half a message is not queued: whoever is missing would never
+            // be known of.
+            if let Err(e) = cache.add_outbox_copies(id, sent, copies) {
+                tracing::warn!("could not queue the copies for Bcc: {e}");
+                cache.delete_outbox(id);
+                return None;
+            }
+        }
+>>>>>>> theirs
         Some(id)
     }
 }
@@ -365,7 +399,8 @@ fn hold(
 ) -> bool {
     let mut msg = msg.clone();
     restore_msgid_case(Some(cache), &mut msg);
-    let queued = queue_outbox_message(Some(cache), account_id, account, &msg, sent_path, error, at);
+    let queued = queue_outbox_message(Some(cache), account_id, account, &msg, sent_path, error, at)
+        .is_some();
     crate::desktop::send_log::note_message(
         &account.email,
         &msg,

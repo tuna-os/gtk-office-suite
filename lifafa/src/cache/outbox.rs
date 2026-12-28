@@ -56,6 +56,7 @@ impl Cache {
         );
     }
 
+<<<<<<< ours
     /// Note how a queued Tuta message is to go: [`TutaDelivery::stored`],
     /// which never holds a password.
     ///
@@ -73,6 +74,43 @@ impl Cache {
             "SELECT id, account_id, from_addr, rcpts, recipients, subject, preview, raw, \
              sent_path, queued_at, attempts, last_error, send_at, forwards, delivery FROM outbox \
              WHERE account_id = ?1 ORDER BY queued_at, id",
+=======
+    /// Store what goes with a queued message that is encrypted with S/MIME
+    /// and has Bcc recipients (#847): the copy to file in Sent, and each
+    /// recipient's own, a queued message that waits for this one to go.
+    pub(crate) fn add_outbox_copies(
+        &self,
+        id: u32,
+        sent_raw: &[u8],
+        copies: &[(String, Vec<u8>)],
+    ) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE outbox SET sent_raw = ?1 WHERE id = ?2",
+            params![sent_raw, id],
+        )?;
+        for (addr, raw) in copies {
+            self.conn.execute(
+                "INSERT INTO outbox(account_id, from_addr, rcpts, recipients, subject, \
+                 preview, raw, queued_at, attempts, last_error, bcc_of) \
+                 SELECT account_id, from_addr, ?1, ?1, subject, preview, ?2, queued_at, 1, '', id \
+                 FROM outbox WHERE id = ?3",
+                params![addr, raw, id],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Everything waiting for this account, oldest first (the order it is
+    /// sent in). A Bcc recipient's copy is left out until the message it
+    /// goes with is gone.
+    pub(crate) fn outbox_items(&self, account_id: u32) -> Vec<crate::models::OutboxItem> {
+        let mut stmt = match self.conn.prepare(
+            "SELECT id, account_id, from_addr, rcpts, recipients, subject, preview, raw, \
+             sent_path, queued_at, attempts, last_error, send_at, forwards, sent_raw, bcc_of \
+             FROM outbox WHERE account_id = ?1 \
+             AND (bcc_of IS NULL OR bcc_of NOT IN (SELECT id FROM outbox)) \
+             ORDER BY queued_at, id",
+>>>>>>> theirs
         ) {
             Ok(s) => s,
             Err(e) => {
@@ -97,7 +135,12 @@ impl Cache {
                 last_error: r.get(11)?,
                 send_at: r.get(12)?,
                 forwards: r.get(13)?,
+<<<<<<< ours
                 delivery: crate::models::TutaDelivery::from_stored(&r.get::<_, String>(14)?),
+=======
+                sent_raw: r.get(14)?,
+                bcc_of: r.get::<_, Option<i64>>(15)?.map(|id| id as u32),
+>>>>>>> theirs
                 status: String::new(),
             })
         });
@@ -110,11 +153,24 @@ impl Cache {
         }
     }
 
-    /// Drop a queued message — it went out, or the user discarded it.
+    /// Drop a queued message the user discarded, or that another version
+    /// of it replaces, and the copies waiting for it.
     pub(crate) fn delete_outbox(&self, id: u32) {
+        let _ = self.conn.execute(
+            "DELETE FROM outbox WHERE id = ?1 OR bcc_of = ?1",
+            params![id],
+        );
+    }
+
+    /// A queued message went out. The copies that waited for it, which are
+    /// messages like any other from here on, to be sent next.
+    pub(crate) fn outbox_sent(&self, id: u32, account_id: u32) -> Vec<crate::models::OutboxItem> {
         let _ = self
             .conn
             .execute("DELETE FROM outbox WHERE id = ?1", params![id]);
+        let mut items = self.outbox_items(account_id);
+        items.retain(|i| i.bcc_of == Some(id));
+        items
     }
 
     /// Hold a queued message until `at`, with nothing gone wrong.

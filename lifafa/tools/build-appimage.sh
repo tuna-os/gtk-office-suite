@@ -95,6 +95,7 @@ if [ ! -f /etc/arch-release ]; then
         "$IMAGE" \
         sh -euc '
             mkdir -p /build
+<<<<<<< ours
             tar -C /src --exclude=./target --exclude=./temp --exclude=./.git \
                         --exclude=./dist --exclude=./packaging/out \
                         --exclude=./native/tuta/target \
@@ -105,6 +106,11 @@ if [ ! -f /etc/arch-release ]; then
                         --exclude=./native/tuta-unofficial-sdk/upstream/tuta-repo \
                         --exclude=./native/proton/hylki-proton \
                         --exclude=./native/proton-unofficial-sdk/hylki-proton -cf - . \
+=======
+            tar -C /src --exclude=./target --exclude="./target-*" --exclude=./temp --exclude=./.git --exclude=./.claude \
+                        --exclude=./dist --exclude=./packaging/out \
+                        --exclude=./.flatpak-builder -cf - . \
+>>>>>>> theirs
                 | tar -C /build -xf -
             HYLKI_APPIMAGE_SRC=/build exec /here/tools/build-appimage.sh
         '

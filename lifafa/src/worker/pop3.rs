@@ -11,6 +11,7 @@ use crate::config::AccountConfig;
 use crate::i18n::{i18n, i18n_f};
 use crate::models::{Folder, Message};
 use crate::worker::auth::{resolve_keyring_passwords, sign_in_password};
+use crate::worker::bcc_copies::{has_gone, queued_in_copies};
 use crate::worker::compose::build::restore_msgid_case;
 use crate::worker::ids::hash_uid;
 use crate::worker::imap::send::flush_outbox;
@@ -21,8 +22,8 @@ use crate::worker::outbox::{
     delete_queued, drop_superseded_outbox, emit_outbox, note_answered, send_failed,
 };
 use crate::worker::pop3::client::Pop3;
-use crate::worker::render::attachments::{attachments_of, extract_attachments};
-use crate::worker::render::body_cacheable;
+use crate::worker::render::attachments::attachments_of;
+use crate::worker::render::{body_cacheable, files_found};
 use crate::worker::smtp::{send_smtp, smtp_refused};
 use crate::worker::strip::strip_refused;
 use crate::worker::{
@@ -41,7 +42,7 @@ const POP3_LIMIT: usize = 200;
 
 /// The inbox's path: the one folder POP3 itself has. Everything else a POP3
 /// account shows is kept on this computer (see [`folders`]).
-const INBOX: &str = "INBOX";
+pub(crate) const INBOX: &str = "INBOX";
 
 /// The inbox's folder id. Numbering puts the inbox first (its kind leads the
 /// order), so it is always 1.
@@ -54,7 +55,7 @@ pub(super) async fn run_pop3(
     mut rx: mpsc::UnboundedReceiver<MailRequest>,
     emit: impl Fn(WorkerEvent),
 ) {
-    let cache = Cache::open()
+    let cache = Cache::open_for(account_id, &account.email)
         .map_err(|e| tracing::warn!("cache unavailable: {e}"))
         .ok();
 
@@ -70,6 +71,7 @@ pub(super) async fn run_pop3(
         emit,
         offline: Offline::default(),
         folders,
+        last_auto_empty: None,
     };
     // The account's folders on screen before the keyring, which may not answer
     // (#573).
@@ -108,6 +110,8 @@ struct Pop3Worker<E> {
     /// The folders as last published: the inbox, the standard local ones and
     /// any the user made, with their counts.
     folders: Vec<Folder>,
+    /// When Junk and Trash were last looked at for mail past its age (#140).
+    last_auto_empty: Option<std::time::Instant>,
 }
 
 impl<E: Fn(WorkerEvent)> Pop3Worker<E> {
@@ -163,6 +167,13 @@ impl<E: Fn(WorkerEvent)> Pop3Worker<E> {
                     .map(|c| c.count_messages(account_id, &path) as u32);
                 emit(WorkerEvent::FolderCounted { path, count });
             }
+            // The folders and the stars are this computer's (#842).
+            MailRequest::FindOld { path, before, gen } => {
+                let uids = cache
+                    .as_ref()
+                    .and_then(|c| c.older_than(account_id, &path, before));
+                emit(WorkerEvent::OldFound { gen, uids });
+            }
             MailRequest::RefreshKeywords { .. } => {
                 emit(WorkerEvent::KeywordsSynced { paths: Vec::new() })
             }
@@ -187,7 +198,9 @@ impl<E: Fn(WorkerEvent)> Pop3Worker<E> {
             }
             MailRequest::LoadMessages { folder_id, path }
             | MailRequest::SyncFolder { folder_id, path } => {
-                self.on_load_messages(folder_id, path).await
+                self.on_load_messages(folder_id, path).await;
+                // However it went, as on IMAP (#198).
+                (self.emit)(WorkerEvent::FolderSynced { folder_id });
             }
 
             MailRequest::LoadBody {
@@ -357,8 +370,9 @@ impl<E: Fn(WorkerEvent)> Pop3Worker<E> {
                 dest,
                 dest_folder_id,
                 message_ids,
+                marks,
             } => {
-                self.move_back(&path, &dest, dest_folder_id, &message_ids);
+                self.move_back(&path, &dest, dest_folder_id, &message_ids, &marks);
                 (self.emit)(WorkerEvent::BulkComplete);
             }
 
@@ -395,8 +409,12 @@ impl<E: Fn(WorkerEvent)> Pop3Worker<E> {
 
             MailRequest::FlushOutbox { id } => self.on_flush_outbox(id).await,
 
-            // Recompute every folder's chip from the cache.
-            MailRequest::RefreshUnread => self.publish_folders(),
+            // Recompute every folder's chip from the cache, once Junk and
+            // Trash are rid of what is past its age.
+            MailRequest::RefreshUnread => {
+                self.auto_empty().await;
+                self.publish_folders();
+            }
 
             MailRequest::Reconnect => self.publish_folders(),
 
@@ -532,7 +550,14 @@ impl<E: Fn(WorkerEvent)> Pop3Worker<E> {
         }
         match pop3_fetch_raw(account, uid).await {
             Ok(raw) => {
-                let (body, check, _) = render_raw(&raw);
+                let (body, check, has) = render_raw(&raw, Some(&account.email));
+                let files = files_found(
+                    cache.as_ref(),
+                    (account_id, &path, uid),
+                    message_id,
+                    &check,
+                    has,
+                );
                 if let Some(c) = cache.as_ref() {
                     if body_cacheable(&check) {
                         c.save_body(account_id, &path, uid, &body);
@@ -549,6 +574,9 @@ impl<E: Fn(WorkerEvent)> Pop3Worker<E> {
                     message_id,
                     check,
                 });
+                if let Some(files) = files {
+                    emit(files);
+                }
             }
             Err(e) => emit(WorkerEvent::net_error(i18n_f(
                 "Could not load message: {e}",
@@ -587,8 +615,8 @@ impl<E: Fn(WorkerEvent)> Pop3Worker<E> {
         }
         match pop3_fetch_raw(account, uid).await {
             Ok(raw) => {
-                let items = extract_attachments(&raw);
-                if let Some(c) = cache.as_ref() {
+                let (items, cacheable) = attachments_of(&raw);
+                if let Some(c) = cache.as_ref().filter(|_| cacheable) {
                     c.save_attachments(account_id, &path, uid, &items);
                 }
                 emit(WorkerEvent::Attachments {
@@ -597,10 +625,13 @@ impl<E: Fn(WorkerEvent)> Pop3Worker<E> {
                     items,
                 });
             }
-            Err(e) => emit(WorkerEvent::net_error(i18n_f(
-                "Could not load attachments: {e}",
-                &[("e", &(e).to_string())],
-            ))),
+            Err(e) => {
+                emit(WorkerEvent::net_error(i18n_f(
+                    "Could not load attachments: {e}",
+                    &[("e", &(e).to_string())],
+                )));
+                emit(WorkerEvent::AttachmentsFailed { path, message_id });
+            }
         }
     }
 
@@ -612,6 +643,12 @@ impl<E: Fn(WorkerEvent)> Pop3Worker<E> {
         let cache = &self.cache;
         let emit = &self.emit;
         restore_msgid_case(cache.as_ref(), &mut message);
+        if let Some(id) = queued_in_copies(cache.as_ref(), account_id, account, &message, None) {
+            self.on_flush_outbox(Some(id)).await;
+            let sent = has_gone(self.cache.as_ref(), account_id, id);
+            (self.emit)(WorkerEvent::SendDone { ticket, sent });
+            return;
+        }
         match send_smtp(account, &message).await {
             Ok(raw) => {
                 // Gone: out of the Outbox it was journaled in (#678) at once, not
@@ -727,11 +764,14 @@ async fn pop3_sync(
         }
         // New message: download in full, cache its body + attachments.
         let raw = pop.retr(*num).await?;
-        let msg = summary_from_raw(account_id, inbox_id, uid, &raw);
-        // OpenPGP mail (#133) is neither rendered nor cached here: it is
+        let mut msg = summary_from_raw(account_id, inbox_id, uid, &raw);
+        // Encrypted and OpenPGP mail (#133) is neither rendered nor cached here: it is
         // decrypted or verified, in the reader only, when opened.
-        if let Some(c) = cache.filter(|_| crate::mail::pgp::detect(&raw).is_none()) {
-            let (body, check, _) = render_raw(&raw);
+        if let Some(c) = cache.filter(|_| !crate::mail::protected::waits_for_open(&raw)) {
+            let (body, check, has) = render_raw(&raw, Some(&account.email));
+            if check.pgp.is_some() {
+                msg.has_attachment = has;
+            }
             c.save_body(account_id, INBOX, uid, &body);
             c.save_sender_check(account_id, INBOX, uid, &check);
             let (items, _) = attachments_of(&raw);

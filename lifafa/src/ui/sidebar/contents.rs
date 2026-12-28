@@ -27,6 +27,8 @@ impl Sidebar {
             message_totals,
             trash_junk_unread,
             compose_button,
+            refresh_bottom,
+            rail_hold_lists,
             rail_fold,
             unified_unread,
             unified_folders,
@@ -71,6 +73,8 @@ impl Sidebar {
         self.message_totals = message_totals;
         self.trash_junk_unread = trash_junk_unread;
         self.compose_button = compose_button;
+        self.refresh_bottom = refresh_bottom;
+        self.rail_hold_lists = rail_hold_lists;
         // "Fold up expanded items" is a view of the rail, not a
         // change to what is saved: the rebuild below draws the
         // ticked items folded while the sidebar is collapsed and
@@ -133,7 +137,7 @@ impl Sidebar {
         // The open smart folder was deleted: fall back to the
         // default view.
         if let Sel::Smart(id) = &self.selected {
-            if !self.smart_folders.iter().any(|(i, _)| i == id) {
+            if !self.smart_folders.iter().any(|f| &f.id == id) {
                 self.selected = Sel::None;
             }
         }
@@ -464,23 +468,6 @@ impl Sidebar {
             self.selected = Sel::None;
         }
         self.rebuild(widgets, &sender);
-    }
-
-    pub(super) fn on_set_busy(&mut self, busy: bool) {
-        self.busy = busy;
-        if let Some(sp) = &self.sync_spinner {
-            sp.set_spinning(busy);
-        }
-        if let Some(stack) = &self.sync_stack {
-            stack.set_visible_child_name(if busy { "spinner" } else { "icon" });
-        }
-    }
-
-    pub(super) fn on_set_offline(&mut self, offline: bool) {
-        self.offline = offline;
-        if let Some(button) = &self.sync_button {
-            crate::ui::show_refresh_offline(button, offline);
-        }
     }
 }
 

@@ -65,14 +65,14 @@ pub(super) async fn run_one_prefetch(
             .unwrap_or(false);
         if !already {
             if let Ok(raw) = load_raw_retry(session, account, &path, uid).await {
-                // OpenPGP mail is left for an explicit open (#133): nothing
+                // Encrypted and OpenPGP mail is left for an explicit open (#133): nothing
                 // of it is cached, and decrypting here would raise the
                 // passphrase prompt out of nowhere.
-                if crate::mail::pgp::detect(&raw).is_some() {
+                if crate::mail::protected::waits_for_open(&raw) {
                     emit(WorkerEvent::Status(prefetch_status(prefetch.len())));
                     return;
                 }
-                let (body, check, _) = render_raw(&raw);
+                let (body, check, _) = render_raw(&raw, Some(&account.email));
                 let (attachments, _) = attachments_of(&raw);
                 emit(WorkerEvent::SenderChecked {
                     path: path.to_string(),
@@ -233,14 +233,14 @@ pub(super) async fn run_one_body_prefetch(
         return;
     };
     {
-        // OpenPGP mail (#133) is left for an explicit open: nothing of it is
+        // Encrypted and OpenPGP mail (#133) is left for an explicit open: nothing of it is
         // cached or pushed ahead, and rendering it here would decrypt in the
         // background — a passphrase prompt out of nowhere.
-        if crate::mail::pgp::detect(&raw).is_some() {
+        if crate::mail::protected::waits_for_open(&raw) {
             emitted.insert((path, uid));
             return;
         }
-        let (body, check, has_attachments) = render_raw(&raw);
+        let (body, check, has_attachments) = render_raw(&raw, Some(&account.email));
         if let Some(c) = cache {
             c.save_body(account_id, &path, uid, &body);
             c.save_sender_check(account_id, &path, uid, &check);

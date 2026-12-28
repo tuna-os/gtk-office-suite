@@ -6,6 +6,35 @@ use lettre::Address;
 
 use crate::worker::smtp::SmtpError;
 
+/// The To and Cc addresses, lowercased, and the Bcc ones that are neither of
+/// those nor the sender: the readers the others are not to know of.
+pub(crate) fn split_addresses(
+    to: &str,
+    cc: &str,
+    bcc: &str,
+    from_addr: &str,
+) -> (Vec<String>, Vec<String>) {
+    let addrs = |field: &str| -> Vec<String> {
+        parse_recipients(field)
+            .into_iter()
+            .map(|(_, a)| a.trim().to_ascii_lowercase())
+            .filter(|a| !a.is_empty())
+            .collect()
+    };
+    let mut visible = addrs(to);
+    visible.extend(addrs(cc));
+    visible.sort();
+    visible.dedup();
+    let from = from_addr.trim().to_ascii_lowercase();
+    let mut hidden: Vec<String> = addrs(bcc)
+        .into_iter()
+        .filter(|a| !visible.contains(a) && *a != from)
+        .collect();
+    hidden.sort();
+    hidden.dedup();
+    (visible, hidden)
+}
+
 /// Parse a recipient field ("Name <a@b>, c@d") into (name, email) pairs.
 ///
 /// A comma inside a quoted name (`"Martin, Jason" <j@x>`) or inside the
@@ -156,6 +185,82 @@ pub(crate) fn format_recipient(name: &str, email: &str) -> String {
     }
 }
 
+/// [`format_recipient`] for a name that came in a message's header: without
+/// the quotes, line breaks and other control characters an encoded name can
+/// carry, and without a name that only repeats the address. Empty when there
+/// is no address.
+pub(crate) fn header_recipient(name: &str, email: &str) -> String {
+    let email = email.trim();
+    if email.is_empty() {
+        return String::new();
+    }
+    let name = crate::worker::clean_display_name(name)
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if name.eq_ignore_ascii_case(email) {
+        return email.to_string();
+    }
+    format_recipient(&name, email)
+}
+
+/// The (name, address) pairs of a message's header as one recipient field,
+/// the form [`crate::models::Message`] keeps its recipients in (#857).
+/// [`split_recipient_list`] takes it apart.
+pub(in crate::worker) fn header_recipients<N, E>(people: impl Iterator<Item = (N, E)>) -> String
+where
+    N: AsRef<str>,
+    E: AsRef<str>,
+{
+    people
+        .map(|(name, email)| header_recipient(name.as_ref(), email.as_ref()))
+        .filter(|r| !r.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A message's Reply-To, or nothing when it only repeats From: servers echo
+/// From there when the header is absent.
+pub(in crate::worker) fn reply_to_beside(reply_to: String, from_addr: &str) -> String {
+    let list = split_recipient_list(&reply_to);
+    if list.len() == 1 && bare_recipient(list[0]).eq_ignore_ascii_case(from_addr.trim()) {
+        return String::new();
+    }
+    reply_to
+}
+
+/// A recipient field cut at its commas, except those inside a quoted name.
+/// The pieces are as written, spaces and empty ones included.
+pub(crate) fn split_recipient_list(list: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let (mut quoted, mut escaped) = (false, false);
+    for (i, c) in list.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ',' if !quoted => {
+                out.push(&list[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&list[start..]);
+    out
+}
+
+/// The address in one recipient: `a@b` of `Name <a@b>` or of `a@b`.
+pub(crate) fn bare_recipient(recipient: &str) -> &str {
+    let r = recipient.trim();
+    match (r.rfind('<'), r.rfind('>')) {
+        (Some(lt), Some(gt)) if lt < gt => r[lt + 1..gt].trim(),
+        _ => r,
+    }
+}
+
 /// Build a `Name <addr>` mailbox from its parts. Never format the two into one
 /// string and parse that back: an RFC 5322 display name has to be quoted unless
 /// it is a bare atom, so "Alfonso Lizárraga", "Martin, Jason" or a name that is
@@ -284,5 +389,55 @@ mod recipient_tests {
         let mb = mailbox("A@B.com", "a@b.com").expect("mailbox builds");
         assert!(mb.name.is_none());
         assert_eq!(mb.to_string(), "a@b.com");
+    }
+
+    #[test]
+    fn a_header_name_is_cleaned_and_quoted_only_when_it_needs_to_be() {
+        let r = crate::worker::header_recipient;
+        assert_eq!(
+            r("Doe, Jane", " j@x.example "),
+            "\"Doe, Jane\" <j@x.example>"
+        );
+        assert_eq!(
+            r("A\r\nBcc: e@x", "b@x.example"),
+            "\"A Bcc: e@x\" <b@x.example>"
+        );
+        assert_eq!(r("J@X.example", "j@x.example"), "j@x.example");
+        assert_eq!(r(" \u{0} ", "j@x.example"), "j@x.example");
+        assert_eq!(r("Unknown", ""), "");
+    }
+
+    #[test]
+    fn a_list_splits_only_between_recipients() {
+        let split = crate::worker::split_recipient_list;
+        for name in ["Doe, Jane", "A \"B, C\" D", "back\\, slash"] {
+            let one = format_recipient(name, "j@x.example");
+            let list = format!("{one}, b@x.example");
+            assert_eq!(split(&list), [one.as_str(), " b@x.example"], "{name}");
+            assert_eq!(
+                crate::worker::bare_recipient(split(&list)[0]),
+                "j@x.example"
+            );
+        }
+        assert_eq!(
+            crate::worker::bare_recipient(" b@x.example "),
+            "b@x.example"
+        );
+    }
+
+    #[test]
+    fn a_reply_to_that_only_repeats_from_is_dropped() {
+        use super::reply_to_beside;
+        let kept = |r: &str| reply_to_beside(r.to_string(), "Ann@x.example");
+        assert_eq!(kept("Ann <ann@X.example>"), "");
+        assert_eq!(
+            kept("ann@x.example, b@x.example"),
+            "ann@x.example, b@x.example"
+        );
+        assert_eq!(
+            kept("\"Doe, Bo\" <b@x.example>"),
+            "\"Doe, Bo\" <b@x.example>"
+        );
+        assert_eq!(kept(""), "");
     }
 }

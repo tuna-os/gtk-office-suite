@@ -3,7 +3,7 @@
 
 use super::html::body_html;
 use super::remote::{route_remote, strip_remote};
-use super::style::{inject_csp, inject_reader_style, reader_style_css};
+use super::style::{inject_csp, inject_reader_style, reader_style_css, ready_for_style};
 use super::MessageView;
 use crate::encoding::escape_html;
 use crate::i18n::i18n;
@@ -311,37 +311,49 @@ impl MessageView {
         // each one says who sent it and when — as the reader's own per-message
         // headers do on screen.
         let conversation = self.thread.len() > 1;
-        let messages: Vec<(String, String)> = self
-            .thread
-            .iter()
+        // Each message, then the ones attached to it as on screen (#778),
+        // with whose formatting choice they follow.
+        let shown = self.thread.iter().flat_map(|m| {
+            let key = (m.account_id, m.id);
+            std::iter::once((key, m, false))
+                .chain(self.attached_to_print(key).map(move |a| (key, a, true)))
+        });
+        let messages: Vec<(String, String)> = shown
             .enumerate()
-            .map(|(n, m)| {
+            .map(|(n, (key, m, attached))| {
                 // Reader View prints what it shows: the content alone.
-                let body = self.shown_body(m);
+                let body = if attached {
+                    m.body.as_str()
+                } else {
+                    self.shown_body(m)
+                };
                 let doc = if self.reader_mode {
                     crate::mail::reader::render(body, false, &self.accent_hex())
                 } else {
                     body_html(body)
                 };
+                // The reader's own fonts and colors (#56) reach paper too,
+                // scoped to this message's block; a card shown with the
+                // sender's formatting prints that way as well.
+                let style = if self.sender_style.contains(&key) {
+                    &crate::config::ReaderStyle::NONE
+                } else {
+                    &self.reader_style
+                };
+                let doc = ready_for_style(doc, style);
                 let doc = if self.remote_allowed {
                     route_remote(&doc)
                 } else {
                     strip_remote(&doc)
-                };
-                // The reader's own fonts and colors (#56) reach paper too,
-                // scoped to this message's block; a card shown with the
-                // sender's formatting prints that way as well.
-                let style = if self.sender_style.contains(&(m.account_id, m.id)) {
-                    &crate::config::ReaderStyle::NONE
-                } else {
-                    &self.reader_style
                 };
                 let scope = format!(".{}", print_block_class(n));
                 let doc = inject_reader_style(
                     &doc,
                     &reader_style_css(style, false, &self.accent_hex(), &scope),
                 );
-                let head = if conversation {
+                let head = if attached {
+                    print_header_html(Some(m))
+                } else if conversation {
                     print_message_header_html(m)
                 } else {
                     String::new()
@@ -349,7 +361,17 @@ impl MessageView {
                 (head, doc)
             })
             .collect();
-        print_document(&self.print_header_html(), &messages, self.remote_allowed)
+        // One policy for the whole page: a message that may load nothing
+        // (#847) closes it for all of them.
+        let sealed = self
+            .thread
+            .iter()
+            .any(|m| m.body.contains(crate::worker::NO_REMOTE_MARK));
+        print_document(
+            &self.print_header_html(),
+            &messages,
+            self.remote_allowed && !sealed,
+        )
     }
 
     /// The header block that only appears on paper (see [`print_header_html`]).

@@ -148,7 +148,9 @@ fn privacy_toml() {
 /// already applied, the section placements that `LegacySwitches` decides
 /// for an old file, and what is for a new install only (the account rail,
 /// the toolbar's folded right group, single-key shortcuts, the Automatic
-/// list layout, the hover actions, the sidebar button's hover). The two default sets must keep exactly this difference.
+/// list layout, the hover actions, the sidebar button's hover, no New Message
+/// button, the actions at the right). The two default sets must keep exactly
+/// this difference.
 #[test]
 fn privacy_defaults_differ_only_in_the_applied_flags() {
     let fresh = toml::Table::try_from(PrivacyFile::default()).unwrap();
@@ -242,6 +244,7 @@ field = "unread"
 [[folders]]
 id = "b2"
 name = "Work"
+emoji = "💼︎"
 account_email = "ada@example.org"
 folder = "inbox"
 any = true
@@ -254,6 +257,14 @@ value = "$label1"
 field = "subject"
 matcher = "ends_with"
 value = "report"
+
+[[folders]]
+id = "c3"
+name = "Travel"
+icon = "airplane-mode-symbolic"
+
+[[folders.conditions]]
+field = "unread"
 "#,
     );
 }
@@ -364,11 +375,13 @@ drawer_sort_desc = true
 gallery_table_view = true
 gallery_columns = 3
 gallery_sort = 3
+gallery_group_versions = true
 gallery_archive = false
 gallery_other = false
 gallery_folders = ["1	INBOX/Sub	1", "2	Work	0"]
 list_pane_width = 420
 contacts_pane_width = 380
+sidebar_extra_width = 120
 about_height = 500
 split_reply_height = 240
 wizard_completed = true
@@ -436,6 +449,7 @@ fn unsubscribed_and_invites_toml() {
         "[[answers]]\nkey = \"abc@example.org\"\nsent = true\nat = 1700000000\n\n\
          [[answers]]\nkey = \"def@example.org\"\n",
     );
+    pin_round_trip::<PassphrasesFile>("passphrases.toml", "kept = [\"ABCD1234\"]\n");
     pin_round_trip::<ReadByFile>(
         "read_by.toml",
         "asked = [\"abc@example.org\"]\n\n\
@@ -479,6 +493,7 @@ fn keyring_keys() {
     );
     assert_eq!(oauth_key("Ada@Example.org"), "oauth:Ada@Example.org");
     assert_eq!(KEYRING_SERVICE, "co.hyprlab.Hylki");
+    assert_eq!(super::keychain::KEYCHAIN_KEY, "keychain-key");
 }
 
 /// state.toml's fetch modes: every combination, and its name, read back.

@@ -7,9 +7,11 @@ pub(crate) mod attachment_drawer;
 pub(crate) mod attachment_io;
 pub(crate) mod attachments_gallery;
 pub(crate) mod cache_unlock;
+mod calendar_alias;
 pub(crate) mod calendar_item;
 pub(crate) mod calendar_page;
 pub(crate) mod calendar_settings;
+pub(crate) mod calendar_twins;
 pub(crate) mod carry_over;
 // Fork-only: watch an attachment opened for editing (INTEGRATION-PLAN A2).
 pub(crate) mod edit_watch;
@@ -32,8 +34,10 @@ pub(crate) mod drag_card;
 pub(crate) mod drop_zones;
 pub(crate) mod emoji;
 pub(crate) mod file_list;
+pub(crate) mod find_bar;
 mod fade_label;
 pub(crate) mod flat_calendar;
+pub(crate) mod folder_mark;
 pub(crate) mod folder_picker;
 pub(crate) mod grab_pill;
 mod icon_picker;
@@ -42,6 +46,7 @@ pub(crate) mod keymap;
 pub(crate) mod later;
 pub(crate) mod launch;
 pub(crate) mod lightbox;
+pub(crate) mod mail_import;
 pub(crate) mod merge_dialog;
 pub(crate) mod message_actions;
 pub(crate) mod message_list;
@@ -49,7 +54,10 @@ pub(crate) mod message_row;
 pub(crate) mod message_view;
 pub(crate) mod message_window;
 pub(crate) mod notifications;
+pub(crate) mod passphrase;
+mod pdf_pages;
 pub(crate) mod pgp_fingerprint;
+pub(crate) mod plain_emoji;
 mod pgp_keys;
 pub(crate) mod preferences;
 pub(crate) mod print_preview;
@@ -59,8 +67,11 @@ pub(crate) mod rich_editor;
 pub(crate) mod send_morph;
 mod sender_row;
 pub(crate) mod showcase;
+pub(crate) mod side_panel;
+pub(crate) mod task_panel;
 pub(crate) mod source_find;
 pub(crate) mod sidebar;
+pub(crate) mod symbol_chooser;
 mod theme_picker;
 pub(crate) mod thumbnails;
 pub(crate) mod toast_countdown;
@@ -74,19 +85,24 @@ pub(crate) mod welcome;
 /// accounts and the list's avatars all move on this one clock.
 pub(crate) const FOCUS_ANIM_MS: u32 = 320;
 
-/// Give a Refresh button its face for the network's state: orange, with a
-/// tooltip that says why, while the network is down (#442). The header's, the
-/// peek's and the rail's buttons all wear it.
-pub(crate) fn show_refresh_offline(button: &gtk::Button, offline: bool) {
-    use gtk::prelude::*;
-    let tip = if offline {
+/// Refresh's tooltip: what it does, and while the network is down, why it
+/// is orange.
+pub(crate) fn refresh_tip(offline: bool) -> String {
+    if offline {
         crate::i18n::i18n(
             "Offline: there is no network connection. Mail syncs again once the network is back. Click to try now, or long-press for the status bar.",
         )
     } else {
         crate::i18n::i18n("Refresh, or long-press for the status bar")
-    };
-    button.set_tooltip_text(Some(tip.as_str()));
+    }
+}
+
+/// Give a Refresh button its face for the network's state: orange, with a
+/// tooltip that says why, while the network is down (#442). The header's, the
+/// peek's and the rail's buttons all wear it.
+pub(crate) fn show_refresh_offline(button: &gtk::Button, offline: bool) {
+    use gtk::prelude::*;
+    button.set_tooltip_text(Some(&refresh_tip(offline)));
     if offline {
         button.add_css_class("refresh-offline");
     } else {

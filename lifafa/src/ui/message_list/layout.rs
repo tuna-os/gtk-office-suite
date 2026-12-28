@@ -83,6 +83,68 @@ pub(super) fn hold_top(adj: &gtk::Adjustment, shared: &Rc<RowShared>) {
     });
 }
 
+/// How many rows stay in view past the one the keyboard moved to (PR #864).
+const ROWS_AHEAD: f64 = 2.0;
+
+/// How far to scroll so that a row from `top` to `bottom`, in a view `page`
+/// tall, has [`ROWS_AHEAD`] rows of its height past it, the way `delta` goes.
+/// In a view too short for that, the row stops halfway rather than leaving it.
+fn shift_ahead(top: f64, bottom: f64, page: f64, delta: i32) -> f64 {
+    let height = bottom - top;
+    let room = (height * ROWS_AHEAD).min((page - height) / 2.0).max(0.0);
+    if delta < 0 {
+        (top - room).min(0.0)
+    } else {
+        (bottom + room - page).max(0.0)
+    }
+}
+
+/// Keep the next rows in view once a key has moved to row `at`, or to the row
+/// that then has the keyboard (PR #864). For keys only: a row that moves after
+/// a click is no longer under the pointer for the next one.
+pub(super) fn show_ahead(
+    list: &gtk::ListView,
+    shared: &Rc<RowShared>,
+    at: Option<usize>,
+    delta: i32,
+) {
+    let Some(clock) = list.frame_clock() else {
+        return;
+    };
+    // Several keys can come within one frame. They scroll once, for the last
+    // of them: a second scroll would measure rows the first has yet to move.
+    if shared.ahead.replace(Some((at, delta))).is_some() {
+        return;
+    }
+    let (list, shared) = (list.downgrade(), shared.clone());
+    after_next_paint(&clock, move || {
+        let (Some((at, delta)), Some(list)) = (shared.ahead.take(), list.upgrade()) else {
+            return;
+        };
+        let row = match at {
+            Some(pos) => shared.row_at(pos),
+            None => shared
+                .bound_rows()
+                .into_iter()
+                .find(|r| r.has_focus_within()),
+        };
+        // A row kept bound off screen has a stale place (#832).
+        let bounds = row
+            .and_then(|r| r.widget())
+            .filter(|w| w.is_mapped())
+            .and_then(|w| w.compute_bounds(&list));
+        let (Some(bounds), Some(adj)) = (bounds, list.vadjustment()) else {
+            return;
+        };
+        let top = f64::from(bounds.y());
+        let bottom = top + f64::from(bounds.height());
+        let by = shift_ahead(top, bottom, adj.page_size(), delta);
+        if by.abs() >= 0.5 {
+            adj.set_value(adj.value() + by);
+        }
+    });
+}
+
 /// The search field's and the bulk bar's revealers, and the boxes above
 /// and below the rows that hold them (#496).
 pub(super) struct BarSlots {
@@ -212,6 +274,32 @@ impl MessageList {
         }
     }
 
+    /// Bring row `idx` to the middle of the view (PR #834). The view lays out
+    /// only the rows near it, so the row is brought on screen first and moved
+    /// by where it then is, whatever the heights of the rows before it.
+    pub(super) fn scroll_to_centered(&self, idx: usize) {
+        self.list_view
+            .scroll_to(idx as u32, gtk::ListScrollFlags::NONE, None);
+        self.reveal_first_heading(idx);
+        let (Some(scroller), Some(clock)) = (self.scroller.clone(), self.list_view.frame_clock())
+        else {
+            return;
+        };
+        let shared = self.shared.clone();
+        after_next_paint(&clock, move || {
+            let Some(bounds) = shared
+                .row_at(idx)
+                .and_then(|r| r.widget())
+                .and_then(|w| w.compute_bounds(&scroller))
+            else {
+                return;
+            };
+            let adj = scroller.vadjustment();
+            let middle = f64::from(bounds.y() + bounds.height() / 2.0);
+            adj.set_value(adj.value() + middle - adj.page_size() / 2.0);
+        });
+    }
+
     /// The single-line columns on screen: the setting's, less Due without
     /// Microsoft 365 mail in view and the marks Focus Mode has taken away. The
     /// setting itself keeps them for when they return.
@@ -246,9 +334,10 @@ impl MessageList {
             look.columns = self.columns_shown();
             look.in_drafts = self.in_drafts;
             look.in_junk = self.in_junk;
-            look.hover_actions = self.hover_actions.clone();
+            look.row_actions = self.actions_fitted();
             look.show_recipient = self.show_recipient;
             look.thread_expansion = self.thread_expansion;
+            look.tree = self.tree_active();
             // One account's results need no tint to tell them apart.
             look.ringed = if self.colorize && self.search_kept_to().is_none() {
                 self.account_colors.keys().copied().collect()
@@ -277,6 +366,23 @@ impl MessageList {
         self.sync_headings();
     }
 
+    /// The actions as the rows show them: the setting's, but under the text
+    /// when a single line fitted to a narrow pane has no room beside it. The
+    /// buttons do not give way as the columns do, so the last were cut off
+    /// at the pane's edge, kept for them or slid open.
+    pub(super) fn actions_fitted(&self) -> crate::config::RowActions {
+        let mut actions = self.row_actions.clone();
+        let room = crate::ui::message_row::line_strip_px(&actions, self.in_drafts);
+        if self.single_line
+            && !self.column_scroll
+            && self.pane_width > 0
+            && self.pane_width < LIST_MIN_WIDTH + room
+        {
+            actions.place = crate::config::ActionsPlace::Under;
+        }
+        actions
+    }
+
     /// What a single line's columns take, apart from the subject's room:
     /// the room the fixed ones need (with the pill's own and the spacing),
     /// and each column whose width can change, at its own or the one it
@@ -294,6 +400,7 @@ impl MessageList {
         if self.avatars {
             fixed += 16 + 8;
         }
+        fixed += crate::ui::message_row::line_actions_room(&self.actions_fitted(), self.in_drafts);
         let mut names = Vec::new();
         for c in &columns {
             let px = self
@@ -429,5 +536,32 @@ impl MessageList {
             ));
         }
         self.color_provider.load(css);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shift_ahead;
+
+    #[test]
+    fn keys_keep_two_rows_ahead() {
+        // Room enough already: nothing moves.
+        assert_eq!(shift_ahead(300.0, 400.0, 1000.0, 1), 0.0);
+        assert_eq!(shift_ahead(300.0, 400.0, 1000.0, -1), 0.0);
+        // At either edge, two rows more come in.
+        assert_eq!(shift_ahead(900.0, 1000.0, 1000.0, 1), 200.0);
+        assert_eq!(shift_ahead(0.0, 100.0, 1000.0, -1), -200.0);
+        // The edge behind is left alone.
+        assert_eq!(shift_ahead(0.0, 100.0, 1000.0, 1), 0.0);
+        assert_eq!(shift_ahead(900.0, 1000.0, 1000.0, -1), 0.0);
+    }
+
+    #[test]
+    fn a_short_view_keeps_the_row_itself() {
+        // Two rows tall: the row stops in the middle, both ways.
+        assert_eq!(shift_ahead(100.0, 200.0, 200.0, 1), 50.0);
+        assert_eq!(shift_ahead(0.0, 100.0, 200.0, -1), -50.0);
+        // Not even one row tall: its near edge stays in view.
+        assert_eq!(shift_ahead(0.0, 100.0, 80.0, -1), 0.0);
     }
 }

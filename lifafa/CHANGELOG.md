@@ -2,6 +2,1101 @@
 
 ## Unreleased
 
+- **Read a whole PDF in the preview** (#880, asked for by macthecadillac). The
+  preview of an attached PDF showed its first page only. It now shows every
+  page, one under another, wide enough to read, with the page number below.
+  Scroll, drag or use the arrow keys, Page Up, Page Down, Home and End. A click
+  on a page zooms it. The preview in Attachments does the same, except for the
+  zoom.
+- **A spinner turns while a preview loads** (#880). In Attachments, a PDF or
+  picture that was not downloaded yet showed only its icon until it arrived.
+- **Fixed: one failed download in Attachments stopped every later one** there,
+  until Hylki was started again. The preview now says "No preview available",
+  and the next file downloads as usual.
+- **Fixed: ← and → did not go to the next file in the preview in Attachments**
+  after a click on a thumbnail. They moved the highlight in the grid behind it.
+- **A key for the filters** (#888, asked for by tledford4). Ctrl+Y runs
+  them over the messages you have selected, or over the open folder when fewer
+  than two are. **Apply Filters** in the command palette does the same, and
+  the key can be changed in Settings → System → Customize Shortcuts.
+- **Ctrl+Y no longer redoes a move, a delete or a star** in the main window,
+  where it now applies the filters. Redo there is Ctrl+Shift+Z. In the
+  composer and in text fields both keys still redo your typing.
+- **Every shortcut of the main window is in the command palette**, with its
+  key: moving through a conversation, reply in a window, mark as read or
+  unread, select by kind, zoom, load remote content, plain text, fullscreen,
+  the classic layout, a tag to add or remove and more. Single keys and Gmail's
+  show beside their actions while they are on.
+- **The composer's and the calendar's shortcuts are in the palette too**, at
+  the top, while you are writing or the calendar is on show: send, attach
+  files, go to Cc, bold, insert an emoji, find in the text and more in the
+  composer; new event, today, the views and search in the calendar.
+- **Fixed: typing after Ctrl+Shift+K searched everything**, not actions only.
+  The `>` it opens with was selected, so the first letter replaced it.
+- **Fixed: Esc did not close the command palette.**
+- **Filters that never run by themselves** (#888). **Run only when you apply
+  filters**, in a filter's editor, keeps it away from arriving mail, for a
+  cleanup you start yourself.
+- **Fixed: Apply Now took a minute and a half to finish** on Microsoft 365,
+  JMAP and POP3 accounts, however soon the mail was done.
+- **Contacts of your online accounts, without Evolution or GNOME Contacts**
+  (#882, asked for by mfreeman72). Where Evolution Data Server is not
+  installed, Hylki now syncs the address books of GNOME Online Accounts itself:
+  Google, Nextcloud, iCloud, WebDAV and Microsoft 365. **Add Address Book…**
+  works there too, for any CardDAV server. Contacts are read, added, changed
+  and deleted, with their photos and groups. A change made offline is sent
+  later, and a contact changed in two places is never overwritten.
+- **Fixed: Open Online Accounts did nothing on Linux Mint** (#882) and other
+  desktops without GNOME Settings. It now opens the desktop's own Online
+  Accounts app. When there is none to open, or the Flatpak cannot start it, a
+  message says where to find it.
+- **Fixed: no contacts after removing Evolution Data Server** (#882) until you
+  logged out. It keeps running until then, and Hylki left the address books to
+  it. Hylki now takes over as soon as the package is gone.
+- **The next messages stay in sight as you move through the list with the
+  keyboard** (PR #864, by Gabriele Monaco). The arrow keys, Page Up and Page
+  Down and the single keys keep two more rows in view past the one you reach,
+  also while you select several with Shift. A click never moves the list.
+- **Fixed: answering "This and Following" on a Google calendar answered every
+  date**. Declining a repeating meeting from one date on declined the earlier
+  dates too. On Google each date now gets the answer by itself, up to 100 dates
+  and two years ahead, and a notice says where it stopped.
+- **Colors for events in Google calendars** (#756, asked for by rsx-xp). The
+  **Color** row in the event editor was greyed out there. It now offers
+  Google's eleven event colors, which show in Google Calendar on the web and
+  on your phone too, and colors set there show in Hylki.
+- **Builds for Arch packagers** (#889 by bjesus). Each release on GitHub now has
+  a `hylki-<version>-arch-<arch>.tar.zst` for x86_64 and ARM, built against
+  Arch's own libraries, so that an Arch package can be made without compiling
+  Hylki.
+- **View Source is under View** (#887) in the menu of a message in the reading
+  pane, from a right click or its ⋯. It was under **More**.
+- **Fixed: the sidebar of a new install was half there**. Before the first
+  account was added, the account rail was missing, with Attachments, Calendars,
+  Contacts and Settings, and the button to add an account ran across its place.
+  The rail is now there from the start. The button looks like New Message.
+- **Fixed: the folder names in the sidebar flashed** (PR #891 by inryoku) when
+  an account reconnected, most visibly while you were switching folders. The
+  sidebar is no longer redrawn for that, and when it is redrawn, its text keeps
+  its brightness.
+- **Installing Hylki again starts it like a new install**. Settings left over
+  from an earlier install without an account kept the older look, with every
+  button out on the reader's toolbar. They now fold into its ⋯ menu.
+- **Hylki is now described as "A GNOME-native email client"** in the setup
+  wizard, About, the app menu and the packages.
+
+## 2.3.2 — 2026-12-26
+
+A security fix for IMAP accounts. Please update.
+
+- **Security: a `mid:` link could send commands to your mail server.** A
+  crafted link to a message, once clicked, could change or delete mail in an
+  IMAP account. Such links are now refused, and no command with a line break in
+  it is sent. Undo and snoozed mail coming back also match the exact message,
+  not another one with a similar ID. Reported privately by Dandiccf.
+
+## 2.3.1 — 2026-12-26
+
+Fixes for the rows of two and three preview lines, mail read with a font of
+your own, S/MIME on Arch Linux, the import window for .ics files, and Escape in
+Settings and the Move To list. Greek, Japanese and German are complete.
+
+- **Fixed: two or three preview lines were cut off** (#885, reported by
+  yioannides). With **Preview Lines** set above one, the rows in the message
+  list stayed one line tall. They grow to fit again.
+- **Fixed: hidden text and broken columns with Use my own font** (#826,
+  reported by rsx-xp). **Settings → Reading → Use my own font** gave text the
+  sender had set to size zero the size of the rest, so a booking confirmation
+  showed `%%=` between its rows, thin lines came out as thick bars and columns
+  fell under each other.
+- **Fixed: the reason an S/MIME message can't be opened on Arch Linux** (PR
+  #883 by bjesus). A message encrypted to a certificate you don't have the key
+  of said "No such device" with some versions of GnuPG. The tests that
+  stopped 2.3.0 from building there pass again.
+- **Fixed: Escape closes the Move To list.** With the cursor in its search
+  field, where it starts, the key did nothing.
+- **Fixed: Escape closes the Settings window.** It only closed the search
+  there.
+- **Fixed: the import window was too narrow for an event** (#862, reported by
+  rsx-xp). Dates and links were broken over several lines and the scrollbar lay
+  over the text. It is wider where the window has the room.
+
+- **Translations:** Greek (PR #886 by Yiannis Ioannides), 3259 of 3259 strings
+  translated; Japanese (PR #881 by inryoku), 3259 of 3259;
+  German (PR #879 by Samuel Edlmeier), 3259 of 3259.
+
+## 2.3.0 — 2026-12-24
+
+Everything from 2.3.0-beta.1 to 2.3.0-beta.6. Encrypted and signed S/MIME
+mail can be read and written, mail files can be imported into any account, a
+folder's old messages can move to Trash by age, and messages open in one
+window with a sidebar. Alt+← and Alt+→ go back and forward through the
+messages read, replies show as a tree in the one-line list, the composer has
+a find bar, and the shortcuts held with Ctrl or Alt can be changed. Calendars
+can have an alias and an .ics file shows its events before they are imported.
+AI agents can save attachments and move mail between accounts. Security fix:
+a forged message can no longer replace a contact's encryption key.
+
+- **New: change the shortcuts held with Ctrl or Alt too.** **Settings → System
+  → Customize Shortcuts** covered the single keys only. An action can now also
+  have a key held with <kbd>Ctrl</kbd> or <kbd>Alt</kbd>, or a function key,
+  and actions like Focus Mode, Print and the command palette are in the list.
+  Give **Archive** <kbd>Ctrl+E</kbd>, say. These work with single-key shortcuts
+  off as well. Copy, paste, undo, Quit and the composer's own keys stay as they
+  are.
+- **New: the reply keys work in a message's own window.** <kbd>Ctrl+R</kbd>,
+  <kbd>Ctrl+Shift+R</kbd> and <kbd>Ctrl+N</kbd> did nothing there.
+- **New: agents can save attachments as files** (#848, requested by
+  remiceres). An AI agent connected over MCP could only read a PDF's text. One
+  allowed to read attachments can now also save the file as it was sent. It goes
+  to a folder of Hylki's own, where the agent moves it from, and is deleted after
+  a day.
+- **New: agents can move mail between accounts** (#849, requested by
+  remiceres). An AI agent connected over MCP can file a message from one
+  account into a folder of another when **Move and archive** is on for both in
+  **Settings → MCP**. The original goes to its own account's Trash, and Undo
+  brings it back. Microsoft 365 and POP3 accounts can be moved from but not
+  into.
+- **New: delete a folder's old messages** (#842, requested by c-s-1).
+  Right-click the Inbox or a folder of your own and choose **Delete Old
+  Messages…** to have mail past a number of days, weeks, months or years move
+  to Trash, just once or, with **Delete automatically** on, from then on. The
+  dialog says how many messages would go now, and starred messages stay. It
+  works on every kind of account, POP3 and On This Computer included.
+- **New: see what an .ics file holds before importing it** (#862, requested by
+  rsx-xp). The import dialog now shows each event's title, time and place, and
+  how often it repeats. A file with one event shows its description too.
+- **New: give a calendar an alias** (#878, requested by c-s-1). Right-click a
+  calendar or a task list and choose **Set Alias…** to have Hylki show a name
+  of your own for it, in the lists and wherever a calendar is picked. The
+  server keeps its own name.
+- **Fix: calendars of different accounts under one heading** (#878, reported
+  by c-s-1). Accounts that sign in with the same user name were listed as one,
+  as with DavMail. Each now has a heading of its own: the name given to the
+  account, or the user name with the server or its address where several
+  accounts share it. Settings and the calendar pickers use the same names.
+- **Fix: printing that failed said nothing** (#875, reported by
+  johanneskoester). When a message or an attachment cannot be printed, a
+  dialog now says so with the reason, which is in the log too.
+- **Fix: a tag on a reply just sent was lost** (#873, reported by amadeusp).
+  A tag or a star given to a reply in its conversation before its copy was
+  back from Sent did not reach the server. It now goes to the copy once that
+  arrives.
+- **Fix: your own picture on a conversation you answered.** With **Show your
+  own replies in the message list** on, a reply put your account's picture on
+  the conversation's row. The row now keeps the picture of the other person
+  who wrote last. With **Show all senders** off, the row names only who wrote
+  last and still shows their picture.
+- **Fix: a click beside a previewed attachment zoomed it** (#874, reported by
+  johanneskoester). A click on the dimmed area now closes the preview. One on
+  the picture or page still zooms.
+- **Fix: choosing a calendar closed the New Event popover** (#863, reported by
+  rsx-xp). Picking a calendar with a long name made the popover grow, and it
+  closed with no event made. It now keeps its size.
+- **Fix: some .ics files could not be imported into a Google calendar** (#865,
+  reported by rsx-xp). A file whose event has properties with nothing in them
+  (`RRULE:`, `GEO:`) was refused with "HTTP error code 400 (Bad Request)".
+  Hylki now leaves empty and unreadable lines out. A file holding a task
+  beside its events also imports: the events go in, and the task is left out.
+- **Fix: Junk and Trash never emptied themselves on POP3 accounts.** **Empty
+  Junk automatically** and **Empty Trash automatically** could be set but did
+  nothing. They now erase that mail, from the server too, once it has been in
+  the folder for the days you chose. Mail already there counts from the first
+  check after this update.
+- **Fix: folders and messages did not open through DavMail** (#846, reported by
+  johanneskoester). With DavMail's keepalive on, a folder of more than 500
+  messages, or a large message that was slow to load, gave "the server's reply
+  could not be read".
+- **Fix: messages ignored your font settings in the Flatpak** (#859, reported
+  by macthecadillac). The reader and the composer now use the fonts chosen in
+  `~/.config/fontconfig`, as the rest of the window can. The system-wide
+  `/etc/fonts/local.conf` is still out of a Flatpak's reach.
+- **Fix: a forged message could replace a contact's encryption key.** With
+  **Send your key with your mail** on, Hylki learns other people's OpenPGP keys
+  from their mail when the mail server says the sender is genuine. If your
+  provider adds no such report, a forger could write one, and your mail to that
+  contact could then be encrypted to the forger's key. A key is now learned
+  only on the word of a server Hylki knows to check your mail. **Keys learned
+  from mail so far are kept but marked as not confirmed**: they no longer turn
+  Encrypt on by themselves when you start a message, and Hylki asks once before
+  encrypting to one. A key is confirmed when that person's next checked mail
+  carries it. Your own keyring and keys found by looking up an address are not
+  affected. Versions 1.49.0 to 2.2.0 could learn a forged key. See
+  [Keys learned before Hylki 2.3.0](docs/DOCUMENTATION.md#keys-learned-before-hylki-230).
+- **Fix: Hylki could quit when every display went away** (PR #872 by Edwin
+  Krisnha). On Wayland, closing the lid or unplugging the only monitor could
+  crash WebKitGTK, which draws the messages, and Hylki with it. It depended on
+  timing, so it did not happen every time.
+- **Fix: "Sender not verified" on mail that was signed properly** (PR #867 by
+  inryoku). A message signed by both its sender and a mailing service could show
+  that badge, depending on which signature the mail server listed last. Any
+  signature by the sender's own domain now counts, and the badge's details list
+  each one with its result. A result written with spaces, like `dmarc = pass`,
+  is read too. Mail Hylki has already checked keeps its badge until it is
+  downloaded again. What each badge means is in
+  [Sender authentication](docs/DOCUMENTATION.md#sender-authentication)
+  (PR #866 by inryoku).
+- **Fix: "Possible forgery" on mail from a domain with a broken DMARC record**
+  (PR #868 by inryoku). The mail server reports that as an error, not as a
+  failed check. The other checks now decide which badge the message gets, and a
+  check that really failed still shows the red warning.
+- **Fix: unrelated senders under one suffix counted as the same** (PR #869 by
+  inryoku). Schools under `ed.jp`, say, or sites under `github.io` were treated
+  as one sender, so a signature from one could verify mail from another. Hylki
+  now tells domains apart by the public suffix list, as browsers do.
+- **Fix: a renamed folder showed an empty list.** Renaming the open folder
+  could leave its message list blank until another folder was opened,
+  most often in On This Computer. The mail was still there.
+- **Fix: replies and the reader lost people's names** (PR #857 by glemco). A
+  message's To, Cc and Bcc showed addresses alone, and **Reply** and **Reply
+  All** addressed people without their names. Both now say
+  `Name <address>`, "Doe, Jane" included. Mail already in the list gets its
+  names when its folder syncs again. A filter rule whose **Recipients
+  contains** some text now finds it in the names too.
+- **Changed: messages open in one window by default.** Opening a second
+  message adds it to the window of the first, with a sidebar that lists them.
+  This is now on for everyone; **Settings → Reading → Open messages in one
+  window** switches it off. Switching it on brings the message windows already
+  open into one.
+- **Fix: message windows stayed above the main window.** A message in a
+  window of its own, or the list of a big mbox file, could not go behind the
+  main window. They are now independent windows.
+- **Fix: the first account had no name in Move To and Copy To.** With several
+  accounts, the folders at the top of the list had no heading.
+- **Fix: Keep downloaded mail removed nothing** (PR #854 by inryoku). With a
+  limit chosen in **Settings → System → Storage** and every account on Newest
+  messages, the cleanup failed each time. It now works, so the first one, a
+  couple of minutes after Hylki starts, may remove a lot of old downloads at
+  once; they are fetched again when opened. When the account list cannot be
+  read, nothing is removed.
+- **Fix: removing downloads could lose POP3 mail for good.** Mail filed into
+  Archive, Trash or another folder of a POP3 account stays there after the
+  server drops it, so the download may be the only copy. **Keep downloaded
+  mail** and **Remove…** in **Settings → System → Storage** now leave those
+  folders alone and clear only the account's inbox.
+- **Faster: syncing big folders** (PR #855 by inryoku). Saving a folder's
+  message list again is about 30 times faster: 60,000 messages took almost 6
+  seconds in a test and now take 0.2. While that ran nothing else could be
+  saved, so another folder's unread count could be lost.
+- **Fix: five GTK warnings in the log at every start** (PR #856 by inryoku).
+  Hylki asked for pages before they were there. Nothing looked wrong on
+  screen.
+- **Fix: Contacts in the launcher's menu opened the mail.** With Hylki closed,
+  **Contacts** in the app icon's right-click menu, or `hylki --contacts`,
+  started on All Inboxes. It now starts on Contacts.
+- **New: import mail files into any account.** **Main Menu → Import Mail…**
+  takes `.eml`, `.msg` and mbox files, Maildir trees and folders of message
+  files, and asks which account and folder they go to, or keeps the folders
+  they came in. Dates and read, starred and replied marks are kept, and a
+  message the folder already holds is left out. A message file opens in its
+  own window as before, and its **Copy To…** button is now **Import…**, with
+  every account that takes mail in the list.
+- **Fix: no passphrase prompt on KDE and other desktops** (#847, reported by
+  c-s-1). In the Flatpak, with no gpg-agent running on the computer, the
+  agent's own prompt needs GNOME Shell and failed without it, so mail
+  encrypted to a key or certificate with a passphrase stayed shut and nothing
+  could be signed. Hylki now asks in a window of its own when gpg-agent
+  cannot, for S/MIME and OpenPGP. The window can remember the passphrase in
+  the keyring, and **Settings → Encryption** has **Forget Passphrase** beside
+  such a key.
+- **Fix: a cancelled passphrase asked for again and again when sending**
+  (#847). Cancelling the prompt for the key to sign a message with brought it
+  back twice. The message now goes back to its composer at once, and a mail
+  merge stops.
+- **Fix: the Mail Merge dialog ran off the bottom of the screen** (#447). On a
+  small screen, choosing a file made the dialog grow past the bottom edge and
+  took its Send button along. It now stays inside its window: it opens
+  centred again when it needs more room, and what still does not fit scrolls
+  above the buttons.
+- **Fix: the wrong reason for encrypted mail that would not open** (#847,
+  reported by c-s-1). A message encrypted to several people was called
+  "Encrypted to a certificate you do not have" when your certificate had
+  failed for another reason, such as a wrong passphrase. OpenPGP mail said
+  the key was not in your keyring after a wrong passphrase too.
+- **Fix: gpg in a terminal failing after Hylki was used** (#847, reported by
+  c-s-1). A gpg-agent the Flatpak started for itself went on running after
+  Hylki quit and answered the computer's gpg without a way to ask for
+  passphrases. It is stopped when Hylki quits, with the other GnuPG services
+  that kept the Flatpak running, and so is the one Hylki checks S/MIME
+  signatures with, outside the Flatpak too.
+- **New: read encrypted and signed S/MIME mail** (#847, requested by
+  c-s-1). A message encrypted to your certificate is decrypted when you
+  open it, and gpg-agent asks for the passphrase then. The signature on a
+  signed message is checked and shown beside the sender, as OpenPGP's is:
+  valid, altered, by a certificate that has expired, was revoked or is not
+  trusted, or by somebody other than the sender. Text that was wrapped up
+  with its signature, which used to arrive as a `smime.p7m` file, is shown.
+  The certificate authorities your system trusts for email are trusted,
+  beside those in gpgsm's `trustlist.txt`.
+- **New: encrypt mail with S/MIME** (#847, requested by c-s-1). The menu
+  beside Send has Encrypt with S/MIME when you have a certificate for the
+  address you write from, and an answer to an encrypted message starts with
+  it on. Recipients' certificates come from the signed mail they sent you,
+  and the lock on each recipient says whether there is one. A message that
+  cannot be encrypted to everyone is not sent until you say what to do. The
+  copy in Sent and drafts are encrypted too; the subject is not. Bcc
+  recipients each get a message of their own, as S/MIME would show the others
+  who they are.
+- **New: encrypt with S/MIME when possible** (#847, requested by c-s-1). With
+  this on in the account's settings, a message is encrypted whenever
+  everyone it goes to has a certificate.
+- **New: find S/MIME certificates in a directory** (#847, requested by
+  c-s-1). An account can have the address of its organization's LDAP
+  directory, which is asked for recipients whose certificate is missing.
+- **New: see other people's S/MIME certificates** (#847, requested by c-s-1).
+  Settings → Encryption lists them, and a contact's page shows theirs.
+- **Fix: an encrypted message in the Outbox opened empty.** Editing one now
+  decrypts it first, with OpenPGP as well.
+- **Fix: a password now and then not read or not saved on Fedora 45.** The
+  keyring service Fedora 45 came with fails about one request in 200.
+  Hylki tries such a request a second time. Updating Fedora fixes the
+  service itself.
+- **Passwords are also kept in a keychain of Hylki's own** (#829, PR #839 by
+  Guillaume Fourrier). Each password, sign-in token and key Hylki has in the
+  system keyring is copied into an encrypted file, whose own key is in the
+  keyring. The keyring still holds them all and is what Hylki goes by, so
+  nothing changes in use, and an earlier version or the beta can be run on
+  the same accounts. It prepares for a later version that takes the
+  passwords out of the keyring, where every app with access to it can read
+  them.
+- **New: compose windows keep their size** (#828, requested by c-s-1). A
+  compose window opens at the size the last one was given, maximized if
+  that one was, instead of the same size every time.
+- **New: go back to the message you were reading** (#824, requested by
+  3v1n0). <kbd>Alt+←</kbd> and <kbd>Alt+→</kbd>, and the mouse's back and
+  forward buttons, step back and forward through the messages read, each in
+  the list it was read in. <kbd>Ctrl+Tab</kbd> switches to the message read
+  before and back again, so a message opened from a notification is one key
+  away from the one it interrupted. <kbd>Ctrl+H</kbd> or
+  <kbd>Ctrl+Shift+Tab</kbd> (<kbd>g</kbd> <kbd>h</kbd> with Gmail keys) and
+  the command palette open **Recently Read**, the last twelve. A **Go Back**
+  button, its right-click opening the same list, can be added in
+  **Settings → Appearance → Toolbar**, and **Settings → Message List → Show
+  Recently Read button** puts one for the list beside the search button above
+  the messages.
+- **New: replies as a tree in the one-line list** (#820, requested by
+  glemco). An opened-out conversation puts each reply under the message it
+  answers, set in a step per level, so the replies to each patch of a
+  series sit under that patch. An arrow before a reply's subject folds its
+  replies away and opens them again; <kbd>→</kbd> and <kbd>←</kbd> do the
+  same with the list focused. Clicking a reply that has replies opens it in
+  the reader with them and no others. <kbd>*</kbd> opens out every
+  conversation in the list and <kbd>\</kbd> folds them all. **Settings →
+  Conversations → Show replies as a tree** is on by default; cards keep
+  time order.
+- **New: switch conversation grouping with a key** (PR #834 by Gabriele
+  Monaco). <kbd>Ctrl+T</kbd>, or the command palette, lists every message
+  separately and groups them by conversation again, as **Settings →
+  Conversations → Group messages by conversation** does. The list keeps the
+  open message in view instead of going back to the top: a reply's
+  conversation opens when the list is grouped, and the reply itself when it
+  is not.
+- **New: find in the message you are writing** (#825, requested by 3v1n0).
+  <kbd>Ctrl+F</kbd> in the composer, inline or in its own window, opens a
+  find bar above the text instead of the message list's search. Matches are
+  marked as in the reader, case ignored, starting from the cursor;
+  <kbd>Enter</kbd> goes to the next one. <kbd>Esc</kbd> closes the bar and
+  leaves the match selected. Markdown and HTML messages are searched too.
+- **New: typed web addresses become links.** An address starting with
+  `http://`, `https://` or `www.` typed in a rich text message or a
+  signature becomes a link at the next space or <kbd>Return</kbd>, or when
+  the message is sent. <kbd>Ctrl+Z</kbd> right after takes the link off and
+  keeps the address. Right-clicking a link has **Open Link**, **Copy Link
+  Address** and **Remove Link**, and <kbd>Ctrl</kbd> and a click opens it.
+- **New: open messages in one window** (#835, requested by doodoobug-dot).
+  With **Settings → Reading → Open messages in one window** on, messages
+  opened from the list share a window instead of having one each, and a
+  sidebar switches between them once there are two. <kbd>Ctrl+Tab</kbd> and
+  <kbd>Ctrl+Shift+Tab</kbd> go to the next and the one before,
+  <kbd>Alt+1</kbd> to <kbd>Alt+9</kbd> to one by its place,
+  <kbd>Ctrl+W</kbd> closes the message on show and <kbd>F9</kbd> hides the
+  sidebar. The window can go behind the main one.
+- **New: the message list's actions can stay on show, and sit beside the
+  text** (#838, requested by c-s-1). **Settings → Message List → Hover
+  Actions** is now **Actions**. With **Only on hover** off, every row shows
+  its buttons all the time. **Position** puts them under the text as before,
+  or at the left or right of the row, where they slide open beside the text
+  instead of making the row taller. A new install has them at the right; an
+  update keeps them under the text until the setting is changed.
+- **New: mark mail as read when it goes to Trash** (PR #850 by Gabriele
+  Monaco). With **Settings → Reading → Mark as read when moved to Trash** on,
+  unread mail is marked read on its way to Trash, whether you delete it, drag
+  it there or move it to another account, or a filter, a blocked sender or an
+  AI assistant puts it there. Undo brings it back unread. Drafts are left as
+  they are. It is off by default.
+- **New: file versions in Attachments** (#841, requested by johanneskoester).
+  A file sent back and forth in a conversation, changed each time, can show
+  once, as its newest version, with the number of versions on it. The list
+  folds them out under it, and the preview steps from one to the next, with
+  who sent each and when. Turn it on with **Group file versions**
+  by the sort order; it is off by default.
+
+- **Changed: a new install has no New Message button in the sidebar.** The
+  **+** in the message list's header starts a new message. An install from
+  before keeps its button as it was; **Settings → Sidebar → Show New Message
+  button** switches it either way.
+
+- **Fix: All Inboxes opened with some accounts missing** (PR #833 by
+  inryoku). At launch the list could open on the first account to report and
+  fill in the others seconds later, moving the rows about. It now opens with
+  the cached mail of every account.
+- **Fix: the open folder was lost when the accounts reconnected** (#833).
+  After an account was saved, removed or switched on or off, or instant new
+  mail was switched, All Inboxes filled in one account at a time. With the
+  account rail, an account's own folder stayed empty for eight seconds and
+  then gave way to All Inboxes. The view now comes back as it was. When its
+  account is gone, All Inboxes opens at once.
+- **Fix: the cache was checked and cleaned each time it was opened** (PR #833
+  by inryoku). This read the whole message list once for every account at
+  launch and again while the app ran. It is now done once per launch.
+- **Fix: Reply All left out some mailing lists** (#836). A list that puts its own
+  address in From, with the author in Reply-To, was taken for the sender and
+  dropped, so the answer went to the author alone. The list is now in Cc.
+- **Fix: the message body flashed dark as the composer opened** (#831,
+  reported by samuel-edlmeier). The text area faded in before its first
+  frame was drawn and showed black for a moment, longer on slower machines.
+  It now fades in once the text has been drawn. The first preview of a
+  Markdown or HTML message flashed the same way and no longer does.
+- **Fix: Add CalDAV Account… opened Settings without a close button** (#830,
+  reported by samuel-edlmeier). Chosen in the calendar before **Settings →
+  Accounts** had been shown, it showed the list of accounts instead of the
+  form, and leaving the page asked to save an account that could not be seen.
+  The form now opens, with its back and close buttons. Settings closed on
+  such a form opens on the list again, not on the form under a second header.
+- **Fix: the list shook while its scrollbar was held** (#832, reported by
+  samuel-edlmeier). In a long list the rows jumped up and down for as long
+  as the scrollbar was held still. The month shown beside it could also be
+  one the list was not at.
+- **Fix: Reader View showed text the message hides** (#826, reported by
+  rsx-xp). Text a message sets at a zero font size, which it never shows,
+  appeared in Reader View: in one booking confirmation, stray `%%=` and
+  `=%%` between the details of the stay. Reader View now leaves it out, as
+  the message's own layout does.
+- **Fix: the sidebar changed width while Attachments loaded** (#840,
+  reported by johanneskoester). Beside the account rail, the sidebar grew
+  and shrank with the number in "Indexing N messages…" at its foot. That
+  status now has a line of its own above the count.
+- **Fix: signing with S/MIME said there was no certificate when there was
+  one** (#843, reported by c-s-1). With GnuPG's newer key storage, a
+  certificate that has the address only in its subject was not found. Hylki
+  now picks the certificate for the From address itself: one meant for
+  signing, still valid and the last to expire, so a renewed certificate
+  beside the old one no longer stops the message. An address that is only
+  part of the certificate's address no longer counts as a match.
+- **Fix: S/MIME errors name the problem** (#844, requested by c-s-1). A
+  certificate without its private key and a missing issuer certificate have
+  messages of their own. A revocation check that fails for lack of a
+  certificate no longer stops the message, as one that fails for lack of a
+  connection already did not; a revoked certificate is still refused.
+  gpgsm's last line is in the exported log.
+- **Fix: Google calendars listed twice** (#845, reported by
+  johanneskoester). An account set up both in GNOME Online Accounts and in
+  Evolution, or added here as a CalDAV account as well, showed every
+  calendar and task list twice. Hylki now asks once whether to show them
+  once or twice. Shown once, a calendar only one of the two has stays.
+  The switches in **Settings → Accounts → Calendars** change it later.
+- **Fix: files inside an OpenPGP-encrypted message** are listed on
+  Microsoft 365, JMAP, POP3 and On This Computer too. Only IMAP accounts
+  looked inside; the others listed the encrypted file itself.
+
+- **Translations:** Italian (PR #837 by Gabriele Monaco), reviewed
+  throughout, 2805 of 3259 strings translated; German (PRs #851, #860 and #871
+  by Samuel Edlmeier), 3250 of 3259; Brazilian Portuguese (PR #852 by Paulo
+  Fino and PRs #861 and #870 by Sobeitnow), 3250 of 3259; Portuguese (PR #852
+  by Paulo Fino), 3179 of 3259; French (PR #853 by frenchy82), 3179 of 3259;
+  Spanish (PR #858 by Miguel Angel Nieto), 3218 of 3259; Simplified Chinese
+  (PR #876 by lancelee25), 3250 of 3259.
+
+## 2.2.0 — 2026-12-17
+
+Everything from 2.2.0-beta.1 to 2.2.0-beta.8. A task panel with the task
+lists of Google Tasks, Microsoft To Do, CalDAV and this computer, and tasks
+in the calendar's views; single-key shortcuts that can be changed; replies
+that move their conversation up the list; an emoji or a symbol for a smart
+folder and Color or One Color in every emoji chooser; Settings → Encryption
+with key details, and keys `sq` authenticates trusted. Declined meetings are
+struck through, a meeting is organized by its calendar's account, and new
+mail reaches the list with the tray number. Security fixes: connections
+outside IMAP, POP3 and SMTP no longer trust a distrusted certificate
+authority, a removed account's last message can no longer land on the
+account in its place, a long one-line message can no longer stop the
+window, and the libraries Hylki uses carry their own fixes. Czech is a new
+language.
+
+- **New: an emoji or a symbol for a smart folder** (#821, requested by
+  3v1n0). The smart folder editor has an **Icon** row with **Emoji…** and
+  **Symbol…**; the choice takes the place of the folder icon in the sidebar
+  and in **Settings → Smart Folders**, so smart folders can be told apart
+  when the sidebar is collapsed to icons. **Symbol…** offers 73 of the
+  symbolic icons Hylki carries. The choosers are built only when opened:
+  the symbol grid is dropped as soon as it closes, and the emoji chooser and
+  its glyphs about ten seconds after the editor closes. Stored as `emoji`
+  and `icon` in `smart_folders.toml`.
+
+- **New: Color or One Color in every emoji chooser** (#821). The emoji
+  chooser of the text fields, the composer, an account's emoji and a smart
+  folder's emoji has a **Color / One Color** switch beside its search
+  field. One Color shows the emoji as outlines, from the bundled Noto Emoji
+  font, and puts them in followed by U+FE0E, Unicode's request for text
+  presentation, so the look goes with the emoji: an account's or a smart
+  folder's one-color emoji is drawn in the color of the text around it, and
+  other programs that honour the request show it the same way. The last
+  choice is remembered.
+
+- **Fix: connections outside IMAP, POP3 and SMTP trusted certificates
+  from a distrusted authority.** JMAP and Microsoft 365 mail, sign-in
+  tokens, remote images, one-click unsubscribe, cloud storage, update
+  checks and the grammar download check certificates against a list built
+  into the app instead of the system's. That list still trusted emSign ECC
+  Root CA - G3, whose intermediate keys are public, and the check accepted
+  chains through them. Both are updated. Reported privately by
+  [Daniel Pedersen](https://github.com/daniielp).
+
+- **Fix: after an account was removed, the account that took its place
+  could show the removed account's message.** Accounts after a removed one
+  move up a place and their cached mail moves with them. A message the
+  removed account was still saving at that moment could land on the
+  account now in its place, at a message in the same folder with the same
+  number, and be shown and quoted there. A connection that is no longer
+  its account's now saves nothing, and what it still reports is not shown.
+  If the cached mail cannot be moved, it is not shown until it can be,
+  and an error says so. Reported privately by
+  [inryoku](https://github.com/yukionr).
+
+- **Fix: security fixes in the libraries that send mail, read JSON and
+  URLs, and parse OpenPGP armor.** Among them: a reply forged during
+  STARTTLS by someone on the network was accepted, and mail to an address
+  with a quoted local part, such as `"bob smith"@example.org`, could go to
+  a different address.
+
+- **New: a reply moves its conversation up the list** (#809, requested by
+  frederiksemmel). **Settings → Conversations → Move conversations up when
+  you reply**, off by default and greyed until **Show your own replies in
+  the message list** is on, places a conversation by your newest reply in
+  Sent when that is later than anything the folder holds, so its position
+  matches the time its row shows. It applies when the list is sorted by
+  date, newest first, and the date headings follow. The reply times come
+  from each account's newest 5,000 sent messages in the cache, read again
+  after every sync. Stored as `thread_sort_replies` in `privacy.toml`.
+
+- **Fix: cancelling the passphrase prompt in an encrypted conversation
+  asked again for every message** (#792, reported by ProjectMoon). Each
+  message is decrypted on its own, and gpg-agent remembers a passphrase
+  typed but not a cancel. After a cancel, Hylki now runs gpg with
+  `--pinentry-mode error` until you open something again: messages the
+  agent can decrypt without asking still decrypt, and the rest say the
+  prompt was cancelled instead of that the key is not in your keyring.
+  Opening the conversation again asks once.
+
+- **Fix: importing a key into a read-only ~/.gnupg said only "secret keys
+  read: 1"** (#792, reported by ProjectMoon). A failed import showed the
+  last line gpg printed, which is its count of the keys it read. It now
+  shows the first thing gpg says went wrong, such as "no writable keyring
+  found". In a Flatpak whose `~/.gnupg` is read-only, as FlatPark's is,
+  importing from Settings → Encryption or from an attachment opens a dialog
+  that says so and gives the `flatpak override` command, with a Copy button.
+
+- **Fix: the update dialog opened with empty space around its text.** With
+  three buttons, libadwaita sized the dialog for the buttons stacked and then
+  opened it with them in a row. Message dialogs now take the height of the
+  width they open at, and the update dialog's Release Notes is a link under
+  the version line instead of a button.
+
+- **Fix: Up from the bottom of a reply went to the top of the message**
+  (#812, reported by andreamoro). With the quote folded, moving below the
+  last line put the caret past the hidden quote, next to the ••• button,
+  where Up found no line above it and typing went under the quote. The
+  caret now stays at the end of the last line that shows.
+
+- **Fix: a declined meeting looked like one that had ended** (#816,
+  requested by jecogeo). Declined meetings were only drawn faded, the look
+  **Dim past events** gives every event that is over. They are now struck
+  through as well, in every view and in the day panel, as cancelled events
+  are. **Settings → Calendar → Show declined meetings** hides them.
+
+- **Fix: a deleted occurrence of a meeting you were invited to came back**
+  (#815, reported by jecogeo). Google lets a guest change only their own
+  answer to a meeting: taking one date out of the series, which is how an
+  occurrence is deleted, was dropped without an error and the occurrence
+  came back after the Deleted toast. In a Google calendar, **Only This
+  Event** and **This and Following** on a repeating meeting someone else
+  organizes now decline those occurrences, one by one, mail the organizer
+  the decline, and hide them, even with declined meetings shown. **Undo**
+  shows them again. The hidden occurrences are kept as `dropped` in
+  `calendar.toml`. **All Events** still deletes the series. Calendars
+  whose server schedules meetings itself (iCloud, Microsoft 365) delete as
+  before. On any calendar, an event that a server puts back within a
+  minute of being deleted now brings an error that names it, instead of
+  coming back silently.
+
+- **Fix: a meeting was organized and sent by the first mail account**
+  (#814, reported by jecogeo). A meeting with invitees took the first
+  account in Settings → Accounts as its organizer, whichever calendar it was
+  made in, so the invitation went out from that account and Google listed
+  the calendar's own account as an attendee. The organizer is now the
+  account of the calendar the meeting is saved in, by the address that
+  calendar schedules as, and the invitation goes out from that account; a
+  calendar on this computer still takes the first account. Hylki also no
+  longer mails invitations for a calendar whose server sends them itself
+  (iCloud, Microsoft 365, Exchange and other servers that save schedules),
+  as Evolution does, so attendees get one each.
+
+- **Fix: mail that only talks about verification codes offered one to
+  copy.** A GitHub notice whose subject mentioned verification codes raised
+  a Copy Code notification for four characters of an ID in it: two
+  verification words anywhere in a message were enough for any run of four
+  to eight letters and digits near them. A value no label binds now counts
+  only when it stands alone on its line, as an unlabelled code does, so an
+  issue number, a reference or a piece of an ID in the middle of a
+  sentence is never one. "Use 482913 to sign in" and "the following code
+  to proceed: 9X3K21" now bind the value they hand over.
+
+- **Fix: a message with a long body on one line could stop the window for
+  minutes.** The verification code search runs when a message arrives and
+  when it is opened, and parts of it read the text again for every number,
+  link or `&` in it. On a body with no line break the time grew with the
+  square of its size: about a minute for 90 kB. The search now reads at
+  most the first 30,000 characters of a line, looks for the sentence
+  around a value no more than 300 characters either way, and looks for the
+  end of an HTML entity no further than its longest name; a body made for
+  it now takes well under a second. Reported privately, with the fix, by
+  [James Reilly](https://github.com/hanthor).
+
+- **New: change the single-key shortcuts** (#803, requested by jecogeo).
+  **Settings → System → Customize Shortcuts**, also opened by Customize… in
+  the Ctrl+? list, lists every action a single key can run, with its key, and a click on one asks for its new key. A key
+  another action has is named, and Return or Replace moves it; Backspace or
+  Remove Key leaves the action without one. Each changed action has a button
+  for its default key, and Restore Defaults puts them all back. Hylki's keys
+  and Gmail's keep their own changes. Actions that had a key in one scheme
+  only, such as Mark as read, Move to a folder and Tags, can have one in the
+  other. The digits, the arrows and the Ctrl keys do not change. The menus'
+  key hints and the Ctrl+? list follow the changes, and that list now shows
+  the Ctrl keys for a message under Gmail keys too. Stored as `key_changes`
+  in `privacy.toml`.
+
+- **New: tasks in the calendar** (#783, requested by davidgmccall).
+  **Settings → Calendars → Tasks → Show tasks in the calendar**, off by
+  default, puts each task with a due date in the Day, Week, Month and List
+  views and the day panel, beside the events: in the all-day row and the
+  month's cells on the day it is due, and on the hour grid where it is due at
+  a time. A task has a round check in its list's color where an event has
+  its stripe or dot. The check completes it, with Undo; a click shows its
+  list, due date and note, with Delete, Mark as Completed and Edit; a double
+  click or Edit opens the task dialog; dragging it moves the due date, or the
+  due time on the hour grid, its start along with it. Its right-click menu
+  sets the due date, completes and deletes it, and the menu on an empty day
+  has **New Task Here**. An open task whose day has gone by shows on today
+  with a red check (**Show overdue tasks on today**, on by default); off, it
+  stays on its own day. **Show completed tasks**, off by default, keeps
+  completed ones, faded and struck through. Lists hidden in the task panel
+  are hidden here too, and a search finds tasks as well. The task panel
+  reads and writes the tasks for both, so a change in either shows in the
+  other at once. Stored as `calendar_tasks`, `calendar_done_tasks` and
+  `overdue_today` in `calendar.toml`.
+
+- **Greyed-out sidebar settings say why.** In Settings → Sidebar, a setting
+  the layout in use has no use for shows "Disabled when classic layout is
+  enabled" or "Disabled when standard layout is enabled" under the pointer:
+  Refresh button position and Show folders on long press in rail in the
+  classic layout, Fold accounts with one click and the Icon rail group in
+  the standard one.
+
+- **New: folders under the collapsed account rail's circles.** **Settings →
+  Sidebar → Show folders on long press in rail**, off by default,
+  brings back what a long press did in the collapsed classic sidebar: held, an account's
+  circle lists its folders under it, the account's own folders behind a
+  Folders row, and the Inboxes button lists each inbox. Another long press
+  folds the list. On a touch screen a hold opens the list in place of the
+  account's menu. Only in the collapsed strip. Stored as `rail_hold_lists`
+  in `privacy.toml`.
+
+- **New: the calendars on this computer can be left out** (#800, requested
+  by andreamoro). Settings → Accounts → Calendars lists **On This
+  Computer** first, with the Personal calendar and task list that
+  Evolution Data Server makes and that cannot be deleted. Switched off, its
+  calendars and task lists are gone from the calendar's list, the views,
+  the task panel and New Events → Calendar, and new events go to another
+  calendar. Its page has a switch for each. Stored as `left_out` in
+  `calendar.toml`. **Delete Calendar…** on the Personal calendar, which
+  failed without a word, now says it cannot be deleted and opens that page.
+
+- **New: the task panel** (#783, requested by davidgmccall). The task lists
+  of Google Tasks, Microsoft To Do, CalDAV servers and this computer, which
+  Evolution Data Server keeps in step with their servers, down the right of
+  the window in the day panel's place, beside the mail, Contacts or the
+  calendar. A tasks button in the reader's toolbar and the calendar's
+  header, Main Menu → Layout → Task Panel and Ctrl+Shift+O show it. Tasks
+  are grouped by when they are due, subtasks under their task, completed
+  ones folded at the end. A line typed at the top adds a task, a day in it
+  setting the due date; the circle completes one, with Undo; a click opens
+  it to change its title, list, due date or note. A repeating task moves on
+  to its next due day when completed, except on Microsoft 365 and Exchange,
+  which do that themselves. Stored as `task_panel` and `task_list` in
+  `calendar.toml`.
+
+- **New: task lists can be hidden** (#783, requested by davidgmccall). A
+  Task Lists button in the task panel's header shows and hides each list,
+  or every list of an account at once, with Show All and Show Only This
+  List. Hidden lists are left out of All Tasks, the list picker and the
+  task dialog. An account's switch in Settings → Calendar hides its task
+  lists along with its calendars, and the account's page lists a switch
+  for each. Stored as `hidden_tasks` in `calendar.toml`. The task panel is
+  no narrower than its header with every button showing.
+
+- **Fix: the day and task panels cut off the window's controls** (#783). In
+  a window too narrow for the panel beside the panes, the panel stayed
+  docked and pushed the window's controls and its own buttons past the
+  right edge, instead of floating over the panes. Dragging the panel wider
+  did the same. The panel now floats as soon as it does not fit, and its
+  edge stops where the window has no more room.
+
+- **Fix: Save as File on a long conversation gave no sign it was working**
+  (#398, reported by 3v1n0). The save dialog opens only once every message
+  is fetched from its server, which for a long conversation takes several
+  seconds. A save still fetching after half a second now shows a toast that
+  counts the messages as they come, with Cancel, and goes when the dialog
+  opens.
+
+- **Fix: new mail reached the list seconds after the tray number** (#805,
+  reported by infosun). The sync that new mail starts fetched the folder's
+  newest 50 messages again with their previews, which on Gmail took two
+  seconds or more while the tray number already showed the mail. When the
+  only change since the folder's last load is new mail, the sync now takes
+  the window's flags and fetches only the new messages, so the list follows
+  the tray number within about a second.
+
+- **Fix: HTML event notes showed their tags** (#223, reported by 3v1n0).
+  Google Calendar and others store an event's notes as HTML, and the event
+  popover showed `<br>`, `<i>` and `<a href=…>` as text. The popover now
+  draws bold, italic, underline, links, line breaks and lists, and the links
+  open in the browser; web addresses in plain notes are links too. The edit
+  dialog shows HTML notes as their text, and saves the original HTML unless
+  the notes are changed.
+
+- **Fix: opening an invitation's .ics attachment could fail with "os error
+  2"** (#804, reported by andreamoro). A calendar file opened from a message
+  went to the desktop's calendar application, and when that was Hylki it
+  came back as a path that was not always there to read. It now goes
+  straight to Import Events in Hylki's calendar, which asks which calendar
+  takes it. On a system with no calendar here at all, it still opens in the
+  desktop's calendar application. An .ics opened from Files with Hylki as
+  the calendar application is read the moment it arrives, before the copy
+  handed in can go.
+
+- **Fix: a read-only ~/.gnupg failed as a missing key** (#792, reported by
+  BlauerHunger). FlatPark repackages Hylki's .deb as a Flatpak of its own
+  that mounts `~/.gnupg` read-only, and an override can do the same. With
+  no gpg-agent on the host, the sandbox's gpg cannot start one there, so
+  decryption failed with "not in your keyring" and your own keys were
+  listed among other people's. Hylki now says so in the message's OpenPGP
+  details, under Settings → Encryption and in a signing or encryption
+  error, names FlatPark when the build is theirs, and gives the
+  `flatpak override --user --filesystem=~/.gnupg` command that lifts it,
+  with a Copy button.
+
+- **New: keys `sq` authenticates are trusted** (#759). A key in Sequoia's
+  certificate store that you linked with `sq pki link add`, or that a key
+  you linked as an authority vouches for, is trusted in Hylki for the
+  addresses `sq` authenticates, without a second check under Settings →
+  Encryption. The certifications are read with Sequoia's web of trust
+  (`sequoia-wot`), as `sq pki authenticate` reads them, so a retracted
+  link stops counting. A check made with Trust… in Hylki still stands by
+  itself.
+
+- **New: key details** (#759, requested by andrzejczerniak). Clicking a key
+  under Settings → Encryption, one of your own or someone else's, shows
+  what `sq inspect --cert` prints: the fingerprint with a copy button, the
+  OpenPGP version, the trust and whether GnuPG or Sequoia keeps it, each
+  user ID with its trust, and the primary key and every subkey with its
+  algorithm, usage, dates, fingerprint and, for your own, whether its
+  secret half is at hand. gpg's keys are read from `--with-colons
+  --with-subkey-fingerprint`, Sequoia's from the certificate.
+
+- **New: the composer's key list says which key is which** (#759). With
+  more than one key for the From address, the list under Sign and Encrypt
+  shows each key's first user ID with its whole fingerprint under it, and
+  on hover its OpenPGP version, algorithms, whether Sequoia's key store
+  keeps it, and its other user IDs. Menu entries can carry a second line
+  for this (`MenuEntry::subtitle_markup`), shown as the subtitle on the
+  phone's sheet.
+
+- **New: Settings → Encryption** (#759). The OpenPGP page is now
+  Encryption. It lists every account first, each opening its editor at its
+  OpenPGP and S/MIME groups, and ends with an S/MIME group that says whether
+  gpgsm was found and lists the certificates it has a private key for
+  (`gpgsm --with-colons --list-secret-keys`): name and address, issuer,
+  fingerprint and expiry. The messages that pointed to Settings → OpenPGP
+  point here.
+
+- **New: Coming Up on its own** (#791, requested by CDrummond). With
+  Settings → Calendars → Show the day's hours off, the day panel is named
+  Coming Up, lists from now on without the day buttons or a second Coming
+  Up heading, and each day in the list has its own Open in Calendar button
+  that opens the calendar on that day. The header's button stays only
+  while the list is empty.
+
+- **Fix: task dates moved by the panel's time zone** (PR #796 by inryoku).
+  Moving a task's due date earlier could leave it starting after it was
+  due when the start was in another time zone, and across a change to or
+  from summer time the deadline could land on the day before or after the
+  one picked. Completing an overdue repeating task stored in UTC could
+  skip today's occurrence when the panel was ahead of UTC. The due date now
+  stays on the day picked in the panel, the start is moved to the latest
+  day that keeps its own time and zone, and the next occurrence is found
+  from the panel's midnight.
+
+- **Translations:** Japanese (PRs #794, #798 and #818 by inryoku), 3032 of
+  3090 strings translated. German (PRs #806, #819 and #823 by Samuel
+  Edlmeier), 3089 of 3090. Czech (PRs #807, #808 and #811 by Radomil
+  Martinec), new, 3032 of 3090. French (PRs #810 and #817 by frenchy82), 3032
+  of 3090.
+
+## 2.1.3 — 2026-12-13
+
+A patch release with one fix: Outlook and Microsoft 365 accounts after a
+suspend.
+
+- **Fix: Outlook and Microsoft 365 accounts failed to sync after a
+  suspend** (#790, reported by CDrummond). An account signed in through
+  Hylki remembered each access token's expiry on a clock that stops while
+  the machine sleeps, so after waking it kept sending a token that had run
+  out, and Graph answered "401: AuthenticationException" for up to an
+  hour. The expiry now follows the wall clock, and a token Graph turns
+  down is dropped so the next sync asks Microsoft for a new one.
+
+## 2.1.2 — 2026-12-13
+
+A patch release with fixes from the 2.2.0 betas and since: Sequoia's v4
+keys, Microsoft sign-in prompts, passphrases in the Flatpak, previews,
+the keyboard after a sidebar click, month view clicks, Settings pages
+that came back, and the reason a send failed.
+
+- **Fix: v4 keys in Sequoia's stores were not seen** (#759, reported by
+  andrzejczerniak). Hylki took only v6 keys from Sequoia's certificate
+  store and key store, and left every v4 key there to GnuPG. `sq` makes v4
+  keys unless given `--profile rfc9580`, and neither a key it makes nor a
+  certificate `sq cert import` adds reaches GnuPG, so a second key of your
+  own and other people's keys were missing. Every key in the stores that
+  GnuPG does not have is now listed and used from there: your own sign
+  and open mail encrypted to them, and other people's take encrypted mail
+  and have their signatures checked. A key GnuPG has too stays GnuPG's,
+  and the trust root and authorities `sq` keeps in the store for itself
+  are not listed.
+- **Fix: Microsoft accounts asked to sign in again when nothing had
+  expired** (#790, reported by CDrummond). An account added with Hylki's
+  own Microsoft sign-in showed "Microsoft did not accept the saved
+  sign-in" whenever a token renewal failed for any reason, a network not
+  yet up or a keyring still locked at login included. Only a refusal from
+  Microsoft asks for a new sign-in now, with Microsoft's reason (its
+  AADSTS code) in the bar and the full answer in the log; anything else
+  says the renewal is tried again at the next sync, and the bar clears
+  once one gets through. An account's renewals also take turns: mail,
+  calendar and the directory each renewed it at once at startup, and the
+  replacement refresh token kept was whichever came back last.
+- **Fix: the Flatpak could not open encrypted mail when no gpg-agent was
+  running** (#792, reported by BlauerHunger). On a desktop that starts
+  gpg-agent only when something first uses gpg, as Fedora and its
+  derivatives do, the sandbox's gpg started its own agent, which could not
+  show the passphrase prompt: messages failed with "not in your keyring"
+  and your own keys were listed among other people's. The Flatpak may now
+  use GNOME Shell's password prompt (`org.gnome.keyring.SystemPrompter`),
+  and Hylki leaves the sandbox's session bus to an agent it starts itself.
+  On other desktops, enable the host's agent with
+  `systemctl --user enable --now gpg-agent.socket`.
+- **Fix: previews that open with dashes went blank at every start** (PR
+  #799 by inryoku). A startup cleanup meant for previews an old build had
+  cached as a MIME boundary also cleared any preview beginning with two
+  dashes, such as a separator line or a signature, until the folder synced
+  again. Only a preview whose first word holds a boundary's `=_`, or which a
+  MIME header follows, is cleared now.
+- **Fix: the keyboard stayed in the sidebar after a folder click** (PR #797
+  by Peter Hagen). A click or tap on a folder, a tag or another mail view
+  in the sidebar left the keyboard on its row, so Ctrl+A and the
+  single-key shortcuts did not reach the message list. The list takes the
+  keyboard back after such a pick. Moving through the sidebar with the
+  arrow keys keeps it there.
+- **Fix: a click below the messages did nothing** (PR #797 by Peter
+  Hagen). A plain click in the empty space under the last row now clears
+  the selection, as the bulk bar's button does.
+- **Fix: a click on an empty day in a short month row opened its events**
+  (PR #795 by inryoku). In a row too short for event lines, the right half
+  of every day answered as the "N more" link, even with nothing hidden, so
+  a double click there did not make an event. Only the date and the count
+  answer clicks now, the count fits beside or below the date, and it
+  shortens to `+2` where the full text has no room. The weekday header
+  grows with the font.
+- **Fix: Settings → Accounts kept going back to an address book's page**
+  (#801, reported by andreamoro). After an address book's page was left
+  with its back button or a swipe, the next return to the accounts list
+  pushed that page back on top, from any other account's page too, and
+  only another category, such as Tags, got out of it. A page now comes
+  back on a reload only while it is still showing.
+- **Fix: a click on the Settings category already shown did nothing**
+  (#801). With an account, address book, calendar, tag, filter or smart
+  folder page open over a category, a click on that category's own row in
+  the sidebar now goes back to it, asking first about a form, as a click
+  on another category does. In the one-pane layout it opens the category
+  again.
+- **Fix: a smart folder's page stayed open after a click on another
+  category.** It did not ask about its changes and was still there on the
+  next visit to Smart Folders. It now asks first and closes, as a tag's
+  page does.
+- **Fix: a failed send's reason went before it could be read** (#802,
+  reported by frenchy82). The status bar showed why a message was not
+  sent, an attachment over the server's size limit for one, for five
+  seconds and cut to one line, after the composer had already closed. A
+  failed send now keeps the bar down with its whole text until its close
+  button is pressed. A message going out while offline still only says it
+  waits in the Outbox.
+- **Fix: an Outbox message did not say why it was not sent** (#802). The
+  reason was only at the end of the list row's one line. The message now
+  opens with it.
+
+- **Translations:** Japanese (PR #798 by inryoku), 2917 of 2925 strings
+  translated.
+
+## 2.1.1 — 2026-12-11
+
+A patch release: Check for Updates in the Flatpak, calendar text that
+keeps its size with the app's text size, the one-minute mail check
+named in every language, and the Japanese translation.
+
+- **New: Check for Updates in the Flatpak.** The burger menu's Check for
+  Updates… now shows in the Flatpak as well, and looks at the repository
+  at once instead of waiting up to 30 minutes for the Flatpak portal. It
+  compares the running build with the repository's and names the new
+  version.
+- **Fix: month view drew events over the date at larger text sizes**
+  (#787, PR #788 by inryoku). The calendar applied the display's DPI to
+  its text twice, so its text grew faster than the rest of the app's with
+  Settings → Appearance → Text size, and the month grid's rows had a fixed
+  height. Calendar text now has the same size as the app's own in every
+  view, about a quarter smaller than before at the default size, and month
+  rows are measured from it; a row too short for an event puts "N more"
+  beside the date.
+- **Fix: the one-minute mail check showed `{n}` in some languages** (PR
+  #789 by inryoku). "Every minute" is also the calendar's recurrence label,
+  which a language with one plural form translates with the count in it.
+  Settings now fills in the count.
+
+- **Translations:** Japanese (PR #789 by inryoku), new, all 2923
+  strings translated.
+
+## 2.1.0 — 2026-12-11
+
+Everything from 2.1.0-beta.1 to 2.1.0-beta.6. OpenPGP v6 keys through
+Sequoia, update alerts, attached messages shown in full, Quote Selection,
+Ctrl+I for remote content, a wider sidebar with Refresh at its foot if
+wanted, Hylki as the desktop's calendar application, event colors, a longer
+Coming Up, answers that cover chosen occurrences of a repeating meeting and
+a fix for a crash when opening a reply in the Flatpak.
+
+- **Fix: notifications for mail waiting at startup had no face** (#693,
+  reported by wokawoka). A notification waited a second and a half for its
+  sender's face. At startup that lookup stood in line behind the list's own,
+  one for every sender in it, and the notification went up with the app's
+  icon. It now goes ahead of them, and on a slow connection the notification
+  waits up to four seconds instead. When the wait still runs out, the
+  notification shows the domain's icon if one is stored. Mail read on
+  another device during that wait is no longer announced. Through the
+  Flatpak on Plasma, a notification posted again for the same account no
+  longer leaves the earlier one on screen beside it.
+
+- **New: Ctrl+I loads remote content** (#785, requested by TiemenSch). The
+  key loads the blocked remote content of the message being read, as the
+  bar's **Load** does, in the main window and a message's own, as in
+  Evolution. A composer keeps Ctrl+I for italic.
+
+- **Fix: switching the calendar's view forgot the day panel** opened since
+  the calendar was first shown, at the next start.
+
+- **New: attached messages shown in full** (#778, requested by adri99-net).
+  Messages attached to a message, as in a mailing list digest or mail
+  forwarded as an attachment, are shown below it, each with its own header
+  and files. A click on a header closes or opens that message, and a double
+  click opens it in its own window. Up to 30 messages or 4 MB open by
+  themselves; the rest show their header. They follow the remote content
+  choice of the message they came with, and print with it. Encrypted ones
+  stay files. Settings → Conversations → **Show attached messages in full**
+  turns it off. Stored as `attached_messages` in `privacy.toml`.
+
+- **New: Refresh at the bottom of the sidebar** (#780, requested by polgiron).
+  Settings → Sidebar → Layout has **Refresh button position**. At the bottom,
+  Refresh is in the account rail above Settings, with the sidebar open,
+  folded or slid out over the panes, and the account circles move up into
+  its place at the top. The top stays the default, and the classic layout keeps it there.
+  Stored as `refresh_bottom` in `privacy.toml`.
+
+- **Fix: the main menu button went missing from a folded sidebar** when the
+  classic layout was turned on or off while it was folded, until the sidebar
+  was opened.
+
+- **Fix: an answer to a repeating meeting covered the whole series** (#777,
+  reported by 3v1n0). Accept, Maybe and Decline in the calendar now ask
+  whether the answer is for that event only, that one and the ones after it,
+  or all of them, and the reply to the organizer names the occurrences. An
+  answer for all of them includes occurrences that were moved or changed.
+  For "this and following" the series takes the new answer and the earlier
+  occurrences, up to the last 100, are written out with the one they had.
+  An answer mailed for a single occurrence, from the reader too, now names
+  it in its own time zone; without it the organizer's calendar could miss
+  the occurrence.
+
+- **Fix: a crash when opening a reply in the Flatpak** (#774, reported by
+  3v1n0). WebKit starts its processes through the Flatpak portal on the host
+  and ends the whole app when one fails to start (WebKit bug 305344). The
+  Flatpak now has its own `flatpak-spawn` ahead of the runtime's, which keeps
+  WebKit waiting and tries up to three more times. Each failure and its
+  reason goes to the log, and so into a crash report.
+
+- **New: quoting only the selected text** (#775, requested by 3v1n0). With
+  text selected in a message, its right-click menu has **Quote Selection**
+  with Reply, Reply All and Forward. The quote keeps paragraphs, lists,
+  links, tables and emphasis, and leaves out colors, pictures and text that
+  does not show. It opens unfolded, text from an earlier quote stays a quote
+  within it, and the forward attaches none of the message's files. The
+  toolbar, the keys and the menu's own Reply quote the whole message as
+  before.
+
+- **New: more in Coming Up** (#773, requested by CDrummond). The day
+  panel's list starts with what is left of today, events that have ended
+  dropping out as they end. Settings → Calendars → Day Panel has **Show the
+  day's hours**, which off leaves the panel to the list, and **Coming Up
+  shows**, from 1 week to 90 days. Stored as `day_panel_hours` and
+  `coming_up_days` in `calendar.toml`. The panel's header has a New Event
+  button, the calendar's quick add, whose **New Event…** opens the editor
+  on the panel's day.
+
+- **Changed: the calendar's views switch at once**, without the crossfade.
+
+- **New: update alerts.** The Flatpak, the AppImage and the RPM and DEB
+  packages show a button above Settings in the account rail (at the bottom
+  right of the classic sidebar) when a newer version is out. It opens a
+  dialog with Update, Later and Skip This Version, and the burger menu has
+  Check for Updates. The Flatpak updates through the Flatpak portal's update
+  monitor, and offers only the restart when GNOME Software installed the
+  update already. The AppImage compares its SHA-1 with its channel's
+  `.zsync` header, downloads the new AppImage beside itself, checks it and
+  renames it over itself. The packages read the index of each enabled
+  `hylki` dnf or apt repository and give the command that installs the
+  update. Restart Now goes through the restart helper. Settings → System →
+  Check for updates turns the daily check off.
+
+- **New: encrypting whenever every recipient has a key** (#759). An
+  account's *OpenPGP* group has **Encrypt when every recipient has a key**:
+  Encrypt turns on once each recipient has a key in the keyring, from
+  Autocrypt, WKD or keys.openpgp.org, and off again when a recipient without
+  one is added, unless Encrypt was pressed by hand. Stored as
+  `encrypt_with_keys = true` in `accounts.toml`.
+
+- **Fix: no password prompt for a locked key in the Flatpak** (#759). gpg,
+  gpgsm and gpg-connect-agent passed the sandbox's session bus address
+  (`/run/flatpak/bus`) on to the host's gpg-agent, so pinentry could not
+  reach the desktop, fell back to a terminal and failed with "Inappropriate
+  ioctl for device". Variables that name a path inside the sandbox are now
+  left out, and the agent uses its own.
+
 - **New: comparing fingerprints** (#759). The keys under Settings → OpenPGP
   show their whole fingerprint instead of the key ID, the first and last
   groups of four in bold, and the reader's OpenPGP details show the signing
@@ -26,9 +1121,33 @@
   mail sent to them, and a v6 secret key imported in Hylki goes there. A
   locked key's password is asked for with gpg-agent's `GET_PASSPHRASE`, so
   it is the same pinentry and the agent caches it. When the From address has
-  more than one key of the user's, the Send menu lists them for the message.
+  more than one key of the user's, turning on Sign or Encrypt lists them
+  under the button, and a right click on either lists them again.
   Building now needs libclang, for Sequoia's OpenSSL bindings. See
   [OpenPGP v6 keys](docs/DOCUMENTATION.md#openpgp-encrypted-and-signed-mail).
+
+- **New: a wider sidebar** (#769, requested by scotthews). Dragging the
+  docked sidebar's right edge makes it wider, for long folder, calendar and
+  address book names; it goes no narrower than its usual width, and a double
+  click on the edge puts that back. The width is kept across restarts. The
+  sidebar that slides out over the list from the rail has the same width,
+  and in the phone layout the usual one. A widened sidebar folds to its rail
+  at a wider window, where it would squeeze the panes.
+
+- **Fix: window buttons on the left with the account rail** (#770). The
+  desktop's window buttons came before the sidebar header's column over the
+  rail, pushing Refresh and the column's line off the rail. They now sit
+  after the line, left of the title, and the floating sidebar of a narrow
+  window shows them in the same place. A click in its header within half a
+  second of resting on the sidebar button opening it goes nowhere: it was
+  meant for the button the panel slid over, and landed on Close.
+
+- **Fix: the full sidebar flashed when a window widened out of the phone
+  layout.** The first frame after the phone layout ended measured the panes
+  as the phone lays them out, so the sidebar docked beside them for a frame
+  before going back to its rail. The width is now measured once the panes
+  are laid out for the desktop, and the sidebar keeps its rail, floating out
+  over the panes, until there is room for it.
 
 - **Fix: list previews on iCloud.** A server that once rejected the preview
   items in a summary fetch was remembered as rejecting them for good, so its
@@ -116,10 +1235,13 @@
   then went back to All Inboxes when the sidebar was first filled. The
   sidebar now starts on the view asked for.
 
-- **Translations:** Brazilian Portuguese (PR #758 by Jeferson Araujo): the
-  dialogs for changing or deleting a repeating event. German (PR #763 by
-  Samuel Edlmeier), Simplified Chinese (PR #764 by lancelee25) and Spanish
-  (PR #766 by Miguel Angel Nieto) complete.
+- **Translations:** Brazilian Portuguese (PRs #758 and #768 by Jeferson
+  Araujo): the dialogs for changing or deleting a repeating event, and the
+  calendar's week and working-hours settings. German (PRs #763, #776,
+  #779, #781 and #786 by Samuel Edlmeier), Simplified Chinese (PR #764 by
+  lancelee25, and PR #772 by Leo Huo for the OpenPGP prompts), French (PRs
+  #782 and #784 by frenchy82) and Spanish (PR #766 by Miguel Angel Nieto)
+  updated, with 2923, 2884, 2922 and 2868 of 2923 translated.
 
 ## 2.0.0 — 2026-12-04
 

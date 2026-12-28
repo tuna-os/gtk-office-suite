@@ -53,17 +53,27 @@ pub(super) fn att_row_html(key: (u32, u32), atts: Option<&[CardAttachment]>) -> 
         "<div class=\"hylki-atts\" data-key=\"{}:{}\">{}</div>",
         key.0,
         key.1,
-        att_chips_html(key, atts.unwrap_or(&[]))
+        att_chips_html(key, None, atts.unwrap_or(&[]))
     )
 }
 
 /// The chips for one card's attachments (#213): the gallery's type icon in
 /// its color, the name, the size, and a save button. The chip opens the
-/// file; both post the message key and the attachment's index back.
-pub(super) fn att_chips_html(key: (u32, u32), atts: &[CardAttachment]) -> String {
+/// file; both post the message key and the attachment's index back. The
+/// files of a message attached to the card's (#778) give `carrier`, that
+/// message's own index, ahead of theirs.
+pub(super) fn att_chips_html(
+    key: (u32, u32),
+    carrier: Option<usize>,
+    atts: &[CardAttachment],
+) -> String {
     use crate::ui::thumbnails::{icon_color_class, icon_for};
     let mut out = String::new();
     for (idx, a) in atts.iter().enumerate() {
+        let idx = match carrier {
+            Some(c) => format!("{c}.{idx}"),
+            None => idx.to_string(),
+        };
         let icon = icon_for(&a.name);
         out.push_str(&format!(
             "<span class=\"hylki-attw\">\
@@ -158,7 +168,7 @@ pub(super) fn paints_own_background(body: &str) -> bool {
 pub(super) fn recipient_count(m: &Message) -> usize {
     [m.to.as_str(), m.cc.as_str(), m.bcc.as_str()]
         .iter()
-        .flat_map(|s| s.split(','))
+        .flat_map(|s| crate::worker::split_recipient_list(s))
         .filter(|a| !a.trim().is_empty())
         .count()
 }
@@ -188,7 +198,7 @@ pub(super) fn recipients_html(m: &Message, always_shown: bool) -> String {
 /// message) keyed by its bare address. Empty for an empty header.
 fn addr_line(label: &str, list: &str) -> String {
     let mut parts = String::new();
-    for entry in split_addr_list(list) {
+    for entry in crate::worker::split_recipient_list(list) {
         let entry = entry.trim();
         if entry.is_empty() {
             continue;
@@ -345,24 +355,4 @@ pub(super) fn duck_mark_html(relay: &str, shown: bool) -> String {
         " <span class=\"hylki-duck\" title=\"{}\">duck.com</span>",
         escape_html(relay.trim()).replace('"', "&quot;")
     )
-}
-
-/// Split an address-list header on commas, honouring double-quoted display
-/// names (`"Doe, Jane" <j@x>` stays one entry).
-pub(super) fn split_addr_list(list: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut in_quotes = false;
-    for (i, c) in list.char_indices() {
-        match c {
-            '"' => in_quotes = !in_quotes,
-            ',' if !in_quotes => {
-                out.push(&list[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(&list[start..]);
-    out
 }

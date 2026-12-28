@@ -1,12 +1,15 @@
-//! Messages opened in their own window.
+//! Messages opened out of the main window, each in a window of its own or
+//! all in one that lists them (#835).
 
 use adw::prelude::*;
 use relm4::prelude::*;
+use std::rc::Rc;
 
 use crate::config;
 use crate::models::{Attachment, FolderKind, Message};
 use crate::ui::message_window::{
-    MessageWindow, MessageWindowInit, MessageWindowInput, MessageWindowOutput,
+    MessageTabs, MessageWindow, MessageWindowInit, MessageWindowInput, MessageWindowOutput, Place,
+    TabHead,
 };
 use crate::worker::MailRequest;
 
@@ -16,9 +19,14 @@ use super::model::AppModel;
 use super::msg::AppMsg;
 use super::uri_queue::FILE_FOLDER;
 
-/// A message displayed in its own top-level window (double-click to pop out).
+/// A message displayed outside the main window (double-click to pop out).
 pub(super) struct PopOut {
-    pub(super) window: adw::Window,
+    /// Its own window, or its place in the shared one.
+    pub(super) place: Place,
+    /// Who the message is from, as the shared window lists it.
+    from: String,
+    /// When it was opened, for the order of that list.
+    opened: std::time::Instant,
     pub(super) controller: Controller<MessageWindow>,
     /// The popped-out message, where it lives (see [`body_key`]), for the
     /// events that arrive about it by folder and UID.
@@ -104,7 +112,23 @@ fn popout_output_msg(key: (u32, u32), out: MessageWindowOutput) -> AppMsg {
             popout: Some(key),
         },
         MessageWindowOutput::PlainText { message, entry } => AppMsg::PlainText { message, entry },
-        MessageWindowOutput::Closed => AppMsg::PopoutClosed(key),
+    }
+}
+
+/// Who the shared window lists a message under.
+fn listed_sender(m: &Message) -> String {
+    if m.from_name.trim().is_empty() {
+        m.shown_from_addr().to_string()
+    } else {
+        m.from_name.clone()
+    }
+}
+
+/// What a place runs once its message is closed.
+fn popout_closed(key: (u32, u32), sender: &ComponentSender<AppModel>) -> impl Fn() + 'static {
+    let s = sender.input_sender().clone();
+    move || {
+        let _ = s.send(AppMsg::PopoutClosed(key));
     }
 }
 
@@ -129,7 +153,7 @@ impl AppModel {
         let key = (m.account_id, m.id);
         // Already open? Just bring it forward.
         if let Some(p) = self.popouts.get(&key) {
-            p.window.present();
+            p.place.present();
             return;
         }
         let account_id = m.account_id;
@@ -177,7 +201,14 @@ impl AppModel {
             .map(|m| (body_key(m), (m.account_id, m.id)))
             .collect();
 
-        let init = self.popout_init(display, thread, needs_body, (atts, atts_loading));
+        let place = self.popout_place(&m, sender);
+        let init = self.popout_init(
+            place.clone(),
+            display,
+            thread,
+            needs_body,
+            (atts, atts_loading),
+        );
 
         let controller = MessageWindow::builder()
             .launch(init)
@@ -185,10 +216,7 @@ impl AppModel {
                 popout_output_msg(key, out)
             });
 
-        let window = controller.widget().clone();
-        window.set_transient_for(Some(&self.window));
-        super::assistant::follow_focus(&window);
-        window.present();
+        place.present();
         controller.emit(MessageWindowInput::SetUnsubscribed(self.unsubscribed_map()));
         controller.emit(MessageWindowInput::SetReceiptMarks(self.receipt_marks()));
         controller.emit(MessageWindowInput::SetIdentities(self.identities_map()));
@@ -205,12 +233,78 @@ impl AppModel {
         self.popouts.insert(
             key,
             PopOut {
-                window,
+                place,
+                from: listed_sender(&m),
+                opened: std::time::Instant::now(),
                 controller,
                 message: body_key(&m),
                 members,
             },
         );
+    }
+
+    /// Where a message opens: a window of its own, or the next place in the
+    /// window that lists them, as Settings says now.
+    ///
+    /// Neither window has the main one as its parent: the desktop would keep
+    /// it above, and it stays open to work beside it.
+    fn popout_place(&mut self, m: &Message, sender: &ComponentSender<Self>) -> Place {
+        let closed = popout_closed((m.account_id, m.id), sender);
+        if !self.message_tabs_on {
+            let place = Place::alone(closed);
+            super::assistant::follow_focus(place.window());
+            return place;
+        }
+        let head = TabHead {
+            sender: listed_sender(m),
+            subject: m.subject.clone(),
+        };
+        Place::tab(&self.shared_window(), head, closed)
+    }
+
+    /// The window that lists the open messages, a new one when none is open.
+    fn shared_window(&mut self) -> Rc<MessageTabs> {
+        let tabs = match self.message_tabs.take().filter(|t| t.is_open()) {
+            Some(tabs) => tabs,
+            None => {
+                let tabs = MessageTabs::new();
+                super::assistant::follow_focus(tabs.toplevel());
+                tabs
+            }
+        };
+        self.message_tabs = Some(tabs.clone());
+        tabs
+    }
+
+    /// Bring every message in a window of its own into the shared one, in
+    /// the order they were opened, once Settings asks for one window.
+    pub(super) fn gather_popouts(&mut self, sender: &ComponentSender<Self>) {
+        let mut alone: Vec<_> = self
+            .popouts
+            .iter()
+            .filter(|(_, p)| matches!(p.place, Place::Alone(_)))
+            .map(|(key, p)| (p.opened, *key))
+            .collect();
+        if alone.is_empty() {
+            return;
+        }
+        alone.sort_unstable();
+        let tabs = self.shared_window();
+        for (_, key) in alone {
+            let Some(p) = self.popouts.get_mut(&key) else {
+                continue;
+            };
+            let head = TabHead {
+                sender: p.from.clone(),
+                // The window's title: a decrypted message's own subject.
+                subject: p.place.window().title().map(Into::into).unwrap_or_default(),
+            };
+            p.place = Place::tab(&tabs, head, popout_closed(key, sender));
+            p.controller
+                .emit(MessageWindowInput::SetPlace(p.place.clone()));
+            p.place.select();
+        }
+        tabs.toplevel().present();
     }
 
     /// A body already fetched, so the window renders at once: on the
@@ -300,6 +394,7 @@ impl AppModel {
     /// attachments, and the reader settings as they stand.
     fn popout_init(
         &self,
+        place: Place,
         display: Message,
         thread: Vec<Message>,
         needs_body: bool,
@@ -310,6 +405,7 @@ impl AppModel {
         let folder_kind = self.folder_kind(display.account_id, display.folder_id);
         let init_from_file = display.folder_id == FILE_FOLDER;
         MessageWindowInit {
+            place,
             message: display,
             thread,
             account_name: Some(self.account_name(account_id)),
@@ -320,20 +416,20 @@ impl AppModel {
             attachments_loading: atts_loading,
             drawer_enabled: self.drawer_enabled,
             card_attachments: self.card_attachments,
+            attached_messages: self.attached_messages,
             // A message from a file is in no folder: there is nothing to
-            // star or delete on a server, and Move To copies it into one.
+            // star or delete on a server, and Move To imports it into one.
             toolbar: if init_from_file {
                 config::ReaderToolbar {
                     left: vec![
                         config::ToolbarItem::Reply,
                         config::ToolbarItem::ReplyAll,
                         config::ToolbarItem::Forward,
-                    ],
-                    right: vec![
+                        // Here and not on the right, which can be folded
+                        // away behind the ⋯ button.
                         config::ToolbarItem::MoveTo,
-                        config::ToolbarItem::Find,
-                        config::ToolbarItem::Print,
                     ],
+                    right: vec![config::ToolbarItem::Find, config::ToolbarItem::Print],
                 }
             } else {
                 self.reader_toolbar.clone()
@@ -391,6 +487,9 @@ impl AppModel {
                 // Every message of an mbox file was kept (#398), and one
                 // its list still shows stays.
                 let members = self.popouts.remove(&key).map(|p| p.members);
+                if self.message_tabs.as_ref().is_some_and(|t| !t.is_open()) {
+                    self.message_tabs = None;
+                }
                 for member in members.into_iter().flatten().map(|(_, k)| k).chain([key]) {
                     if !self.listed_in_file(member) {
                         self.file_raws.remove(&member);
@@ -403,18 +502,19 @@ impl AppModel {
             }
 
             AppMsg::PopoutMoveTo { key, message, x, y } => {
-                let Some(window) = self.popouts.get(&key).map(|p| p.window.clone()) else {
+                let Some(place) = self.popouts.get(&key).map(|p| p.place.clone()) else {
                     return;
                 };
+                let window = place.window().clone();
                 // A message from a file has nowhere to move from: the
-                // button copies every message of the window (#398).
+                // button imports every message of the window (#398).
                 if message.folder_id == FILE_FOLDER {
                     let keys = self
                         .popouts
                         .get(&key)
                         .map(|p| p.members.iter().map(|(_, k)| *k).collect())
                         .unwrap_or_default();
-                    self.pick_file_copy(&window, x, y, keys, &sender);
+                    self.pick_file_import(&window, x, y, keys, &sender);
                     return;
                 }
                 let accounts =
@@ -424,7 +524,6 @@ impl AppModel {
                 }
                 let s = sender.input_sender().clone();
                 let picked = (*message).clone();
-                let closing = window.clone();
                 crate::ui::folder_picker::show_folder_picker(
                     &window,
                     x,
@@ -438,17 +537,20 @@ impl AppModel {
                             messages: vec![picked.clone()],
                         });
                         // As Archive and Delete do: the message has left.
-                        closing.close();
+                        place.close();
                     },
                 );
             }
 
             AppMsg::PopoutCopyTo { key, message, x, y } => {
-                let Some(window) = self.popouts.get(&key).map(|p| p.window.clone()) else {
+                let Some(window) = self.popouts.get(&key).map(|p| p.place.window().clone()) else {
                     return;
                 };
-                // A message from a file is in no folder: every folder of
-                // every account that takes mail is somewhere to put it.
+                if message.folder_id == FILE_FOLDER {
+                    let keys = vec![(message.account_id, message.id)];
+                    self.pick_file_import(&window, x, y, keys, &sender);
+                    return;
+                }
                 let exclude = self.resolve_folder_path(&message);
                 let accounts = self.copy_picker_accounts(message.account_id, exclude);
                 if accounts.is_empty() {
@@ -491,6 +593,10 @@ impl AppModel {
                 let key = self.reply_target().map(|m| (m.account_id, m.id));
                 self.message_view
                     .emit(crate::ui::message_view::MessageViewInput::TogglePlainText(key));
+            }
+            AppMsg::LoadRemoteContent => {
+                self.message_view
+                    .emit(crate::ui::message_view::MessageViewInput::LoadRemoteOnce);
             }
             _ => unreachable!("not routed to on_popout"),
         }
