@@ -42,6 +42,7 @@ impl Gpgsm {
         if let Some(h) = &self.home {
             c.env("GNUPGHOME", h);
         }
+        crate::mail::pgp::sandbox_free_env(&mut c);
         c
     }
 }
