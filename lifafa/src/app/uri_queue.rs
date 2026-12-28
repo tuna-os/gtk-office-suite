@@ -214,15 +214,13 @@ static CALENDAR_PENDING: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::
 /// `calendar::is_calendar_file`.
 pub(crate) fn is_calendar_file(path: &std::path::Path) -> bool {
     use std::io::Read;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy())
-        .unwrap_or_default();
+    let Ok(f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let len = f.metadata().map_or(u64::MAX, |m| m.len());
     let mut head = Vec::new();
-    if let Ok(f) = std::fs::File::open(path) {
-        let _ = f.take(64).read_to_end(&mut head);
-    }
-    crate::calendar::is_calendar_file(&name, &head)
+    let _ = f.take(64).read_to_end(&mut head);
+    crate::calendar::is_calendar_file(&head, len)
 }
 
 /// The folder id a message read from a file carries (#398): no folder has
