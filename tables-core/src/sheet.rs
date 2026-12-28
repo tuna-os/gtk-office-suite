@@ -2197,6 +2197,45 @@ impl SheetModel {
         }
     }
 
+    /// Fit the rows the file asks to be fitted (`fit_rows`) whose text
+    /// cannot wrap, as Calc does on open: one line of the largest font in
+    /// the row, never under its standard row (`calc_optimal_row_px`). A
+    /// row with a wrapped cell needs the text measured, which only the
+    /// grid's font stack can do, so it is left for the grid to fit; so is
+    /// an empty row, which keeps its stored height, and a cell in a
+    /// multi-row merge, which shares its height across rows. `fit_rows`
+    /// is left as it is: the grid fits the same rows again on open and
+    /// gets the same height. Without this, every consumer that doesn't
+    /// open a window (the page model, headless conversion) sees the stored
+    /// height Calc wrote at its last fit, 15.76 pt on hampshire's 11 pt
+    /// rows where Calc fits 13.8 pt (#2922).
+    pub fn fit_unwrapped_rows(&mut self) {
+        let mut rows: Vec<usize> = self.fit_rows.iter().copied().filter(|&r| r < self.rows).collect();
+        rows.sort_unstable();
+        for r in rows {
+            let mut need = 0.0_f64;
+            let mut wraps = false;
+            for c in 0..self.cols {
+                if self.cell(r, c).is_empty() {
+                    continue;
+                }
+                // A multi-row merge shares its height across its rows.
+                if self.merge_covering(r, c).is_some_and(|(mr, mc, rs, _)| rs != 1 || mr != r || mc != c) {
+                    continue;
+                }
+                let style = &self.styles[r][c];
+                if style.wrap {
+                    wraps = true;
+                    break;
+                }
+                need = need.max(calc_optimal_row_px(style.font_size.unwrap_or(self.default_font_size)));
+            }
+            if !wraps && need > 0.0 {
+                self.row_heights[r] = need;
+            }
+        }
+    }
+
     /// The merged block `(row, col, rowspan, colspan)` covering cell
     /// (`r`, `c`), if any. The first cell is the block's anchor: it holds
     /// the value and is drawn across the whole block.
@@ -3250,20 +3289,53 @@ mod sort_tests {
 mod row_fit_tests {
     use super::*;
 
+    /// Heights LibreOffice 26.2 gave optimal rows of one line, measured:
+    /// literals, not the formula, so a change to the rule shows here.
     #[test]
-    fn calc_optimal_row_px_matches_calcs_measured_points() {
+    fn calc_fits_one_line_rows_to_its_measured_heights() {
         assert!((calc_optimal_row_px(11.0) - 18.4).abs() <= 0.05);
         assert!((calc_optimal_row_px(20.0) - 32.6).abs() <= 0.05);
-        assert!((calc_optimal_row_px(11.0) - (1.18 * 11.0 + 0.84) * 96.0 / 72.0).abs() < 1e-9);
-        assert!((calc_optimal_row_px(20.0) - (1.18 * 20.0 + 0.84) * 96.0 / 72.0).abs() < 1e-9);
+        assert!((calc_optimal_row_px(36.0) - 57.75).abs() <= 0.1);
     }
 
     #[test]
-    fn calc_optimal_row_px_clamps_small_fonts_to_calcs_standard_row() {
-        let std_px = 0.178 * 96.0;
-        assert!((CALC_STD_ROW_PX - std_px).abs() < 1e-9);
-        assert!((calc_optimal_row_px(9.0) - std_px).abs() < 1e-9);
-        assert!((calc_optimal_row_px(8.0) - std_px).abs() < 1e-9);
-        assert!(calc_optimal_row_px(36.0) > CALC_STD_ROW_PX);
+    fn small_fonts_fit_no_lower_than_calcs_standard_row() {
+        assert!((CALC_STD_ROW_PX - 17.088).abs() < 1e-9);
+        assert_eq!(calc_optimal_row_px(9.0), CALC_STD_ROW_PX);
+        assert_eq!(calc_optimal_row_px(10.0), CALC_STD_ROW_PX);
+    }
+
+    fn fit_sheet() -> SheetModel {
+        let mut s = SheetModel::new("S", 4, 2, 0);
+        s.fit_rows.extend([0, 1, 2, 3]);
+        for r in 0..4 {
+            s.row_heights[r] = 21.0;
+        }
+        s
+    }
+
+    #[test]
+    fn an_optimal_row_fits_its_largest_font() {
+        let mut s = fit_sheet();
+        s.data[0][0] = "a".into();
+        s.data[0][1] = "b".into();
+        s.styles[0][1].font_size = Some(20.0);
+        s.fit_unwrapped_rows();
+        assert!((s.row_heights[0] - 32.6).abs() <= 0.05, "{}", s.row_heights[0]);
+        assert!(s.fit_rows.contains(&0), "the grid still fits it on open");
+    }
+
+    #[test]
+    fn rows_calc_fits_by_measuring_keep_their_stored_height() {
+        let mut s = fit_sheet();
+        s.data[0][0] = "a long wrapped cell".into();
+        s.styles[0][0].wrap = true;
+        s.data[1][0] = "x".into();
+        s.merges.push((1, 0, 2, 1));
+        // Row 2 is empty, row 3 isn't in `fit_rows`.
+        s.data[3][0] = "x".into();
+        s.fit_rows.remove(&3);
+        s.fit_unwrapped_rows();
+        assert_eq!(*s.row_heights, vec![21.0; 4]);
     }
 }

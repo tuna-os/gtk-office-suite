@@ -349,13 +349,18 @@ def app_argv(app, doc):
 # Fixtures whose Tier A dump is split into one image per printed page
 # (GTK_OFFICE_RENDER_PAGES). Multi-sheet and scaled workbooks still keep the
 # single-image dump while Tables dumps only the first printed sheet.
-# Tables refits optimal-height rows on open (persistence.rs's
-# attach_xlsx_sidecars calls fit_rows_to_content) before paginate::pages
-# runs, so page breaks follow the refitted heights, not the stored ones.
+# An ODS row marked use-optimal-row-height stores the height Calc last fitted
+# (hampshire: 15.76 pt, 21 px), not the one it prints with. The loader fits
+# its one-line rows to Calc's rule (SheetModel::fit_unwrapped_rows, called
+# from load_ods_workbook), so paginate::pages sees 18.4 px rows for 11 pt
+# text and breaks after 50 rows as Calc does, not after 44; the grid fits
+# wrapped rows on open (fit_rows_to_content). Fixture:
+# tables/paginated-ods-optimal-height.
 # ukhsa is paged and in baseline-real.json. hampshire is on trial under #2922
 # and stays only if its render-real verdict is no worse than
-# baseline-real.json (A green, B green, C amber). norfolk, hmt and insolvency
-# stay on the single image under #2922.
+# baseline-real.json (A green, B green, C amber); drop it from here if the
+# run says otherwise. norfolk, hmt and insolvency stay on the single image
+# under #2922.
 PAGED_DUMP = {
     "tables/paginated",
     "tables/paginated-columns",

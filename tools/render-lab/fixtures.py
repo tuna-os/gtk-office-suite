@@ -1147,7 +1147,8 @@ def tables(img=None):
     # optimal-height ODS rows carry a stored 15.76pt height larger than Calc's
     # fit for their 11 pt text (about 13.8 pt). Calc refits them to 50 rows on
     # each of three A4 pages (1in margins), whereas the stored height would
-    # hold 44 rows a page on four pages with different breaks.
+    # hold 44 rows a page on four pages with different breaks. Tables fits
+    # these rows when it loads the file (SheetModel::fit_unwrapped_rows).
     ods_path = os.path.join(d, "paginated-ods-optimal-height.ods")
     ods_styles = (
         '<?xml version="1.0" encoding="UTF-8"?>'
