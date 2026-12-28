@@ -47,7 +47,7 @@ gh workflow run ci-metrics.yml -f report=cost -f since=YYYY-MM-DD -f until=YYYY-
 gh workflow run ci-metrics.yml -f report=artifacts -f since=YYYY-MM-DD -f until=YYYY-MM-DD
 ```
 
-The script retries transient API errors (HTTP 500, 502, 503, 504, timeouts and connection errors) up to four attempts in total, with backoff, and never retries a 4xx or a rate limit; when the retries run out it fails naming the URL and page. Both dates are included and are UTC. The report is in the run's summary and
+Both dates are included and are UTC. The report is in the run's summary and
 the `ci-metrics-report` artifact. The issue cited a repository-wide snapshot
 of 71,991 artifacts (1.3 GB) from the Actions API on 2026-12-18; this is not
 the 14-day before-window total. Measure the before window, 2026-12-12 through
@@ -55,6 +55,12 @@ the 14-day before-window total. Measure the before window, 2026-12-12 through
 2027-01-09. Older artifacts still using 90-day retention remain until they
 expire, so compare artifacts created per day and their retention, not only the
 repository-wide total.
+
+The script retries transient API errors (HTTP 500, 502, 503 and 504, timeouts,
+and connection errors) up to four attempts in total, with backoff. It never
+retries a 4xx or a rate limit. When the retries run out it exits with code 5
+and names the URL, page number and final status; code 3 is a rate limit and
+code 4 the artifact request cap.
 
 Artifact uploads keep `if: always()`: a timed-out or cancelled job can be the
 one whose diagnostics are needed, and retention is now short. Per-cell

@@ -1,5 +1,6 @@
 """scripts/ci_queue_metrics.py: pure metric functions, no network."""
 
+import http.client
 import io
 import json
 import sys
@@ -247,6 +248,18 @@ class CostReport(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             self.main(get=forbidden)
 
+    def test_an_api_that_keeps_failing_prints_no_report_and_exits_5(self):
+        def broken(req, timeout):
+            raise urllib.error.HTTPError(req.full_url, 500, "Server Error", {}, io.BytesIO(b""))
+
+        with mock.patch.object(m, "_sleep", lambda seconds: None):
+            code, out, err = self.main(get=broken)
+        self.assertEqual(code, 5)
+        self.assertEqual(out, "")
+        self.assertIn("the API kept failing", err)
+        self.assertIn("https://api.github.com/repos/o/r/actions/runs", err)
+        self.assertIn("HTTP 500", err)
+
     def test_an_empty_window_still_reports(self):
         code, out, _ = self.main(get=lambda req, timeout: io.BytesIO(b'{"total_count": 0, "workflow_runs": []}'))
         self.assertEqual(code, 0)
@@ -296,7 +309,14 @@ class GetRetries(unittest.TestCase):
             self.assertEqual(len(calls), 2, code)
 
     def test_a_timeout_or_connection_error_is_retried(self):
-        for error in (urllib.error.URLError("reset"), TimeoutError("timed out")):
+        errors = (
+            urllib.error.URLError("reset"),
+            TimeoutError("timed out"),
+            ConnectionResetError("reset by peer"),
+            http.client.RemoteDisconnected("Remote end closed connection without response"),
+            http.client.IncompleteRead(b"[", 10),
+        )
+        for error in errors:
             result, calls, _ = self.get(error, b"[]")
             self.assertEqual(result, [], error)
             self.assertEqual(len(calls), 2, error)

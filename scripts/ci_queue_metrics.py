@@ -39,6 +39,7 @@ on parsed job dicts: each job carries the run's `event` and `workflow_name`
 """
 
 import argparse
+import http.client
 import json
 import os
 import statistics
@@ -484,7 +485,9 @@ def _get(url, token):
             if error.code not in RETRY_STATUSES:
                 raise
             failure, cause = f"HTTP {error.code}", error
-        except (urllib.error.URLError, TimeoutError) as error:
+        except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError) as error:
+            # urllib wraps only connect-time failures in URLError; a reset or a
+            # truncated body while reading the response arrives unwrapped.
             failure, cause = f"{type(error).__name__}: {error}", error
         if attempt == MAX_ATTEMPTS:
             raise ApiUnavailable(f"{failure} from {url} after {attempt} attempts") from cause
