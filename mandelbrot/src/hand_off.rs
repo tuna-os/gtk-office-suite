@@ -26,8 +26,28 @@ use std::{
 
 use matrix_sdk::RoomState;
 use secular::normalized_lower_lay_string;
+use suite_common_core::mail::MailDraft;
 
 use crate::{session::RoomCategory, utils::LoadingState};
+
+/// Lifafa's application id: its bus name on the session bus.
+pub(crate) const LIFAFA: &str = "org.tunaos.lifafa";
+
+/// Whether Lifafa is installed, from the names the session bus lists as
+/// running (`ListNames`) or startable (`ListActivatableNames`).
+pub(crate) fn lifafa_listed(names: &[String]) -> bool {
+    names.iter().any(|name| name == LIFAFA)
+}
+
+/// The mail draft for "Send by Mail" on a message: its text as the body, no
+/// recipient, no subject and no attachment. The person completes and sends it
+/// in the mail app.
+pub(crate) fn draft_from_message(text: &str) -> MailDraft {
+    MailDraft {
+        body: text.to_owned(),
+        ..MailDraft::default()
+    }
+}
 
 /// Why a `target` could not be understood.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -307,6 +327,37 @@ fn is_local_and_server(rest: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_draft_holds_the_text_and_nothing_else() {
+        let text = "Tom & Jerry: Zoë \u{1f41f}\nsecond line\n\nthird";
+        let draft = draft_from_message(text);
+        assert_eq!(
+            draft,
+            MailDraft {
+                body: text.to_owned(),
+                ..MailDraft::default()
+            }
+        );
+    }
+
+    #[test]
+    fn a_message_draft_survives_the_mailto_fallback() {
+        let uri = draft_from_message("a & b\nc").mailto_uri();
+        assert_eq!(uri, "mailto:?body=a%20%26%20b%0Ac");
+    }
+
+    #[test]
+    fn lifafa_is_installed_when_the_bus_lists_it() {
+        let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        assert!(lifafa_listed(&names(&[":1.5", "org.tunaos.lifafa"])));
+        assert!(!lifafa_listed(&names(&[
+            ":1.5",
+            "org.tunaos.lifafa.Devel",
+            "org.tunaos.letters"
+        ])));
+        assert!(!lifafa_listed(&[]));
+    }
 
     #[test]
     fn a_room_id_becomes_a_roomid_uri() {

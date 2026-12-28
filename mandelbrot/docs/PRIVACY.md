@@ -177,6 +177,7 @@ messages and rotated when someone leaves. Details and limits are in
 | `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc` | Displaying windows; X11 only when no Wayland session is available. |
 | `--socket=pulseaudio` | Playing audio and recording voice messages and call audio. This socket also gives microphone access without a portal prompt. |
 | `--device=dri` | GPU-accelerated rendering. |
+| `--talk-name=org.tunaos.lifafa` | Exists so that **Send by Mail** in a message's menu shows only while Lifafa is installed. Mandelbrot reads the session bus name lists (`ListNames`, `ListActivatableNames`) once per run; nothing is called on Lifafa and no data is sent to it. The draft opens through the Email portal, and you send it from the mail app. |
 
 It does not get home-directory or device access beyond that, nor access to your
 [contacts](#contacts). The camera, location, files, secrets,

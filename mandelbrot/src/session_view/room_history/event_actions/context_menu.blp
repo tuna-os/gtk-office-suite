@@ -80,6 +80,12 @@ menu event-actions-menu {
     }
 
     item {
+      label: _("Send by _Mail");
+      action: "event.send-by-mail";
+      hidden-when: "action-missing";
+    }
+
+    item {
       label: _("Copy T_humbnail");
       action: "event.copy-image";
       hidden-when: "action-missing";

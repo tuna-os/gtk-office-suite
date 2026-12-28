@@ -15,6 +15,7 @@ use tracing::error;
 use super::EventPropertiesDialog;
 use crate::{
     components::{RoomMemberDestructiveAction, confirm_room_member_destructive_action_dialog},
+    hand_off, lifafa,
     prelude::*,
     session::{Event, Membership, MessageState, Room},
     spawn, spawn_tokio, toast,
@@ -536,6 +537,40 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
             _ => {}
         }
 
+        // Send by Mail, only while the mail app is installed.
+        if matches!(
+            message.msgtype(),
+            MessageType::Text(_) | MessageType::Emote(_) | MessageType::Notice(_)
+        ) {
+            let entry = gio::ActionEntry::builder("send-by-mail")
+                .activate(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, _, _| {
+                        imp.send_by_mail();
+                    }
+                ))
+                .build();
+            // Whether Lifafa is installed is looked up once, at startup. Once
+            // known, the action is added at once, so the item does not depend
+            // on a bus reply.
+            match lifafa::installed_if_known() {
+                Some(true) => action_group.add_action_entries([entry]),
+                Some(false) => {}
+                None => {
+                    spawn!(clone!(
+                        #[weak]
+                        action_group,
+                        async move {
+                            if lifafa::installed().await {
+                                action_group.add_action_entries([entry]);
+                            }
+                        }
+                    ));
+                }
+            }
+        }
+
         if event
             .media_message()
             .is_some_and(|media_message| media_message.caption().is_some())
@@ -644,43 +679,79 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         emoji_chooser.popup();
     }
 
+    /// The text of the message of this row: its body, or the caption of a
+    /// media message.
+    fn message_text(&self) -> Option<String> {
+        let Some(event) = self.event() else {
+            error!("Could not get text of timeline item that is not an event");
+            return None;
+        };
+        let Some(message) = event.message() else {
+            error!("Could not get text of event that is not a message");
+            return None;
+        };
+
+        match message.msgtype() {
+            MessageType::Text(text_message) => Some(text_message.body.clone()),
+            MessageType::Emote(emote_message) => {
+                let display_name = event.sender().display_name();
+                Some(format!("{display_name} {}", emote_message.body))
+            }
+            MessageType::Notice(notice_message) => Some(notice_message.body.clone()),
+            _ => {
+                let caption = event
+                    .media_message()
+                    .and_then(|m| m.caption().map(|(caption, _)| caption));
+                if caption.is_none() {
+                    error!("Could not get text of event that is not a textual message");
+                }
+                caption
+            }
+        }
+    }
+
     /// Copy the text of this row.
     fn copy_text(&self)
     where
         Self::Type: IsA<gtk::Widget>,
     {
-        let Some(event) = self.event() else {
-            error!("Could not copy text of timeline item that is not an event");
+        let Some(text) = self.message_text() else {
             return;
-        };
-        let Some(message) = event.message() else {
-            error!("Could not copy text of event that is not a message");
-            return;
-        };
-
-        let text = match message.msgtype() {
-            MessageType::Text(text_message) => text_message.body.clone(),
-            MessageType::Emote(emote_message) => {
-                let display_name = event.sender().display_name();
-                format!("{display_name} {}", emote_message.body)
-            }
-            MessageType::Notice(notice_message) => notice_message.body.clone(),
-            _ => {
-                if let Some(caption) = event
-                    .media_message()
-                    .and_then(|m| m.caption().map(|(caption, _)| caption))
-                {
-                    caption
-                } else {
-                    error!("Could not copy text of event that is not a textual message");
-                    return;
-                }
-            }
         };
 
         let obj = self.obj();
         obj.clipboard().set_text(&text);
         toast!(obj, gettext("Text copied to clipboard"));
+    }
+
+    /// Open a mail draft with the text of this row in the mail app. Nothing is
+    /// sent: the person finishes the draft there.
+    fn send_by_mail(&self)
+    where
+        Self::Type: IsA<gtk::Widget>,
+    {
+        let Some(text) = self.message_text() else {
+            return;
+        };
+
+        let obj = self.obj();
+        let Some(window) = obj.root().and_downcast::<gtk::Window>() else {
+            error!("Could not find the window to open a mail draft from");
+            return;
+        };
+        let toaster = obj.downgrade();
+        suite_common::mail::compose(
+            &window,
+            hand_off::draft_from_message(&text),
+            move |result| {
+                if let Err(error) = result {
+                    error!("Could not open a mail draft: {error}");
+                    if let Some(obj) = toaster.upgrade() {
+                        toast!(obj, gettext("Could not open a mail draft"));
+                    }
+                }
+            },
+        );
     }
 
     /// Edit the message of this row.

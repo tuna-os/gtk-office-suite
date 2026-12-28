@@ -207,3 +207,12 @@ def test_apps_with_share_to_chat_may_see_mandelbrot():
         for manifest in (path, path.replace(os.sep + "flatpak" + os.sep, os.sep + "flathub" + os.sep)):
             with open(manifest) as f:
                 assert "--talk-name=org.tunaos.mandelbrot" in json.load(f)["finish-args"], manifest
+
+
+def test_mandelbrot_may_see_lifafa():
+    # Without the talk-name the Flatpak bus proxy hides org.tunaos.lifafa from
+    # ListNames and ListActivatableNames, and "Send by Mail" never shows.
+    for manifest in ("mandelbrot/org.tunaos.mandelbrot.json",
+                     "mandelbrot/build-aux/org.tunaos.mandelbrot.Devel.json"):
+        with open(os.path.join(REPO, manifest)) as f:
+            assert "--talk-name=org.tunaos.lifafa" in json.load(f)["finish-args"], manifest

@@ -5,9 +5,9 @@ narrow. This is the first half of B10 ("audit, then remove one permission at a
 time with a journey each"). **No permission is changed by this document.**
 
 Read from the manifests on 2026-11-10: `flatpak/org.tunaos.{letters,tables,decks}.json`,
-`lifafa/co.hyprlab.Hylki.yml` and `mandelbrot/build-aux/org.tunaos.mandelbrot.Devel.json`
-(Mandelbrot has no release manifest in the tree; the development one is what
-CI builds, so its list is a floor, not the shipped set).
+`lifafa/co.hyprlab.Hylki.yml`, `mandelbrot/org.tunaos.mandelbrot.json` and
+`mandelbrot/build-aux/org.tunaos.mandelbrot.Devel.json` (the two Mandelbrot
+manifests carry the same `finish-args`).
 
 ## The office apps (Letters, Tables, Decks)
 
@@ -45,14 +45,21 @@ its own comments:
 | `--filesystem=xdg-data/icons/hicolor:create`, `xdg-data/applications:create`, `xdg-data/nautilus-python/extensions:create` | App-icon choice, per-user launcher copy, the Files extension. | Write access outside the sandbox for three optional features. |
 | **`--filesystem=home:ro`, `/run/media:ro`, `/media:ro`** | A file manager's "Send by email" hands files over as `attach=` paths inside a `mailto:` URI, which Flatpak does not forward as files, so the app must read them where they are. | **The broadest grant in the suite.** Reading all of `$HOME` is what the Nautilus path needs and nothing else does. The alternative is to receive the files through the Email/Documents portal path (the `mailto:` flow is the fallback the suite's own apps avoid; see `suite-common-core/src/mail.rs`), which is B9's work. |
 
-## Mandelbrot (development manifest)
+## Mandelbrot (release and development manifests)
 
 `--socket=fallback-x11`, `--socket=wayland`, `--socket=pulseaudio`,
-`--share=network`, `--share=ipc`, `--device=dri`, plus debug environment
-variables. No filesystem access: attachments and uploads go through the file
-chooser portal. A call also needs the camera, which it reaches through the
-Camera portal (`src/components/camera`), not a device grant. Nothing to narrow
-here; the release manifest, when it lands, should be diffed against this one.
+`--share=network`, `--share=ipc`, `--device=dri`, `--talk-name=org.tunaos.lifafa`,
+plus debug environment variables in the development manifest. No filesystem
+access: attachments and uploads go through the file chooser portal. A call also
+needs the camera, which it reaches through the Camera portal
+(`src/components/camera`), not a device grant. The release manifest and the
+development one are kept the same (`tests/test_flathub_manifests.py`).
+
+| Grant | Why it is there | Narrowing |
+|---|---|---|
+| `--talk-name=org.tunaos.lifafa` | "Send by Mail" in a message's menu (#3287) is shown only while Lifafa is installed. `mandelbrot/src/lifafa.rs` reads `ListNames` and `ListActivatableNames` once per run; without the grant the Flatpak bus proxy hides Lifafa's name from both and the item never shows. | Nothing is called on Lifafa: the draft goes through the Email portal (`suite_common::mail::compose`), and Lifafa is not started by it. One application's own name. `tests/test_flathub_manifests.py::test_mandelbrot_may_see_lifafa` guards the grant in both manifests. |
+
+Nothing else to narrow here.
 
 ### Decided: the address book is opt-in (#3286)
 
