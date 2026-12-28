@@ -2200,8 +2200,9 @@ impl SheetModel {
     /// Fit the rows the file asks to be fitted (`fit_rows`) whose text
     /// cannot wrap, as Calc does on open: one line of the largest font in
     /// the row, never under its standard row (`calc_optimal_row_px`). A
-    /// row with a wrapped cell needs the text measured, which only the
-    /// grid's font stack can do, so it is left for the grid to fit; so is
+    /// row with a wrapped cell, or one whose text has a line break, needs
+    /// the text measured, which only the grid's font stack can do, so it
+    /// is left for the grid to fit; so is
     /// an empty row, which keeps its stored height, and a cell in a
     /// multi-row merge, which shares its height across rows. `fit_rows`
     /// is left as it is: the grid fits the same rows again on open and
@@ -2224,7 +2225,9 @@ impl SheetModel {
                     continue;
                 }
                 let style = &self.styles[r][c];
-                if style.wrap {
+                // Text with a line break of its own is several lines even
+                // unwrapped, and needs measuring like a wrapped cell.
+                if style.wrap || self.cell(r, c).contains('\n') {
                     wraps = true;
                     break;
                 }
@@ -3337,5 +3340,15 @@ mod row_fit_tests {
         s.fit_rows.remove(&3);
         s.fit_unwrapped_rows();
         assert_eq!(*s.row_heights, vec![21.0; 4]);
+    }
+
+    #[test]
+    fn a_row_with_a_line_break_in_unwrapped_text_keeps_its_stored_height() {
+        let mut s = fit_sheet();
+        s.data[0][0] = "a\nb\nc".into();
+        s.data[0][1] = "x".into();
+        assert!(!s.styles[0][0].wrap);
+        s.fit_unwrapped_rows();
+        assert_eq!(s.row_heights[0], 21.0);
     }
 }
