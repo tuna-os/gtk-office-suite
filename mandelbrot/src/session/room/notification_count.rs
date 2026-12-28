@@ -37,9 +37,10 @@ mod tests {
     #[test]
     fn room_info_updates_refresh_the_count() {
         let info_sync = include_str!("imp/info_sync.rs");
-        let update = info_sync
-            .split("self.update_highlight();")
-            .count();
-        assert!(update > 1, "update_with_room_info must call update_highlight");
+        let update = info_sync.split("self.update_highlight();").count();
+        assert!(
+            update > 1,
+            "update_with_room_info must call update_highlight"
+        );
     }
 }
