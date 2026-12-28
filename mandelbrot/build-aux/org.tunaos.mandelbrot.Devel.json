@@ -15,6 +15,7 @@
         "--share=network",
         "--share=ipc",
         "--device=dri",
+        "--talk-name=org.tunaos.lifafa",
         "--env=RUST_LOG=fractal=debug,warn",
         "--env=G_MESSAGES_DEBUG=none",
         "--env=RUST_BACKTRACE=1"

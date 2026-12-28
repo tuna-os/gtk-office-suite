@@ -15,7 +15,7 @@ use tracing::error;
 use super::EventPropertiesDialog;
 use crate::{
     components::{RoomMemberDestructiveAction, confirm_room_member_destructive_action_dialog},
-    hand_off,
+    hand_off, lifafa,
     prelude::*,
     session::{Event, Membership, MessageState, Room},
     spawn, spawn_tokio, toast,
@@ -551,15 +551,24 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                     }
                 ))
                 .build();
-            spawn!(clone!(
-                #[weak]
-                action_group,
-                async move {
-                    if lifafa_is_installed().await {
-                        action_group.add_action_entries([entry]);
-                    }
+            // Whether Lifafa is installed is looked up once, at startup. Once
+            // known, the action is added at once, so the item does not depend
+            // on a bus reply.
+            match lifafa::installed_if_known() {
+                Some(true) => action_group.add_action_entries([entry]),
+                Some(false) => {}
+                None => {
+                    spawn!(clone!(
+                        #[weak]
+                        action_group,
+                        async move {
+                            if lifafa::installed().await {
+                                action_group.add_action_entries([entry]);
+                            }
+                        }
+                    ));
                 }
-            ));
+            }
         }
 
         if event
@@ -1195,33 +1204,6 @@ fn allowed_reactions_popover(allowed: &[String]) -> gtk::Popover {
     }
 
     popover
-}
-
-/// Whether Lifafa is installed: its name is on the session bus, running or
-/// startable. Inside Flatpak this needs `--talk-name=org.tunaos.lifafa`.
-async fn lifafa_is_installed() -> bool {
-    let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else {
-        return false;
-    };
-    let mut names = Vec::new();
-    for method in ["ListNames", "ListActivatableNames"] {
-        let reply = bus
-            .call_future(
-                Some("org.freedesktop.DBus"),
-                "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
-                method,
-                None,
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-            )
-            .await;
-        if let Ok(reply) = reply {
-            names.extend(reply.get::<(Vec<String>,)>().unwrap_or_default().0);
-        }
-    }
-    hand_off::lifafa_listed(&names)
 }
 
 #[cfg(test)]

@@ -233,6 +233,12 @@ mod imp {
 
             self.listen_for_inline_replies();
 
+            // Look up once whether Lifafa is installed, for "Send by Mail" on
+            // the messages of the timeline.
+            spawn!(async {
+                crate::lifafa::installed().await;
+            });
+
             // Without a saved registration, this calls nothing.
             if let Some(connection) = self.obj().dbus_connection() {
                 let registrations = self.push_registrations.clone();

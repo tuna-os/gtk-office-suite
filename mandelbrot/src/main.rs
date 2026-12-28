@@ -23,6 +23,7 @@ mod i18n;
 mod identity_verification_view;
 mod intent;
 mod launcher_entry;
+mod lifafa;
 mod login;
 mod prelude;
 mod search_provider;
