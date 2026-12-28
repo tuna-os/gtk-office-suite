@@ -15,9 +15,11 @@ slide's title and two text boxes, and stops short without them. One of them is
 enough by itself: the "Risk Severity Matrix" text box above the table. The title
 alone and the footer alone are not. Moving or retexting that box does not stop
 the fill, but moving it after the table in the shape tree does; a text box
-before the table with the footer box's dimensions does not fill. So the box's
-width or height, and its order before the table, are the remaining factors
-(see The real copy's results). Both findings hold for CI's images only: a local
+before the table with the footer box's dimensions does not fill, and the
+"Risk Severity Matrix" box with the footer's width or height still does. So
+the box's place, text, width and height are ruled out, and its order before
+the table is needed. What is left is which shape it is: its id or name, or
+something that follows from them (see Next step). Both findings hold for CI's images only: a local
 LibreOffice 26.2.7.3 fills all 17 sweep tables, and the copy without its other
 shapes (see A second LibreOffice).
 
@@ -337,6 +339,23 @@ comparable and slides 9 to 12 say something about the text box.
 | 11 | "Risk Severity Matrix" after the table in the shape tree | 144, 225, 269, 314, 359, 403, 448 | 60.75 | 228.0 | 228.1 | 232.4 | stops short |
 | 12 | "Risk Severity Matrix" with the footer's text and run properties | 144, 230, 275, 320, 364, 409, 454 | 64.5 | 232.5 | 228.1 | 232.4 | fills |
 
+Slides 13 to 16 were measured in `lo-13.png` to `lo-16.png` from the
+`render-lab-decks-2` artifact of CI run 52323325559 (`render-lab-decks-1` holds
+no `table-height-real-copy` directory). Its `lo-version.log` reads
+`LibreOffice 24.2.7.2 420(Build:2)`, and the images are 1281 × 720 px (0.75 pt
+a pixel). The controls match the earlier runs: slide 7 fills at 232.5 pt
+(boundaries 144, 230, 275, 320, 364, 409, 454) and slide 8 stops short at
+228.0 pt (144, 225, 269, 314, 359, 403, 448). Boundaries are the first row of
+each rule in the column at x = 100 px, where a black rule over the navy fill
+and a white gap are easy to tell apart. So the run is comparable.
+
+| Slide | Change | Boundaries (px from the top) | Header | Drawn sum | A sum | Frame (C) | Frame |
+|---|---|---|---|---|---|---|---|
+| 13 | Footer at the "Risk Severity Matrix" box's place, width 587.9 pt | 144, 225, 269, 314, 359, 403, 448 | 60.75 | 228.0 | 228.1 | 232.4 | stops short |
+| 14 | Footer at the "Risk Severity Matrix" box's place, height 29.1 pt | 144, 225, 269, 314, 359, 403, 448 | 60.75 | 228.0 | 228.1 | 232.4 | stops short |
+| 15 | "Risk Severity Matrix" with the footer's text, width 342.5 pt | 144, 230, 275, 320, 364, 409, 454 | 64.5 | 232.5 | 228.1 | 232.4 | fills |
+| 16 | "Risk Severity Matrix" with the footer's text, height 26.7 pt | 144, 230, 275, 320, 364, 409, 454 | 64.5 | 232.5 | 228.1 | 232.4 | fills |
+
 What follows:
 
 - The copy reproduces the source table: its header and drawn sum are within
@@ -351,9 +370,14 @@ What follows:
 - **Coming before the table in the shape tree is needed but not enough.** The
   footer before the table still stops short (slide 10), and the "Risk Severity
   Matrix" box after the table stops short too (slide 11). Slides 10 and 12 have
-  the same text, run properties, place, `spAutoFit` and shape order; the only
-  remaining differences are the box's width (342.5 versus 587.9 pt) and height
-  (26.7 versus 29.1 pt).
+  the same text, run properties, place, `spAutoFit` and shape order.
+- **Neither the width nor the height of the box decides it.** Giving the
+  footer the other box's width (slide 13) or height (slide 14) leaves the table
+  short, and giving the "Risk Severity Matrix" box the footer's width (slide
+  15) or height (slide 16) leaves it filling. Whether the table fills follows
+  the box that is used: the footer's box (shape id 7, "TextBox 6") stops short
+  in every variant, and the "Risk Severity Matrix" box (id 5, "TextBox 4")
+  fills in every variant that puts it before the table.
 - The column count, the table style with its cell borders and fills, and
   whether every row has to grow do not stop the fill here.
 - The sweep's slides hold tables and no other shapes, so none has such a text
@@ -384,16 +408,10 @@ read.
 
 ## Next step
 
-Find what about the "Risk Severity Matrix" text box makes the table fill. The
-footer is also a text box with `spAutoFit`, and it does not. The two differ in
-place (4 pt above the table, or at the foot of the slide), order in the shape
-tree (before the table, or after it), width and height, and text (bold,
-coloured and with no stated size, or 16 pt black).
-
-Slides 9 to 12 of `table-height-real-copy` separate these and were measured in
-CI run 51944516655 (LibreOffice 24.2.7.2). Each holds the table and one text
-box. Slides 7 and 8 are the controls: 7 fills at 232.5 pt and 8 stops short at
-228.0 pt, as in the earlier runs, so the results say something about 9 to 12.
+Slides 7 to 16 of `table-height-real-copy` were measured in CI runs 51888116771,
+51944516655 and 52323325559 (LibreOffice 24.2.7.2). Each holds the table and one
+text box. In all of them the controls (7 fills at 232.5 pt, 8 stops short at
+228.0 pt) matched.
 
 | Slide | Text box | Measured | What it shows |
 |---|---|---|---|
@@ -401,29 +419,32 @@ box. Slides 7 and 8 are the controls: 7 fills at 232.5 pt and 8 stops short at
 | 10 | Footer at the "Risk Severity Matrix" box's place | stops short | That place is not enough by itself |
 | 11 | "Risk Severity Matrix" after the table in the shape tree | stops short | Coming first is needed |
 | 12 | "Risk Severity Matrix" with the footer's text and run properties | fills | Its text is not needed |
+| 13 | Footer at that place, width 587.9 pt | stops short | Width is not what decides |
+| 14 | Footer at that place, height 29.1 pt | stops short | Height is not what decides |
+| 15 | "Risk Severity Matrix" with the footer's text, width 342.5 pt | fills | Width is not what decides |
+| 16 | "Risk Severity Matrix" with the footer's text, height 26.7 pt | fills | Height is not what decides |
 
-The places are not exact swaps, since the two boxes differ in height. Slide
-9's box has the footer's x, and sits on the bottom edge of the slide, 2.4 pt
-above the footer's y. Slide 10's box has the other box's x and y, so it ends
-6.4 pt above the table, not 4 pt. Slide 12's box keeps its stated height,
-though `spAutoFit` may resize it to its 16 pt text.
+The places in slides 9 and 10 are not exact swaps, since the two boxes differ
+in height. Slide 9's box has the footer's x, and sits on the bottom edge of the
+slide, 2.4 pt above the footer's y. Slide 10's box has the other box's x and
+y, so it ends 6.4 pt above the table, not 4 pt. Slide 12's box keeps its
+stated height, though `spAutoFit` may resize it to its 16 pt text.
 
-Place and text are ruled out; order before the table is necessary but not
-sufficient. Slides 10 and 12 now differ only in the box's dimensions (342.5 ×
-26.7 pt versus 587.9 × 29.1 pt) and its shape id and name. Slides 13 to 16 of
-the same fixture change one dimension at a time to separate width from height,
-and **have not been measured yet**. All four have the footer's text and run
-properties, and come before the table at the "Risk Severity Matrix" box's
-place:
+Neither pattern the fixture was built to tell apart held. If width decided the
+fill, slides 13 and 16 would fill and 14 and 15 stop short; if height decided
+it, 14 and 15 would fill and 13 and 16 stop short. Instead 13 and 14 stop short
+and 15 and 16 fill. Place, text, width and height are all ruled out, and order
+before the table is necessary. Slides 14 and 15 have the same text, run
+properties, place, dimensions (342.5 × 29.1 pt), `spAutoFit` and shape order,
+and so do slides 13 and 16 (587.9 × 26.7 pt), yet each pair gives opposite
+results. Inside each pair the shapes differ only in id and name: the footer's
+(`id="7"`, `name="TextBox 6"`) stops short and the other's (`id="5"`,
+`name="TextBox 4"`) fills.
 
-| Slide | Box | One change from that box |
-|---|---|---|
-| 13 | Footer (as slide 10, stops short) | Width set to 587.9 pt |
-| 14 | Footer (as slide 10, stops short) | Height set to 29.1 pt |
-| 15 | "Risk Severity Matrix" (as slide 12, fills) | Width set to 342.5 pt |
-| 16 | "Risk Severity Matrix" (as slide 12, fills) | Height set to 26.7 pt |
+What is left is that id and name, or something that follows from them, such as
+the id's order against the table's `id="10"`. LibreOffice reading a name is
+unlikely. The next fixture should give one box the other's id, then the other's
+name, and change nothing else.
 
-If width decides the fill, slides 13 and 16 fill while 14 and 15 stop short;
-if height decides it, slides 14 and 15 fill while 13 and 16 stop short. Slides
-13 and 16 then share their dimensions, as do 14 and 15, which also checks
-whether the shape's id or name matters.
+This is a measurement in LibreOffice 24.2.7.2 only. Decks' layout is unchanged
+and no rule is implemented.
