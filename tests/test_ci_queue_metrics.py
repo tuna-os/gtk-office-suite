@@ -258,6 +258,72 @@ class CostReport(unittest.TestCase):
                 self.main(*extra, get=None)
 
 
+class GetRetries(unittest.TestCase):
+    URL = "https://api.github.com/repos/o/r/actions/artifacts?per_page=100&page=7"
+
+    def get(self, *outcomes):
+        """Call _get with urlopen answering each outcome in turn; return (result, calls, sleeps)."""
+        calls, sleeps = [], []
+
+        def urlopen(req, timeout):
+            calls.append(req.full_url)
+            outcome = outcomes[min(len(calls), len(outcomes)) - 1]
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return io.BytesIO(outcome)
+
+        with mock.patch.object(m.urllib.request, "urlopen", urlopen), \
+                mock.patch.object(m, "_sleep", sleeps.append):
+            try:
+                result = m._get(self.URL, "x")
+            except Exception as error:  # the caller asserts on it
+                result = error
+        return result, calls, sleeps
+
+    def http(self, code, headers=None, body=b""):
+        return urllib.error.HTTPError(self.URL, code, "err", headers or {}, io.BytesIO(body))
+
+    def test_a_500_then_success_returns_the_data(self):
+        result, calls, sleeps = self.get(self.http(500), b'{"ok": 1}')
+        self.assertEqual(result, {"ok": 1})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(sleeps, [2])
+
+    def test_every_transient_status_is_retried(self):
+        for code in (500, 502, 503, 504):
+            result, calls, _ = self.get(self.http(code), b"[]")
+            self.assertEqual(result, [], code)
+            self.assertEqual(len(calls), 2, code)
+
+    def test_a_timeout_or_connection_error_is_retried(self):
+        for error in (urllib.error.URLError("reset"), TimeoutError("timed out")):
+            result, calls, _ = self.get(error, b"[]")
+            self.assertEqual(result, [], error)
+            self.assertEqual(len(calls), 2, error)
+
+    def test_repeated_500s_stop_after_four_attempts_and_name_the_page(self):
+        result, calls, sleeps = self.get(self.http(500))
+        self.assertIsInstance(result, m.ApiUnavailable)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(sleeps, [2, 4, 8])
+        self.assertIn(self.URL, str(result))
+        self.assertIn("page=7", str(result))
+        self.assertIn("HTTP 500", str(result))
+
+    def test_a_404_is_not_retried(self):
+        result, calls, sleeps = self.get(self.http(404))
+        self.assertIsInstance(result, urllib.error.HTTPError)
+        self.assertEqual(result.code, 404)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(sleeps, [])
+
+    def test_a_rate_limit_still_raises_without_retry(self):
+        result, calls, sleeps = self.get(self.http(403, {"x-ratelimit-remaining": "0"}))
+        self.assertIsInstance(result, m.RateLimited)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(sleeps, [])
+
+
 def artifact(name, created, size=1, expired=False, expires=None):
     return {"name": name, "created_at": created, "expires_at": expires or
             (datetime.fromisoformat(created.replace("Z", "+00:00")) + timedelta(days=7)).isoformat(),
