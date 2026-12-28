@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Dock icon e2e: a dock on the session bus is told about ringing calls and
-# uploads, and told when they are over (issue #3291).
+# uploads and unread mentions, and told when they are over (issues #3291,
+# #3401).
 #
 # Runs the built Flatpak bundle against the local synapse stack (compose.yml)
 # and logs in through the UI (tests/gui/drive_app.py). The dock is
 # tests/gui/launcher_entry_listener.py: it receives the
 # `com.canonical.Unity.LauncherEntry` `Update` broadcast from the sandboxed
 # app as a dock does. Nothing is rendered. The cases:
+#   0. a bot mentions the app's user: `count-visible` goes on with a count above
+#      zero (Synapse's sliding sync gives no count, so the app computes it),
 #   a. a bot rings, and the app's user declines from another session: `urgent`
 #      goes on, then off before the ring could have timed out,
 #   b. a bot rings for a few seconds and nobody reacts: `urgent` goes on, then
@@ -223,8 +226,8 @@ fi
 wait_log "$APP_LOG" 'First sliding sync completed' 60 ||
     die "the app did not finish its first sync; see app.log"
 
-# Recorded, not asserted: the count is the homeserver's, and Synapse's sliding
-# sync reports none, so here there is none to show.
+# Synapse's sliding sync reports no count, so the app computes it on the client
+# (#3401): the mention must reach the dock.
 SEQ=$(last_signal)
 # The rings relate to this message.
 MENTION=$(send_event "$BOT_TOKEN" "$RING_ROOM" m.room.message "$(
@@ -233,9 +236,9 @@ MENTION=$(send_event "$BOT_TOKEN" "$RING_ROOM" m.room.message "$(
 )") || die "sending a mention"
 [ -n "$MENTION" ] && [ "$MENTION" != null ] || die "the mention has no event id"
 if wait_signal "$SEQ" '."count-visible" and .count > 0' 10 >/dev/null; then
-    result INFO unread-count "the dock is told about an unread mention"
+    result PASS unread-count "the dock is told about an unread mention"
 else
-    result INFO unread-count "no count for an unread mention"
+    result FAIL unread-count "no count for an unread mention; see launcher-entry.jsonl and app.log"
 fi
 
 # --- a. ring, then decline ---------------------------------------------------
