@@ -7,6 +7,7 @@
 use std::{
     cell::{Cell, RefCell},
     future::Future,
+    rc::Rc,
 };
 
 use futures_util::{
@@ -52,25 +53,35 @@ impl Lookup {
 }
 
 thread_local! {
-    static INSTALLED: Lookup = Lookup::default();
+    static INSTALLED: Rc<Lookup> = Rc::default();
 }
 
 /// Whether Lifafa is installed, if that is already known.
 pub(crate) fn installed_if_known() -> Option<bool> {
-    INSTALLED.with(Lookup::known)
+    INSTALLED.with(|lookup| lookup.known())
 }
 
 /// Whether Lifafa is installed: its name is on the session bus, running or
 /// startable. Inside Flatpak this needs `--talk-name=org.tunaos.lifafa`.
 pub(crate) fn installed() -> impl Future<Output = bool> {
-    if let Some(answer) = installed_if_known() {
+    let lookup = INSTALLED.with(Rc::clone);
+    installed_with(lookup, || ask_the_bus().boxed_local())
+}
+
+/// The body of [`installed()`], with the lookup and the way to start it given,
+/// so that the tests go through the same path as the app.
+fn installed_with(
+    lookup: Rc<Lookup>,
+    start: impl FnOnce() -> LocalBoxFuture<'static, bool>,
+) -> LocalBoxFuture<'static, bool> {
+    if let Some(answer) = lookup.known() {
         return async move { answer }.boxed_local();
     }
 
-    let pending = INSTALLED.with(|lookup| lookup.join(|| ask_the_bus().boxed_local()));
+    let pending = lookup.join(start);
     async move {
         let answer = pending.await;
-        INSTALLED.with(|lookup| lookup.finish(answer));
+        lookup.finish(answer);
         answer
     }
     .boxed_local()
@@ -124,28 +135,22 @@ mod tests {
         .await;
     }
 
-    /// Ask `callers` times at once, with a lookup that answers `answer`.
-    /// Returns the answers and how many times the lookup was started.
-    fn ask(lookup: &Lookup, callers: usize, answer: bool) -> (Vec<bool>, usize) {
+    /// Ask `callers` times at once through [`installed_with`], with a lookup
+    /// that answers `answer`. Returns the answers and how many times the
+    /// lookup was started.
+    fn ask(lookup: &Rc<Lookup>, callers: usize, answer: bool) -> (Vec<bool>, usize) {
         let started = Rc::new(Cell::new(0));
-        let asks = (0..callers).map(|_| async {
-            if let Some(answer) = lookup.known() {
-                return answer;
-            }
+        let asks = (0..callers).map(|_| {
             let started = started.clone();
-            let result = lookup
-                .join(move || {
-                    started.set(started.get() + 1);
-                    async move {
-                        // A bus reply is not there at the first poll.
-                        yield_once().await;
-                        answer
-                    }
-                    .boxed_local()
-                })
-                .await;
-            lookup.finish(result);
-            result
+            installed_with(lookup.clone(), move || {
+                started.set(started.get() + 1);
+                async move {
+                    // A bus reply is not there at the first poll.
+                    yield_once().await;
+                    answer
+                }
+                .boxed_local()
+            })
         });
         let answers = gtk::glib::MainContext::new().block_on(join_all(asks));
         (answers, started.get())
@@ -153,7 +158,7 @@ mod tests {
 
     #[test]
     fn many_rows_asking_at_once_start_one_lookup() {
-        let lookup = Lookup::default();
+        let lookup = Rc::new(Lookup::default());
         let (answers, started) = ask(&lookup, 50, true);
         assert_eq!(started, 1);
         assert_eq!(answers, vec![true; 50]);
@@ -161,10 +166,19 @@ mod tests {
 
     #[test]
     fn the_answer_is_kept_after_the_lookup() {
-        let lookup = Lookup::default();
+        let lookup = Rc::new(Lookup::default());
         assert_eq!(lookup.known(), None);
-        ask(&lookup, 2, false);
+        let (answers, started) = ask(&lookup, 2, false);
+        assert_eq!((answers, started), (vec![false; 2], 1));
         assert_eq!(lookup.known(), Some(false));
         assert!(lookup.pending.borrow().is_none());
+    }
+
+    #[test]
+    fn a_known_answer_starts_no_lookup() {
+        let lookup = Rc::new(Lookup::default());
+        ask(&lookup, 1, true);
+        let (answers, started) = ask(&lookup, 3, false);
+        assert_eq!((answers, started), (vec![true; 3], 0));
     }
 }
