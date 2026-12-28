@@ -54,6 +54,7 @@ mod member;
 mod member_list;
 mod message_preview;
 mod moderation;
+mod notification_count;
 mod permissions;
 #[cfg(test)]
 pub(crate) mod pinned_events_tests;
@@ -106,7 +107,7 @@ mod imp {
 
     use glib::subclass::Signal;
 
-    use super::*;
+    use super::{notification_count::notification_count, *};
 
     mod bridge_content;
     mod bridge_sync;
@@ -1683,17 +1684,25 @@ mod imp {
                 return;
             }
 
-            if self.is_read.get() {
+            let is_read = self.is_read.get();
+            if is_read {
                 self.set_notification_count(0);
             } else {
-                let counts = self.matrix_room().unread_notification_counts();
+                let matrix_room = self.matrix_room();
+                let counts = matrix_room.unread_notification_counts();
 
                 if counts.highlight_count > 0 {
                     highlight = HighlightFlags::all();
                 } else {
                     highlight = HighlightFlags::BOLD;
                 }
-                self.set_notification_count(counts.notification_count);
+                // Synapse's sliding sync gives no server count, so fall back
+                // to the client-side one (#3401).
+                self.set_notification_count(notification_count(
+                    is_read,
+                    counts.notification_count,
+                    matrix_room.num_unread_notifications(),
+                ));
             }
 
             self.set_highlight(highlight);

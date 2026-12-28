@@ -41,6 +41,8 @@ impl Room {
         self.update_category().await;
         self.update_is_direct().await;
         self.update_is_marked_unread().await;
+        // The client-side unread counts live in the room info (#3401).
+        self.update_highlight();
         self.update_tombstone();
         self.set_joined_members_count(room_info.joined_members_count());
         self.update_is_encrypted().await;

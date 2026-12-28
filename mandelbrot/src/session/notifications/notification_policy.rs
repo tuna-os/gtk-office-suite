@@ -27,8 +27,8 @@
 //! Do Not Disturb. Identity verification requests do not ask the policy either:
 //! they answer something the user is doing, and are part of account security.
 //!
-//! Unread and highlight counts come from the SDK (`Room::update_highlight`) and
-//! do not read the policy.
+//! Unread and highlight counts come from the SDK (`Room::update_highlight`: the
+//! server's count, else the client-side one) and do not read the policy.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -327,6 +327,7 @@ mod tests {
     fn unread_counts_do_not_read_the_policy() {
         let room = include_str!("../room/mod.rs");
         assert!(room.contains("unread_notification_counts()"));
+        assert!(room.contains("num_unread_notifications()"));
 
         for source in [room, include_str!("../room/highlight_flags.rs")] {
             assert!(!source.contains("notification_policy"));
