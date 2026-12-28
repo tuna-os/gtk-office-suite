@@ -214,15 +214,13 @@ static CALENDAR_PENDING: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::
 /// `calendar::is_calendar_file`.
 pub(crate) fn is_calendar_file(path: &std::path::Path) -> bool {
     use std::io::Read;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy())
-        .unwrap_or_default();
+    let Ok(f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let len = f.metadata().map_or(u64::MAX, |m| m.len());
     let mut head = Vec::new();
-    if let Ok(f) = std::fs::File::open(path) {
-        let _ = f.take(64).read_to_end(&mut head);
-    }
-    crate::calendar::is_calendar_file(&name, &head)
+    let _ = f.take(64).read_to_end(&mut head);
+    crate::calendar::is_calendar_file(&head, len)
 }
 
 /// The folder id a message read from a file carries (#398): no folder has
@@ -405,6 +403,70 @@ impl AppModel {
 
 #[cfg(test)]
 mod tests {
+    /// A folder of its own under the temp folder, removed when dropped.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("hylki-uri-queue-{}-{name}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+
+        fn file(&self, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+            let path = self.0.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Opening a file with Hylki imports it only when it is a real, small
+    /// calendar; a broken, empty or huge `.ics` is an ordinary file (#3285).
+    #[test]
+    fn only_real_small_calendar_files_are_imported() {
+        let dir = Scratch::new("calendar-files");
+        let ics = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n";
+
+        assert!(super::is_calendar_file(&dir.file("invite.ics", ics)));
+        // Named for no calendar, but opens like one (a browser's download).
+        assert!(super::is_calendar_file(&dir.file("invite", ics)));
+
+        // Named like a calendar, but not one.
+        assert!(!super::is_calendar_file(
+            &dir.file("broken.ics", b"\x00\x01 junk")
+        ));
+        assert!(!super::is_calendar_file(&dir.file("empty.ics", b"")));
+        assert!(!super::is_calendar_file(
+            &dir.file("card.vcf", b"BEGIN:VCARD\r\n")
+        ));
+        assert!(!super::is_calendar_file(&dir.0.join("missing.ics")));
+
+        // Over the size limit: a sparse file whose first line is right.
+        let huge = dir.file("huge.ics", ics);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&huge)
+            .unwrap()
+            .set_len(8 * 1024 * 1024 + 1)
+            .unwrap();
+        assert!(!super::is_calendar_file(&huge));
+        // At the limit it is still claimed.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&huge)
+            .unwrap()
+            .set_len(8 * 1024 * 1024)
+            .unwrap();
+        assert!(super::is_calendar_file(&huge));
+    }
+
     #[test]
     fn mailto_uris_become_composer_prefills() {
         let p = super::parse_mailto("mailto:ann@example.com").unwrap();

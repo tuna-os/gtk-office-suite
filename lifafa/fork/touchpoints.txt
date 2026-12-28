@@ -75,11 +75,16 @@
 # Protocol::Tuta accounts (which have no imap_host), rebuild_goa_list/on_import_goa
 # label and import them without reading passwords or setting oauth, and the test
 # GoaMailAccount literal initializes the `tuta` field.
+# Opening an .ics with Hylki (#3285). data/co.hyprlab.Hylki.desktop: MimeType
+# lists text/calendar. src/calendar/ical.rs: is_calendar_file claims a file by
+# its first line and size (at most 8 MiB), not by its suffix, so a broken or
+# huge .ics stays an ordinary file. Provider-neutral: upstream could take both.
 .github/workflows/build-appimage.yml
 .github/workflows/build-arm64.yml
 Cargo.lock
 Cargo.toml
 co.hyprlab.Hylki.yml
+data/co.hyprlab.Hylki.desktop
 docs/BUILDING.md
 docs/DOCUMENTATION.md
 docs/FEATURES.md
@@ -138,6 +143,7 @@ src/cache/testdata/schema-upgraded.txt
 src/cache/tests.rs
 src/calendar/eds.rs
 src/calendar/eds_cal.rs
+src/calendar/ical.rs
 src/config/accounts.rs
 src/config/filter_tests.rs
 src/config/privacy.rs
