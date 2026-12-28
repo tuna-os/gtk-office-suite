@@ -157,6 +157,14 @@ impl AccountConfig {
     pub(crate) fn from_goa_list(&self) -> bool {
         self.goa_id.is_some() && !self.shared_mailbox
     }
+
+    /// Whether this Tuta account runs through GNOME Online Accounts'
+    /// `org.gnome.OnlineAccounts.TunaTuta` D-Bus interface (`goa-daemon` owns
+    /// the session and the helper) rather than Lifafa's local helper and
+    /// keyring session.
+    pub(crate) fn is_goa_tuta(&self) -> bool {
+        self.protocol == Protocol::Tuta && self.goa_tuta
+    }
 }
 
 /// How an account's servers are secured, as GNOME Online Accounts records
@@ -450,6 +458,12 @@ pub(crate) struct AccountConfig {
     /// user. It is not in GNOME's own list, so turning it off pauses it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) shared_mailbox: bool,
+    /// A Tuta account imported from GNOME Online Accounts: `goa-daemon` owns
+    /// the session and the helper, and Lifafa sends mail operations over
+    /// `org.gnome.OnlineAccounts.TunaTuta` without reading or storing a
+    /// keyring session.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) goa_tuta: bool,
 }
 
 /// One of an account's signatures (#445), named so the composer can offer
@@ -800,6 +814,7 @@ pub(crate) fn blank_account() -> AccountConfig {
         graph_directory_only: false,
         graph_label_names: false,
         shared_mailbox: false,
+        goa_tuta: false,
     }
 }
 
@@ -1023,7 +1038,7 @@ mod tests {
         assert!(!a.jmap_token && !a.jmap_generic && !a.tls_accept_hostname_mismatch);
         assert!(!a.sign_by_default && !a.plain_subject && !a.folders_seeded);
         assert!(!a.graph_directory && !a.graph_directory_only && !a.graph_label_names);
-        assert!(!a.goa_mail_disabled && !a.signature_html);
+        assert!(!a.goa_mail_disabled && !a.signature_html && !a.goa_tuta);
         assert!(a.name.is_empty() && a.email.is_empty() && a.username.is_empty());
         assert!(a.imap_host.is_empty() && a.smtp_host.is_empty());
         assert!(a.password.is_empty() && a.smtp_password.is_empty());
@@ -1084,5 +1099,31 @@ mod tests {
             NamedSignature::default().sender_from("Office <office@example.com>"),
             "Office <office@example.com>"
         );
+    }
+
+    #[test]
+    fn existing_tuta_configs_default_goa_tuta_to_false_and_omit_it() {
+        let legacy = r#"
+name = "Tuta"
+email = "me@tuta.com"
+protocol = "tuta"
+imap_host = ""
+username = ""
+"#;
+        let parsed: AccountConfig = toml::from_str(legacy).unwrap();
+        assert_eq!(parsed.protocol, Protocol::Tuta);
+        assert!(!parsed.goa_tuta);
+        assert!(!parsed.is_goa_tuta());
+        let serialized = toml::to_string_pretty(&parsed).unwrap();
+        assert!(!serialized.contains("goa_tuta"), "{serialized}");
+
+        let mut goa_tuta = parsed;
+        goa_tuta.goa_id = Some("account_1".into());
+        goa_tuta.goa_tuta = true;
+        assert!(goa_tuta.is_goa_tuta());
+        let round_trip: AccountConfig =
+            toml::from_str(&toml::to_string_pretty(&goa_tuta).unwrap()).unwrap();
+        assert!(round_trip.is_goa_tuta());
+        assert_eq!(round_trip.goa_id.as_deref(), Some("account_1"));
     }
 }
