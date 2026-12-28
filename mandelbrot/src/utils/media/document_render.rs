@@ -461,13 +461,16 @@ mod tests {
 
     #[test]
     fn manifests_ship_the_renderer_without_new_permissions() {
-        const PERMISSIONS: [&str; 6] = [
+        // The renderer adds nothing. The UnifiedPush distributor talk-name is
+        // the reviewed grant from #3175 (see docs/SANDBOX-AUDIT.md).
+        const PERMISSIONS: [&str; 7] = [
             "--socket=fallback-x11",
             "--socket=wayland",
             "--socket=pulseaudio",
             "--share=network",
             "--share=ipc",
             "--device=dri",
+            "--talk-name=org.unifiedpush.Distributor.*",
         ];
         const DEVEL_ENV: [&str; 3] = [
             "--env=RUST_LOG=fractal=debug,warn",
