@@ -240,6 +240,10 @@ loosening any budget (`compare.match_words`, `compare.reference_words`):
   within 6 px, where the pixels of both pages show the same glyphs
   (`same_glyphs`). Text alone cannot tell a shared misread from a page of
   ours that really shows "ric2" (`tables/fit-to-width`, #1937).
+- When `rescue_unread` reads a word on the reference crop but OCR still
+  disagrees on our light-background crop (for example `r11` on sharp 1×
+  table cells in `decks/table-height-sweep`, #3402), `same_glyphs` confirms
+  whether both pages draw the same glyphs there.
 
 That turned `letters/font-sizes` and `tables/number-formats` (render), and
 `letters/nested-list`, `letters/super-subscript` and `tables/chart-pie`

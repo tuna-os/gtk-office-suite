@@ -309,6 +309,19 @@ class SameGlyphsTest(unittest.TestCase):
                 scored = self.compare.compare_page("tables", self.lo.convert("RGB"), page.convert("RGB"), ref)
             self.assertEqual(scored["missed_words"], missed)
 
+    def test_rescue_unread_falls_back_to_same_glyphs_when_ours_misreads(self):
+        # Reference crop reads "r9c2" and ours misreads "ric2"; rescue_unread
+        # still rescues only when both pages draw the same glyphs.
+        import compare_ocr
+
+        blank = Image.new("L", self.lo.size, 255)
+        for ours_img, expected in ((self.ours, "r9c2"), (self.ric2, None), (blank, None)):
+            with (
+                mock.patch.object(compare_ocr, "ocr_crop_text", side_effect=["r9c2", "ric2"]),
+                mock.patch.object(compare_ocr, "ocr_line_text", return_value=""),
+            ):
+                self.assertEqual(self.compare.rescue_unread(self.lo, ours_img, self.BOX), expected)
+
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
 class LettersTableOcrRegressionTest(unittest.TestCase):

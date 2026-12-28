@@ -193,16 +193,25 @@ def invert_dark_fill(grey):
     return Image.fromarray(norm.astype(np.uint8))
 
 
-def rescue_unread(ref_grey, ours_grey, box):
-    """The magnified crop of `box` (in either image's pixels) reads as the
-    same non-empty word on both sides, or None. The box comes from the
-    reference's own word, so both crops show the same location: agreement
-    means both renderings draw the same text there, read closely. It only
+def rescue_unread(ref_grey, ours_grey, box, glyph_fallback=True):
+    """The word the magnified crop of `box` (in either image's pixels) shows
+    on the reference when our page shows it too, or None. The box comes from
+    the reference's own word, so both crops show the same location. It only
     ever adds a match the page-wide pass missed; no budget changes.
 
-    When both crops are dark-filled (light text on a dark band) and the
-    uninverted read does not agree, invert both so the background lifts to
-    white and retry."""
+    A non-None result does not always mean OCR agreed on both sides. It is
+    returned in two cases:
+
+    - Both crops read the same non-empty word. When both are dark-filled
+      (light text on a dark band) and the uninverted read does not agree,
+      both are inverted so the background lifts to white and read again.
+    - `glyph_fallback` is on, neither crop is dark-filled, OCR read a word
+      on the reference crop but a different word or nothing on ours, and
+      `same_glyphs` finds the pixels of both crops the same. The result is
+      then the reference's read. This fallback never applies when either
+      crop is dark-filled. `match_words` turns it off for a reference word
+      marked unprinted: OCR never printed it, and rescuing it by pixels
+      alone could turn its line into a lost one."""
     l, t, w, h = box
     area = (
         max(0, int(l - RESCUE_PAD)),
@@ -210,12 +219,16 @@ def rescue_unread(ref_grey, ours_grey, box):
         min(ref_grey.width, int(l + w + RESCUE_PAD)),
         min(ref_grey.height, int(t + h + RESCUE_PAD)),
     )
+    ref_reads = []
+
     def agree(r, o):
         r, o = blank_rules(r), blank_rules(o)
         for read in (ocr_crop_text, ocr_line_text):
             text = read(r)
-            if text and read(o) == text:
-                return text
+            if text:
+                ref_reads.append(text)
+                if read(o) == text:
+                    return text
         return None
 
     ref_crop = ref_grey.crop(area)
@@ -225,9 +238,11 @@ def rescue_unread(ref_grey, ours_grey, box):
         return matched
     ref_inv = invert_dark_fill(ref_crop)
     ours_inv = invert_dark_fill(ours_crop)
-    if ref_inv is None or ours_inv is None:
-        return None
-    return agree(ref_inv, ours_inv)
+    if ref_inv is not None and ours_inv is not None:
+        return agree(ref_inv, ours_inv)
+    if ref_inv is None and ours_inv is None and glyph_fallback and ref_reads and same_glyphs(ref_grey, ours_grey, box):
+        return ref_reads[0]
+    return None
 
 
 # How many neighbouring reads may join to one read on the other side, how
@@ -461,8 +476,13 @@ def match_words(ref, ours, reread=None, detail=None, glyphs_agree=None):
     it (`alternate_read`) and the glyphs agree, at that read's distance.
 
     `reread`, when given, is called with a still unmatched reference word's box
-    and returns the word both sides read there on a closer look, or None;
-    a rescued word counts as found where it stands (displacement 0).
+    and returns a word when our page shows the same text there on a closer
+    look, or None. The word is the one both sides read, or the reference's
+    read when only the glyphs agree (see `rescue_unread`);
+    a rescued word counts as found where it stands (displacement 0). A
+    reference word marked unprinted is reread with the glyph-only fallback
+    turned off (`glyph_fallback=False`): OCR never printed it, so it may only
+    count where both sides read it alike.
 
     `detail`, when a dict, is filled with `missed_words` (the text of each
     counted reference word not found, in reading order) and
@@ -492,8 +512,15 @@ def match_words(ref, ours, reread=None, detail=None, glyphs_agree=None):
         if at is None and glyphs_agree is not None:
             at = alternate_read(i, ref, dist, glyphs_agree)
         hit = at is not None
-        rescued = not hit and reread is not None and reread(box) is not None
-        if not (hit or rescued) and len(w) > 5 and not w[5]:
+        unprinted = len(w) > 5 and not w[5]
+        rescued = False
+        if not hit and reread is not None:
+            if unprinted:
+                # An unprinted read may count only where both sides' OCR agrees.
+                rescued = reread(box, glyph_fallback=False) is not None
+            else:
+                rescued = reread(box) is not None
+        if not (hit or rescued) and unprinted:
             continue
         counted += 1
         total, hits = per_line.get(line, (0, 0))
