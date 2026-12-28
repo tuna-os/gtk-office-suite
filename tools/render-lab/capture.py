@@ -356,9 +356,13 @@ def app_argv(app, doc):
 # text and breaks after 50 rows as Calc does, not after 44; the grid fits
 # wrapped rows on open (fit_rows_to_content). Fixture:
 # tables/paginated-ods-optimal-height.
-# ukhsa is paged and in baseline-real.json. hampshire, norfolk, hmt and
-# insolvency stay on the single image under #2922; hampshire goes back once a
-# render-real run shows A green, B green and C amber or better.
+# ukhsa is paged and in baseline-real.json. hampshire and norfolk (ODS postcode
+# lists) are on trial now that load_ods_workbook fits optimal-height rows
+# (#2922): each stays only if its render-real verdict is no worse than in
+# baseline-real.json (hampshire A green, B green, C amber; norfolk A green,
+# B green, C green). hmt, insolvency and schedule-of-musts stay on the single
+# image. schedule-of-musts needs print titles and LibreOffice's fit-to-width
+# behaviour first (#2922, comment 7643028708).
 PAGED_DUMP = {
     "tables/paginated",
     "tables/paginated-columns",
@@ -369,6 +373,8 @@ PAGED_DUMP = {
     "tables/paginated-ods-header-margin",
     "tables/paginated-ods-optimal-height",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
+    "tables/real-hampshire-public-review-additional-postcodes",
+    "tables/real-norfolk-public-review-annex-c-additional-postcod",
 }
 
 
