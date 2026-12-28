@@ -925,7 +925,8 @@ def decks(img):
                     "title-only", "subtitle-only", "footer-only", "subtitle-at-footer",
                     "footer-at-subtitle", "subtitle-after-table", "subtitle-footer-text",
                     "footer-subtitle-width", "footer-subtitle-height",
-                    "subtitle-footer-width", "subtitle-footer-height"):
+                    "subtitle-footer-width", "subtitle-footer-height",
+                    "footer-before-table", "footer-at-subtitle-before-table"):
         s = p.slides.add_slide(p.slide_layouts[6])
         shapes = real_copy()
         table = shapes[2]
@@ -935,11 +936,15 @@ def decks(img):
         # to 12 then change one thing about that text box: its place (9, 10;
         # 9 sits a little above the footer's y, as it is taller and would
         # leave the slide), its order (11) or its text (12). Slides 13 to 16
-        # give the two boxes the footer's text and change one dimension each.
+        # give the two boxes the footer's text and change one dimension each:
+        # the footer box after the table (13, 14) and the other box before it
+        # (15, 16). Slides 17 and 18 put the footer before the table, in its
+        # own place (17) and at the other box's place (18).
         beside = {"title-only": 0, "subtitle-only": 1, "footer-only": 3, "subtitle-at-footer": 1,
                   "footer-at-subtitle": 3, "subtitle-after-table": 1, "subtitle-footer-text": 1,
                   "footer-subtitle-width": 3, "footer-subtitle-height": 3,
-                  "subtitle-footer-width": 1, "subtitle-footer-height": 1}
+                  "subtitle-footer-width": 1, "subtitle-footer-height": 1,
+                  "footer-before-table": 3, "footer-at-subtitle-before-table": 3}
         subtitle, footer = shapes[1], shapes[3]
         ext = qn("p:spPr") + "/" + qn("a:xfrm") + "/" + qn("a:ext")
         offset = qn("p:spPr") + "/" + qn("a:xfrm") + "/" + qn("a:off")
@@ -947,10 +952,11 @@ def decks(img):
             height = int(subtitle.find(ext).get("cy"))
             subtitle.find(offset).set("x", footer.find(offset).get("x"))
             subtitle.find(offset).set("y", str(p.slide_height - height))
-        elif variant in ("footer-at-subtitle", "footer-subtitle-width", "footer-subtitle-height"):
+        elif variant in ("footer-at-subtitle", "footer-at-subtitle-before-table",
+                         "footer-subtitle-width", "footer-subtitle-height"):
             for axis in ("x", "y"):
                 footer.find(offset).set(axis, subtitle.find(offset).get(axis))
-            if variant != "footer-at-subtitle":
+            if variant in ("footer-subtitle-width", "footer-subtitle-height"):
                 axis = "cx" if variant == "footer-subtitle-width" else "cy"
                 footer.find(ext).set(axis, subtitle.find(ext).get(axis))
         elif variant in ("subtitle-footer-text", "subtitle-footer-width", "subtitle-footer-height"):
@@ -961,7 +967,8 @@ def decks(img):
                 subtitle.find(ext).set(axis, footer.find(ext).get(axis))
         if variant in beside:
             shapes = [shape for i, shape in enumerate(shapes) if i in (beside[variant], 2)]
-            if variant == "subtitle-after-table":
+            if variant in ("subtitle-after-table", "footer-before-table",
+                           "footer-at-subtitle-before-table"):
                 shapes.reverse()
         elif variant == "table-alone":
             shapes = [table]
@@ -998,9 +1005,12 @@ def decks(img):
          "Slides 9 to 12: slide 1's table with one changed text box: 'Risk Severity Matrix' at the "
          "footer's place, the footer at the 'Risk Severity Matrix' box's place, 'Risk Severity Matrix' "
          "after the table in the shape tree, 'Risk Severity Matrix' with the footer's text and run properties. "
-         "Slides 13 to 16: the same text box before the table with the footer's text and run properties, "
-         "changing one box dimension at a time: the footer box given the 'Risk Severity Matrix' width or "
-         "height, and the 'Risk Severity Matrix' box given the footer's width or height")
+         "Slides 13 to 16: the same text box with the footer's text and run properties, changing one box "
+         "dimension at a time: the footer box after the table at the 'Risk Severity Matrix' place, given "
+         "that box's width or height, and the 'Risk Severity Matrix' box before the table, given the "
+         "footer's width or height. "
+         "Slides 17 and 18: the footer before the table, unchanged in its own place, and moved to the "
+         "'Risk Severity Matrix' box's place")
 
     # The HR-to-Pay deck's annex tables (#1398): Arial 14pt cells that wrap
     # to two or more lines, with no a:lnSpc of their own. LibreOffice 26.2

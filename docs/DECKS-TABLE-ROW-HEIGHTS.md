@@ -462,14 +462,16 @@ effect of the shape's id or name. The footer's id (7) and the other box's (5)
 are both below the table's (`id="10"`), so id order against the table does not
 separate them either.
 
-The fixture's code comment and description call slides 13 to 16 "before the
-table". That is wrong for the footer slides, which put it after.
+The fixture's code comment and `save(...)` description now say that the
+footer box is after the table on slides 13 and 14 and the "Risk Severity
+Matrix" box is before it on slides 15 and 16.
 
-The next fixture should put the footer before the table (`[footer, table]`),
-and the "Risk Severity Matrix" box with the footer's text and dimensions after
-it. If the footer then fills and the other box stops short, the order decides
-and the shape does not. Only if the footer still stops short before the table
-is a test of its id and then its name worth running.
+Slides 17 and 18 of `table-height-real-copy` now put the footer before the
+table: 17 keeps the footer (id 7, "TextBox 6") unchanged in its own place and
+size, and 18 moves it to the "Risk Severity Matrix" box's x and y, which is
+slide 10 with the shape tree reversed. They have not been measured yet. If
+both fill, the order of the shape tree decides the fill; if they stop short,
+the footer's id (7) or name is what is left to test.
 
 This is a measurement in LibreOffice 24.2.7.2 only. Decks' layout is unchanged
 and no rule is implemented.
