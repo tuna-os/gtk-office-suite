@@ -1049,7 +1049,8 @@ mod tests {
         let mut bytes = ics_event(start).into_bytes();
         bytes.splice(0..0, *b"\xff\xfe");
         assert!(CalendarEvent::parse(&bytes).is_none());
-        let mut bytes = ics_event("SUMMARY:caf\u{e9}\r\nDTSTART:20261102T080000Z\r\n").into_bytes();
+        let mut bytes =
+            ics_event("SUMMARY:\u{e9}\u{e9}\r\nDTSTART:20261102T080000Z\r\n").into_bytes();
         let at = bytes.iter().position(|b| *b == 0xc3).unwrap();
         bytes[at] = 0xff;
         assert!(CalendarEvent::parse(&bytes).is_none());
