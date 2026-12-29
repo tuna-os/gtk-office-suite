@@ -9,7 +9,7 @@ use tracing::{debug, error};
 
 use super::{
     IdentityVerification, Room, Session,
-    bridge_bot_flags::{BridgeBotAnswer, BridgeBotFlags, IsBridgeBotProfileField},
+    bridge_bot_flags::{BridgeBotFlags, IsBridgeBotProfileField},
 };
 use crate::{
     components::{AvatarImage, AvatarUriSource, PillSource},
@@ -489,7 +489,7 @@ pub trait UserExt: IsA<User> {
     ///
     /// Unlike `load_profile`, this leaves the display name and avatar alone, so
     /// it is safe for room members, whose name can differ per room.
-    async fn load_bridge_bot_flag(&self) {
+    async fn load_bridge_bot_flag(&self, likely_bot: bool) {
         let user_id = self.user_id().clone();
         let session = self.session();
         let client = session.client();
@@ -508,12 +508,13 @@ pub trait UserExt: IsA<User> {
                 .imp()
                 .set_is_bridge_bot(is_bridge_bot);
         }
-        if cached.is_some_and(BridgeBotAnswer::is_fresh) {
+        if cached.is_some_and(|answer| flags.is_fresh(answer, likely_bot)) {
             return;
         }
 
         let user_id_clone = user_id.clone();
-        let handle = spawn_tokio!(async move { flags.fetch(&client, &user_id_clone).await });
+        let handle =
+            spawn_tokio!(async move { flags.fetch(&client, &user_id_clone, likely_bot).await });
 
         match handle.await.expect("task was not aborted") {
             Ok(is_bridge_bot) => {

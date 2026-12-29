@@ -4,8 +4,15 @@
 //! An account with many bridged chats asks this for thousands of users at every
 //! start. So the answers are kept in the state store, the requests are limited,
 //! and a rate limit of the homeserver is waited out.
+//!
+//! Only the answer for a bot changes anything on screen. Accounts that look
+//! like a bot are therefore asked again in every session, with their own
+//! requests so that they never wait behind all the other users.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use matrix_sdk::{Client, HttpError, config::RequestConfig};
 use ruma::{
@@ -16,15 +23,22 @@ use ruma::{
     },
 };
 use serde::{Deserialize, Serialize};
-use tokio::{sync::Semaphore, time::sleep};
+use tokio::{
+    sync::{Mutex, Semaphore},
+    time::sleep,
+};
 use tracing::warn;
 
 /// The prefix of the keys of the answers in the state store.
 const KEY_PREFIX: &str = "bridge_bot_flag.";
-/// How long an answer is used before asking again.
-const TTL: Duration = Duration::from_hours(7 * 24);
+/// How long an answer is used before asking again, for accounts that don't look
+/// like a bot.
+const TTL: Duration = Duration::from_hours(24);
 /// The number of profiles requested at the same time.
 const CONCURRENT_REQUESTS: usize = 4;
+/// The number of profiles of likely bots requested at the same time, on top of
+/// the others.
+const CONCURRENT_BOT_REQUESTS: usize = 2;
 /// The attempts for one user while the homeserver limits the rate.
 const MAX_RATE_LIMITED_ATTEMPTS: u32 = 20;
 /// The attempts for one user while the homeserver can't be reached.
@@ -59,13 +73,6 @@ impl BridgeBotAnswer {
             fetched_at: now(),
         }
     }
-
-    /// Whether this answer is recent enough to not ask again.
-    pub(super) fn is_fresh(self) -> bool {
-        now()
-            .checked_sub(self.fetched_at)
-            .is_some_and(|age| age < TTL.as_secs())
-    }
 }
 
 fn now() -> u64 {
@@ -82,17 +89,39 @@ fn key(user_id: &UserId) -> Vec<u8> {
 #[derive(Debug)]
 pub(super) struct BridgeBotFlags {
     requests: Semaphore,
+    bot_requests: Semaphore,
+    /// Whether the homeserver has limited the rate of these requests.
+    rate_limited: AtomicBool,
+    /// Held by each request for another user once the rate is limited, so that
+    /// they don't all try at once.
+    one_at_a_time: Mutex<()>,
+    started_at: u64,
 }
 
 impl Default for BridgeBotFlags {
     fn default() -> Self {
         Self {
             requests: Semaphore::new(CONCURRENT_REQUESTS),
+            bot_requests: Semaphore::new(CONCURRENT_BOT_REQUESTS),
+            rate_limited: AtomicBool::new(false),
+            one_at_a_time: Mutex::new(()),
+            started_at: now(),
         }
     }
 }
 
 impl BridgeBotFlags {
+    /// Whether the given answer is recent enough to not ask again.
+    pub(super) fn is_fresh(&self, answer: BridgeBotAnswer, likely_bot: bool) -> bool {
+        if likely_bot {
+            answer.fetched_at >= self.started_at
+        } else {
+            now()
+                .checked_sub(answer.fetched_at)
+                .is_some_and(|age| age < TTL.as_secs())
+        }
+    }
+
     /// The answer for the given user that is in the state store, if any.
     pub(super) async fn cached(client: &Client, user_id: &UserId) -> Option<BridgeBotAnswer> {
         match client.state_store().get_custom_value(&key(user_id)).await {
@@ -106,25 +135,37 @@ impl BridgeBotFlags {
 
     /// Whether the profile of the given user has the bridge bot flag, asking
     /// the homeserver unless a recent answer is in the state store.
+    ///
+    /// `likely_bot` is whether the account looks like a bot.
     pub(super) async fn fetch(
         &self,
         client: &Client,
         user_id: &UserId,
+        likely_bot: bool,
     ) -> Result<Option<bool>, HttpError> {
-        let _permit = self
-            .requests
+        let requests = if likely_bot {
+            &self.bot_requests
+        } else {
+            &self.requests
+        };
+        let _permit = requests
             .acquire()
             .await
             .expect("the semaphore is never closed");
+        let _turn = if !likely_bot && self.rate_limited.load(Ordering::Relaxed) {
+            Some(self.one_at_a_time.lock().await)
+        } else {
+            None
+        };
 
         // Another chat with this user may have asked while we were waiting.
         if let Some(answer) = Self::cached(client, user_id).await
-            && answer.is_fresh()
+            && self.is_fresh(answer, likely_bot)
         {
             return Ok(answer.is_bridge_bot);
         }
 
-        let is_bridge_bot = Self::request(client, user_id).await?;
+        let is_bridge_bot = self.request(client, user_id).await?;
 
         match serde_json::to_vec(&BridgeBotAnswer::new(is_bridge_bot)) {
             Ok(bytes) => {
@@ -142,7 +183,7 @@ impl BridgeBotFlags {
         Ok(is_bridge_bot)
     }
 
-    async fn request(client: &Client, user_id: &UserId) -> Result<Option<bool>, HttpError> {
+    async fn request(&self, client: &Client, user_id: &UserId) -> Result<Option<bool>, HttpError> {
         let mut attempt = 1;
 
         loop {
@@ -167,6 +208,7 @@ impl BridgeBotFlags {
                 // There is no profile to show to us, this is an answer too.
                 Some(ErrorKind::NotFound | ErrorKind::Forbidden) => return Ok(None),
                 Some(ErrorKind::LimitExceeded(data)) if attempt < MAX_RATE_LIMITED_ATTEMPTS => {
+                    self.rate_limited.store(true, Ordering::Relaxed);
                     match data.retry_after {
                         Some(RetryAfter::Delay(delay)) => delay,
                         Some(RetryAfter::DateTime(time)) => {
@@ -279,12 +321,12 @@ mod tests {
         let person = user_id!("@alice:matrix.example");
         let flags = BridgeBotFlags::default();
 
-        assert_eq!(flags.fetch(&client, bot).await.unwrap(), Some(true));
-        assert_eq!(flags.fetch(&client, person).await.unwrap(), None);
+        assert_eq!(flags.fetch(&client, bot, false).await.unwrap(), Some(true));
+        assert_eq!(flags.fetch(&client, person, false).await.unwrap(), None);
         // A new session over the same store, as after a restart.
         let flags = BridgeBotFlags::default();
-        assert_eq!(flags.fetch(&client, bot).await.unwrap(), Some(true));
-        assert_eq!(flags.fetch(&client, person).await.unwrap(), None);
+        assert_eq!(flags.fetch(&client, bot, false).await.unwrap(), Some(true));
+        assert_eq!(flags.fetch(&client, person, false).await.unwrap(), None);
         assert_eq!(*count.lock().unwrap(), 2);
     }
 
@@ -301,7 +343,9 @@ mod tests {
         .await;
         let flags = BridgeBotFlags::default();
 
-        let answer = flags.fetch(&client, user_id!("@bot:matrix.example")).await;
+        let answer = flags
+            .fetch(&client, user_id!("@bot:matrix.example"), false)
+            .await;
 
         assert_eq!(answer.unwrap(), Some(true));
         assert_eq!(*count.lock().unwrap(), 5);
@@ -322,11 +366,11 @@ mod tests {
         let bot = user_id!("@bot:matrix.example");
         let flags = BridgeBotFlags::default();
 
-        assert_eq!(flags.fetch(&client, gone).await.unwrap(), None);
-        assert_eq!(flags.fetch(&client, gone).await.unwrap(), None);
-        assert!(flags.fetch(&client, bot).await.is_err());
+        assert_eq!(flags.fetch(&client, gone, false).await.unwrap(), None);
+        assert_eq!(flags.fetch(&client, gone, false).await.unwrap(), None);
+        assert!(flags.fetch(&client, bot, false).await.is_err());
         assert_eq!(BridgeBotFlags::cached(&client, bot).await, None);
-        assert_eq!(flags.fetch(&client, bot).await.unwrap(), Some(true));
+        assert_eq!(flags.fetch(&client, bot, false).await.unwrap(), Some(true));
         assert_eq!(*count.lock().unwrap(), 3);
     }
 
@@ -343,11 +387,34 @@ mod tests {
             .set_custom_value(&key(user), serde_json::to_vec(&old).unwrap())
             .await
             .unwrap();
-        assert!(!old.is_fresh());
+        let flags = BridgeBotFlags::default();
+        assert!(!flags.is_fresh(old, false));
 
-        let answer = BridgeBotFlags::default().fetch(&client, user).await;
+        let answer = flags.fetch(&client, user, false).await;
 
         assert_eq!(answer.unwrap(), None);
+        assert_eq!(*count.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_likely_bot_is_asked_again_once_in_every_session() {
+        let (client, count) = client(&[("200 OK", BOT)]).await;
+        let bot = user_id!("@bot:matrix.example");
+        let earlier = BridgeBotAnswer {
+            is_bridge_bot: None,
+            fetched_at: now() - 60,
+        };
+        client
+            .state_store()
+            .set_custom_value(&key(bot), serde_json::to_vec(&earlier).unwrap())
+            .await
+            .unwrap();
+        let flags = BridgeBotFlags::default();
+        assert!(flags.is_fresh(earlier, false));
+        assert!(!flags.is_fresh(earlier, true));
+
+        assert_eq!(flags.fetch(&client, bot, true).await.unwrap(), Some(true));
+        assert_eq!(flags.fetch(&client, bot, true).await.unwrap(), Some(true));
         assert_eq!(*count.lock().unwrap(), 1);
     }
 }
