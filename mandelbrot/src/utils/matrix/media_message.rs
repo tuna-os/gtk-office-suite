@@ -243,29 +243,7 @@ impl MediaMessage {
             return;
         }
 
-        let path = match received_file::stage(&opened_files_dir(), &filename, &data) {
-            Ok(path) => path,
-            Err(error) => {
-                error!("Could not write file to open: {error}");
-                toast!(parent, gettext("Could not open file"));
-
-                return;
-            }
-        };
-
-        if let Err(error) = open_with_default_app(path.clone()).await {
-            received_file::unstage(&path);
-
-            if matches!(
-                error,
-                ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)
-            ) {
-                debug!("App chooser dismissed by user");
-            } else {
-                error!("Could not open file: {error}");
-                toast!(parent, gettext("Could not open file"));
-            }
-        }
+        open_data_in_default_app(&filename, &data, parent).await;
     }
 
     /// Save the content of the media to a file selected by the user.
@@ -357,6 +335,40 @@ async fn confirm_open(filename: &str, parent: &impl IsA<gtk::Widget>) -> bool {
     dialog.set_response_appearance("open", adw::ResponseAppearance::Destructive);
 
     dialog.choose_future(Some(parent)).await == "open"
+}
+
+/// Open a read-only copy of `data`, called `filename`, in the default app.
+///
+/// This does not warn first: the caller has to have checked that the file
+/// cannot run code, as for a calendar file that was read as one.
+pub(crate) async fn open_data_in_default_app(
+    filename: &str,
+    data: &[u8],
+    parent: &impl IsA<gtk::Widget>,
+) {
+    let path = match received_file::stage(&opened_files_dir(), filename, data) {
+        Ok(path) => path,
+        Err(error) => {
+            error!("Could not write file to open: {error}");
+            toast!(parent, gettext("Could not open file"));
+
+            return;
+        }
+    };
+
+    if let Err(error) = open_with_default_app(path.clone()).await {
+        received_file::unstage(&path);
+
+        if matches!(
+            error,
+            ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)
+        ) {
+            debug!("App chooser dismissed by user");
+        } else {
+            error!("Could not open file: {error}");
+            toast!(parent, gettext("Could not open file"));
+        }
+    }
 }
 
 /// Hand the file to the default app through the `OpenURI` portal, read-only.
