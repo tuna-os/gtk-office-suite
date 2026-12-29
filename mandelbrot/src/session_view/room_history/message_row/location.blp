@@ -16,6 +16,61 @@ template $ContentMessageLocation: Widget {
     $LocationViewer location {}
 
     [overlay]
+    Gtk.Box status_badge {
+      visible: false;
+      halign: start;
+      valign: start;
+      spacing: 6;
+
+      styles [
+        "osd",
+        "live-location-badge",
+      ]
+
+      layout {
+        measure: true;
+      }
+
+      Gtk.Image status_icon {
+        icon-name: "dot-symbolic";
+        accessible-role: presentation;
+      }
+
+      Gtk.Label status_label {
+        ellipsize: end;
+      }
+    }
+
+    [overlay]
+    Gtk.Box waiting_box {
+      visible: false;
+      orientation: vertical;
+      spacing: 6;
+      halign: center;
+      valign: center;
+
+      styles [
+        "live-location-waiting",
+      ]
+
+      layout {
+        measure: true;
+      }
+
+      Gtk.Image {
+        icon-name: "map-marker-symbolic";
+        icon-size: large;
+        accessible-role: presentation;
+      }
+
+      Gtk.Label waiting_label {
+        wrap: true;
+        wrap-mode: word_char;
+        justify: center;
+      }
+    }
+
+    [overlay]
     Gtk.Image overlay_error {
       halign: center;
       valign: center;

@@ -288,6 +288,32 @@ message-location, message-visual-media {
   @include vendor.focus-ring();
 }
 
+message-location {
+  .live-location-badge {
+    margin: 6px;
+    padding: 4px 10px;
+    border-radius: 9999px;
+    font-weight: bold;
+    font-size: small;
+
+    &.live image {
+      color: var(--success-color);
+    }
+
+    &.ended {
+      opacity: 0.85;
+    }
+  }
+
+  .live-location-waiting {
+    padding: 12px;
+  }
+
+  &.compact .live-location-waiting {
+    padding: 6px;
+  }
+}
+
 message-poll {
   padding-top: 3px;
   padding-bottom: 3px;
