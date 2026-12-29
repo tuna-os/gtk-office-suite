@@ -351,6 +351,10 @@ trait MessageContentContainer: ChildPropertyExt {
                     let child = self.child_or_default::<MessagePoll>();
                     child.set_poll(&room, event_id, &poll_state, format);
                 }
+                MsgLikeKind::LiveLocation(live_location) => {
+                    let child = self.child_or_default::<MessageLocation>();
+                    child.set_live_location(&live_location, format);
+                }
                 MsgLikeKind::UnableToDecrypt(encrypted) => {
                     let advice = match encrypted {
                         EncryptedMessage::MegolmV1AesSha2 { cause, .. } => {

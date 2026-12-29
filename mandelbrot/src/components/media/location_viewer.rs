@@ -151,6 +151,12 @@ mod imp {
                     ],
                 ))]);
         }
+        /// The coordinates currently shown by the marker, as `(latitude,
+        /// longitude)`.
+        #[cfg(test)]
+        pub(super) fn coordinates(&self) -> (f64, f64) {
+            (self.marker.latitude(), self.marker.longitude())
+        }
     }
 }
 
@@ -170,6 +176,13 @@ impl LocationViewer {
     // Move the map viewport to the provided coordinates and draw a marker.
     pub(crate) fn set_location(&self, geo_uri: &GeoUri) {
         self.imp().set_location(geo_uri);
+    }
+
+    /// The coordinates currently shown by the marker, as `(latitude,
+    /// longitude)`.
+    #[cfg(test)]
+    pub(crate) fn coordinates(&self) -> (f64, f64) {
+        self.imp().coordinates()
     }
 }
 
