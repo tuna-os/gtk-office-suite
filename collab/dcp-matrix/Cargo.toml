@@ -11,6 +11,10 @@ license.workspace = true
 # rusqlite (bundled C sqlite), so it is off unless asked for.
 sqlite = ["matrix-sdk/sqlite", "matrix-sdk/bundled-sqlite"]
 
+[[test]]
+name = "store_upgrade"
+required-features = ["sqlite"]
+
 [dependencies]
 dcp-core = { path = "../dcp-core" }
 async-trait.workspace = true
@@ -25,7 +29,7 @@ hmac = "0.13"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 sha1 = "0.11"
 httpdate = "1"
-matrix-sdk = { version = "=0.20.1", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "rustls-aws-lc-rs"] }
+matrix-sdk = { version = "=0.21.0", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "rustls-aws-lc-rs"] }
 
 [dev-dependencies]
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }

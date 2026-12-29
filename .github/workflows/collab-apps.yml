@@ -149,6 +149,11 @@ jobs:
       - name: cargo test -p dcp-core -p dcp-conformance -p collabd
         working-directory: collab
         run: cargo test -p dcp-core -p dcp-conformance -p collabd --locked --no-fail-fast -- --test-threads=2
+      # The store is shared with Mandelbrot (ADR 0013): one written by the previous
+      # matrix-sdk must still open. Behind the `sqlite` feature, so not in the run above.
+      - name: a store written by matrix-sdk 0.20.1 opens
+        working-directory: collab
+        run: cargo test -p dcp-matrix --features sqlite --test store_upgrade --locked
       - name: validate.py (the Rust negatives are kept in step with it)
         run: |
           python3 -m venv "$RUNNER_TEMP/v"
