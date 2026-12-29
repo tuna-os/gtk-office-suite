@@ -57,7 +57,7 @@ template $ContentMessageLocation: Widget {
         measure: true;
       }
 
-      Gtk.Image {
+      Gtk.Image waiting_icon {
         icon-name: "map-marker-symbolic";
         icon-size: large;
         accessible-role: presentation;
@@ -72,6 +72,7 @@ template $ContentMessageLocation: Widget {
 
     [overlay]
     Gtk.Image overlay_error {
+      visible: false;
       halign: center;
       valign: center;
       icon-name: "error-symbolic";

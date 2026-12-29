@@ -98,36 +98,29 @@ pub(crate) fn timeout_schedule_duration(remaining: Duration) -> Duration {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod test_helpers {
     use std::sync::{Arc, Mutex};
 
     use matrix_sdk::{
         Client, SessionMeta, SessionTokens, authentication::matrix::MatrixSession,
-        config::SyncSettings, store::RoomLoadSettings,
+        config::SyncSettings, store::RoomLoadSettings, sync::RoomUpdates,
     };
-    use matrix_sdk_ui::timeline::{MsgLikeKind, RoomExt, TimelineItemContent};
-    use ruma::{
-        MilliSecondsSinceUnixEpoch, RoomId, events::beacon_info::BeaconInfoEventContent,
-        owned_device_id, owned_user_id, room_id,
-    };
+    use ruma::{RoomId, owned_device_id, owned_user_id, room_id};
     use serde_json::{Value as JsonValue, json};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream},
     };
 
-    use super::*;
-    use crate::session::room::timeline::filter::show_in_timeline;
+    pub(in super::super) const OWN_USER: &str = "@user:example.org";
+    pub(in super::super) const ALICE: &str = "@alice:example.org";
 
-    const OWN_USER: &str = "@user:example.org";
-    const ALICE: &str = "@alice:example.org";
-
-    fn test_room_id() -> &'static RoomId {
+    pub(in super::super) fn test_room_id() -> &'static RoomId {
         room_id!("!room:example.org")
     }
 
     #[derive(Clone, Default)]
-    struct MockHomeserver {
+    pub(in super::super) struct MockHomeserver {
         update: Arc<Mutex<JsonValue>>,
     }
 
@@ -181,11 +174,18 @@ mod tests {
                     }),
                 );
             }
+            if path.ends_with("/messages") {
+                return (200, json!({ "start": "0", "chunk": [] }));
+            }
 
             (404, json!({ "errcode": "M_NOT_FOUND", "error": "" }))
         }
 
-        async fn sync_timeline_events(&self, client: &Client, events: Vec<JsonValue>) {
+        pub(in super::super) async fn sync_timeline_events(
+            &self,
+            client: &Client,
+            events: Vec<JsonValue>,
+        ) {
             *self.update.lock().unwrap() = json!({
                 "rooms": { "join": { test_room_id().as_str(): {
                     "timeline": { "events": events }
@@ -194,7 +194,7 @@ mod tests {
             client.sync_once(SyncSettings::default()).await.unwrap();
         }
 
-        async fn serve(self) -> String {
+        pub(in super::super) async fn serve(self) -> String {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
             tokio::spawn(async move {
@@ -243,6 +243,95 @@ mod tests {
             }
         }
     }
+
+    pub(in super::super) fn beacon_info_event(
+        event_id: &str,
+        origin_server_ts: u64,
+        start_ts: u64,
+        timeout_ms: u64,
+        live: bool,
+        description: Option<&str>,
+    ) -> JsonValue {
+        let mut content = json!({
+            "live": live,
+            "timeout": timeout_ms,
+            "org.matrix.msc3488.ts": start_ts,
+            "org.matrix.msc3488.asset": { "type": "m.self" }
+        });
+        if let Some(description) = description {
+            content["description"] = json!(description);
+        }
+        json!({
+            "event_id": event_id,
+            "origin_server_ts": origin_server_ts,
+            "sender": ALICE,
+            "type": "org.matrix.msc3672.beacon_info",
+            "state_key": ALICE,
+            "content": content,
+        })
+    }
+
+    pub(in super::super) fn beacon_event(
+        event_id: &str,
+        beacon_info_id: &str,
+        ts: u64,
+        geo_uri: &str,
+    ) -> JsonValue {
+        json!({
+            "event_id": event_id,
+            "origin_server_ts": ts,
+            "sender": ALICE,
+            "type": "org.matrix.msc3672.beacon",
+            "content": {
+                "m.relates_to": {
+                    "rel_type": "m.reference",
+                    "event_id": beacon_info_id,
+                },
+                "org.matrix.msc3488.location": { "uri": geo_uri },
+                "org.matrix.msc3488.ts": ts,
+            }
+        })
+    }
+
+    pub(in super::super) async fn create_test_client(hs: MockHomeserver) -> (Client, RoomUpdates) {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let client = Client::builder()
+            .homeserver_url(hs.serve().await)
+            .build()
+            .await
+            .unwrap();
+        client
+            .matrix_auth()
+            .restore_session(
+                MatrixSession {
+                    meta: SessionMeta {
+                        user_id: owned_user_id!("@user:example.org"),
+                        device_id: owned_device_id!("DEVICE"),
+                    },
+                    tokens: SessionTokens {
+                        access_token: "token".to_owned(),
+                        refresh_token: None,
+                    },
+                },
+                RoomLoadSettings::default(),
+            )
+            .await
+            .unwrap();
+        let response = client.sync_once(SyncSettings::default()).await.unwrap();
+        (client, response.rooms)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use matrix_sdk::Client;
+    use matrix_sdk_ui::timeline::{MsgLikeKind, RoomExt, TimelineItemContent};
+    use ruma::{
+        MilliSecondsSinceUnixEpoch, events::beacon_info::BeaconInfoEventContent, owned_user_id,
+    };
+
+    use super::{test_helpers::*, *};
+    use crate::session::room::timeline::filter::show_in_timeline;
 
     #[test]
     fn status_waiting_live_and_ended_states() {
@@ -308,78 +397,6 @@ mod tests {
         assert!(u32::try_from(scheduled.as_millis()).is_ok());
     }
 
-    fn beacon_info_event(
-        event_id: &str,
-        origin_server_ts: u64,
-        start_ts: u64,
-        timeout_ms: u64,
-        live: bool,
-        description: Option<&str>,
-    ) -> JsonValue {
-        let mut content = json!({
-            "live": live,
-            "timeout": timeout_ms,
-            "org.matrix.msc3488.ts": start_ts,
-            "org.matrix.msc3488.asset": { "type": "m.self" }
-        });
-        if let Some(description) = description {
-            content["description"] = json!(description);
-        }
-        json!({
-            "event_id": event_id,
-            "origin_server_ts": origin_server_ts,
-            "sender": ALICE,
-            "type": "org.matrix.msc3672.beacon_info",
-            "state_key": ALICE,
-            "content": content,
-        })
-    }
-
-    fn beacon_event(event_id: &str, beacon_info_id: &str, ts: u64, geo_uri: &str) -> JsonValue {
-        json!({
-            "event_id": event_id,
-            "origin_server_ts": ts,
-            "sender": ALICE,
-            "type": "org.matrix.msc3672.beacon",
-            "content": {
-                "m.relates_to": {
-                    "rel_type": "m.reference",
-                    "event_id": beacon_info_id,
-                },
-                "org.matrix.msc3488.location": { "uri": geo_uri },
-                "org.matrix.msc3488.ts": ts,
-            }
-        })
-    }
-
-    async fn create_test_client(hs: MockHomeserver) -> Client {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = Client::builder()
-            .homeserver_url(hs.serve().await)
-            .build()
-            .await
-            .unwrap();
-        client
-            .matrix_auth()
-            .restore_session(
-                MatrixSession {
-                    meta: SessionMeta {
-                        user_id: owned_user_id!("@user:example.org"),
-                        device_id: owned_device_id!("DEVICE"),
-                    },
-                    tokens: SessionTokens {
-                        access_token: "token".to_owned(),
-                        refresh_token: None,
-                    },
-                },
-                RoomLoadSettings::default(),
-            )
-            .await
-            .unwrap();
-        client.sync_once(SyncSettings::default()).await.unwrap();
-        client
-    }
-
     async fn build_filtered_timeline(client: &Client) -> matrix_sdk_ui::timeline::Timeline {
         let room = client.get_room(test_room_id()).unwrap();
         let own_user_id = owned_user_id!("@user:example.org");
@@ -398,7 +415,7 @@ mod tests {
             .unwrap();
         rt.block_on(async {
             let hs = MockHomeserver::default();
-            let client = create_test_client(hs.clone()).await;
+            let (client, _) = create_test_client(hs.clone()).await;
             let timeline = build_filtered_timeline(&client).await;
 
             let start = MilliSecondsSinceUnixEpoch::from_system_time(SystemTime::now()).unwrap();
@@ -491,7 +508,7 @@ mod tests {
             .unwrap();
         rt.block_on(async {
             let hs = MockHomeserver::default();
-            let client = create_test_client(hs.clone()).await;
+            let (client, _) = create_test_client(hs.clone()).await;
             let timeline = build_filtered_timeline(&client).await;
 
             let now = SystemTime::now();

@@ -48,11 +48,15 @@ mod imp {
         #[template_child]
         pub(super) waiting_box: TemplateChild<gtk::Box>,
         #[template_child]
+        pub(super) waiting_icon: TemplateChild<gtk::Image>,
+        #[template_child]
         pub(super) waiting_label: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) overlay_error: TemplateChild<gtk::Image>,
         live_location: RefCell<Option<(LiveLocationState, ContentFormat)>>,
         timeout_source: RefCell<Option<glib::SourceId>>,
+        #[cfg(test)]
+        pub(super) accessible_label: RefCell<String>,
     }
 
     #[glib::object_subclass]
@@ -137,6 +141,11 @@ mod imp {
         fn apply_format(&self, format: ContentFormat) -> bool {
             let compact = matches!(format, ContentFormat::Compact | ContentFormat::Ellipsized);
             self.location.set_compact(compact);
+            self.waiting_icon.set_icon_size(if compact {
+                gtk::IconSize::Normal
+            } else {
+                gtk::IconSize::Large
+            });
 
             let obj = self.obj();
             if compact {
@@ -150,6 +159,16 @@ mod imp {
             compact
         }
 
+        /// Update the accessible label of the widget.
+        fn set_accessible_label(&self, label: &str) {
+            self.obj()
+                .update_property(&[gtk::accessible::Property::Label(label)]);
+            #[cfg(test)]
+            {
+                *self.accessible_label.borrow_mut() = label.to_owned();
+            }
+        }
+
         /// Parse `uri` and display it in `location`, or show the error overlay.
         fn display_geo_uri(&self, uri: &str) {
             self.waiting_box.set_visible(false);
@@ -158,6 +177,7 @@ mod imp {
                 Ok(geo_uri) => {
                     self.location.set_location(&geo_uri);
                     self.location.set_visible(true);
+                    self.overlay_error.set_tooltip_text(None);
                     self.overlay_error.set_visible(false);
                 }
                 Err(error) => {
@@ -178,11 +198,12 @@ mod imp {
             self.status_badge.set_visible(false);
             self.status_badge.remove_css_class("live");
             self.status_badge.remove_css_class("ended");
+            self.overlay.set_tooltip_text(None);
 
             let obj = self.obj();
             obj.remove_css_class("live");
             obj.remove_css_class("ended");
-            obj.update_property(&[gtk::accessible::Property::Label(&gettext("User Location"))]);
+            self.set_accessible_label(&gettext("User Location"));
 
             self.apply_format(format);
             self.display_geo_uri(uri);
@@ -220,16 +241,16 @@ mod imp {
                 obj.remove_css_class("ended");
                 self.status_badge.add_css_class("live");
                 self.status_badge.remove_css_class("ended");
-                obj.update_property(&[gtk::accessible::Property::Label(&gettext("Live Location"))]);
             } else {
                 obj.remove_css_class("live");
                 obj.add_css_class("ended");
                 self.status_badge.remove_css_class("live");
                 self.status_badge.add_css_class("ended");
-                obj.update_property(&[gtk::accessible::Property::Label(&gettext(
-                    "Location sharing ended",
-                ))]);
             }
+
+            let accessible_label = live_accessible_label(&status);
+            self.set_accessible_label(&accessible_label);
+            self.overlay.set_tooltip_text(Some(&accessible_label));
 
             let next_check = status.next_timeout_check();
             match status {
@@ -240,8 +261,9 @@ mod imp {
                     self.waiting_label.set_visible(!compact);
                     self.waiting_label
                         .set_label(&gettext("Waiting for location…"));
-                    self.status_badge.set_visible(!compact);
+                    self.status_badge.set_visible(true);
                     self.status_icon.set_visible(true);
+                    self.status_label.set_visible(!compact);
                     self.status_label
                         .set_label(&live_badge_label(description.as_deref()));
                 }
@@ -251,8 +273,9 @@ mod imp {
                     ..
                 } => {
                     self.display_geo_uri(&geo_uri);
-                    self.status_badge.set_visible(!compact);
+                    self.status_badge.set_visible(true);
                     self.status_icon.set_visible(true);
+                    self.status_label.set_visible(!compact);
                     self.status_label
                         .set_label(&live_badge_label(description.as_deref()));
                 }
@@ -265,6 +288,7 @@ mod imp {
                     if let Some(geo_uri) = geo_uri {
                         self.display_geo_uri(&geo_uri);
                         self.status_badge.set_visible(!compact);
+                        self.status_label.set_visible(!compact);
                         self.status_label.set_label(&ended_text);
                     } else {
                         self.location.set_visible(false);
@@ -341,11 +365,39 @@ impl MessageLocation {
         self.has_css_class("ended")
     }
 
+    /// Whether this widget is currently rendered in compact mode.
+    #[cfg(test)]
+    pub(crate) fn is_compact(&self) -> bool {
+        self.has_css_class("compact")
+    }
+
+    /// Whether the compact live status indicator badge (icon without text) is
+    /// visible.
+    #[cfg(test)]
+    pub(crate) fn has_compact_live_indicator(&self) -> bool {
+        let imp = self.imp();
+        imp.status_badge.get_visible()
+            && imp.status_icon.get_visible()
+            && !imp.status_label.get_visible()
+    }
+
+    /// Whether the invalid-location error overlay is visible.
+    #[cfg(test)]
+    pub(crate) fn is_error_visible(&self) -> bool {
+        self.imp().overlay_error.get_visible()
+    }
+
+    /// The accessible label currently set on this location card.
+    #[cfg(test)]
+    pub(crate) fn accessible_label(&self) -> String {
+        self.imp().accessible_label.borrow().clone()
+    }
+
     /// The visible status text shown on this location card, if any.
     #[cfg(test)]
     pub(crate) fn status_text(&self) -> Option<String> {
         let imp = self.imp();
-        if imp.status_badge.get_visible() {
+        if imp.status_badge.get_visible() && imp.status_label.get_visible() {
             Some(imp.status_label.label().to_string())
         } else if imp.waiting_box.get_visible() && imp.waiting_label.get_visible() {
             Some(imp.waiting_label.label().to_string())
@@ -364,6 +416,50 @@ impl MessageLocation {
 impl Default for MessageLocation {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+fn live_accessible_label(status: &LiveLocationStatus) -> String {
+    match status {
+        LiveLocationStatus::Waiting {
+            description: Some(description),
+            ..
+        } => gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name. Accessible label for an active live
+            // location share waiting for its first coordinates.
+            "Live Location · Waiting for location · {description}",
+            &[("description", description)],
+        ),
+        LiveLocationStatus::Waiting {
+            description: None, ..
+        } => gettext("Live Location · Waiting for location"),
+        LiveLocationStatus::Live {
+            description: Some(description),
+            ..
+        } => gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name. Accessible label for an active live
+            // location share.
+            "Live Location · {description}",
+            &[("description", description)],
+        ),
+        LiveLocationStatus::Live {
+            description: None, ..
+        } => gettext("Live Location"),
+        LiveLocationStatus::Ended {
+            description: Some(description),
+            ..
+        } => gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name. Accessible label for an ended live
+            // location share.
+            "Location sharing ended · {description}",
+            &[("description", description)],
+        ),
+        LiveLocationStatus::Ended {
+            description: None, ..
+        } => gettext("Location sharing ended"),
     }
 }
 

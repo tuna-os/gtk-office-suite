@@ -309,8 +309,22 @@ message-location {
     padding: 12px;
   }
 
-  &.compact .live-location-waiting {
-    padding: 6px;
+  &.compact {
+    .live-location-badge {
+      margin: 4px;
+      padding: 3px;
+    }
+
+    .live-location-waiting {
+      padding: 6px;
+    }
+
+    &.ended {
+      location-viewer,
+      .live-location-waiting {
+        opacity: 0.55;
+      }
+    }
   }
 }
 
