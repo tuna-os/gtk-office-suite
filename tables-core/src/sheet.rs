@@ -69,6 +69,20 @@ pub const DEFAULT_FONT_SIZE: f64 = 11.0;
 /// where the line and pad came to about 16 px (#3232).
 pub const CALC_STD_ROW_PX: f64 = 0.178 * 96.0;
 
+/// How many rows of an ODS sheet, by position, LibreOffice's import refits
+/// to optimal height whatever they store; from this index on a row keeps the
+/// height the file stored, and only a row with none is still fitted.
+/// LibreOffice 26.2 converting ods to fods refits indices 0..=200 of a sheet
+/// of optimal-height rows with a stored height and keeps it from 201, and
+/// refits all 400 of 400 such rows with no stored height (#2922).
+/// real-hampshire-public-review-additional-postcodes shows the limit: 249
+/// optimal rows stored at 15.76 pt (21 px), printed 50/50/50/50/44/5 by
+/// Calc, where fitting every row gives 50/50/50/50/49. That split, and
+/// tables/paginated-ods-optimal-height-long's, come out the same for a limit
+/// of 200 or 201, so the row itself is measured from the converted file. The
+/// render-parity run on CI's 24.2 checks the page split for that version.
+pub const CALC_ODS_OPTIMAL_ROW_LIMIT: usize = 201;
+
 /// The height Calc fits an optimal-height row of one line of `size_pt`
 /// text to, in px. LibreOffice 26.2 converting the file headless gives
 /// 1.18 x the size + 0.84 pt whatever the face (Liberation Sans, Inter,
@@ -1627,6 +1641,11 @@ pub struct SheetModel {
     /// any of their cells is styled in, empty cells included, and grown
     /// further for wrapped lines. Read once, on open, like `fit_rows`.
     pub refit_rows: std::collections::HashSet<usize>,
+    /// Rows that keep the height the file stores (an ods row sized by its
+    /// author, or one past Calc's refit limit): not grown on open, even at
+    /// the built-in height, which otherwise reads as "no height of its
+    /// own". Read once, on open, like `fit_rows`.
+    pub kept_rows: std::collections::HashSet<usize>,
     /// Cells whose text is styled piece by piece (xlsx rich text: a bold
     /// title over a small italic version line), keyed by (row, col). Drawn
     /// only while the cell still shows exactly these runs' text, so an edit
@@ -1761,6 +1780,7 @@ impl SheetModel {
             fit_rows: std::collections::HashSet::new(),
             grow_rows: std::collections::HashSet::new(),
             refit_rows: std::collections::HashSet::new(),
+            kept_rows: std::collections::HashSet::new(),
             pictures: Vec::new(),
             text_boxes: Vec::new(),
             rich_text: std::collections::HashMap::new(),
@@ -2202,16 +2222,29 @@ impl SheetModel {
     /// the row, never under its standard row (`calc_optimal_row_px`). A
     /// row with a wrapped cell, or one whose text has a line break, needs
     /// the text measured, which only the grid's font stack can do, so it
-    /// is left for the grid to fit; so is
-    /// an empty row, which keeps its stored height, and a cell in a
-    /// multi-row merge, which shares its height across rows. `fit_rows`
-    /// is left as it is: the grid fits the same rows again on open and
-    /// gets the same height. Without this, every consumer that doesn't
-    /// open a window (the page model, headless conversion) sees the stored
-    /// height Calc wrote at its last fit, 15.76 pt on hampshire's 11 pt
-    /// rows where Calc fits 13.8 pt (#2922).
-    pub fn fit_unwrapped_rows(&mut self) {
-        let mut rows: Vec<usize> = self.fit_rows.iter().copied().filter(|&r| r < self.rows).collect();
+    /// is left in `fit_rows` for the grid to fit; so is an empty row,
+    /// which keeps its stored height, and a cell in a multi-row merge,
+    /// which shares its height across rows. The fitted rows stay in
+    /// `fit_rows` too: the grid fits them again on open and gets the same
+    /// height. Without this, every consumer that doesn't open a window (the
+    /// page model, headless conversion) sees the stored height Calc wrote
+    /// at its last fit, 15.76 pt on hampshire's 11 pt rows where Calc fits
+    /// 13.8 pt (#2922).
+    ///
+    /// From row `CALC_ODS_OPTIMAL_ROW_LIMIT` on, Calc's ODS import keeps a
+    /// stored height (`has_stored_height`), so such a row is removed from
+    /// `fit_rows` as well, or the grid would refit it. A row with no stored
+    /// height is fitted wherever it is. Every row with a stored height and
+    /// no fit to come is recorded in `kept_rows`.
+    pub fn fit_unwrapped_rows(&mut self, has_stored_height: impl Fn(usize) -> bool) {
+        self.fit_rows.retain(|&r| r < CALC_ODS_OPTIMAL_ROW_LIMIT || !has_stored_height(r));
+        self.kept_rows = (0..self.rows).filter(|&r| has_stored_height(r) && !self.fit_rows.contains(&r)).collect();
+        let mut rows: Vec<usize> = self
+            .fit_rows
+            .iter()
+            .copied()
+            .filter(|&r| r < self.rows)
+            .collect();
         rows.sort_unstable();
         for r in rows {
             let mut need = 0.0_f64;
@@ -3323,7 +3356,7 @@ mod row_fit_tests {
         s.data[0][0] = "a".into();
         s.data[0][1] = "b".into();
         s.styles[0][1].font_size = Some(20.0);
-        s.fit_unwrapped_rows();
+        s.fit_unwrapped_rows(|_| true);
         assert!((s.row_heights[0] - 32.6).abs() <= 0.05, "{}", s.row_heights[0]);
         assert!(s.fit_rows.contains(&0), "the grid still fits it on open");
     }
@@ -3338,7 +3371,7 @@ mod row_fit_tests {
         // Row 2 is empty, row 3 isn't in `fit_rows`.
         s.data[3][0] = "x".into();
         s.fit_rows.remove(&3);
-        s.fit_unwrapped_rows();
+        s.fit_unwrapped_rows(|_| true);
         assert_eq!(*s.row_heights, vec![21.0; 4]);
     }
 
@@ -3348,7 +3381,30 @@ mod row_fit_tests {
         s.data[0][0] = "a\nb\nc".into();
         s.data[0][1] = "x".into();
         assert!(!s.styles[0][0].wrap);
-        s.fit_unwrapped_rows();
+        s.fit_unwrapped_rows(|_| true);
         assert_eq!(s.row_heights[0], 21.0);
+    }
+
+    #[test]
+    fn calcs_ods_optimal_height_import_keeps_stored_heights_from_row_202() {
+        // #2922: LibreOffice's ODS import refits indices 0..=200 and keeps
+        // the stored height from 201, except on a row that stored none.
+        let mut s = SheetModel::new("S", 260, 2, 0);
+        s.fit_rows.extend(0..260);
+        for r in 0..260 {
+            s.row_heights[r] = 21.0;
+            s.data[r][0] = "x".into();
+        }
+        // Row index 230 stored no height.
+        s.fit_unwrapped_rows(|r| r != 230);
+        let fitted = |r: usize| r <= 200 || r == 230;
+        for r in 0..260 {
+            let want = if fitted(r) { calc_optimal_row_px(11.0) } else { 21.0 };
+            assert_eq!(s.row_heights[r], want, "row {r}");
+            // The grid fits whatever is left in `fit_rows` on open, so the
+            // rows Calc doesn't refit must not be left there.
+            assert_eq!(s.fit_rows.contains(&r), fitted(r), "row {r}");
+            assert_eq!(s.kept_rows.contains(&r), !fitted(r), "row {r}");
+        }
     }
 }

@@ -595,6 +595,9 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             sheet.row_heights[r] = refit_row_px(&cr, sheet, r);
             continue;
         }
+        if sheet.kept_rows.contains(&r) {
+            continue;
+        }
         let fit = sheet.fit_rows.contains(&r);
         let grow = sheet.grow_rows.contains(&r);
         let sheet_default_row = grow;
@@ -700,6 +703,7 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
     sheet.fit_rows.clear();
     sheet.grow_rows.clear();
     sheet.refit_rows.clear();
+    sheet.kept_rows.clear();
 }
 
 /// The height Calc refits an xlsx row sized without `customHeight` to: one
@@ -1678,6 +1682,67 @@ mod tests {
             // stored 19, which rounding the line up to 17 + 2 reached.
             let h = sheet.row_heights[r];
             assert!((17.5..18.7).contains(&h), "row {r}: {h}");
+        }
+    }
+
+    /// #2922: Calc's ODS import refits only the first 201 optimal-height
+    /// rows that store a height. The loader's `fit_unwrapped_rows` leaves the rest out of
+    /// `fit_rows`, so the grid's fit on open (this function, through
+    /// `attach_xlsx_sidecars`) keeps their stored height too, and the page
+    /// model, which runs after it, sees what Calc prints.
+    #[test]
+    fn rows_past_calcs_ods_refit_limit_keep_their_stored_height_on_open() {
+        let rows = tables_core::sheet::CALC_ODS_OPTIMAL_ROW_LIMIT + 60;
+        let mut sheet = SheetModel::new("S", rows, 1, 0);
+        sheet.default_font_family = "Arial".into();
+        sheet.default_font_size = 11.0;
+        for r in 0..rows {
+            sheet.data[r][0] = format!("Row {r}");
+            sheet.row_heights[r] = 21.0;
+            sheet.fit_rows.insert(r);
+        }
+        sheet.fit_unwrapped_rows(|_| true);
+        fit_rows_to_content(&mut sheet);
+        for r in 0..tables_core::sheet::CALC_ODS_OPTIMAL_ROW_LIMIT {
+            assert!(sheet.row_heights[r] < 19.0, "row {r} is fitted: {}", sheet.row_heights[r]);
+        }
+        for r in tables_core::sheet::CALC_ODS_OPTIMAL_ROW_LIMIT..rows {
+            assert_eq!(sheet.row_heights[r], 21.0, "row {r} keeps its stored height");
+        }
+    }
+
+    /// #2922: 15 pt, a common stored height, is also the built-in row
+    /// height, which the grid reads as "no height of its own" and grows. A
+    /// row that keeps its stored height, past Calc's refit limit or sized by
+    /// the author, stays at it under a larger font or wrapped text.
+    #[test]
+    fn stored_rows_at_the_builtin_height_are_not_grown_on_open() {
+        let limit = tables_core::sheet::CALC_ODS_OPTIMAL_ROW_LIMIT;
+        let stored = tables_core::sheet::ROW_HEIGHT;
+        // An author's height (not optimal), then two optimal rows past the limit.
+        let rows = [3, limit + 1, limit + 2];
+        let mut sheet = SheetModel::new("S", limit + 3, 1, 0);
+        sheet.default_font_family = "Arial".into();
+        sheet.default_font_size = 11.0;
+        for r in rows {
+            sheet.row_heights[r] = stored;
+        }
+        sheet.data[rows[0]][0] = "a long line of text that wraps in a narrow column".into();
+        sheet.styles[rows[0]][0].wrap = true;
+        sheet.data[rows[1]][0] = "Large".into();
+        sheet.styles[rows[1]][0].font_size = Some(24.0);
+        sheet.data[rows[2]][0] = sheet.data[rows[0]][0].clone();
+        sheet.styles[rows[2]][0].wrap = true;
+        sheet.fit_rows.extend([rows[1], rows[2]]);
+        sheet.fit_unwrapped_rows(|r| rows.contains(&r));
+        fit_rows_to_content(&mut sheet);
+        for r in rows {
+            assert_eq!(sheet.row_heights[r], stored, "row {r} keeps its stored height");
+        }
+        // Only on open: a later format change grows the row as before.
+        fit_rows_to_content(&mut sheet);
+        for r in rows {
+            assert!(sheet.row_heights[r] > stored, "row {r}: {}", sheet.row_heights[r]);
         }
     }
 
