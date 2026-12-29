@@ -119,6 +119,9 @@ pub(crate) enum CalendarInput {
     /// A calendar file opened with Hylki (#767): ask which calendar takes
     /// its events, once the calendars are listed.
     ImportFile(std::path::PathBuf),
+    /// A pre-filled new-event request (#3284): open the event editor once the
+    /// calendars are listed.
+    NewEventWith(crate::desktop::new_event::NewEventRequest),
     /// A screenshot's staging (demo only): `edit` opens the first event on
     /// screen in the editor, `inspect` shows its details.
     Showcase(String),
@@ -236,6 +239,8 @@ pub(crate) struct CalendarPage {
     enabled: bool,
     /// Calendar files opened before the calendars were listed (#767).
     imports: Vec<std::path::PathBuf>,
+    /// New-event requests handed in before the calendars were listed (#3284).
+    pending_new_events: Vec<crate::desktop::new_event::NewEventRequest>,
 }
 
 impl Component for CalendarPage {
@@ -295,6 +300,7 @@ impl Component for CalendarPage {
             panel_shown: Rc::new(Vec::new()),
             enabled: crate::config::load_privacy().show_calendar,
             imports: Vec::new(),
+            pending_new_events: Vec::new(),
         };
         reminders::start(&sender);
         model.show_view();
@@ -407,6 +413,14 @@ impl Component for CalendarPage {
                     self.list(&sender, false);
                 } else {
                     self.import_file(path, &sender);
+                }
+            }
+            CalendarInput::NewEventWith(req) => {
+                if self.calendars.is_empty() {
+                    self.pending_new_events.push(req);
+                    self.list(&sender, false);
+                } else {
+                    self.open_new_event(req, &sender);
                 }
             }
             CalendarInput::Identities {

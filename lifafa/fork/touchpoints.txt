@@ -79,6 +79,10 @@
 # lists text/calendar. src/calendar/ical.rs: is_calendar_file claims a file by
 # its first line and size (at most 8 MiB), not by its suffix, so a broken or
 # huge .ics stays an ordinary file. Provider-neutral: upstream could take both.
+# External pre-filled new-event requests (#3284): single_instance.rs accepts
+# `lifafa:` URIs and `--new-event` flags, and calendar_page opens the editor
+# pre-filled via desktop/new_event.rs (fork-only). Provider-neutral: upstream
+# could take the entry point.
 .github/workflows/build-appimage.yml
 .github/workflows/build-arm64.yml
 Cargo.lock
@@ -95,6 +99,7 @@ src/app/about.rs
 src/app/accounts.rs
 src/app/attachments.rs
 src/app/boot.rs
+src/app/calendar.rs
 src/app/compose_init.rs
 src/app/compose_open.rs
 src/app/demo.rs
@@ -178,6 +183,7 @@ src/desktop/notify.rs
 src/desktop/platform.rs
 src/desktop/power.rs
 src/desktop/session.rs
+src/desktop/single_instance.rs
 src/desktop/sound.rs
 src/mail.rs
 src/mail/flowed.rs
@@ -256,6 +262,8 @@ src/ui/attachment_drawer/cells.rs
 src/ui/attachment_io.rs
 src/ui/attachments_gallery.rs
 src/ui/attachments_gallery/ratio_box.rs
+src/ui/calendar_page.rs
+src/ui/calendar_page/actions.rs
 src/ui/calendar_page/data.rs
 src/ui/calendar_page/editor.rs
 src/ui/calendar_page/grid_draw.rs

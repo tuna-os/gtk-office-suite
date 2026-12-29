@@ -1,0 +1,1 @@
+- Lifafa: `--new-event`, `lifafa:new-event?...` URIs and the `new-event` application action open the event editor pre-filled with title, times, description, link and location without saving or sending until confirmed (#3284).

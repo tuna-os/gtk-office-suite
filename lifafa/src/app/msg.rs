@@ -163,6 +163,9 @@ pub(crate) enum AppMsg {
     /// A calendar file handed to the app (#767): show the calendar and
     /// offer to import it.
     ImportCalendarFile(std::path::PathBuf),
+    /// A pre-filled new-event request handed to the app (#3284): show the
+    /// calendar and open the event editor without saving or sending.
+    NewEventWith(crate::desktop::new_event::NewEventRequest),
     /// What the calendar asks of the rest of the app.
     Calendar(crate::ui::calendar_page::CalendarOutput),
     /// Show or hide the calendar's day panel (Ctrl+Shift+D).
