@@ -7,14 +7,17 @@ use adw::{prelude::*, subclass::prelude::*};
 use futures_util::{StreamExt, future, lock::Mutex, pin_mut};
 use gettextrs::{gettext, pgettext};
 use gtk::{gdk, gio, glib, glib::clone};
-use mandelbrot_bridges::gate::{CaptionLimit, FeatureGate, TextLength};
+use mandelbrot_bridges::{
+    gate::{CaptionLimit, FeatureGate, TextLength},
+    room::RoomFeatures,
+};
 use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo, Thumbnail};
 use matrix_sdk_ui::timeline::{AttachmentSource, TimelineEventItemId, TimelineItemContent};
 use ruma::events::{
     AnyMessageLikeEventContent, Mentions,
     room::{
         message::{
-            LocationMessageEventContent, MessageType, RoomMessageEventContent,
+            FormattedBody, LocationMessageEventContent, MessageType, RoomMessageEventContent,
             TextMessageEventContent,
         },
         tombstone::RoomTombstoneEventContent,
@@ -1214,31 +1217,14 @@ mod imp {
                 MessageType::Notice(message) => message.formatted.as_ref(),
                 _ => None,
             };
-            let drops_formatting = formatted.is_some_and(|formatted| {
-                !features
-                    .as_ref()
-                    .unsupported_formatting(&formatted.body)
-                    .is_empty()
-            });
+            let drops_formatting = drops_formatting(features.as_ref(), formatted);
 
             let related_to = composer_state.related_to();
             let is_edit = matches!(related_to, Some(RelationInfo::Edit(_)));
             let result = outgoing_content::send_message(&timeline, content, related_to).await;
             let has_new_message = result.is_ok() && !is_edit;
             if result.is_ok() && drops_formatting {
-                let network = room
-                    .bridge()
-                    .map(|bridge| bridge.network_name())
-                    .unwrap_or_default();
-                toast!(
-                    self.obj(),
-                    crate::gettext_f(
-                        // Translators: Do NOT translate the content between '{' and '}', this
-                        // is a variable name.
-                        "Some formatting won’t show on {network}",
-                        &[("network", &network)],
-                    )
-                );
+                self.toast_dropped_formatting(&room);
             }
             if let Err(failure) = result {
                 let message = match failure {
@@ -1448,6 +1434,24 @@ mod imp {
             toast!(self.obj(), msg);
         }
 
+        /// Say that the bridged network of `room` does not show some of the
+        /// formatting that was just sent.
+        fn toast_dropped_formatting(&self, room: &Room) {
+            let network = room
+                .bridge()
+                .map(|bridge| bridge.network_name())
+                .unwrap_or_default();
+            toast!(
+                self.obj(),
+                crate::gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}', this
+                    // is a variable name.
+                    "Some formatting won’t show on {network}",
+                    &[("network", &network)],
+                )
+            );
+        }
+
         /// Send the attachment with the given data to the given timeline.
         ///
         /// Use this when the attachment was made for a timeline and the
@@ -1475,11 +1479,21 @@ mod imp {
                     TextMessageEventContent::plain(caption)
                 }
             });
+            // Say if the network drops formatting of the caption, like for a
+            // text message.
+            let room = timeline.room();
+            let formatted = caption
+                .as_ref()
+                .and_then(|caption| caption.formatted.as_ref());
+            let drops_formatting = drops_formatting(room.bridge_features().as_ref(), formatted);
+
             let result =
                 outgoing_content::send_attachment(timeline, source, mime, info, thumbnail, caption)
                     .await;
             if result.is_err() {
                 toast!(self.obj(), gettext("Could not send file"));
+            } else if drops_formatting {
+                self.toast_dropped_formatting(&room);
             }
 
             self.emit_message_sent(timeline, result.is_ok());
@@ -2106,6 +2120,12 @@ impl MessageToolbar {
             ),
         )
     }
+}
+
+/// Whether the bridged network with these features drops some of the
+/// formatting.
+fn drops_formatting(features: Option<&RoomFeatures>, formatted: Option<&FormattedBody>) -> bool {
+    formatted.is_some_and(|formatted| !features.unsupported_formatting(&formatted.body).is_empty())
 }
 
 /// The caption that the bridged network of `timeline`'s room accepts with a

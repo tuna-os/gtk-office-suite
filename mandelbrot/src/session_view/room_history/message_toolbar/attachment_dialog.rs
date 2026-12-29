@@ -86,7 +86,17 @@ mod imp {
         /// Set whether this dialog is loading.
         fn set_loading(&self, loading: bool) {
             self.send_button.set_sensitive(!loading);
-            self.grab_focus();
+
+            // Someone writing a caption must not have the focus moved to the
+            // Send button, or their next key press sends half of it.
+            let is_writing_caption = self
+                .obj()
+                .root()
+                .and_then(|root| root.focus())
+                .is_some_and(|focus| focus.is_ancestor(&*self.caption_row));
+            if !is_writing_caption {
+                self.grab_focus();
+            }
         }
 
         /// The notifier to send the response.
@@ -313,5 +323,38 @@ mod tests {
         assert_eq!(dialog.caption(), None);
         imp.caption_row.set_text("Größer");
         assert_eq!(dialog.caption().as_deref(), Some("Größe"));
+    }
+
+    #[gtk::test]
+    fn loading_does_not_take_the_focus_from_the_caption() {
+        adw::init().unwrap();
+        let resource = gio::Resource::load(format!("{BUILD_DIR}/src/ui-resources.gresource"))
+            .expect("Could not load gresource file");
+        gio::resources_register(&resource);
+
+        let window = adw::Window::new();
+        window.present();
+        let dialog = AttachmentDialog::new("image.png");
+        dialog.enable_caption(CaptionLimit::Unlimited);
+        dialog.present(Some(&window));
+        let imp = dialog.imp();
+        assert!(imp.caption_row.grab_focus());
+
+        let texture = gdk::MemoryTexture::new(
+            1,
+            1,
+            gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_static(&[0; 4]),
+            4,
+        );
+        dialog.set_image(texture.upcast_ref());
+
+        assert!(imp.send_button.is_sensitive());
+        let focus = gtk::prelude::GtkWindowExt::focus(&window).expect("something has the focus");
+        assert!(
+            focus.is_ancestor(&*imp.caption_row),
+            "the focus moved to {focus:?}"
+        );
+        window.close();
     }
 }
