@@ -131,6 +131,7 @@ impl TimelineItemContentExt for TimelineItemContent {
                 }
                 MsgLikeKind::Sticker(_)
                 | MsgLikeKind::Poll(_)
+                | MsgLikeKind::LiveLocation(_)
                 | MsgLikeKind::UnableToDecrypt(_) => true,
                 _ => false,
             },
