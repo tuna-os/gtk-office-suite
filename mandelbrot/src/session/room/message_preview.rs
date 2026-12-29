@@ -506,7 +506,6 @@ mod tests {
         ));
         let remote_invite = LatestEventValue::RemoteInvite {
             event_id: None,
-            timestamp: MilliSecondsSinceUnixEpoch(1u32.into()),
             inviter: None,
         };
         let content = json!({ "msgtype": "m.text", "body": "hi" });
