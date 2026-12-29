@@ -69,6 +69,18 @@ pub const DEFAULT_FONT_SIZE: f64 = 11.0;
 /// where the line and pad came to about 16 px (#3232).
 pub const CALC_STD_ROW_PX: f64 = 0.178 * 96.0;
 
+/// How many rows of an ODS sheet LibreOffice's import refits to optimal
+/// height on load; rows from this index on keep the height the file stored.
+/// Measured on real-hampshire-public-review-additional-postcodes (#2922):
+/// 249 rows, all `use-optimal-row-height`, stored 15.76 pt (21 px), two
+/// unwrapped 11 pt cells each. Calc prints rows 1-50, 51-100, 101-150,
+/// 151-200, 201-244 and 245-249, i.e. 50 fitted rows a page and then the
+/// stored height (44 x 21 px = 924 px, against 50 x 18.4 px = 920 px); with
+/// every row fitted the page model gives 50/50/50/50/49 and 5 pages.
+/// The fixture tables/paginated-ods-optimal-height-long is there to confirm
+/// the cutoff; if it shows a different row, this constant changes.
+pub const CALC_ODS_OPTIMAL_ROW_LIMIT: usize = 200;
+
 /// The height Calc fits an optimal-height row of one line of `size_pt`
 /// text to, in px. LibreOffice 26.2 converting the file headless gives
 /// 1.18 x the size + 0.84 pt whatever the face (Liberation Sans, Inter,
@@ -2209,9 +2221,16 @@ impl SheetModel {
     /// gets the same height. Without this, every consumer that doesn't
     /// open a window (the page model, headless conversion) sees the stored
     /// height Calc wrote at its last fit, 15.76 pt on hampshire's 11 pt
-    /// rows where Calc fits 13.8 pt (#2922).
+    /// rows where Calc fits 13.8 pt (#2922). Calc's ODS import only refits
+    /// the first `CALC_ODS_OPTIMAL_ROW_LIMIT` rows; later rows keep their
+    /// stored height.
     pub fn fit_unwrapped_rows(&mut self) {
-        let mut rows: Vec<usize> = self.fit_rows.iter().copied().filter(|&r| r < self.rows).collect();
+        let mut rows: Vec<usize> = self
+            .fit_rows
+            .iter()
+            .copied()
+            .filter(|&r| r < self.rows && r < CALC_ODS_OPTIMAL_ROW_LIMIT)
+            .collect();
         rows.sort_unstable();
         for r in rows {
             let mut need = 0.0_f64;
@@ -3350,5 +3369,29 @@ mod row_fit_tests {
         assert!(!s.styles[0][0].wrap);
         s.fit_unwrapped_rows();
         assert_eq!(s.row_heights[0], 21.0);
+    }
+
+    #[test]
+    fn calcs_ods_optimal_height_import_stops_after_two_hundred_rows() {
+        // Measured on real-hampshire-public-review-additional-postcodes
+        // (#2922): its 249 optimal-height rows print 50 on each of the first
+        // four pages, then 44 and 5 rows. Fitting every row gives 50/50/50/
+        // 50/49; keeping the stored 15.76 pt (21 px) below row 200 gives
+        // Calc's 50/50/50/50/44/5. LibreOffice's ODS import refits only the
+        // first 200 rows on load, and the fixture
+        // tables/paginated-ods-optimal-height-long checks that measurement.
+        let mut s = SheetModel::new("S", 260, 2, 0);
+        s.fit_rows.extend(0..260);
+        for r in 0..260 {
+            s.row_heights[r] = 21.0;
+            s.data[r][0] = "x".into();
+        }
+        s.fit_unwrapped_rows();
+        for r in 0..200 {
+            assert_eq!(s.row_heights[r], calc_optimal_row_px(11.0), "row {r} is refitted");
+        }
+        for r in 200..260 {
+            assert_eq!(s.row_heights[r], 21.0, "row {r} keeps its stored height");
+        }
     }
 }
