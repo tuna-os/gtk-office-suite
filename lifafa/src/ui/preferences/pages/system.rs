@@ -177,6 +177,19 @@ impl SystemPage {
             });
         }
         preferences_group_1.add(&console_mode_row);
+        // Read and written here alone: the app looks at the
+        // file each time it would check or alert.
+        let updates_row = adw::SwitchRow::default();
+        updates_row.set_title(&i18n("Check for updates"));
+        updates_row.set_subtitle(&i18n(
+            "Asks the server this copy was installed from, once a day.",
+        ));
+        updates_row.set_visible(crate::desktop::updates::Install::detect().is_some());
+        updates_row.set_active(crate::config::update_checks_on());
+        updates_row.connect_active_notify(|row| {
+            crate::config::save_update_checks(row.is_active());
+        });
+        preferences_group_1.add(&updates_row);
         let action_row_2 = adw::ActionRow::default();
         action_row_2.set_title(&i18n("Export log"));
         action_row_2.set_subtitle(&i18n(

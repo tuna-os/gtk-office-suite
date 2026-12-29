@@ -86,6 +86,13 @@
 # `lifafa:` URIs and `--new-event` flags, and calendar_page opens the editor
 # pre-filled via desktop/new_event.rs (fork-only). Provider-neutral: upstream
 # could take the entry point.
+# The in-app updater (#3387). desktop/updates.rs: Install::detect passes its
+# answer through fork-only updates/lifafa.rs, so that only the Flatpak is
+# offered updates and never a build from Hylki's servers; its HTTP goes
+# through crate::http. app/updates.rs, app/updates/alert.rs and
+# desktop/updates/flatpak.rs: #[expect(deprecated)] where upstream has
+# #[allow], for the ratchet. desktop/updates/appimage.rs: sha1 0.11's hasher
+# is no io::Write.
 .github/workflows/build-appimage.yml
 .github/workflows/build-arm64.yml
 Cargo.lock
@@ -137,6 +144,8 @@ src/app/tray.rs
 src/app/tray/indicator.rs
 src/app/undo.rs
 src/app/unsubscribe.rs
+src/app/updates.rs
+src/app/updates/alert.rs
 src/app/uri_queue.rs
 src/app/window.rs
 src/app/workers.rs
@@ -191,6 +200,9 @@ src/desktop/power.rs
 src/desktop/session.rs
 src/desktop/single_instance.rs
 src/desktop/sound.rs
+src/desktop/updates.rs
+src/desktop/updates/appimage.rs
+src/desktop/updates/flatpak.rs
 src/mail.rs
 src/mail/flowed.rs
 src/mail/markdown/dom.rs
