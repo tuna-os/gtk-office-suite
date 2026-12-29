@@ -1,0 +1,1 @@
+- Tables: `.xlsx` wrapped rows that store a row height without `customHeight="1"` now include wrapped-line padding when refitted on open, matching unwrapped-row sizing and preventing cumulative vertical drift (#3120).
