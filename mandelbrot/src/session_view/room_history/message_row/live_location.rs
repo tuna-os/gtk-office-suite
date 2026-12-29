@@ -331,7 +331,7 @@ mod tests {
     };
 
     use super::{test_helpers::*, *};
-    use crate::session::room::timeline::filter::show_in_timeline;
+    use crate::session::show_in_timeline;
 
     #[test]
     fn status_waiting_live_and_ended_states() {

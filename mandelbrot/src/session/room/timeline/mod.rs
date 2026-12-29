@@ -27,14 +27,12 @@ mod timeline_diff_minimizer;
 mod timeline_item;
 mod virtual_item;
 
+use self::timeline_diff_minimizer::{TimelineDiff, TimelineDiffItemStore};
 pub(crate) use self::{
     event::*,
+    filter::show_in_timeline,
     timeline_item::{TimelineItem, TimelineItemExt, TimelineItemImpl},
     virtual_item::{VirtualItem, VirtualItemKind},
-};
-use self::{
-    filter::show_in_timeline,
-    timeline_diff_minimizer::{TimelineDiff, TimelineDiffItemStore},
 };
 use super::Room;
 use crate::{
