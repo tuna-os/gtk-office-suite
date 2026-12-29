@@ -938,12 +938,17 @@ impl Event {
     /// - `m.room.message`
     /// - `m.sticker`
     /// - `m.poll.start` and its unstable variant from MSC3381
+    /// - `m.beacon_info` and its unstable variant from MSC3672 (live
+    ///   locations), which can be redacted like any other message
     pub(crate) fn is_message_like(&self) -> bool {
         match self.item().content() {
             TimelineItemContent::MsgLike(msg_like) => {
                 matches!(
                     msg_like.kind,
-                    MsgLikeKind::Message(_) | MsgLikeKind::Sticker(_) | MsgLikeKind::Poll(_)
+                    MsgLikeKind::Message(_)
+                        | MsgLikeKind::Sticker(_)
+                        | MsgLikeKind::Poll(_)
+                        | MsgLikeKind::LiveLocation(_)
                 )
             }
             _ => false,

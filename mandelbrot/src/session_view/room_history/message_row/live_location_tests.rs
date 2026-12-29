@@ -142,6 +142,9 @@ async fn live_location_updates_to_newest_and_ends_on_stop() {
 
     let event = wait_for_event(&room, "$beacon_start").await;
     assert!(event.can_show_header());
+    // Message-like events get the remove action, so that moderators can redact
+    // the sender's free-text description.
+    assert!(event.is_message_like());
 
     let row = MessageRow::new();
     row.set_event(event);
