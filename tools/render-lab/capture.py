@@ -357,7 +357,7 @@ def app_argv(app, doc):
 # wrapped rows on open (fit_rows_to_content). Fixture:
 # tables/paginated-ods-optimal-height.
 # ukhsa is paged and in baseline-real.json. hampshire stays on the single
-# image: tried paged with the 200-row ODS refit limit
+# image: tried paged with Calc's ODS refit limit
 # (tables/paginated-ods-optimal-height-long), its Tier A verdict still fell
 # from green to amber in render-real run 52430465733.
 # norfolk stays on the single image: the 4 pages match Calc's 4, but row

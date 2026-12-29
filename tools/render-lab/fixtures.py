@@ -1260,9 +1260,9 @@ def tables(img=None):
     )
 
     # The same rows past Calc's import cutoff (#2922): LibreOffice refits
-    # only the first 200 optimal-height rows of an ODS sheet on load. The
-    # first 200 rows are 50 a page; rows 201-260 keep the stored 15.76 pt
-    # (21 px), 44 a page. Calc prints 50/50/50/50/44/16 over six A4 pages.
+    # only the first 201 optimal-height rows of an ODS sheet on load. Those
+    # are fitted, 50 a page; rows 202-260 keep the stored 15.76 pt (21 px),
+    # 44 a page. Calc prints 50/50/50/50/44/16 over six A4 pages.
     ods_path = os.path.join(d, "paginated-ods-optimal-height-long.ods")
     ods_rows = "".join(
         '<table:table-row table:style-name="ro1">'
@@ -1308,7 +1308,7 @@ def tables(img=None):
         "tables",
         "paginated-ods-optimal-height-long",
         ods_path,
-        "Calc refits optimal-height ODS rows only through row 200; rows 201-260 keep 15.76pt, so 50/50/50/50/44/16 rows over six A4 pages",
+        "Calc refits optimal-height ODS rows only through row 201; rows 202-260 keep 15.76pt, so 50/50/50/50/44/16 rows over six A4 pages",
     )
 
     wb, ws = book()

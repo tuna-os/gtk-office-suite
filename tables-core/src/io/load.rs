@@ -988,7 +988,7 @@ pub fn load_ods_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>), 
         // what it fits now: fit the one-line rows here, so a reader of the
         // model that opens no window (the page model, headless conversion)
         // sees the heights Calc prints with (#2922).
-        sheet.fit_unwrapped_rows();
+        sheet.fit_unwrapped_rows(|r| p.row_heights.contains_key(&r));
         sheet.protection = p.protection.clone();
         for (r, c, target) in &p.links {
             if *r < sheet.rows && *c < sheet.cols {
@@ -1585,13 +1585,36 @@ mod tests {
         assert_eq!(pages.iter().map(|p| p.row_end - p.row_start + 1).collect::<Vec<_>>(), [54, 54, 12]);
     }
 
-    /// #2922: Calc's ODS import refits only the first 200 optimal-height
-    /// rows, so the page model, which reads the loaded sheet, splits later
+    /// #2922: Calc's ODS import refits only the first 201 optimal-height
+    /// rows (by position), so the page model, which reads the loaded sheet, splits later
     /// rows at their stored 21 px: fewer to a page than the fitted ones
-    /// above. The rows past 200 are also left out of `fit_rows`, which the
+    /// above. The rows past 201 are also left out of `fit_rows`, which the
     /// grid fits on open.
     #[test]
     fn an_optimal_height_ods_keeps_its_stored_rows_past_the_refit_limit() {
+        let sh = load_optimal_rows(r#"style:row-height="15.76pt" "#);
+        let limit = 201;
+        assert!(sh.row_heights[..limit].iter().all(|&h| h == crate::sheet::CALC_STD_ROW_PX));
+        assert!(sh.row_heights[limit..].iter().all(|&h| (h - 15.76 * 96.0 / 72.0).abs() < 0.02), "stored 15.76 pt");
+        assert!(sh.fit_rows.iter().all(|&r| r < limit), "the grid must not refit the rest");
+        let pages = crate::paginate::pages(&sh);
+        let counts: Vec<usize> = pages.iter().map(|p| p.row_end - p.row_start + 1).collect();
+        // With every row fitted, 54 rows a page would give 54/54/54/54/44.
+        assert_eq!(counts, [54, 54, 54, 51, 44, 3], "rows 202 on keep their stored 21 px");
+    }
+
+    /// #2922: a row with no stored height has nothing to keep, and
+    /// LibreOffice fits it wherever it is in the sheet.
+    #[test]
+    fn an_optimal_height_ods_row_with_no_stored_height_is_fitted_past_the_refit_limit() {
+        let sh = load_optimal_rows("");
+        assert!(sh.row_heights.iter().all(|&h| h == crate::sheet::CALC_STD_ROW_PX));
+        assert!((0..260).all(|r| sh.fit_rows.contains(&r)), "the grid fits them all");
+    }
+
+    /// A 260-row ods of optimal-height rows, one short label each, whose row
+    /// style also carries `height` (an attribute, or nothing).
+    fn load_optimal_rows(height: &str) -> crate::sheet::SheetModel {
         use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("optimal-long.ods");
@@ -1602,7 +1625,7 @@ mod tests {
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.4">
 <office:automatic-styles>
-<style:style style:name="ro1" style:family="table-row"><style:table-row-properties style:row-height="15.76pt" style:use-optimal-row-height="true"/></style:style>
+<style:style style:name="ro1" style:family="table-row"><style:table-row-properties {height}style:use-optimal-row-height="true"/></style:style>
 </office:automatic-styles>
 <office:body><office:spreadsheet><table:table table:name="S"><table:table-column/>{rows}</table:table></office:spreadsheet></office:body></office:document-content>"#
         );
@@ -1615,16 +1638,8 @@ mod tests {
         zip.start_file("content.xml", stored).unwrap();
         zip.write_all(content.as_bytes()).unwrap();
         zip.finish().unwrap();
-        let (_engine, sheets) = load_ods_workbook(path.to_str().unwrap()).expect("the workbook opens");
-        let sh = &sheets[0];
-        let limit = crate::sheet::CALC_ODS_OPTIMAL_ROW_LIMIT;
-        assert!(sh.row_heights[..limit].iter().all(|&h| h == crate::sheet::CALC_STD_ROW_PX));
-        assert!(sh.row_heights[limit..].iter().all(|&h| (h - 15.76 * 96.0 / 72.0).abs() < 0.02), "stored 15.76 pt");
-        assert!(sh.fit_rows.iter().all(|&r| r < limit), "the grid must not refit the rest");
-        let pages = crate::paginate::pages(sh);
-        let counts: Vec<usize> = pages.iter().map(|p| p.row_end - p.row_start + 1).collect();
-        // With every row fitted, 54 rows a page would give 54/54/54/54/44.
-        assert_eq!(counts, [54, 54, 54, 51, 44, 3], "rows 201 on keep their stored 21 px");
+        let (_engine, mut sheets) = load_ods_workbook(path.to_str().unwrap()).expect("the workbook opens");
+        sheets.remove(0)
     }
 
     /// Calc's hidden caches of linked workbooks aren't this workbook's
