@@ -1547,6 +1547,32 @@ mod tests {
         }
     }
 
+    /// #2922: Calc's ODS import refits only the first 200 optimal-height
+    /// rows. The loader's `fit_unwrapped_rows` leaves the rest out of
+    /// `fit_rows`, so the grid's fit on open (this function, through
+    /// `attach_xlsx_sidecars`) keeps their stored height too, and the page
+    /// model, which runs after it, sees what Calc prints.
+    #[test]
+    fn rows_past_calcs_ods_refit_limit_keep_their_stored_height_on_open() {
+        let rows = tables_core::sheet::CALC_ODS_OPTIMAL_ROW_LIMIT + 60;
+        let mut sheet = SheetModel::new("S", rows, 1, 0);
+        sheet.default_font_family = "Arial".into();
+        sheet.default_font_size = 11.0;
+        for r in 0..rows {
+            sheet.data[r][0] = format!("Row {r}");
+            sheet.row_heights[r] = 21.0;
+            sheet.fit_rows.insert(r);
+        }
+        sheet.fit_unwrapped_rows();
+        fit_rows_to_content(&mut sheet);
+        for r in 0..tables_core::sheet::CALC_ODS_OPTIMAL_ROW_LIMIT {
+            assert!(sheet.row_heights[r] < 19.0, "row {r} is fitted: {}", sheet.row_heights[r]);
+        }
+        for r in tables_core::sheet::CALC_ODS_OPTIMAL_ROW_LIMIT..rows {
+            assert_eq!(sheet.row_heights[r], 21.0, "row {r} keeps its stored height");
+        }
+    }
+
     /// #3232: Calc fits a one-line optimal-height row by the font's size,
     /// whatever the face, and never under its 12.8 pt standard row. HMT's
     /// core tables put 9 pt Montserrat (drawn in Inter) in such rows and

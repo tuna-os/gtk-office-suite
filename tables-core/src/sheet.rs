@@ -77,8 +77,11 @@ pub const CALC_STD_ROW_PX: f64 = 0.178 * 96.0;
 /// 151-200, 201-244 and 245-249, i.e. 50 fitted rows a page and then the
 /// stored height (44 x 21 px = 924 px, against 50 x 18.4 px = 920 px); with
 /// every row fitted the page model gives 50/50/50/50/49 and 5 pages.
-/// The fixture tables/paginated-ods-optimal-height-long is there to confirm
-/// the cutoff; if it shows a different row, this constant changes.
+/// The fixture tables/paginated-ods-optimal-height-long (260 such rows)
+/// confirms the cutoff: LibreOffice 26.2 converting it to PDF prints 50/50/
+/// 50/50/44/16 rows, and the page model gives the same. The render-parity
+/// run on CI's 24.2 is the check for that version; if it shows a different
+/// row, this constant changes.
 pub const CALC_ODS_OPTIMAL_ROW_LIMIT: usize = 200;
 
 /// The height Calc fits an optimal-height row of one line of `size_pt`
@@ -2214,22 +2217,25 @@ impl SheetModel {
     /// the row, never under its standard row (`calc_optimal_row_px`). A
     /// row with a wrapped cell, or one whose text has a line break, needs
     /// the text measured, which only the grid's font stack can do, so it
-    /// is left for the grid to fit; so is
-    /// an empty row, which keeps its stored height, and a cell in a
-    /// multi-row merge, which shares its height across rows. `fit_rows`
-    /// is left as it is: the grid fits the same rows again on open and
-    /// gets the same height. Without this, every consumer that doesn't
-    /// open a window (the page model, headless conversion) sees the stored
-    /// height Calc wrote at its last fit, 15.76 pt on hampshire's 11 pt
-    /// rows where Calc fits 13.8 pt (#2922). Calc's ODS import only refits
-    /// the first `CALC_ODS_OPTIMAL_ROW_LIMIT` rows; later rows keep their
-    /// stored height.
+    /// is left in `fit_rows` for the grid to fit; so is an empty row,
+    /// which keeps its stored height, and a cell in a multi-row merge,
+    /// which shares its height across rows. The fitted rows stay in
+    /// `fit_rows` too: the grid fits them again on open and gets the same
+    /// height. Without this, every consumer that doesn't open a window (the
+    /// page model, headless conversion) sees the stored height Calc wrote
+    /// at its last fit, 15.76 pt on hampshire's 11 pt rows where Calc fits
+    /// 13.8 pt (#2922).
+    ///
+    /// Calc's ODS import only refits the first `CALC_ODS_OPTIMAL_ROW_LIMIT`
+    /// rows. Rows from there on keep their stored height, so they are
+    /// removed from `fit_rows` as well, or the grid would refit them.
     pub fn fit_unwrapped_rows(&mut self) {
+        self.fit_rows.retain(|&r| r < CALC_ODS_OPTIMAL_ROW_LIMIT);
         let mut rows: Vec<usize> = self
             .fit_rows
             .iter()
             .copied()
-            .filter(|&r| r < self.rows && r < CALC_ODS_OPTIMAL_ROW_LIMIT)
+            .filter(|&r| r < self.rows)
             .collect();
         rows.sort_unstable();
         for r in rows {
@@ -3393,5 +3399,9 @@ mod row_fit_tests {
         for r in 200..260 {
             assert_eq!(s.row_heights[r], 21.0, "row {r} keeps its stored height");
         }
+        // The grid fits whatever is left in `fit_rows` on open, so the rows
+        // Calc doesn't refit must not be left there.
+        assert!((0..200).all(|r| s.fit_rows.contains(&r)), "the grid still fits the first 200");
+        assert!((200..260).all(|r| !s.fit_rows.contains(&r)), "the grid must not refit the rest");
     }
 }

@@ -651,8 +651,8 @@
     "B": "green"
   },
   "tables/paginated-ods-optimal-height-long": {
-    "A": "amber",
-    "B": "amber"
+    "A": "green",
+    "B": "green"
   },
   "tables/pivot-crosstab": {
     "A": "green",
