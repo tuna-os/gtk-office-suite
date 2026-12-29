@@ -58,6 +58,8 @@ mod notification_count;
 mod permissions;
 #[cfg(test)]
 pub(crate) mod pinned_events_tests;
+#[cfg(test)]
+mod search_index_tests;
 mod timeline;
 mod typing_list;
 mod widgets;
