@@ -266,6 +266,17 @@ pub(super) fn opening_view() -> Option<crate::ui::sidebar::Sel> {
 /// A view asked for before the component was up (see `MAILTO_PENDING`).
 static VIEW_PENDING: std::sync::Mutex<Vec<StartView>> = std::sync::Mutex::new(Vec::new());
 
+/// Route a new-event request (`lifafa:new-event?...` or `--new-event`) to the
+/// app (#3284).
+pub(crate) fn queue_new_event(req: crate::desktop::new_event::NewEventRequest) {
+    send_or_park(&NEW_EVENT_PENDING, req, AppMsg::NewEventWith);
+}
+
+/// New-event requests that arrived before the component was up (see
+/// `MAILTO_PENDING`).
+static NEW_EVENT_PENDING: std::sync::Mutex<Vec<crate::desktop::new_event::NewEventRequest>> =
+    std::sync::Mutex::new(Vec::new());
+
 impl AppModel {
     /// The launcher's Contacts and Attachments actions, for a second launch
     /// (see `relay_to_primary`): raise the window on that view.
@@ -281,6 +292,20 @@ impl AppModel {
             });
             app.add_action(&action);
         }
+        let new_event =
+            gtk::gio::SimpleAction::new("new-event", Some(gtk::glib::VariantTy::STRING));
+        let win = self.window.clone();
+        let s = sender.clone();
+        new_event.connect_activate(move |_, param| {
+            let raw = param.and_then(|v| v.str()).unwrap_or("");
+            if let Some(req) = crate::desktop::new_event::NewEventRequest::parse_action(raw) {
+                crate::desktop::session::present_window(&win);
+                s.input(AppMsg::NewEventWith(req));
+            } else {
+                tracing::warn!("new-event action argument not understood");
+            }
+        });
+        app.add_action(&new_event);
     }
 
     /// The messages the router sends here (see `AppModel::route`).
@@ -397,6 +422,9 @@ impl AppModel {
         }
         for view in parked(&VIEW_PENDING).drain(..) {
             sender.input(view_msg(view));
+        }
+        for req in parked(&NEW_EVENT_PENDING).drain(..) {
+            sender.input(AppMsg::NewEventWith(req));
         }
     }
 }

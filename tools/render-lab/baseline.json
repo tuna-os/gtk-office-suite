@@ -546,8 +546,8 @@
     "C": "green"
   },
   "tables/column-strips": {
-    "A": "amber",
-    "B": "amber"
+    "A": "green",
+    "B": "green"
   },
   "tables/conditional": {
     "A": "green",
@@ -760,5 +760,9 @@
     "A": "amber",
     "B": "amber",
     "C": "amber"
+  },
+  "tables/wrapped-row-without-custom-height": {
+    "A": "green",
+    "B": "green"
   }
 }

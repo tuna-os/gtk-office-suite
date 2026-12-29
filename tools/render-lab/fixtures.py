@@ -988,6 +988,45 @@ def tables(img=None):
     )
 
     wb, ws = book()
+    # Reduced from real-fruit-and-vegetable-aid-scheme-annual-stats-2025
+    # (#3120): wrapped rows storing ht without customHeight="1" refitted on
+    # open without WRAP_ROW_PAD, leaving each 2-line row 3-4 px shorter
+    # than Calc's and causing cumulative vertical drift down the sheet.
+    ws.sheet_format.defaultRowHeight = 14.5
+    ws.column_dimensions["A"].width = 44.8
+    ws.column_dimensions["B"].width = 14.0
+    box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    wrap_rows = (
+        (2, "First wrapped section label stored with row height and no custom height flag"),
+        (4, "Second wrapped category entry stored with row height and no custom height flag"),
+        (6, "Third wrapped summary line stored with row height and no custom height flag"),
+    )
+    for r, label in (
+        (1, "Header Alpha"),
+        wrap_rows[0],
+        (3, "Single line Beta"),
+        wrap_rows[1],
+        (5, "Single line Gamma"),
+        wrap_rows[2],
+        (7, "Single line Delta"),
+        (8, "End Omega"),
+    ):
+        cell = ws.cell(r, 1, label)
+        cell.font = Font(name="Aptos Narrow", size=11)
+        cell.border = box
+        ws.cell(r, 2, r * 10).font = Font(name="Aptos Narrow", size=11)
+        ws.cell(r, 2).border = box
+    for r, _ in wrap_rows:
+        ws.cell(r, 1).alignment = Alignment(wrap_text=True, vertical="top")
+        ws.row_dimensions[r].height = 29
+    save(
+        wb,
+        "wrapped-row-without-custom-height",
+        "Wrapped rows 2/4/6 with ht=29 and no customHeight keep wrapped row padding so End Omega in A8 aligns with Calc",
+        post=lambda p: strip_custom_height(p, (2, 4, 6)),
+    )
+
+    wb, ws = book()
     # Reduced from real-ukhsa-government-procurement-card-gpc-transactio
     # (#2922): <pageSetup orientation="portrait"/> without paperSize
     # defaults to US Letter per ECMA-376, not A4, so row 43 spills onto

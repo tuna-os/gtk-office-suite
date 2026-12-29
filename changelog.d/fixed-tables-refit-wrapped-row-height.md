@@ -1,0 +1,1 @@
+- Tables: `.xlsx` wrapped rows that store a row height without `customHeight="1"` now include wrapped-line padding when refitted on open for fonts under 12 pt whose face line is shorter than Calc's, preventing cumulative vertical drift (#3120).

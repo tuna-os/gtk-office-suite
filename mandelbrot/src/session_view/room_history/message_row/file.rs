@@ -14,11 +14,13 @@ use crate::{
     spawn,
     utils::{
         LoadingState,
-        matrix::{FileMessageExt, MediaMessage, MessageCacheKey},
+        calendar_event::{self, CalendarEvent},
+        matrix::{FileMessageExt, MediaMessage, MessageCacheKey, open_data_in_default_app},
         media::{
             FrameDimensions,
             image::{ImageRequestPriority, ThumbnailDownloader, ThumbnailSettings},
         },
+        received_file,
     },
 };
 
@@ -45,6 +47,16 @@ mod imp {
     pub struct MessageFile {
         #[template_child]
         thumbnail: TemplateChild<gtk::Image>,
+        #[template_child]
+        calendar_card: TemplateChild<gtk::Box>,
+        #[template_child]
+        calendar_title: TemplateChild<gtk::Label>,
+        #[template_child]
+        calendar_when: TemplateChild<gtk::Label>,
+        #[template_child]
+        calendar_location: TemplateChild<gtk::Label>,
+        #[template_child]
+        file_row: TemplateChild<gtk::Box>,
         /// The filename of the file.
         #[property(get, set = Self::set_filename, explicit_notify, nullable)]
         filename: RefCell<Option<String>>,
@@ -66,6 +78,12 @@ mod imp {
         thumbnail_state: Cell<LoadingState>,
         /// The task loading the thumbnail, if any.
         thumbnail_task: RefCell<Option<glib::JoinHandle<()>>>,
+        /// The loading state of the calendar event.
+        calendar_state: Cell<LoadingState>,
+        /// The task loading the calendar event, if any.
+        calendar_task: RefCell<Option<glib::JoinHandle<()>>>,
+        /// The content of the calendar file that the card shows.
+        calendar_data: RefCell<Option<Vec<u8>>>,
     }
 
     #[glib::object_subclass]
@@ -76,6 +94,7 @@ mod imp {
 
         fn class_init(klass: &mut Self::Class) {
             Self::bind_template(klass);
+            Self::bind_template_callbacks(klass);
 
             klass.set_accessible_role(gtk::AccessibleRole::Group);
         }
@@ -95,6 +114,7 @@ mod imp {
     impl WidgetImpl for MessageFile {}
     impl BinImpl for MessageFile {}
 
+    #[gtk::template_callbacks]
     impl MessageFile {
         /// Set the filename of the file.
         fn set_filename(&self, filename: Option<String>) {
@@ -151,7 +171,7 @@ mod imp {
                 self.connect_room(room);
             }
 
-            self.update_thumbnail();
+            self.update_previews();
         }
 
         /// Listen to the changes in the given room and its session that decide
@@ -165,7 +185,7 @@ mod imp {
                 #[weak(rename_to = imp)]
                 self,
                 move |_| {
-                    imp.update_thumbnail();
+                    imp.update_previews();
                 }
             ));
             self.join_rule_handler.replace(Some(join_rule_handler));
@@ -176,7 +196,7 @@ mod imp {
                     #[weak(rename_to = imp)]
                     self,
                     move |_| {
-                        imp.update_thumbnail();
+                        imp.update_previews();
                     }
                 ));
             self.global_account_data_handler
@@ -185,18 +205,28 @@ mod imp {
             self.room.set(Some(room));
         }
 
-        /// Show or hide the thumbnail for the current state.
-        fn update_thumbnail(&self) {
-            let should_show = !self.compact.get()
+        /// Whether the previews of this file are allowed: it is not shown
+        /// compact, and the room shows media previews.
+        fn previews_allowed(&self) -> bool {
+            !self.compact.get()
                 && self.room.upgrade().is_some_and(|room| {
                     room.session().is_some_and(|session| {
                         session
                             .global_account_data()
                             .should_room_show_media_previews(&room)
                     })
-                });
+                })
+        }
 
-            if !should_show {
+        /// Show or hide the previews for the current state.
+        fn update_previews(&self) {
+            self.update_thumbnail();
+            self.update_calendar();
+        }
+
+        /// Show or hide the thumbnail for the current state.
+        fn update_thumbnail(&self) {
+            if !self.previews_allowed() {
                 self.reset_thumbnail();
             } else if self.thumbnail_state.get() == LoadingState::Initial {
                 // Only load the thumbnail if it was not loaded before.
@@ -264,6 +294,135 @@ mod imp {
             }
         }
 
+        /// Whether the file message is a calendar file that says it is small
+        /// enough to read. A message with no size is a normal file, because
+        /// the download cannot be bounded.
+        fn is_readable_calendar_file(&self) -> bool {
+            let file_message = self.file_message.borrow();
+            let Some(file_message) = file_message.as_ref() else {
+                return false;
+            };
+            let info = file_message.info.as_deref();
+            let filename = self.filename.borrow();
+
+            calendar_event::is_calendar_file(
+                info.and_then(|info| info.mimetype.as_deref()),
+                filename.as_deref().unwrap_or_default(),
+            ) && calendar_event::within_size_cap(info.and_then(|info| info.size).map(u64::from))
+        }
+
+        /// Show or hide the calendar event for the current state.
+        fn update_calendar(&self) {
+            if !self.previews_allowed() || !self.is_readable_calendar_file() {
+                self.reset_calendar();
+            } else if self.calendar_state.get() == LoadingState::Initial {
+                // Only load the file if it was not loaded before.
+                self.calendar_state.set(LoadingState::Loading);
+
+                let task = spawn!(
+                    glib::Priority::LOW,
+                    clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        async move {
+                            imp.load_calendar().await;
+                        }
+                    )
+                );
+                self.calendar_task.replace(Some(task));
+            }
+        }
+
+        /// Fetch the calendar file and show its event.
+        ///
+        /// If the file cannot be loaded or read, the normal file row stays.
+        async fn load_calendar(&self) {
+            let Some(client) = self
+                .room
+                .upgrade()
+                .and_then(|room| room.session())
+                .map(|session| session.client())
+            else {
+                return;
+            };
+            let Some(file_message) = self.file_message.borrow().clone() else {
+                return;
+            };
+
+            let data = match MediaMessage::from(file_message).into_content(&client).await {
+                Ok(data) => data,
+                Err(error) => {
+                    warn!("Could not load calendar file: {error}");
+                    self.calendar_state.set(LoadingState::Error);
+                    return;
+                }
+            };
+
+            // The size in the message is only what the sender claims, so the
+            // length of what came is checked too.
+            let event = if data.len() <= calendar_event::MAX_ICS_SIZE {
+                CalendarEvent::parse(&data)
+            } else {
+                None
+            };
+            let Some(event) = event else {
+                self.calendar_state.set(LoadingState::Error);
+                return;
+            };
+
+            let title = if event.summary.is_empty() {
+                self.filename.borrow().clone().unwrap_or_default()
+            } else {
+                event.summary.clone()
+            };
+            self.calendar_title.set_label(&title);
+            self.calendar_when.set_label(&event.when());
+            self.calendar_location.set_label(&event.location);
+            self.calendar_location
+                .set_visible(!event.location.is_empty());
+
+            self.calendar_data.replace(Some(data));
+            self.calendar_card.set_visible(true);
+            self.file_row.set_visible(false);
+            self.calendar_state.set(LoadingState::Ready);
+        }
+
+        /// Hand the calendar file to the calendar app, to add its event.
+        ///
+        /// The app asks the user what to do with it. Nothing is added or
+        /// answered from here.
+        #[template_callback]
+        fn add_to_calendar(&self) {
+            let Some(data) = self.calendar_data.borrow().clone() else {
+                return;
+            };
+            let filename = calendar_event::ics_file_name(&received_file::file_name(
+                self.filename.borrow().as_deref().unwrap_or_default(),
+            ));
+            let obj = self.obj().clone();
+
+            spawn!(async move {
+                open_data_in_default_app(&filename, &data, &obj).await;
+            });
+        }
+
+        /// Show the file row again and stop loading the calendar event.
+        fn reset_calendar(&self) {
+            if let Some(task) = self.calendar_task.take() {
+                task.abort();
+            }
+
+            self.calendar_state.set(LoadingState::Initial);
+            self.calendar_data.take();
+
+            if let Some(card) = self.calendar_card.try_get() {
+                card.set_visible(false);
+            }
+            if let Some(file_row) = self.file_row.try_get() {
+                file_row.set_visible(true);
+            }
+        }
+
         /// Remove the thumbnail and stop loading it.
         fn reset_thumbnail(&self) {
             if let Some(task) = self.thumbnail_task.take() {
@@ -281,6 +440,7 @@ mod imp {
         /// Reset the state of this widget.
         fn clear(&self) {
             self.reset_thumbnail();
+            self.reset_calendar();
 
             if let Some(room) = self.room.upgrade() {
                 if let Some(handler) = self.join_rule_handler.take() {

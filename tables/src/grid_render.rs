@@ -496,6 +496,31 @@ fn wrapped_row_need(lines: i32, face_line_px: f64) -> f64 {
     lines.max(1) as f64 * face_line_px
 }
 
+/// The height `lines` Pango-broken wrapped lines need in a refit row (an xlsx
+/// row with `ht` but no `customHeight`): `lines` x the face's line height, plus
+/// `WRAP_ROW_PAD` when the font is under 12 pt and its line is shorter than
+/// Calc's (fails `line_matches_calc`). At 12 pt and above, `face_line_px`
+/// (18.4 px for Liberation Sans 12) already clears Calc's wrapped line pitch
+/// (`menb` rows 3-5, `schedule-of-musts` row 11), whereas 11 pt faces
+/// (`fruit-and-vegetable` row 24 in DejaVu Sans 11) fall 3-4 px short.
+/// Calc's second-line wrap (`calc_fit_needs_second_line`) takes
+/// `wrapped_row_need(2, face)` with no pad, matching `fit_rows_to_content`.
+/// `None` when the layout's face has no metrics, which leaves the row as it is.
+fn refit_wrapped_need(layout: &pango::Layout, lines: i32) -> Option<f64> {
+    let face = face_line_px(layout)?;
+    let (_, size_pt, dpi) = layout_line_metrics(layout)?;
+    Some(padded_wrapped_need(lines, face, size_pt, dpi))
+}
+
+fn padded_wrapped_need(lines: i32, face_line_px: f64, size_pt: f64, dpi: f64) -> f64 {
+    let pad = if size_pt < 12.0 && !line_matches_calc(face_line_px, size_pt, dpi) {
+        WRAP_ROW_PAD
+    } else {
+        0.0
+    };
+    wrapped_row_need(lines, face_line_px) + pad
+}
+
 /// Calc sizes a wrapped cell's row from its text at a font rounded up to
 /// whole pixels, plus its cell margins, though it draws the text at the true
 /// size: a heading that fits on one line can still get a two-line row
@@ -703,11 +728,14 @@ fn refit_row_px(cr: &Context, sheet: &SheetModel, r: usize) -> f64 {
         };
         let text = sheet.formats[r][c].format(sheet.cell(r, c));
         let layout = cell_layout(cr, sheet, r, c, &text, width, None);
-        let Some(face) = face_line_px(&layout) else { continue };
         if calc_fit_needs_second_line(&layout, width) {
-            need = need.max(wrapped_row_need(2, face));
+            if let Some(face) = face_line_px(&layout) {
+                need = need.max(wrapped_row_need(2, face));
+            }
         } else if layout.line_count() > 1 {
-            need = need.max(wrapped_row_need(layout.line_count(), face));
+            if let Some(wrapped) = refit_wrapped_need(&layout, layout.line_count()) {
+                need = need.max(wrapped);
+            }
         }
     }
     // Whole pixels, as Calc draws a row on screen: a fractional height
@@ -1506,6 +1534,112 @@ mod tests {
         assert_eq!(sheet.row_heights[0], 20.0, "15.0 pt, Calc's height for Arial 12");
         assert_eq!(sheet.row_heights[1], 19.0);
         assert!(sheet.refit_rows.is_empty(), "fitted once");
+    }
+
+    /// A one-cell sheet whose row is refitted on open: wrapped text in
+    /// `family` 11 pt, in a column `col_w` wide, the row stored at 19 px.
+    fn refit_sheet(text: &str, family: &str, col_w: f64) -> SheetModel {
+        let mut sheet = SheetModel::new("S", 1, 1, 0);
+        sheet.set_col_width(0, col_w);
+        sheet.default_font_size = 11.0;
+        sheet.data[0][0] = text.into();
+        sheet.styles[0][0].font_family = Some(family.into());
+        sheet.styles[0][0].font_size = Some(11.0);
+        sheet.styles[0][0].wrap = true;
+        sheet.row_heights[0] = 19.0;
+        sheet.refit_rows.insert(0);
+        sheet
+    }
+
+    fn measuring_context() -> Context {
+        let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        suite_common::use_ui_font_rendering(&cr);
+        cr
+    }
+
+    /// The row height Calc gives `lines` Pango-broken wrapped lines of the face
+    /// the cell resolves to: padded by `WRAP_ROW_PAD` only under 12 pt when
+    /// that face's line is shorter than Calc's.
+    fn expected_refit_px(sheet: &SheetModel, text: &str, lines: i32) -> f64 {
+        let layout = super::cell_layout(&measuring_context(), sheet, 0, 0, text, sheet.col_width(0), None);
+        let face = super::face_line_px(&layout).expect("face metrics");
+        let (_, size_pt, dpi) = super::layout_line_metrics(&layout).expect("line metrics");
+        super::padded_wrapped_need(lines, face, size_pt, dpi).max(19.0).round()
+    }
+
+    /// The pad a refit wrapped row gets, which no installed font is needed to
+    /// check: 11 pt pads only when `line_matches_calc` is false (`fruit-and-vegetable`
+    /// row 24), while 12 pt stays unpadded (`menb` rows 3-5 at 2 lines,
+    /// `schedule-of-musts` row 11 at 3 lines) even when `line_matches_calc` is false.
+    #[test]
+    fn a_refit_wrapped_need_is_padded_only_for_a_short_face() {
+        assert_eq!(super::padded_wrapped_need(2, 18.0, 11.0, 96.0), 36.0);
+        assert_eq!(super::padded_wrapped_need(2, 17.0, 11.0, 96.0), 37.0);
+        assert_eq!(super::padded_wrapped_need(3, 17.0, 11.0, 96.0), 54.0);
+        // Regressed 12 pt Arial cases (Liberation Sans 12 face_line_px = 18.3984375 px):
+        assert_eq!(super::padded_wrapped_need(2, 18.3984375, 12.0, 96.0).round(), 37.0);
+        assert_eq!(super::padded_wrapped_need(3, 18.3984375, 12.0, 96.0).round(), 55.0);
+    }
+
+    /// An xlsx refit row (`ht` without `customHeight`) holding a paragraph
+    /// with a line break is as tall as Calc's wrapped rows, padded like them
+    /// (fit_rows_to_content's grown rows) instead of 3-4 px short.
+    #[test]
+    fn a_refit_row_with_a_line_break_gets_the_wrapped_row_height() {
+        let text = "first line\nsecond line";
+        for family in ["Liberation Sans", "DejaVu Sans", "Carlito"] {
+            let mut sheet = refit_sheet(text, family, 200.0);
+            let expected = expected_refit_px(&sheet, text, 2);
+            fit_rows_to_content(&mut sheet);
+            assert_eq!(sheet.row_heights[0], expected, "{family}");
+            assert!(sheet.refit_rows.is_empty(), "fitted once");
+        }
+    }
+
+    /// A refit row holding one paragraph that Pango fits on one line in a
+    /// column Calc's whole-pixel font measure overfills, so Calc wraps it to
+    /// two: unpadded (`wrapped_row_need(2, face)`), matching
+    /// `fit_rows_to_content`'s Calc-second-line branch.
+    #[test]
+    fn a_refit_row_calc_wraps_to_a_second_line_gets_the_wrapped_row_height() {
+        let text = "Quantity of fresh fruit and vegetables marketed";
+        for family in ["Liberation Sans", "DejaVu Sans", "Carlito"] {
+            let wide = refit_sheet(text, family, 10_000.0);
+            let layout = super::cell_layout(&measuring_context(), &wide, 0, 0, text, 10_000.0, None);
+            // The widest the column can be and still have Pango fit one line.
+            let col_w = layout.pixel_size().0 as f64 + super::CELL_PAD_LEFT + super::CELL_PAD_RIGHT;
+            let mut sheet = refit_sheet(text, family, col_w);
+            assert_eq!(sheet.col_width(0), col_w, "{family}: the column is not clamped");
+            let layout = super::cell_layout(&measuring_context(), &sheet, 0, 0, text, col_w, None);
+            assert_eq!(layout.line_count(), 1, "{family}: Pango fits one line");
+            assert!(super::calc_fit_needs_second_line(&layout, col_w), "{family}: Calc wraps it");
+            let face = super::face_line_px(&layout).expect("face metrics");
+            let expected = super::wrapped_row_need(2, face).max(19.0).round();
+            fit_rows_to_content(&mut sheet);
+            assert_eq!(sheet.row_heights[0], expected, "{family}");
+        }
+    }
+
+    /// Regression pins from run 52468270468 (`menb` rows 3-5, 2-line Arial 12;
+    /// `schedule-of-musts` row 11, 3-line Arial 12): at 12 pt, Calc's wrapped
+    /// line pitch stays at 17 px/line so `face_line_px` (18.4 px) already clears
+    /// it without `WRAP_ROW_PAD` (37 px and 55 px, not 40 px and 58 px).
+    #[test]
+    fn a_12pt_refit_row_keeps_its_unpadded_wrapped_height() {
+        for (lines, text) in [
+            (2, "line one\nline two"),
+            (3, "line one\nline two\nline three"),
+        ] {
+            let mut sheet = refit_sheet(text, "Arial", 200.0);
+            sheet.default_font_size = 12.0;
+            sheet.styles[0][0].font_size = Some(12.0);
+            let layout = super::cell_layout(&measuring_context(), &sheet, 0, 0, text, 200.0, None);
+            let face = super::face_line_px(&layout).expect("face metrics");
+            let expected = super::wrapped_row_need(lines, face).max(19.0).round();
+            fit_rows_to_content(&mut sheet);
+            assert_eq!(sheet.row_heights[0], expected, "Arial 12 {lines} lines");
+        }
     }
 
     /// An optimal-height row is fitted once, on open: a height set by hand
