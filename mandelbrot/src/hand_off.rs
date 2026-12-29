@@ -141,15 +141,12 @@ pub(crate) fn open_user<R>(
     select_room: impl FnOnce(R),
     show_profile: impl FnOnce(),
 ) -> bool {
-    match direct_chat {
-        Some(room) => {
-            select_room(room);
-            true
-        }
-        None => {
-            show_profile();
-            false
-        }
+    if let Some(room) = direct_chat {
+        select_room(room);
+        true
+    } else {
+        show_profile();
+        false
     }
 }
 
