@@ -9,7 +9,7 @@ use ruma::MilliSecondsSinceUnixEpoch;
 use serde_json::Value as JsonValue;
 
 use super::{
-    ContentFormat, MessageContent, MessageRow,
+    ContentFormat, MessageContent,
     live_location::test_helpers::{
         MockHomeserver, beacon_event, beacon_info_event, create_test_client, test_room_id,
     },
@@ -68,6 +68,22 @@ async fn load_room(homeserver: MockHomeserver) -> (Session, Room) {
 fn find_event(room: &Room, event_id: &str) -> Option<Event> {
     room.live_timeline()
         .event_by_identifier(&TimelineEventItemId::EventId(event_id.try_into().unwrap()))
+}
+
+/// Present `event` in a `MessageContent` that follows the changes of the event,
+/// as `MessageRow` does.
+///
+/// `MessageRow` is not used here, because its timestamp needs the running
+/// `Application`, which a unit test does not have.
+fn natural_content(event: &Event) -> MessageContent {
+    let content = MessageContent::new();
+    content.update_for_event(event);
+    event.connect_item_changed(glib::clone!(
+        #[weak]
+        content,
+        move |event| content.update_for_event(event)
+    ));
+    content
 }
 
 fn find_message_location(widget: &impl IsA<gtk::Widget>) -> Option<MessageLocation> {
@@ -146,9 +162,8 @@ async fn live_location_updates_to_newest_and_ends_on_stop() {
     // the sender's free-text description.
     assert!(event.is_message_like());
 
-    let row = MessageRow::new();
-    row.set_event(event);
-    let location = find_message_location(&row).expect("row should render MessageLocation");
+    let content = natural_content(&event);
+    let location = find_message_location(&content).expect("content should render MessageLocation");
     assert!(location.is_live_active());
     assert!(!location.location_viewer().get_visible());
     assert_eq!(
@@ -266,9 +281,8 @@ async fn live_location_transitions_to_ended_on_timeout() {
     .await;
 
     let event = wait_for_event(&room, "$beacon_short").await;
-    let row = MessageRow::new();
-    row.set_event(event);
-    let location = find_message_location(&row).expect("row should render MessageLocation");
+    let content = natural_content(&event);
+    let location = find_message_location(&content).expect("content should render MessageLocation");
 
     wait_until("map transitions to ended state after timeout", || {
         location.is_ended()
