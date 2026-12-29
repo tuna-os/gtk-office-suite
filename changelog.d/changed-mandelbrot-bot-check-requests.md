@@ -1,0 +1,1 @@
+- Mandelbrot: with many bridged chats, starting the app no longer sends thousands of profile requests to the homeserver. Whether a chat is with a bridge bot is now remembered for a week (#3505).

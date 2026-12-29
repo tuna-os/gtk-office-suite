@@ -12,6 +12,7 @@ use ruma::{api::error::ErrorKind, presence::PresenceState};
 use tokio::task::AbortHandle;
 use tracing::{debug, error};
 
+mod bridge_bot_flags;
 // TODO: Remove the allow when the call UI is mounted in the room view and
 // uses the join/leave API.
 pub(crate) mod bridges;
@@ -40,6 +41,7 @@ mod user;
 mod user_sessions_list;
 mod verification;
 
+use self::bridge_bot_flags::BridgeBotFlags;
 #[cfg(test)]
 pub(crate) use self::notifications::SessionBus;
 #[cfg(test)]
@@ -205,6 +207,8 @@ mod imp {
         pub(super) bridge_state_follower: RefCell<Option<super::sync::AbortOnDrop>>,
         /// The cache for remote data.
         remote_cache: OnceCell<RemoteCache>,
+        /// The bridge bot flags of the members of direct chats.
+        pub(super) bridge_bot_flags: Arc<BridgeBotFlags>,
         /// The previews of links that the homeserver made.
         pub(super) url_previews: UrlPreviews,
         pub(super) session_changes_handle: RefCell<Option<AbortHandle>>,
@@ -491,6 +495,11 @@ impl Session {
             .bridges
             .get_or_init(|| BridgeManager::new(self))
             .clone()
+    }
+
+    /// The bridge bot flags of the members of direct chats.
+    fn bridge_bot_flags(&self) -> Arc<BridgeBotFlags> {
+        self.imp().bridge_bot_flags.clone()
     }
 
     /// The cache for remote data.
