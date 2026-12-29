@@ -1427,21 +1427,41 @@ mod tests {
     }
 
     /// Impress sets 14 pt Arial (18.67 px at 96 DPI) cell lines 21 px
-    /// apart, not the font's 20.86 (#3403). Drawn at 4x, that is 84 px.
+    /// apart, not the font's 20.86 (#3403). Drawn at 4x, that is 84 px. On
+    /// a 13.33-inch file (the tall slide) the model's type is three
+    /// quarters of the file's and so is the file's pixel: 21 of them are
+    /// 63 px, where the model's own pixel would give 64.
     #[test]
     fn a_14pt_table_cells_line_is_21_px_at_96_dpi() {
+        use decks_core::engine::text_body::FileTextFactor;
         if !font_installed("Liberation Sans") {
             eprintln!("skipping: Liberation Sans not installed");
             return;
         }
-        let mut d = pango::FontDescription::from_string("Liberation Sans");
-        d.set_absolute_size(56.0 / 3.0 * pango::SCALE as f64);
-        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
-        let text = ["x"; 21].join("\n");
-        let mut sized = runs(&text);
-        sized[0].style.font_size_hp = Some(28);
-        let height = text_body_height(&ctx(), &text, &sized, &body, 2000.0, 4.0, &d);
-        assert!((height / 21.0 - 84.0).abs() < 0.05, "a line is {} px", height / 21.0);
+        for (type_size, half_points, want) in [(None, 28, 84.0), (Some(750), 21, 63.0)] {
+            let mut d = pango::FontDescription::from_string("Liberation Sans");
+            d.set_absolute_size(56.0 / 3.0 * pango::SCALE as f64);
+            let body = TextBody {
+                insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
+                text_factor: FileTextFactor { type_size, stretch: None },
+                ..Default::default()
+            };
+            let text = ["x"; 21].join("\n");
+            let mut sized = runs(&text);
+            sized[0].style.font_size_hp = Some(half_points);
+            let height = text_body_height(&ctx(), &text, &sized, &body, 2000.0, 4.0, &d);
+            assert!((height / 21.0 - want).abs() < 0.05, "{type_size:?}: a line is {} px", height / 21.0);
+        }
+    }
+
+    /// A cell's line is only ever rounded up, by half a pixel at most: 18 pt
+    /// Carlito keeps its 29.3 px, which Impress draws no shorter (#3403).
+    #[test]
+    fn a_cells_line_is_never_rounded_down() {
+        for (height, pixel, want) in [(20.86, 1.0, 21.0), (45.6, 1.0, 46.0), (29.3, 1.0, 29.3), (62.56, 3.0, 63.0), (20.86, 0.0, 20.86)] {
+            let got = cell_line(height, pixel);
+            assert!((got - want).abs() < 1e-9, "{height} at {pixel}: {got}");
+        }
     }
 
     fn font_installed(family: &str) -> bool {
