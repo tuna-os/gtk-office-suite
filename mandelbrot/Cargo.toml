@@ -128,7 +128,7 @@ default-features = false
 features = [
     "automatic-room-key-forwarding",
     "e2e-encryption",
-    # The encrypted on-disk message search index (#3262).
+    # The message search index, kept in memory (#3262).
     "experimental-search",
     # Olm-encrypted custom to-device events, used for MatrixRTC media keys.
     "experimental-send-custom-to-device",

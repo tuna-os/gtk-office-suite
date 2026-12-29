@@ -104,6 +104,9 @@ a `tokens` file holding the session's access tokens. Both live in the session's 
 for the Flatpak, `~/.var/app/org.tunaos.mandelbrot/data/fractal/<session>/`. Your account password
 is used to log in and is not stored.
 
+Messages this device receives are also indexed for search. The index holds decrypted text, so it is
+kept in memory only: Mandelbrot does not write it to disk, and it is gone when the app quits.
+
 The secret storage is only as strong as what unlocks it. As the [README](../README.md#security-best-practices)
 says: use a strong password for your keyring or user session, and lock your screen when you step
 away.

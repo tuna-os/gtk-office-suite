@@ -188,8 +188,6 @@ pub(crate) async fn client_with_stored_session(
     let has_refresh_token = tokens.refresh_token.is_some();
     let data_path = session.data_path();
     let cache_path = session.cache_path();
-    // In the data directory, so that deleting the session removes it.
-    let search_index_path = data_path.join("search-index");
 
     let StoredSession {
         homeserver,
@@ -222,11 +220,9 @@ pub(crate) async fn client_with_stored_session(
     let mut client_builder = Client::builder()
         .homeserver_url(homeserver)
         .sqlite_store_with_cache_path(data_path, cache_path, Some(&passphrase))
-        // The index holds decrypted text, so it is encrypted like the stores.
-        .search_index_store(SearchIndexStoreKind::EncryptedDirectory(
-            search_index_path,
-            passphrase.to_string(),
-        ))
+        // Never keep the index on disk: the SDK uses the room ID as its path
+        // unchecked, so a homeserver could reach, and delete, other folders.
+        .search_index_store(SearchIndexStoreKind::InMemory)
         // force_auth option to solve an issue with some servers configuration to require
         // auth for profiles:
         // https://gitlab.gnome.org/World/fractal/-/issues/934

@@ -11,7 +11,7 @@ use matrix_sdk::{
     config::SyncSettings, store::RoomLoadSettings,
 };
 use matrix_sdk_ui::timeline::TimelineEventItemId;
-use ruma::{EventId, RoomId, event_id, owned_device_id, owned_user_id, room_id};
+use ruma::{EventId, OwnedRoomId, RoomId, event_id, owned_device_id, owned_user_id, room_id};
 use serde_json::{Value as JsonValue, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -42,6 +42,8 @@ struct ServerState {
     sent: Vec<JsonValue>,
     /// The text of a message of Alice that the next sync delivers.
     incoming: Option<String>,
+    /// The ID that the homeserver gives the room, if not [`test_room_id()`].
+    room_id: Option<OwnedRoomId>,
 }
 
 /// The homeserver, that other clients can use too.
@@ -92,9 +94,11 @@ impl Server {
                 ),
                 self.state_event("m.room.pinned_events", "", &json!({ "pinned": pinned })),
             ];
+            let room_id = self.0.lock().unwrap().room_id.clone();
+            let room_id = room_id.unwrap_or_else(|| test_room_id().to_owned());
             return Some(json!({
                 "next_batch": syncs.to_string(),
-                "rooms": { "join": { test_room_id().as_str(): {
+                "rooms": { "join": { room_id.as_str(): {
                     "state": { "events": events },
                     "timeline": { "events": Vec::from_iter(timeline) },
                 } } },
@@ -226,6 +230,11 @@ impl Server {
     /// Deliver a message of Alice with the given text in the next sync.
     pub(crate) fn receive(&self, body: &str) {
         self.0.lock().unwrap().incoming = Some(body.to_owned());
+    }
+
+    /// Give the room another ID in the next syncs.
+    pub(crate) fn set_room_id(&self, room_id: &RoomId) {
+        self.0.lock().unwrap().room_id = Some(room_id.to_owned());
     }
 
     /// The content of the messages that were sent by our own user.
