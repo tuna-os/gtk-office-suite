@@ -11,7 +11,10 @@ use matrix_sdk::{
     room::edit::EditedContent,
 };
 use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource};
-use ruma::events::room::message::RoomMessageEventContentWithoutRelation;
+use ruma::events::{
+    Mentions,
+    room::message::{RoomMessageEventContentWithoutRelation, TextMessageEventContent},
+};
 use tracing::error;
 
 use super::composer_state::RelationInfo;
@@ -95,10 +98,15 @@ pub(super) async fn send_attachment(
     mime: mime::Mime,
     info: AttachmentInfo,
     thumbnail: Option<Thumbnail>,
+    caption: Option<TextMessageEventContent>,
 ) -> Result<(), ()> {
     let config = AttachmentConfig {
         info: Some(info),
         thumbnail,
+        // Like for text messages, always set the mentions with a caption, to
+        // avoid triggering legacy push rules.
+        mentions: caption.as_ref().map(|_| Mentions::new()),
+        caption,
         ..Default::default()
     };
 

@@ -7,13 +7,19 @@ use adw::{prelude::*, subclass::prelude::*};
 use futures_util::{StreamExt, future, lock::Mutex, pin_mut};
 use gettextrs::{gettext, pgettext};
 use gtk::{gdk, gio, glib, glib::clone};
-use mandelbrot_bridges::gate::{FeatureGate, TextLength};
+use mandelbrot_bridges::{
+    gate::{CaptionLimit, FeatureGate, TextLength},
+    room::RoomFeatures,
+};
 use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo, Thumbnail};
 use matrix_sdk_ui::timeline::{AttachmentSource, TimelineEventItemId, TimelineItemContent};
 use ruma::events::{
     AnyMessageLikeEventContent, Mentions,
     room::{
-        message::{LocationMessageEventContent, MessageType, RoomMessageEventContent},
+        message::{
+            FormattedBody, LocationMessageEventContent, MessageType, RoomMessageEventContent,
+            TextMessageEventContent,
+        },
         tombstone::RoomTombstoneEventContent,
     },
 };
@@ -1211,31 +1217,14 @@ mod imp {
                 MessageType::Notice(message) => message.formatted.as_ref(),
                 _ => None,
             };
-            let drops_formatting = formatted.is_some_and(|formatted| {
-                !features
-                    .as_ref()
-                    .unsupported_formatting(&formatted.body)
-                    .is_empty()
-            });
+            let drops_formatting = drops_formatting(features.as_ref(), formatted);
 
             let related_to = composer_state.related_to();
             let is_edit = matches!(related_to, Some(RelationInfo::Edit(_)));
             let result = outgoing_content::send_message(&timeline, content, related_to).await;
             let has_new_message = result.is_ok() && !is_edit;
             if result.is_ok() && drops_formatting {
-                let network = room
-                    .bridge()
-                    .map(|bridge| bridge.network_name())
-                    .unwrap_or_default();
-                toast!(
-                    self.obj(),
-                    crate::gettext_f(
-                        // Translators: Do NOT translate the content between '{' and '}', this
-                        // is a variable name.
-                        "Some formatting won’t show on {network}",
-                        &[("network", &network)],
-                    )
-                );
+                self.toast_dropped_formatting(&room);
             }
             if let Err(failure) = result {
                 let message = match failure {
@@ -1445,6 +1434,24 @@ mod imp {
             toast!(self.obj(), msg);
         }
 
+        /// Say that the bridged network of `room` does not show some of the
+        /// formatting that was just sent.
+        fn toast_dropped_formatting(&self, room: &Room) {
+            let network = room
+                .bridge()
+                .map(|bridge| bridge.network_name())
+                .unwrap_or_default();
+            toast!(
+                self.obj(),
+                crate::gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}', this
+                    // is a variable name.
+                    "Some formatting won’t show on {network}",
+                    &[("network", &network)],
+                )
+            );
+        }
+
         /// Send the attachment with the given data to the given timeline.
         ///
         /// Use this when the attachment was made for a timeline and the
@@ -1457,6 +1464,7 @@ mod imp {
             mime: mime::Mime,
             info: AttachmentInfo,
             thumbnail: Option<Thumbnail>,
+            caption: Option<String>,
         ) {
             // Check the file against what the bridged network accepts (#2581).
             if let Some(message) = bridge_file_rejection(timeline, &source, &mime, &info) {
@@ -1464,10 +1472,28 @@ mod imp {
                 return;
             }
 
+            let caption = caption.map(|caption| {
+                if self.markdown_enabled.get() {
+                    TextMessageEventContent::markdown(caption)
+                } else {
+                    TextMessageEventContent::plain(caption)
+                }
+            });
+            // Say if the network drops formatting of the caption, like for a
+            // text message.
+            let room = timeline.room();
+            let formatted = caption
+                .as_ref()
+                .and_then(|caption| caption.formatted.as_ref());
+            let drops_formatting = drops_formatting(room.bridge_features().as_ref(), formatted);
+
             let result =
-                outgoing_content::send_attachment(timeline, source, mime, info, thumbnail).await;
+                outgoing_content::send_attachment(timeline, source, mime, info, thumbnail, caption)
+                    .await;
             if result.is_err() {
                 toast!(self.obj(), gettext("Could not send file"));
+            } else if drops_formatting {
+                self.toast_dropped_formatting(&room);
             }
 
             self.emit_message_sent(timeline, result.is_ok());
@@ -1612,7 +1638,7 @@ mod imp {
                 .parse()
                 .expect("audio/ogg should be a valid MIME type");
 
-            self.send_attachment_to(&timeline, source, mime, info, None)
+            self.send_attachment_to(&timeline, source, mime, info, None, None)
                 .await;
         }
 
@@ -1628,6 +1654,7 @@ mod imp {
             let obj = self.obj();
             let filename = filename_for_mime(Some(mime::IMAGE_PNG.as_ref()), None);
             let dialog = AttachmentDialog::new(&filename);
+            dialog.enable_caption(caption_limit(timeline, &mime::IMAGE_PNG));
             dialog.set_image(&image);
 
             if dialog.response_future(&*obj).await != gtk::ResponseType::Ok {
@@ -1647,7 +1674,8 @@ mod imp {
                 bytes: bytes.to_vec(),
                 filename,
             };
-            self.send_attachment_to(timeline, source, mime::IMAGE_PNG, info, thumbnail)
+            let caption = dialog.caption();
+            self.send_attachment_to(timeline, source, mime::IMAGE_PNG, info, thumbnail, caption)
                 .await;
         }
 
@@ -1756,6 +1784,7 @@ mod imp {
 
             // Show the dialog as loading.
             let dialog = AttachmentDialog::new(&file_info.filename);
+            dialog.enable_caption(caption_limit(timeline, &file_info.mime));
             let response_fut = dialog.response_future(&*obj);
             pin_mut!(response_fut);
 
@@ -1793,7 +1822,9 @@ mod imp {
                     .map(|(preview, _)| preview.thumbnail)
             });
 
-            self.send_attachment_to(timeline, path.into(), file_info.mime, info, thumbnail)
+            let source = path.into();
+            let caption = dialog.caption();
+            self.send_attachment_to(timeline, source, file_info.mime, info, thumbnail, caption)
                 .await;
         }
 
@@ -2089,6 +2120,25 @@ impl MessageToolbar {
             ),
         )
     }
+}
+
+/// Whether the bridged network with these features drops some of the
+/// formatting.
+fn drops_formatting(features: Option<&RoomFeatures>, formatted: Option<&FormattedBody>) -> bool {
+    formatted.is_some_and(|formatted| !features.unsupported_formatting(&formatted.body).is_empty())
+}
+
+/// The caption that the bridged network of `timeline`'s room accepts with a
+/// file of the given type.
+fn caption_limit(timeline: &Timeline, mime: &mime::Mime) -> CaptionLimit {
+    let msgtype = match mime.type_() {
+        mime::IMAGE => "m.image",
+        mime::VIDEO => "m.video",
+        mime::AUDIO => "m.audio",
+        _ => "m.file",
+    };
+    let features = timeline.room().bridge_features();
+    features.as_ref().caption_limit(msgtype)
 }
 
 /// Why the bridged network would not accept a file of this width, height or

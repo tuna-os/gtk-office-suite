@@ -1,6 +1,7 @@
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, gio, glib, glib::clone};
+use mandelbrot_bridges::gate::CaptionLimit;
 
 use crate::{
     components::MediaContentViewer,
@@ -24,6 +25,11 @@ mod imp {
         pub(super) send_button: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) media: TemplateChild<MediaContentViewer>,
+        #[template_child]
+        pub(super) caption_list: TemplateChild<gtk::ListBox>,
+        /// The text to send with the attachment.
+        #[template_child]
+        pub(super) caption_row: TemplateChild<adw::EntryRow>,
         /// The options for the preview of a document.
         #[template_child]
         pub(super) document_preview_list: TemplateChild<gtk::ListBox>,
@@ -80,7 +86,17 @@ mod imp {
         /// Set whether this dialog is loading.
         fn set_loading(&self, loading: bool) {
             self.send_button.set_sensitive(!loading);
-            self.grab_focus();
+
+            // Someone writing a caption must not have the focus moved to the
+            // Send button, or their next key press sends half of it.
+            let is_writing_caption = self
+                .obj()
+                .root()
+                .and_then(|root| root.focus())
+                .is_some_and(|focus| focus.is_ancestor(&*self.caption_row));
+            if !is_writing_caption {
+                self.grab_focus();
+            }
         }
 
         /// The notifier to send the response.
@@ -132,6 +148,11 @@ mod imp {
         /// Emit the signal that the user wants to send the attachment.
         #[template_callback]
         fn send(&self) {
+            // Enter in the caption field must wait for the preview too.
+            if !self.send_button.is_sensitive() {
+                return;
+            }
+
             self.notifier().notify_value(Some(()));
             self.obj().close();
         }
@@ -201,6 +222,26 @@ impl AttachmentDialog {
         self.imp().includes_document_preview()
     }
 
+    /// Show the field to write a caption, unless it would be lost.
+    pub(crate) fn enable_caption(&self, limit: CaptionLimit) {
+        let imp = self.imp();
+        let max_length = match limit {
+            // `0` means no limit for the entry.
+            CaptionLimit::Unlimited => 0,
+            CaptionLimit::Max(max) => max.try_into().unwrap_or(i32::MAX),
+            CaptionLimit::Unsupported => return,
+        };
+        imp.caption_row.set_max_length(max_length);
+        imp.caption_list.set_visible(true);
+    }
+
+    /// The caption that the user wrote, if any.
+    pub(crate) fn caption(&self) -> Option<String> {
+        let text = self.imp().caption_row.text();
+        let caption = text.trim();
+        (!caption.is_empty()).then(|| caption.to_owned())
+    }
+
     /// Create an attachment dialog to preview and send a location.
     pub(crate) fn set_location(&self, geo_uri: &geo_uri::GeoUri) {
         self.imp().set_location(geo_uri);
@@ -262,5 +303,58 @@ mod tests {
 
         imp.include_preview_row.set_active(false);
         assert!(!dialog.includes_document_preview());
+    }
+
+    #[gtk::test]
+    fn caption_keeps_to_the_limit() {
+        adw::init().unwrap();
+        let resource = gio::Resource::load(format!("{BUILD_DIR}/src/ui-resources.gresource"))
+            .expect("Could not load gresource file");
+        gio::resources_register(&resource);
+
+        let dialog = AttachmentDialog::new("image.png");
+        let imp = dialog.imp();
+
+        dialog.enable_caption(CaptionLimit::Unsupported);
+        assert!(!imp.caption_list.get_visible());
+
+        dialog.enable_caption(CaptionLimit::Max(5));
+        assert!(imp.caption_list.get_visible());
+        assert_eq!(dialog.caption(), None);
+        imp.caption_row.set_text("Größer");
+        assert_eq!(dialog.caption().as_deref(), Some("Größe"));
+    }
+
+    #[gtk::test]
+    fn loading_does_not_take_the_focus_from_the_caption() {
+        adw::init().unwrap();
+        let resource = gio::Resource::load(format!("{BUILD_DIR}/src/ui-resources.gresource"))
+            .expect("Could not load gresource file");
+        gio::resources_register(&resource);
+
+        let window = adw::Window::new();
+        window.present();
+        let dialog = AttachmentDialog::new("image.png");
+        dialog.enable_caption(CaptionLimit::Unlimited);
+        dialog.present(Some(&window));
+        let imp = dialog.imp();
+        assert!(imp.caption_row.grab_focus());
+
+        let texture = gdk::MemoryTexture::new(
+            1,
+            1,
+            gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_static(&[0; 4]),
+            4,
+        );
+        dialog.set_image(texture.upcast_ref());
+
+        assert!(imp.send_button.is_sensitive());
+        let focus = gtk::prelude::GtkWindowExt::focus(&window).expect("something has the focus");
+        assert!(
+            focus.is_ancestor(&*imp.caption_row),
+            "the focus moved to {focus:?}"
+        );
+        window.close();
     }
 }
