@@ -40,6 +40,8 @@ struct ServerState {
     syncs: u32,
     /// The content of the messages that were sent by our own user.
     sent: Vec<JsonValue>,
+    /// The text of a message of Alice that the next sync delivers.
+    incoming: Option<String>,
 }
 
 /// The homeserver, that other clients can use too.
@@ -70,6 +72,15 @@ impl Server {
                 state.syncs += 1;
                 (state.pinned.clone(), state.own_power_level, state.syncs)
             };
+            let timeline = self.0.lock().unwrap().incoming.take().map(|body| {
+                json!({
+                    "event_id": "$incoming",
+                    "origin_server_ts": 1000,
+                    "sender": ALICE,
+                    "type": "m.room.message",
+                    "content": { "msgtype": "m.text", "body": body },
+                })
+            });
             let events = [
                 self.state_event("m.room.create", "", &json!({ "room_version": "10" })),
                 self.state_event("m.room.member", ALICE, &json!({ "membership": "join" })),
@@ -83,7 +94,10 @@ impl Server {
             ];
             return Some(json!({
                 "next_batch": syncs.to_string(),
-                "rooms": { "join": { test_room_id().as_str(): { "state": { "events": events } } } },
+                "rooms": { "join": { test_room_id().as_str(): {
+                    "state": { "events": events },
+                    "timeline": { "events": Vec::from_iter(timeline) },
+                } } },
             }));
         }
         if path.contains("/state/m.room.pinned_events") {
@@ -190,7 +204,7 @@ impl Server {
     }
 
     /// Accept connections, and return the URL of the homeserver.
-    async fn serve(&self) -> String {
+    pub(super) async fn serve(&self) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = self.clone();
@@ -207,6 +221,11 @@ impl Server {
 
     pub(crate) fn set_pinned(&self, event_ids: &[&str]) {
         self.0.lock().unwrap().pinned = event_ids.iter().map(ToString::to_string).collect();
+    }
+
+    /// Deliver a message of Alice with the given text in the next sync.
+    pub(crate) fn receive(&self, body: &str) {
+        self.0.lock().unwrap().incoming = Some(body.to_owned());
     }
 
     /// The content of the messages that were sent by our own user.
