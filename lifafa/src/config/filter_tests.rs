@@ -743,6 +743,7 @@ fn settings_bundle_roundtrip_parses() {
         unconfidential_by_default: false,
         autocrypt: false,
         autocrypt_mutual: false,
+        encrypt_with_keys: false,
         graph_directory: false,
         graph_directory_only: false,
         graph_label_names: false,

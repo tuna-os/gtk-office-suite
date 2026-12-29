@@ -131,6 +131,7 @@ mod source;
 mod sidebar;
 mod sidebar_contents;
 mod sidebar_peek;
+mod sidebar_resize;
 mod smart;
 mod snooze;
 mod split_reply;
@@ -518,7 +519,7 @@ fn build_widgets(
     // centred, the menu top-right.
     let peek_header = adw::HeaderBar::new();
     peek_header.add_css_class("flat");
-    peek_header.set_show_start_title_buttons(false);
+    // Start buttons: see `arrange_peek_header`.
     peek_header.set_show_end_title_buttons(false);
     peek_header.set_title_widget(Some(&model.peek_title));
     // Moved over the strip with the account rail (see `arrange_peek_header`).
@@ -1042,6 +1043,7 @@ impl SimpleComponent for AppModel {
         crate::ui::context_menu::sheet_on_phone(&widgets.sidebar_menu);
         crate::ui::context_menu::sheet_choices(&root);
         model.init_hover_peek(&widgets, &sender);
+        model.init_sidebar_resize(&widgets);
         model.sidebar_split = Some(widgets.sidebar_split.clone());
         model.peek_split = Some(widgets.peek_split.clone());
         model.sidebar_header = Some(widgets.sidebar_header.clone());

@@ -9,6 +9,7 @@ pub(super) struct Encryption {
     pub(super) openpgp_group: adw::PreferencesGroup,
     pub(super) pgp_key_row: adw::ComboRow,
     pub(super) sign_default_row: adw::SwitchRow,
+    pub(super) encrypt_with_keys_row: adw::SwitchRow,
     pub(super) hide_subject_row: adw::SwitchRow,
     pub(super) autocrypt_row: adw::SwitchRow,
     pub(super) autocrypt_mutual_row: adw::SwitchRow,
@@ -37,6 +38,11 @@ impl Encryption {
         let sign_default_row = adw::SwitchRow::default();
         sign_default_row.set_title(&i18n("Sign messages by default"));
         openpgp_group.add(&sign_default_row);
+        // #759: Encrypt starts on, and goes off again, as the
+        // recipients' keys allow; the toggle still overrides it.
+        let encrypt_with_keys_row = adw::SwitchRow::default();
+        encrypt_with_keys_row.set_title(&i18n("Encrypt when every recipient has a key"));
+        openpgp_group.add(&encrypt_with_keys_row);
         // Protected headers (#493): on, an encrypted message says
         // "..." where its subject would be.
         let hide_subject_row = adw::SwitchRow::default();
@@ -92,6 +98,7 @@ impl Encryption {
             openpgp_group,
             pgp_key_row,
             sign_default_row,
+            encrypt_with_keys_row,
             hide_subject_row,
             autocrypt_row,
             autocrypt_mutual_row,
