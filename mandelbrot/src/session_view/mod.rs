@@ -657,24 +657,22 @@ mod imp {
         /// Process the given intent.
         pub(super) fn process_intent(&self, intent: SessionIntent) {
             match intent {
-                SessionIntent::ShowMatrixId(matrix_uri) => match matrix_uri {
+                SessionIntent::ShowMatrixId(matrix_uri) => {
                     // Only an external hand-off (Lifafa's `open-room`, through
                     // `application.rs`) selects an existing direct chat; in-app
                     // user links still show the profile via `show_matrix_uri`.
-                    MatrixIdUri::User(user_id) => {
-                        let direct_chat = self
-                            .session
+                    match hand_off::route_matrix_id(matrix_uri, |user_id| {
+                        self.session
                             .upgrade()
-                            .and_then(|session| session.room_list().direct_chat(&user_id));
-
-                        hand_off::open_user(
-                            direct_chat,
-                            |room| self.select_room(room),
-                            || self.show_user_profile_dialog(user_id),
-                        );
+                            .and_then(|session| session.room_list().direct_chat(user_id))
+                    }) {
+                        hand_off::MatrixIdRoute::SelectRoom(room) => self.select_room(room),
+                        hand_off::MatrixIdRoute::ShowProfile(user_id) => {
+                            self.show_user_profile_dialog(user_id);
+                        }
+                        hand_off::MatrixIdRoute::ShowUri(uri) => self.show_matrix_uri(uri),
                     }
-                    uri => self.show_matrix_uri(uri),
-                },
+                }
                 SessionIntent::ShowIdentityVerification(key) => {
                     self.select_identity_verification_by_id(&key);
                 }
