@@ -1603,13 +1603,14 @@ mod tests {
     /// `fit_rows_to_content`'s Calc-second-line branch.
     #[test]
     fn a_refit_row_calc_wraps_to_a_second_line_gets_the_wrapped_row_height() {
-        let text = "Quantity of fresh fruit and vegetables marketed by producer organisations";
+        let text = "Quantity of fresh fruit and vegetables marketed";
         for family in ["Liberation Sans", "DejaVu Sans", "Carlito"] {
             let wide = refit_sheet(text, family, 10_000.0);
             let layout = super::cell_layout(&measuring_context(), &wide, 0, 0, text, 10_000.0, None);
             // The widest the column can be and still have Pango fit one line.
             let col_w = layout.pixel_size().0 as f64 + super::CELL_PAD_LEFT + super::CELL_PAD_RIGHT;
             let mut sheet = refit_sheet(text, family, col_w);
+            assert_eq!(sheet.col_width(0), col_w, "{family}: the column is not clamped");
             let layout = super::cell_layout(&measuring_context(), &sheet, 0, 0, text, col_w, None);
             assert_eq!(layout.line_count(), 1, "{family}: Pango fits one line");
             assert!(super::calc_fit_needs_second_line(&layout, col_w), "{family}: Calc wraps it");
