@@ -131,24 +131,24 @@ impl StartCallView {
     }
 }
 
-/// What opening a link to a user shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UserTargetView {
-    /// The direct chat the account already has with the user.
-    DirectChat,
-    /// The user's profile, whose direct-chat button lets the person create the
-    /// chat. Nothing is created without that click.
-    Profile,
-}
-
-impl UserTargetView {
-    /// The view for a user, given whether the account has a direct chat with
-    /// them.
-    pub(crate) fn new(has_direct_chat: bool) -> Self {
-        if has_direct_chat {
-            Self::DirectChat
-        } else {
-            Self::Profile
+/// Opens a link to a user: selects the direct chat the account already has
+/// with them, or else shows their profile, whose direct-chat button lets the
+/// person create the chat. Nothing is created without that click.
+///
+/// Returns `true` if the direct chat was selected.
+pub(crate) fn open_user<R>(
+    direct_chat: Option<R>,
+    select_room: impl FnOnce(R),
+    show_profile: impl FnOnce(),
+) -> bool {
+    match direct_chat {
+        Some(room) => {
+            select_room(room);
+            true
+        }
+        None => {
+            show_profile();
+            false
         }
     }
 }
@@ -474,9 +474,27 @@ mod tests {
     }
 
     #[test]
-    fn a_user_with_a_direct_chat_opens_it_otherwise_the_profile() {
-        assert_eq!(UserTargetView::new(true), UserTargetView::DirectChat);
-        assert_eq!(UserTargetView::new(false), UserTargetView::Profile);
+    fn a_user_with_a_direct_chat_opens_it_and_shows_no_profile() {
+        let calls = std::cell::RefCell::new(Vec::new());
+        let selected = open_user(
+            Some("!dm:example.org"),
+            |room| calls.borrow_mut().push(format!("select {room}")),
+            || calls.borrow_mut().push("profile".to_owned()),
+        );
+        assert!(selected);
+        assert_eq!(*calls.borrow(), ["select !dm:example.org"]);
+    }
+
+    #[test]
+    fn a_user_without_a_direct_chat_shows_the_profile_and_selects_nothing() {
+        let calls = std::cell::RefCell::new(Vec::new());
+        let selected = open_user(
+            None::<&str>,
+            |room| calls.borrow_mut().push(format!("select {room}")),
+            || calls.borrow_mut().push("profile".to_owned()),
+        );
+        assert!(!selected);
+        assert_eq!(*calls.borrow(), ["profile"]);
     }
 
     #[test]

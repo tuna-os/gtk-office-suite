@@ -102,12 +102,13 @@ mod imp {
                         return glib::Propagation::Proceed;
                     };
 
-                    // A link to a user may select their chat: close this dialog
-                    // so that it does not cover the room that is selected.
-                    if matches!(uri, MatrixIdUri::User(_)) {
+                    // Close this dialog only if a direct chat was selected, so
+                    // that it does not cover that chat. Otherwise the profile
+                    // dialog opens over it, and closing that returns to the
+                    // room the person was about to join.
+                    if parent_window.session_view().show_matrix_uri(uri) {
                         obj.close();
                     }
-                    parent_window.session_view().show_matrix_uri(uri);
                     glib::Propagation::Stop
                 }
             ));
