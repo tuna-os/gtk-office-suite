@@ -11,6 +11,10 @@ license.workspace = true
 # rusqlite (bundled C sqlite), so it is off unless asked for.
 sqlite = ["matrix-sdk/sqlite", "matrix-sdk/bundled-sqlite"]
 
+[[example]]
+name = "write_store_fixture"
+required-features = ["sqlite"]
+
 [[test]]
 name = "store_upgrade"
 required-features = ["sqlite"]

@@ -153,7 +153,7 @@ jobs:
       # matrix-sdk must still open. Behind the `sqlite` feature, so not in the run above.
       - name: a store written by matrix-sdk 0.20.1 opens
         working-directory: collab
-        run: cargo test -p dcp-matrix --features sqlite --test store_upgrade --locked
+        run: cargo test -p dcp-matrix --features sqlite --test store_upgrade --example write_store_fixture --locked
       - name: validate.py (the Rust negatives are kept in step with it)
         run: |
           python3 -m venv "$RUNNER_TEMP/v"

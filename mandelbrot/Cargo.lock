@@ -1391,7 +1391,7 @@ dependencies = [
  "mime_guess",
  "oo7",
  "pulldown-cmark",
- "qrcode 0.14.1",
+ "qrcode",
  "quick_cache",
  "rand 0.10.4",
  "regex",
@@ -3767,7 +3767,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "065e6d74e9ccb23708f6e45148df955def858fff03997bfa9200b8ba4f1f2842"
 dependencies = [
  "byteorder",
- "qrcode 0.15.0",
+ "qrcode",
  "ruma",
  "thiserror 2.0.21",
  "vodozemac",
@@ -4804,12 +4804,6 @@ name = "pulldown-cmark-escape"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
-
-[[package]]
-name = "qrcode"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "qrcode"
