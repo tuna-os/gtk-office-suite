@@ -546,7 +546,7 @@ fn is_plausible_zone_name(name: &str) -> bool {
         && !name.starts_with('/')
         && name
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+' | ':'))
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+'))
 }
 
 /// `PT1H30M`, `P1D`, `P2W`: a length of time, in seconds.
@@ -924,6 +924,14 @@ mod tests {
         // A zone name that is a path is never looked up.
         let ics = ics_event("DTSTART;TZID=\"../../etc/passwd\":20261102T090000\r\n");
         assert!(parse(&ics).is_none());
+        for path in [
+            ":/etc/localtime",
+            ":/usr/share/zoneinfo/Europe/Paris",
+            ":/etc/hostname",
+        ] {
+            let ics = ics_event(&format!("DTSTART;TZID=\"{path}\":20261102T090000\r\n"));
+            assert!(parse(&ics).is_none(), "{path}");
+        }
     }
 
     #[test]
