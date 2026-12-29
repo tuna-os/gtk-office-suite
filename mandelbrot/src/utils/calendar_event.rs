@@ -42,9 +42,10 @@ pub(crate) fn is_calendar_file(mimetype: Option<&str>, filename: &str) -> bool {
 }
 
 /// Whether a file that the message says is `size` bytes long is small enough
-/// to read. A message with no size is read, and the download is checked again.
+/// to read. A message with no size is not: the download cannot be bounded, so
+/// the file stays a normal file row.
 pub(crate) fn within_size_cap(size: Option<u64>) -> bool {
-    size.is_none_or(|size| size <= MAX_ICS_SIZE as u64)
+    size.is_some_and(|size| size <= MAX_ICS_SIZE as u64)
 }
 
 /// The name to give the copy that is handed to the calendar app: `name`, with
@@ -599,12 +600,16 @@ struct ZoneSpec {
 struct Observance {
     /// Seconds east of UTC once this is in force.
     offset_to: i32,
-    /// Month it begins.
-    month: i32,
-    /// Day of the month it begins, when the rule gives one outright.
-    day: i32,
-    /// `BYDAY=-1SU`: the weekday (Monday 1 to Sunday 7) and which one of the
-    /// month (1 = first, -1 = last).
+    /// Month and day of its `DTSTART`.
+    start_month: i32,
+    start_day: i32,
+    /// `BYMONTH` of its rule, 0 when there is none. A rule wins over
+    /// `DTSTART` whichever of the two comes first in the file.
+    rule_month: i32,
+    /// `BYMONTHDAY` of its rule, 0 when there is none.
+    month_day: i32,
+    /// `BYDAY=-1SU`: the weekday (Monday 1 to Sunday 7, 0 for no rule) and
+    /// which one of the month (1 to 5 from the start, -1 to -5 from the end).
     weekday: i32,
     ordinal: i32,
     /// Wall time it changes at, in seconds past midnight.
@@ -617,8 +622,8 @@ impl Observance {
             "TZOFFSETTO" => self.offset_to = utc_offset(line.raw.trim()).unwrap_or_default(),
             "DTSTART" => {
                 if let Some(s) = Stamp::parse(&line.raw) {
-                    self.month = s.mo;
-                    self.day = s.d;
+                    self.start_month = s.mo;
+                    self.start_day = s.d;
                     self.at = s.h * 3600 + s.mi * 60 + s.s;
                 }
             }
@@ -629,11 +634,20 @@ impl Observance {
                     };
                     let value = value.trim().to_ascii_uppercase();
                     match key.trim().to_ascii_uppercase().as_str() {
-                        "BYMONTH" => self.month = value.parse().unwrap_or(self.month),
-                        "BYMONTHDAY" => self.day = value.parse().unwrap_or(self.day),
+                        "BYMONTH" => self.rule_month = value.parse().unwrap_or(0),
+                        "BYMONTHDAY" => self.month_day = value.parse().unwrap_or(0),
                         "BYDAY" if value.is_ascii() && value.len() >= 2 => {
                             let (number, day) = value.split_at(value.len() - 2);
-                            self.ordinal = number.parse().unwrap_or(1);
+                            // A month has at most five of a weekday. Anything
+                            // else (a list, a huge number) is not a rule.
+                            let ordinal = if number.is_empty() {
+                                Some(1)
+                            } else {
+                                number.parse::<i32>().ok()
+                            };
+                            self.ordinal = ordinal
+                                .filter(|n| (-5..=5).contains(n) && *n != 0)
+                                .unwrap_or(0);
                             self.weekday = match day {
                                 "MO" => 1,
                                 "TU" => 2,
@@ -644,8 +658,9 @@ impl Observance {
                                 "SU" => 7,
                                 _ => 0,
                             };
-                            // A BYDAY rule names a weekday, not a date.
-                            self.day = 0;
+                            if self.ordinal == 0 {
+                                self.weekday = 0;
+                            }
                         }
                         _ => {}
                     }
@@ -655,26 +670,34 @@ impl Observance {
         }
     }
 
+    /// The month this observance begins in.
+    fn month(&self) -> i32 {
+        if self.rule_month > 0 {
+            self.rule_month
+        } else {
+            self.start_month
+        }
+    }
+
     /// The day of the month this observance begins in a given year.
+    ///
+    /// A weekday rule comes first, then `BYMONTHDAY`, then the day of
+    /// `DTSTART`.
     fn day_in(&self, year: i32) -> Option<i32> {
-        if self.day > 0 {
-            return Some(self.day);
+        if self.weekday == 0 || self.ordinal == 0 {
+            return [self.month_day, self.start_day]
+                .into_iter()
+                .find(|day| *day > 0);
         }
-        if self.weekday == 0 {
-            return None;
-        }
-        let last = days_in_month(year, self.month);
-        let matches = |day: &i32| weekday_of(year, self.month, *day) == self.weekday;
+        let month = self.month();
+        let last = days_in_month(year, month);
+        let matches = |day: &i32| weekday_of(year, month, *day) == self.weekday;
+        let n = usize::try_from(self.ordinal.unsigned_abs().max(1) - 1).ok()?;
         if self.ordinal < 0 {
             // Counting back from the end of the month.
-            (1..=last)
-                .rev()
-                .filter(matches)
-                .nth(usize::try_from(-self.ordinal - 1).ok()?)
+            (1..=last).rev().filter(matches).nth(n)
         } else {
-            (1..=last)
-                .filter(matches)
-                .nth(usize::try_from(self.ordinal.max(1) - 1).ok()?)
+            (1..=last).filter(matches).nth(n)
         }
     }
 }
@@ -699,7 +722,7 @@ impl ZoneSpec {
         let mut changes: Vec<(i64, i32)> = self
             .observances
             .iter()
-            .filter_map(|o| Some((key(o.month, o.day_in(when.y)?, o.at), o.offset_to)))
+            .filter_map(|o| Some((key(o.month(), o.day_in(when.y)?, o.at), o.offset_to)))
             .collect();
         if changes.is_empty() {
             return self.observances.first().map(|o| o.offset_to);
@@ -808,7 +831,8 @@ mod tests {
 
     #[test]
     fn the_size_cap_is_checked_before_a_download() {
-        assert!(within_size_cap(None));
+        // A message with no size cannot be checked, so it is not read.
+        assert!(!within_size_cap(None));
         assert!(within_size_cap(Some(0)));
         assert!(within_size_cap(Some(MAX_ICS_SIZE as u64)));
         assert!(!within_size_cap(Some(MAX_ICS_SIZE as u64 + 1)));
@@ -1091,7 +1115,7 @@ mod tests {
     fn the_start_of_a_zone_change_is_found() {
         // 25 October 2026 is the last Sunday of that month.
         let rule = Observance {
-            month: 10,
+            rule_month: 10,
             ordinal: -1,
             weekday: 7,
             ..Observance::default()
@@ -1099,7 +1123,7 @@ mod tests {
         assert_eq!(rule.day_in(2026), Some(25));
         // The second Sunday of March 2026 is the 8th, and the first is the 1st.
         let rule = Observance {
-            month: 3,
+            rule_month: 3,
             ordinal: 2,
             weekday: 7,
             ..Observance::default()
@@ -1108,7 +1132,7 @@ mod tests {
         assert_eq!(Observance { ordinal: 1, ..rule }.day_in(2026), Some(1));
         // The last Sunday of February in a leap year.
         let rule = Observance {
-            month: 2,
+            rule_month: 2,
             ordinal: -1,
             weekday: 7,
             ..Observance::default()
@@ -1116,6 +1140,104 @@ mod tests {
         assert_eq!(rule.day_in(2028), Some(27));
         assert_eq!(weekday_of(2026, 11, 2), 1);
         assert_eq!(weekday_of(2000, 1, 1), 6);
+    }
+
+    /// An event on 2 November 2026 in the zone `Custom`, which has two
+    /// observances whose rules are given by the caller.
+    fn two_observance_zone(standard: &str, daylight: &str) -> String {
+        calendar(&format!(
+            "BEGIN:VTIMEZONE\r\nTZID:Custom\r\n\
+             BEGIN:STANDARD\r\n{standard}END:STANDARD\r\n\
+             BEGIN:DAYLIGHT\r\n{daylight}END:DAYLIGHT\r\nEND:VTIMEZONE\r\n\
+             BEGIN:VEVENT\r\nDTSTART;TZID=Custom:20261102T090000\r\nEND:VEVENT\r\n"
+        ))
+    }
+
+    #[test]
+    fn a_hostile_weekday_rule_does_not_panic() {
+        for number in [
+            "-2147483648",
+            "2147483647",
+            "-6",
+            "6",
+            "0",
+            "1,2",
+            "--1",
+            "+",
+        ] {
+            let ics = two_observance_zone(
+                &format!(
+                    "DTSTART:16010101T030000\r\nTZOFFSETTO:+0100\r\n\
+                     RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY={number}SU\r\n"
+                ),
+                "DTSTART:16010101T020000\r\nTZOFFSETTO:+0200\r\n\
+                 RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\n",
+            );
+            // No panic; the rule is ignored, so the zone has one changeover
+            // and the event is read or dropped, never a crash.
+            let _ = parse(&ics);
+        }
+        // An out of range ordinal is no rule at all.
+        let rule = Observance {
+            rule_month: 10,
+            ordinal: 0,
+            weekday: 7,
+            ..Observance::default()
+        };
+        assert_eq!(rule.day_in(2026), None);
+        let mut observance = Observance::default();
+        for number in ["-2147483648", "-6", "6", "0"] {
+            let line = split_line(&format!("RRULE:BYMONTH=10;BYDAY={number}SU")).unwrap();
+            observance.take(&line);
+            assert_eq!(observance.weekday, 0, "{number}");
+            assert_eq!(observance.day_in(2026), None, "{number}");
+        }
+        let line = split_line("RRULE:BYMONTH=10;BYDAY=-5SU").unwrap();
+        observance.take(&line);
+        assert_eq!(observance.weekday, 7);
+        // The extreme value must not panic when it reaches the lookup either.
+        let rule = Observance {
+            rule_month: 10,
+            ordinal: i32::MIN,
+            weekday: 7,
+            ..Observance::default()
+        };
+        assert_eq!(rule.day_in(2026), None);
+    }
+
+    #[test]
+    fn a_zone_rule_before_its_start_is_the_same_rule() {
+        let rule_first = two_observance_zone(
+            "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\nDTSTART:16010101T030000\r\n\
+             TZOFFSETTO:+0100\r\n",
+            "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\nDTSTART:16010101T020000\r\n\
+             TZOFFSETTO:+0200\r\n",
+        );
+        let start_first = two_observance_zone(
+            "DTSTART:16010101T030000\r\nTZOFFSETTO:+0100\r\n\
+             RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\n",
+            "DTSTART:16010101T020000\r\nTZOFFSETTO:+0200\r\n\
+             RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\n",
+        );
+        // November is after the October changeover: +01:00, so 08:00 UTC.
+        assert_eq!(parse(&start_first).unwrap().start, NOV_2_0800Z);
+        assert_eq!(parse(&rule_first).unwrap().start, NOV_2_0800Z);
+        // The same for a July event, which is in daylight time.
+        let summer = rule_first.replace("20261102T090000", "20260702T090000");
+        let utc = glib::DateTime::from_unix_utc(parse(&summer).unwrap().start).unwrap();
+        assert_eq!(utc.hour(), 7);
+
+        // The rule's month and day also win over those of DTSTART.
+        let mut observance = Observance::default();
+        for text in [
+            "RRULE:BYMONTH=10;BYDAY=-1SU",
+            "DTSTART:16010101T030000",
+            "TZOFFSETTO:+0100",
+        ] {
+            observance.take(&split_line(text).unwrap());
+        }
+        assert_eq!(observance.month(), 10);
+        assert_eq!(observance.day_in(2026), Some(25));
     }
 
     #[test]

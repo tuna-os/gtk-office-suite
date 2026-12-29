@@ -294,7 +294,9 @@ mod imp {
             }
         }
 
-        /// Whether the file message is a calendar file small enough to read.
+        /// Whether the file message is a calendar file that says it is small
+        /// enough to read. A message with no size is a normal file, because
+        /// the download cannot be bounded.
         fn is_readable_calendar_file(&self) -> bool {
             let file_message = self.file_message.borrow();
             let Some(file_message) = file_message.as_ref() else {
@@ -356,7 +358,8 @@ mod imp {
                 }
             };
 
-            // The size in the message is only what the sender claims.
+            // The size in the message is only what the sender claims, so the
+            // length of what came is checked too.
             let event = if data.len() <= calendar_event::MAX_ICS_SIZE {
                 CalendarEvent::parse(&data)
             } else {
