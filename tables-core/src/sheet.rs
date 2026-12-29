@@ -1641,6 +1641,11 @@ pub struct SheetModel {
     /// any of their cells is styled in, empty cells included, and grown
     /// further for wrapped lines. Read once, on open, like `fit_rows`.
     pub refit_rows: std::collections::HashSet<usize>,
+    /// Rows that keep the height the file stores (an ods row sized by its
+    /// author, or one past Calc's refit limit): not grown on open, even at
+    /// the built-in height, which otherwise reads as "no height of its
+    /// own". Read once, on open, like `fit_rows`.
+    pub kept_rows: std::collections::HashSet<usize>,
     /// Cells whose text is styled piece by piece (xlsx rich text: a bold
     /// title over a small italic version line), keyed by (row, col). Drawn
     /// only while the cell still shows exactly these runs' text, so an edit
@@ -1775,6 +1780,7 @@ impl SheetModel {
             fit_rows: std::collections::HashSet::new(),
             grow_rows: std::collections::HashSet::new(),
             refit_rows: std::collections::HashSet::new(),
+            kept_rows: std::collections::HashSet::new(),
             pictures: Vec::new(),
             text_boxes: Vec::new(),
             rich_text: std::collections::HashMap::new(),
@@ -2228,9 +2234,11 @@ impl SheetModel {
     /// From row `CALC_ODS_OPTIMAL_ROW_LIMIT` on, Calc's ODS import keeps a
     /// stored height (`has_stored_height`), so such a row is removed from
     /// `fit_rows` as well, or the grid would refit it. A row with no stored
-    /// height is fitted wherever it is.
+    /// height is fitted wherever it is. Every row with a stored height and
+    /// no fit to come is recorded in `kept_rows`.
     pub fn fit_unwrapped_rows(&mut self, has_stored_height: impl Fn(usize) -> bool) {
         self.fit_rows.retain(|&r| r < CALC_ODS_OPTIMAL_ROW_LIMIT || !has_stored_height(r));
+        self.kept_rows = (0..self.rows).filter(|&r| has_stored_height(r) && !self.fit_rows.contains(&r)).collect();
         let mut rows: Vec<usize> = self
             .fit_rows
             .iter()
@@ -3396,6 +3404,7 @@ mod row_fit_tests {
             // The grid fits whatever is left in `fit_rows` on open, so the
             // rows Calc doesn't refit must not be left there.
             assert_eq!(s.fit_rows.contains(&r), fitted(r), "row {r}");
+            assert_eq!(s.kept_rows.contains(&r), !fitted(r), "row {r}");
         }
     }
 }
