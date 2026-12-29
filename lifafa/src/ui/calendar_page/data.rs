@@ -71,6 +71,7 @@ impl CalendarPage {
             Ok(c) => c,
             Err(e) => {
                 self.imports.clear();
+                self.pending_new_events.clear();
                 self.parts.spinner.set_visible(false);
                 let _ = sender.output(CalendarOutput::Notice {
                     text: i18n_f("Could not read the calendars: {e}", &[("e", &e)]),
@@ -121,6 +122,9 @@ impl CalendarPage {
         self.refresh();
         for path in std::mem::take(&mut self.imports) {
             self.import_file(path, sender);
+        }
+        for req in std::mem::take(&mut self.pending_new_events) {
+            self.open_new_event(req, sender);
         }
     }
 
