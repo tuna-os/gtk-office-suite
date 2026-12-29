@@ -206,6 +206,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "upstream's test; the name holds the process id and only this test uses it"
+    )]
     fn a_finished_download_replaces_the_bundle_and_a_bad_one_does_not() {
         let dir = std::env::temp_dir().join(format!("hylki-appimage-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

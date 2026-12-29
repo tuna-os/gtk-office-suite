@@ -367,6 +367,8 @@ fn build_widgets(root: &gtk::Box) -> SidebarWidgets {
         .margin_top(6)
         .margin_bottom(12)
         .icon_name("arrows-circle-rotated-symbolic")
+        // `sync_update_button` replaces this with the current state.
+        .tooltip_text(i18n("Update Available"))
         .action_name("win.updates")
         .css_classes(["circular", "update-indicator"])
         .build();
