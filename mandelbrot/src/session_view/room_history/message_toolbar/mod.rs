@@ -7,13 +7,16 @@ use adw::{prelude::*, subclass::prelude::*};
 use futures_util::{StreamExt, future, lock::Mutex, pin_mut};
 use gettextrs::{gettext, pgettext};
 use gtk::{gdk, gio, glib, glib::clone};
-use mandelbrot_bridges::gate::{FeatureGate, TextLength};
+use mandelbrot_bridges::gate::{CaptionLimit, FeatureGate, TextLength};
 use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo, Thumbnail};
 use matrix_sdk_ui::timeline::{AttachmentSource, TimelineEventItemId, TimelineItemContent};
 use ruma::events::{
     AnyMessageLikeEventContent, Mentions,
     room::{
-        message::{LocationMessageEventContent, MessageType, RoomMessageEventContent},
+        message::{
+            LocationMessageEventContent, MessageType, RoomMessageEventContent,
+            TextMessageEventContent,
+        },
         tombstone::RoomTombstoneEventContent,
     },
 };
@@ -1457,6 +1460,7 @@ mod imp {
             mime: mime::Mime,
             info: AttachmentInfo,
             thumbnail: Option<Thumbnail>,
+            caption: Option<String>,
         ) {
             // Check the file against what the bridged network accepts (#2581).
             if let Some(message) = bridge_file_rejection(timeline, &source, &mime, &info) {
@@ -1464,8 +1468,16 @@ mod imp {
                 return;
             }
 
+            let caption = caption.map(|caption| {
+                if self.markdown_enabled.get() {
+                    TextMessageEventContent::markdown(caption)
+                } else {
+                    TextMessageEventContent::plain(caption)
+                }
+            });
             let result =
-                outgoing_content::send_attachment(timeline, source, mime, info, thumbnail).await;
+                outgoing_content::send_attachment(timeline, source, mime, info, thumbnail, caption)
+                    .await;
             if result.is_err() {
                 toast!(self.obj(), gettext("Could not send file"));
             }
@@ -1612,7 +1624,7 @@ mod imp {
                 .parse()
                 .expect("audio/ogg should be a valid MIME type");
 
-            self.send_attachment_to(&timeline, source, mime, info, None)
+            self.send_attachment_to(&timeline, source, mime, info, None, None)
                 .await;
         }
 
@@ -1628,6 +1640,7 @@ mod imp {
             let obj = self.obj();
             let filename = filename_for_mime(Some(mime::IMAGE_PNG.as_ref()), None);
             let dialog = AttachmentDialog::new(&filename);
+            dialog.enable_caption(caption_limit(timeline, &mime::IMAGE_PNG));
             dialog.set_image(&image);
 
             if dialog.response_future(&*obj).await != gtk::ResponseType::Ok {
@@ -1647,7 +1660,8 @@ mod imp {
                 bytes: bytes.to_vec(),
                 filename,
             };
-            self.send_attachment_to(timeline, source, mime::IMAGE_PNG, info, thumbnail)
+            let caption = dialog.caption();
+            self.send_attachment_to(timeline, source, mime::IMAGE_PNG, info, thumbnail, caption)
                 .await;
         }
 
@@ -1756,6 +1770,7 @@ mod imp {
 
             // Show the dialog as loading.
             let dialog = AttachmentDialog::new(&file_info.filename);
+            dialog.enable_caption(caption_limit(timeline, &file_info.mime));
             let response_fut = dialog.response_future(&*obj);
             pin_mut!(response_fut);
 
@@ -1793,7 +1808,9 @@ mod imp {
                     .map(|(preview, _)| preview.thumbnail)
             });
 
-            self.send_attachment_to(timeline, path.into(), file_info.mime, info, thumbnail)
+            let source = path.into();
+            let caption = dialog.caption();
+            self.send_attachment_to(timeline, source, file_info.mime, info, thumbnail, caption)
                 .await;
         }
 
@@ -2089,6 +2106,19 @@ impl MessageToolbar {
             ),
         )
     }
+}
+
+/// The caption that the bridged network of `timeline`'s room accepts with a
+/// file of the given type.
+fn caption_limit(timeline: &Timeline, mime: &mime::Mime) -> CaptionLimit {
+    let msgtype = match mime.type_() {
+        mime::IMAGE => "m.image",
+        mime::VIDEO => "m.video",
+        mime::AUDIO => "m.audio",
+        _ => "m.file",
+    };
+    let features = timeline.room().bridge_features();
+    features.as_ref().caption_limit(msgtype)
 }
 
 /// Why the bridged network would not accept a file of this width, height or
