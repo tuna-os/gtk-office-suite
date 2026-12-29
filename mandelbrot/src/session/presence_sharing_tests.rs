@@ -23,11 +23,12 @@ use crate::spawn_tokio;
 
 const PRESENCE_PATH: &str = "/_matrix/client/v3/presence/@user:matrix.example/status";
 const SYNC_PATH: &str = "/_matrix/client/v3/sync";
-const SLIDING_SYNC_PATH: &str = "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync";
+pub(super) const SLIDING_SYNC_PATH: &str =
+    "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync";
 
 /// A request that the homeserver received.
 #[derive(Debug, Clone)]
-struct Request {
+pub(super) struct Request {
     path: String,
     query: String,
     body: String,
@@ -38,7 +39,7 @@ struct Request {
 pub(crate) struct Requests(Arc<Mutex<Vec<Request>>>);
 
 impl Requests {
-    fn with_path(&self, path: &str) -> Vec<Request> {
+    pub(super) fn with_path(&self, path: &str) -> Vec<Request> {
         self.0
             .lock()
             .unwrap()

@@ -1,0 +1,1 @@
+- Mandelbrot: when the homeserver cannot be reached at launch, the rooms saved on this device are now shown, marked as offline, instead of "Fetching Account Data…".
