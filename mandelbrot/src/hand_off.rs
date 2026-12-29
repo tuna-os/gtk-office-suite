@@ -131,6 +131,28 @@ impl StartCallView {
     }
 }
 
+/// What opening a link to a user shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UserTargetView {
+    /// The direct chat the account already has with the user.
+    DirectChat,
+    /// The user's profile, whose direct-chat button lets the person create the
+    /// chat. Nothing is created without that click.
+    Profile,
+}
+
+impl UserTargetView {
+    /// The view for a user, given whether the account has a direct chat with
+    /// them.
+    pub(crate) fn new(has_direct_chat: bool) -> Self {
+        if has_direct_chat {
+            Self::DirectChat
+        } else {
+            Self::Profile
+        }
+    }
+}
+
 /// Whether a URI that the application was asked to open is a link to show,
 /// rather than a file to share.
 ///
@@ -449,6 +471,12 @@ mod tests {
                 "{state:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_user_with_a_direct_chat_opens_it_otherwise_the_profile() {
+        assert_eq!(UserTargetView::new(true), UserTargetView::DirectChat);
+        assert_eq!(UserTargetView::new(false), UserTargetView::Profile);
     }
 
     #[test]

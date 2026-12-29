@@ -102,6 +102,11 @@ mod imp {
                         return glib::Propagation::Proceed;
                     };
 
+                    // A link to a user may select their chat: close this dialog
+                    // so that it does not cover the room that is selected.
+                    if matches!(uri, MatrixIdUri::User(_)) {
+                        obj.close();
+                    }
                     parent_window.session_view().show_matrix_uri(uri);
                     glib::Propagation::Stop
                 }

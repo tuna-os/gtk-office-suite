@@ -35,7 +35,7 @@ pub(crate) use self::{
 use crate::{
     Window,
     components::{RoomPreviewDialog, UserProfileDialog},
-    hand_off::StartCallView,
+    hand_off::{StartCallView, UserTargetView},
     intent::SessionIntent,
     prelude::*,
     session::{
@@ -722,14 +722,14 @@ mod imp {
                     self.preview_room(Some(room_uri));
                 }
                 MatrixIdUri::User(user_id) => {
-                    if let Some(room) = self
+                    let direct_chat = self
                         .session
                         .upgrade()
-                        .and_then(|session| session.room_list().direct_chat(&user_id))
-                    {
-                        self.select_room(room);
-                    } else {
-                        self.show_user_profile_dialog(user_id);
+                        .and_then(|session| session.room_list().direct_chat(&user_id));
+
+                    match (UserTargetView::new(direct_chat.is_some()), direct_chat) {
+                        (UserTargetView::DirectChat, Some(room)) => self.select_room(room),
+                        _ => self.show_user_profile_dialog(user_id),
                     }
                 }
             }

@@ -737,6 +737,37 @@ def our_column_edges(ours):
     return edges
 
 
+def headed_strip_row_header_widths(crops):
+    """Row-header width (px) to crop off each strip when Calc printed headings,
+    or None when the strips are unheaded.
+
+    With `print_options.headings = True`, Calc prints the column-letter band
+    across the top and the row-number band (`1..N`) down the left of every
+    column strip, with a blank top-left corner cell above the row numbers.
+    Stitching those strips verbatim leaves extra `1..N` columns inside the
+    sheet and pushes every later strip right. Identifying the shared corner
+    geometry (same header size across strips and an empty corner cell) lets
+    the stitch keep only the first strip's row-header band while leaving
+    unheaded bordered tables alone."""
+    widths, heights = [], []
+    for crop in crops:
+        dark = np.asarray(crop.convert("L")) < 128
+        rows, cols = long_lines(dark, axis=1), long_lines(dark, axis=0)
+        if len(rows) < 2 or len(cols) < 2 or rows[0][0] > 2 or cols[0][0] > 2:
+            return None
+        r0, r1 = rows[0][1] + 1, rows[1][0]
+        c0, c1 = cols[0][1] + 1, cols[1][0]
+        if not (8 <= r1 - r0 <= 32 and 12 <= c1 - c0 <= 90):
+            return None
+        if dark[r0 + 1 : r1 - 1, c0 + 1 : c1 - 1].any():
+            return None
+        widths.append(cols[1][1] + 1)
+        heights.append(rows[1][1] + 1)
+    if max(widths) - min(widths) > 2 or max(heights) - min(heights) > 2:
+        return None
+    return widths
+
+
 def stitch_sheet_strips(lo_pages, dest_png, edges=None):
     """One reference for a sheet LibreOffice split across the page width.
 
@@ -746,9 +777,11 @@ def stitch_sheet_strips(lo_pages, dest_png, edges=None):
     strip height is read from the pages: a strip's last page is the only one
     shorter than the first. Each strip's first page is cropped from the margins
     the strips share to its last ink and set beside the others, top-aligned,
-    in `dest_png` (its text layer goes beside it). None when the pages do not
-    fall into two or more equal strips, so a sheet that is one strip, or an
-    odd print, is scored as before.
+    in `dest_png` (its text layer goes beside it). When Calc printed row and
+    column headings (`headings=True`), the repeated row-header band is trimmed
+    from strips after the first so `1..N` is not duplicated across the sheet.
+    None when the pages do not fall into two or more equal strips, so a sheet
+    that is one strip, or an odd print, is scored as before.
 
     `edges` (our_column_edges) are where our columns end. A strip's page is
     cut at its ink, short of its column's right edge (BICS column B: 616 px
@@ -797,10 +830,14 @@ def stitch_sheet_strips(lo_pages, dest_png, edges=None):
     top = min(boxes[i][1] for i in tops)
     rights = [max(b[2] for b in boxes[i : i + per]) for i in tops]
     crops = [load(lo_pages[i]).crop((left, top, r, boxes[i][3])) for i, r in zip(tops, rights)]
+    hdr_widths = headed_strip_row_header_widths(crops)
+    hdr_w = hdr_widths[0] if hdr_widths else 0
+    if hdr_widths:
+        crops = [crops[0]] + [c.crop((w, 0, c.width, c.height)) for c, w in zip(crops[1:], hdr_widths[1:])]
     widths = [c.width for c in crops]
-    gap = 8
+    gap = 0 if hdr_w else 8
     if edges:
-        gap, cursor = 0, 0
+        gap, cursor = 0, -hdr_w
         for i, w in enumerate(widths[:-1]):
             end = next((e for e in sorted(edges) if e >= cursor + w - 2), None)
             if end is not None and end - cursor <= w * 1.15 + 8:
