@@ -157,7 +157,7 @@ impl DecksWindow {
                         }
                     }
                 }
-                let slide = crate::canvas::slide_geometry(dump_canvas.width() as f64, dump_canvas.height() as f64);
+                let slide = crate::canvas::capture_slide_rect(dump_canvas.width() as f64, dump_canvas.height() as f64);
                 suite_common::render_dump::write_geometry(&dump_canvas, &[slide]);
                 let screen = suite_common::render_dump::screen_path(&dir, 0);
                 if let Err(e) = suite_common::render_dump::widget_to_png(&dump_canvas, Some(slide), &screen) {

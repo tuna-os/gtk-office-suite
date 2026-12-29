@@ -352,6 +352,22 @@ fn font_line(layout: &pango::Layout, size_px: f64) -> Option<(f64, f64)> {
     Some(((m.ascent() + m.descent()) as f64 * k, m.ascent() as f64 * k))
 }
 
+/// A table cell's `font_line`, its height a `cell_line`: `pixel` is a 96 DPI
+/// pixel of the file's page.
+fn cell_font_line(layout: &pango::Layout, size_px: f64, pixel: f64) -> Option<(f64, f64)> {
+    font_line(layout, size_px).map(|(height, ascent)| (cell_line(height, pixel), ascent))
+}
+
+/// A table cell's line for a font whose own line is `height`, where `pixel`
+/// is a 96 DPI pixel of the file's page: the next whole pixel when that is
+/// at most half a pixel more, else `height`. LibreOffice 24.2 sets 14 pt
+/// Arial 21 px apart (the font's 20.86) and 28 pt Carlito 46 (45.6), so 24
+/// one-line rows drifted 4 px short (#3403), but 18 pt Carlito no less than
+/// the font's 29.3. A fit to those measurements, not Impress's known rule.
+fn cell_line(height: f64, pixel: f64) -> f64 {
+    if pixel > 0.0 { height.max((height / pixel).round() * pixel) } else { height }
+}
+
 /// The first line's top shift and height under an exact pitch of `units`
 /// pixels (or the plain line where there is none or it cannot be
 /// measured), setting the layout's spacing for the lines after it. `line`
@@ -860,7 +876,8 @@ fn place_inner(
             let fraction = (fraction.unwrap_or(1.0) * line_k).max(0.1);
             // A single line, and its baseline's depth in it (`Pitch`).
             let slide = (SINGLE_LINE * size_px, size_px);
-            let (single, single_base) = if pitch == Pitch::Slide { slide } else { font_line(&layout, size_px).unwrap_or((line_h, ascent)) };
+            let cell = || cell_font_line(&layout, size_px, scale.x * body.text_factor.get());
+            let (single, single_base) = if pitch == Pitch::Slide { slide } else { cell().unwrap_or((line_h, ascent)) };
             // Pango's factor multiplies the height the font gives a line
             // (its line gap included), not the line's extents.
             let font_line = layout.line_readonly(0).map_or(0, |l| l.height()) as f64 / pango::SCALE as f64;
@@ -1407,6 +1424,24 @@ mod tests {
             let pitch = iter.baseline() as f64 / pango::SCALE as f64 - first;
             assert!((pitch / 40.0 - want).abs() < 0.03, "{family}: a line is {} sizes", pitch / 40.0);
         }
+    }
+
+    /// Impress sets 14 pt Arial (18.67 px at 96 DPI) cell lines 21 px
+    /// apart, not the font's 20.86 (#3403). Drawn at 4x, that is 84 px.
+    #[test]
+    fn a_14pt_table_cells_line_is_21_px_at_96_dpi() {
+        if !font_installed("Liberation Sans") {
+            eprintln!("skipping: Liberation Sans not installed");
+            return;
+        }
+        let mut d = pango::FontDescription::from_string("Liberation Sans");
+        d.set_absolute_size(56.0 / 3.0 * pango::SCALE as f64);
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let text = ["x"; 21].join("\n");
+        let mut sized = runs(&text);
+        sized[0].style.font_size_hp = Some(28);
+        let height = text_body_height(&ctx(), &text, &sized, &body, 2000.0, 4.0, &d);
+        assert!((height / 21.0 - 84.0).abs() < 0.05, "a line is {} px", height / 21.0);
     }
 
     fn font_installed(family: &str) -> bool {
