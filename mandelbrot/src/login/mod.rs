@@ -297,12 +297,16 @@ mod imp {
             let account = self.online_account.borrow();
             let account = account.as_ref()?;
 
+            let client = client.as_ref()?;
+
             account
-                .is_on(
-                    &client.as_ref()?.homeserver(),
-                    &self.homeserver_page.homeserver(),
-                )
+                .is_on(&client.homeserver(), client.server().as_ref())
                 .then(|| account.user_id.clone())
+        }
+
+        /// Whether a Matrix client was built.
+        pub(super) fn has_client(&self) -> bool {
+            self.client.borrow().is_some()
         }
 
         /// The Matrix client.
@@ -600,6 +604,11 @@ impl Login {
     /// Whether the page to enter the homeserver is visible.
     fn is_on_homeserver_page(&self) -> bool {
         self.imp().visible_page() == LoginPage::Homeserver
+    }
+
+    /// Whether a Matrix client was built.
+    fn has_client(&self) -> bool {
+        self.imp().has_client()
     }
 
     /// Remember the online account that the person asked to sign in with.

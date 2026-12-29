@@ -5,7 +5,6 @@
 //! out a token (ADR 0013).
 
 use gtk::{gio, glib, prelude::*};
-use matrix_sdk::sanitize_server_name;
 use ruma::{OwnedUserId, UserId};
 use url::Url;
 
@@ -52,21 +51,30 @@ impl OnlineAccount {
         }
     }
 
-    /// Whether this account belongs to the homeserver that is being signed in
-    /// to, given the URL of the client and the text of the homeserver entry.
+    /// Whether this account belongs to the homeserver that a client was built
+    /// for, given the homeserver URL of the client and the server that it was
+    /// discovered from, if any.
     ///
-    /// The person can change the homeserver after asking for their account, and
-    /// their user ID must not be sent to another one.
-    pub(super) fn is_on(&self, homeserver: &Url, entry: &str) -> bool {
+    /// Only the client says where the user ID would be sent, the homeserver
+    /// entry can have changed since it was built.
+    pub(super) fn is_on(&self, homeserver: &Url, server: Option<&Url>) -> bool {
         let same_url = self.homeserver.as_ref().is_some_and(|url| {
             url.origin() == homeserver.origin()
                 && url.path().trim_end_matches('/') == homeserver.path().trim_end_matches('/')
         });
 
+        // The server of the user ID, over HTTPS.
+        let own = Url::parse(&format!("https://{}", self.user_id.server_name()))
+            .ok()
+            .map(|url| url.origin());
+        let account = self.homeserver.as_ref().map(Url::origin);
+
         same_url
-            || entry == self.homeserver_text()
-            || sanitize_server_name(entry)
-                .is_ok_and(|server_name| server_name == self.user_id.server_name())
+            || own.as_ref() == Some(&homeserver.origin())
+            || server.is_some_and(|server| {
+                let server = Some(server.origin());
+                server == own || server == account
+            })
     }
 }
 
@@ -261,13 +269,26 @@ mod tests {
     fn the_account_is_only_for_its_own_homeserver() {
         let account = alice();
         let own = url("https://matrix.example.org/");
-        let other = url("https://matrix.example.com/");
+        let delegated = url("https://host.example.net/");
 
-        assert!(account.is_on(&own, "anything"));
-        assert!(account.is_on(&other, "example.org"));
-        assert!(account.is_on(&other, "https://matrix.example.org"));
-        assert!(!account.is_on(&other, "example.com"));
-        assert!(!account.is_on(&url("http://matrix.example.org/"), "example.com"));
+        assert!(account.is_on(&own, None));
+        assert!(account.is_on(&url("https://example.org/"), None));
+        assert!(account.is_on(&delegated, Some(&url("https://example.org/"))));
+        assert!(account.is_on(&delegated, Some(&url("https://matrix.example.org/"))));
+        assert!(!account.is_on(&delegated, None));
+        assert!(!account.is_on(&url("http://example.org/"), None));
+        assert!(!account.is_on(&delegated, Some(&url("http://example.org/"))));
+    }
+
+    #[test]
+    fn a_client_for_another_server_never_gets_the_account() {
+        // The homeserver entry can hold the account's own server by now, the
+        // client was still built for the one that was entered before.
+        let account = alice();
+        let evil = url("https://evil.example/");
+
+        assert!(!account.is_on(&evil, None));
+        assert!(!account.is_on(&url("https://matrix.evil.example/"), Some(&evil)));
     }
 
     /// What the fake portal was asked, and how it answers.

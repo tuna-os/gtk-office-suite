@@ -20,6 +20,8 @@ use crate::{
 };
 
 mod imp {
+    use std::cell::Cell;
+
     use glib::subclass::InitializingObject;
 
     use super::*;
@@ -39,6 +41,9 @@ mod imp {
         /// The parent `Login` object.
         #[property(get, set = Self::set_login, explicit_notify, nullable)]
         login: BoundObjectWeakRef<Login>,
+        /// Changes when a homeserver check starts or the page is reset, so
+        /// that an older request for the online account is ignored.
+        attempt: Cell<u32>,
     }
 
     #[glib::object_subclass]
@@ -133,6 +138,7 @@ mod imp {
 
         /// Reset this page.
         pub(super) fn clean(&self) {
+            self.attempt.set(self.attempt.get().wrapping_add(1));
             self.homeserver_entry.set_text("");
             self.next_button.set_is_loading(false);
             self.update_next_state();
@@ -171,12 +177,17 @@ mod imp {
             };
 
             let entered = self.homeserver();
+            let attempt = self.attempt.get();
             self.online_account_button.set_sensitive(false);
             let res = online_account::get().await;
             self.online_account_button.set_sensitive(true);
 
             // Do not overwrite what the person did in the meantime.
-            if !login.is_on_homeserver_page() || self.homeserver() != entered {
+            if !login.is_on_homeserver_page()
+                || login.has_client()
+                || self.attempt.get() != attempt
+                || self.homeserver() != entered
+            {
                 return;
             }
 
@@ -197,6 +208,10 @@ mod imp {
                 }
                 Err(OnlineAccountError::Denied) => {
                     self.online_account_button.set_visible(false);
+                    toast!(
+                        self.obj(),
+                        gettext("Access to your online account was denied")
+                    );
                     self.homeserver_entry.grab_focus();
                 }
                 Err(OnlineAccountError::Failed(error)) => {
@@ -217,6 +232,7 @@ mod imp {
                 return;
             };
 
+            self.attempt.set(self.attempt.get().wrapping_add(1));
             self.next_button.set_is_loading(true);
             login.freeze();
 
