@@ -1424,3 +1424,54 @@ class StitchSheetStripsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             compare, paths = self.pages(tmp, [300, 100, 300], [50, 50, 80])
             self.assertIsNone(compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png")))
+
+    def headed_pages(self, tmp, heights, widths, hdr_w=39, hdr_h=18, corner_ink=False):
+        import compare
+
+        paths = []
+        for i, (h, w) in enumerate(zip(heights, widths), 1):
+            img = Image.new("RGB", (w + 60, h + 60), (255, 255, 255))
+            x0, y0 = 20, 20
+            img.paste((0, 0, 0), (x0, y0, x0 + w, y0 + 1))
+            img.paste((0, 0, 0), (x0, y0 + hdr_h - 1, x0 + w, y0 + hdr_h))
+            img.paste((0, 0, 0), (x0, y0 + h - 1, x0 + w, y0 + h))
+            img.paste((0, 0, 0), (x0, y0, x0 + 1, y0 + h))
+            img.paste((0, 0, 0), (x0 + hdr_w - 1, y0, x0 + hdr_w, y0 + h))
+            img.paste((0, 0, 0), (x0 + w - 1, y0, x0 + w, y0 + h))
+            if corner_ink:
+                img.paste((0, 0, 0), (x0 + 10, y0 + 6, x0 + 16, y0 + 12))
+            img.paste((0, 0, 0), (x0 + 15, y0 + hdr_h + 10, x0 + 25, y0 + hdr_h + 20))
+            img.paste((0, 0, 0), (x0 + hdr_w + 5, y0 + hdr_h + 10, x0 + hdr_w + 15, y0 + hdr_h + 20))
+            path = os.path.join(tmp, f"lo-{i}.png")
+            img.save(path)
+            paths.append(path)
+        return compare, paths
+
+    def test_headed_strips_drop_repeated_row_headers_and_align_to_cell_edges(self):
+        """With headings=True (tables/column-strips), Calc prints row numbers on
+        every strip. Stitching must drop them from strips after the first and
+        still align column widths to our_column_edges."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.headed_pages(tmp, [260, 120] * 3, [128, 128, 300, 300, 220, 220])
+            out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"), [89, 350, 531])
+            self.assertIsNotNone(out)
+            img = Image.open(out).convert("L")
+            self.assertEqual(img.size, (128 + (300 - 39) + (220 - 39), 260))
+            self.assertEqual(compare.lo_cell_box(img), (39, 18, 128 + 261 + 181 - 1, 259))
+            # Strip 0 keeps its row-header mark; Strip 1 starts directly at its cell content.
+            self.assertEqual(img.getpixel((20, 32)), 0)
+            self.assertEqual(img.getpixel((128 + 10, 32)), 0)
+            self.assertEqual(img.getpixel((128 + 20, 32)), 255)
+
+    def test_unheaded_bordered_strips_keep_first_column(self):
+        """A bordered table with ink in the top-left cell is not a Calc heading
+        band, so stitch_sheet_strips leaves its first column intact."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.headed_pages(tmp, [260, 120] * 3, [128, 128, 300, 300, 220, 220], corner_ink=True)
+            out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"))
+            self.assertIsNotNone(out)
+            self.assertEqual(Image.open(out).size, (128 + 300 + 220 + 16, 260))
