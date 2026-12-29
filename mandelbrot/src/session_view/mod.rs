@@ -35,7 +35,7 @@ pub(crate) use self::{
 use crate::{
     Window,
     components::{RoomPreviewDialog, UserProfileDialog},
-    hand_off::{StartCallView, open_user},
+    hand_off::{self, StartCallView},
     intent::SessionIntent,
     prelude::*,
     session::{
@@ -657,9 +657,24 @@ mod imp {
         /// Process the given intent.
         pub(super) fn process_intent(&self, intent: SessionIntent) {
             match intent {
-                SessionIntent::ShowMatrixId(matrix_uri) => {
-                    self.show_matrix_uri(matrix_uri);
-                }
+                SessionIntent::ShowMatrixId(matrix_uri) => match matrix_uri {
+                    // Only an external hand-off (Lifafa's `open-room`, through
+                    // `application.rs`) selects an existing direct chat; in-app
+                    // user links still show the profile via `show_matrix_uri`.
+                    MatrixIdUri::User(user_id) => {
+                        let direct_chat = self
+                            .session
+                            .upgrade()
+                            .and_then(|session| session.room_list().direct_chat(&user_id));
+
+                        hand_off::open_user(
+                            direct_chat,
+                            |room| self.select_room(room),
+                            || self.show_user_profile_dialog(user_id),
+                        );
+                    }
+                    uri => self.show_matrix_uri(uri),
+                },
                 SessionIntent::ShowIdentityVerification(key) => {
                     self.select_identity_verification_by_id(&key);
                 }
@@ -715,26 +730,14 @@ mod imp {
         }
 
         /// Show the given `MatrixIdUri`.
-        ///
-        /// Returns `true` if it selected an existing direct chat.
-        pub(super) fn show_matrix_uri(&self, uri: MatrixIdUri) -> bool {
+        pub(super) fn show_matrix_uri(&self, uri: MatrixIdUri) {
             match uri {
                 MatrixIdUri::Room(room_uri)
                 | MatrixIdUri::Event(MatrixEventIdUri { room_uri, .. }) => {
                     self.preview_room(Some(room_uri));
-                    false
                 }
                 MatrixIdUri::User(user_id) => {
-                    let direct_chat = self
-                        .session
-                        .upgrade()
-                        .and_then(|session| session.room_list().direct_chat(&user_id));
-
-                    open_user(
-                        direct_chat,
-                        |room| self.select_room(room),
-                        || self.show_user_profile_dialog(user_id),
-                    )
+                    self.show_user_profile_dialog(user_id);
                 }
             }
         }
@@ -802,10 +805,8 @@ impl SessionView {
     }
 
     /// Show the given `MatrixIdUri`.
-    ///
-    /// Returns `true` if it selected an existing direct chat.
-    pub(crate) fn show_matrix_uri(&self, uri: MatrixIdUri) -> bool {
-        self.imp().show_matrix_uri(uri)
+    pub(crate) fn show_matrix_uri(&self, uri: MatrixIdUri) {
+        self.imp().show_matrix_uri(uri);
     }
 
     /// Process the given intent.
