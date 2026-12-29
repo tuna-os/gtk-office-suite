@@ -216,3 +216,14 @@ def test_mandelbrot_may_see_lifafa():
                      "mandelbrot/build-aux/org.tunaos.mandelbrot.Devel.json"):
         with open(os.path.join(REPO, manifest)) as f:
             assert "--talk-name=org.tunaos.lifafa" in json.load(f)["finish-args"], manifest
+
+
+def test_mandelbrot_may_talk_to_the_accounts_portal():
+    # "Use My Online Account" stays hidden without the talk-name (#2775).
+    for manifest in (
+        "mandelbrot/org.tunaos.mandelbrot.json",
+        "mandelbrot/build-aux/org.tunaos.mandelbrot.Devel.json",
+    ):
+        with open(os.path.join(REPO, manifest), encoding="utf-8") as f:
+            args = json.load(f)["finish-args"]
+        assert "--talk-name=org.tunaos.portal.Accounts" in args, manifest

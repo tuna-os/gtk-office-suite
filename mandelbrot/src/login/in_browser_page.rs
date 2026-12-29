@@ -13,7 +13,7 @@ use tokio::task::AbortHandle;
 use tracing::{error, warn};
 use url::Url;
 
-use super::Login;
+use super::{Login, online_account};
 use crate::{APP_NAME, prelude::*, spawn_tokio, toast};
 
 mod imp {
@@ -95,9 +95,10 @@ mod imp {
                 return;
             };
 
-            if let Err(error) = gtk::UriLauncher::new(data.url().as_str())
-                .launch_future(self.obj().root().and_downcast_ref::<gtk::Window>())
-                .await
+            if !self.open_with_online_account(&data).await
+                && let Err(error) = gtk::UriLauncher::new(data.url().as_str())
+                    .launch_future(self.obj().root().and_downcast_ref::<gtk::Window>())
+                    .await
             {
                 error!("Could not launch URI: {error}");
                 toast!(self.obj(), gettext("Could not open URL"));
@@ -135,6 +136,31 @@ mod imp {
                 LoginInBrowserData::Oauth(_) => self.finish_oauth_login(query_string).await,
                 LoginInBrowserData::Matrix(_) => {
                     self.finish_matrix_login(query_string).await;
+                }
+            }
+        }
+
+        /// Have the accounts portal open the OAuth 2.0 authorization URL with
+        /// the user of the online account filled in.
+        ///
+        /// Returns whether it did. If not, the URL must be opened as usual.
+        async fn open_with_online_account(&self, data: &LoginInBrowserData) -> bool {
+            let LoginInBrowserData::Oauth(authorization_data) = data else {
+                return false;
+            };
+            let Some(user_id) = self
+                .login
+                .upgrade()
+                .and_then(|login| login.online_user_id())
+            else {
+                return false;
+            };
+
+            match online_account::sign_in(&authorization_data.url, &user_id).await {
+                Ok(()) => true,
+                Err(error) => {
+                    warn!("Could not sign in with the accounts portal: {error}");
+                    false
                 }
             }
         }

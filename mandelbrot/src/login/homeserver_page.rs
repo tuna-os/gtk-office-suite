@@ -7,12 +7,15 @@ use matrix_sdk::{
 use tracing::warn;
 use url::Url;
 
-use super::Login;
+use super::{
+    Login,
+    online_account::{self, OnlineAccountError},
+};
 use crate::{
     components::{LoadingButton, OfflineBanner},
     gettext_f,
     prelude::*,
-    spawn_tokio, toast,
+    spawn, spawn_tokio, toast,
     utils::BoundObjectWeakRef,
 };
 
@@ -31,6 +34,8 @@ mod imp {
         homeserver_help: TemplateChild<gtk::Label>,
         #[template_child]
         next_button: TemplateChild<LoadingButton>,
+        #[template_child]
+        online_account_button: TemplateChild<gtk::Button>,
         /// The parent `Login` object.
         #[property(get, set = Self::set_login, explicit_notify, nullable)]
         login: BoundObjectWeakRef<Login>,
@@ -66,6 +71,15 @@ mod imp {
     impl NavigationPageImpl for LoginHomeserverPage {
         fn shown(&self) {
             self.grab_focus();
+
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    let available = online_account::is_available().await;
+                    imp.online_account_button.set_visible(available);
+                }
+            ));
         }
     }
 
@@ -147,6 +161,49 @@ mod imp {
         #[template_callback]
         fn update_next_state(&self) {
             self.next_button.set_sensitive(self.can_go_next());
+        }
+
+        /// Fill in the homeserver from the online account of the person.
+        #[template_callback]
+        async fn use_online_account(&self) {
+            let Some(login) = self.login.obj() else {
+                return;
+            };
+
+            let entered = self.homeserver();
+            self.online_account_button.set_sensitive(false);
+            let res = online_account::get().await;
+            self.online_account_button.set_sensitive(true);
+
+            // Do not overwrite what the person did in the meantime.
+            if !login.is_on_homeserver_page() || self.homeserver() != entered {
+                return;
+            }
+
+            match res {
+                Ok(account) => {
+                    self.homeserver_entry.set_text(&account.homeserver_text());
+                    toast!(
+                        self.obj(),
+                        gettext_f(
+                            // Translators: Do NOT translate the content between '{' and '}', this
+                            // is a variable name.
+                            "Signing in as {user_id}",
+                            &[("user_id", account.user_id.as_str())],
+                        )
+                    );
+                    login.set_online_account(Some(account));
+                    self.next_button.grab_focus();
+                }
+                Err(OnlineAccountError::Denied) => {
+                    self.online_account_button.set_visible(false);
+                    self.homeserver_entry.grab_focus();
+                }
+                Err(OnlineAccountError::Failed(error)) => {
+                    warn!("Could not get the online account: {error}");
+                    toast!(self.obj(), gettext("Could not use your online account"));
+                }
+            }
         }
 
         /// Check if the homeserver that was entered is valid.

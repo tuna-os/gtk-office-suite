@@ -15,7 +15,8 @@
         "--share=network",
         "--share=ipc",
         "--device=dri",
-        "--talk-name=org.tunaos.lifafa"
+        "--talk-name=org.tunaos.lifafa",
+        "--talk-name=org.tunaos.portal.Accounts"
     ],
     "build-options": {
         "append-path": "/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin",

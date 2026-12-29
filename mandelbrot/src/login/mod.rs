@@ -12,7 +12,9 @@ use matrix_sdk::{
     sanitize_server_name,
     utils::local_server::LocalServerRedirectHandle,
 };
-use ruma::{OwnedServerName, api::client::session::get_login_types::v3::LoginType, serde::Raw};
+use ruma::{
+    OwnedServerName, OwnedUserId, api::client::session::get_login_types::v3::LoginType, serde::Raw,
+};
 use tracing::warn;
 use url::Url;
 
@@ -23,6 +25,7 @@ mod homeserver_page;
 mod in_browser_page;
 mod local_server;
 mod method_page;
+mod online_account;
 mod qr_code_page;
 mod session_setup_view;
 
@@ -34,6 +37,7 @@ use self::{
     in_browser_page::{LoginInBrowserData, LoginInBrowserPage},
     local_server::spawn_local_server,
     method_page::LoginMethodPage,
+    online_account::OnlineAccount,
     qr_code_page::LoginQrCodePage,
     session_setup_view::SessionSetupView,
 };
@@ -129,6 +133,8 @@ mod imp {
         client: RefCell<Option<Client>>,
         /// The session that was just logged in.
         session: RefCell<Option<Session>>,
+        /// The online account that the person asked to sign in with.
+        online_account: RefCell<Option<OnlineAccount>>,
     }
 
     #[glib::object_subclass]
@@ -277,6 +283,26 @@ mod imp {
                 }
                 _ => {}
             }
+        }
+
+        /// Remember the online account that the person asked to sign in with.
+        pub(super) fn set_online_account(&self, account: Option<OnlineAccount>) {
+            self.online_account.replace(account);
+        }
+
+        /// The user of the online account that the person asked to sign in
+        /// with, if it is on the homeserver of the current client.
+        pub(super) fn online_user_id(&self) -> Option<OwnedUserId> {
+            let client = self.client.borrow();
+            let account = self.online_account.borrow();
+            let account = account.as_ref()?;
+
+            account
+                .is_on(
+                    &client.as_ref()?.homeserver(),
+                    &self.homeserver_page.homeserver(),
+                )
+                .then(|| account.user_id.clone())
         }
 
         /// The Matrix client.
@@ -436,6 +462,9 @@ mod imp {
         ) {
             self.method_page
                 .update(homeserver, server_name, supports_sso);
+            if let Some(user_id) = self.online_user_id() {
+                self.method_page.prefill_username(user_id.as_str());
+            }
             self.navigation.push_by_tag(LoginPage::Method.tag());
         }
 
@@ -520,6 +549,7 @@ mod imp {
 
             // Clean data.
             self.set_autodiscovery(true);
+            self.set_online_account(None);
             self.drop_client();
             self.drop_session();
 
@@ -565,6 +595,22 @@ impl Login {
     /// Drop the Matrix client.
     fn drop_client(&self) {
         self.imp().drop_client();
+    }
+
+    /// Whether the page to enter the homeserver is visible.
+    fn is_on_homeserver_page(&self) -> bool {
+        self.imp().visible_page() == LoginPage::Homeserver
+    }
+
+    /// Remember the online account that the person asked to sign in with.
+    fn set_online_account(&self, account: Option<OnlineAccount>) {
+        self.imp().set_online_account(account);
+    }
+
+    /// The user of the online account to sign in with on the current
+    /// homeserver.
+    fn online_user_id(&self) -> Option<OwnedUserId> {
+        self.imp().online_user_id()
     }
 
     /// Freeze the login screen.

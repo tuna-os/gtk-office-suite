@@ -49,7 +49,7 @@ its own comments:
 
 `--socket=fallback-x11`, `--socket=wayland`, `--socket=pulseaudio`,
 `--share=network`, `--share=ipc`, `--device=dri`, `--talk-name=org.tunaos.lifafa`,
-plus debug environment variables in the development manifest. No filesystem
+`--talk-name=org.tunaos.portal.Accounts`, plus debug environment variables in the development manifest. No filesystem
 access: attachments and uploads go through the file chooser portal. A call also
 needs the camera, which it reaches through the Camera portal
 (`src/components/camera`), not a device grant. The release manifest and the
@@ -58,6 +58,7 @@ development one are kept the same (`tests/test_flathub_manifests.py`).
 | Grant | Why it is there | Narrowing |
 |---|---|---|
 | `--talk-name=org.tunaos.lifafa` | "Send by Mail" in a message's menu (#3287) is shown only while Lifafa is installed. `mandelbrot/src/lifafa.rs` reads `ListNames` and `ListActivatableNames` once per run; without the grant the Flatpak bus proxy hides Lifafa's name from both and the item never shows. | Nothing is called on Lifafa: the draft goes through the Email portal (`suite_common::mail::compose`), and Lifafa is not started by it. One application's own name. `tests/test_flathub_manifests.py::test_mandelbrot_may_see_lifafa` guards the grant in both manifests. |
+| `--talk-name=org.tunaos.portal.Accounts` | "Use My Online Account" at sign-in (#2775) takes the Matrix ID and homeserver from the accounts portal, after the person's consent (ADR 0013). `tests/test_flathub_manifests.py::test_mandelbrot_may_talk_to_the_accounts_portal` guards it. | One application's own name; no token comes back. |
 
 Nothing else to narrow here.
 
