@@ -299,6 +299,31 @@ impl CalendarPage {
         self.open_editor(draft, &calendar, None, sender);
     }
 
+    /// A pre-filled new event handed in from outside (#3284): open the editor
+    /// without saving or sending until the user confirms.
+    pub(super) fn open_new_event(
+        &mut self,
+        req: crate::desktop::new_event::NewEventRequest,
+        sender: &ComponentSender<Self>,
+    ) {
+        let Some(calendar) = self.default_calendar() else {
+            self.toast(&i18n("No calendar here takes new events."));
+            return;
+        };
+        let draft = req.to_draft(
+            chrono::Local::now(),
+            self.prefs.default_minutes,
+            self.prefs.default_alarm,
+        );
+        let day = match &draft.span {
+            Span::Timed { start, .. } => start.date(),
+            Span::AllDay { first, .. } => *first,
+        };
+        self.anchor = day;
+        self.refresh();
+        self.open_editor(draft, &calendar, None, sender);
+    }
+
     pub(super) fn quick_add(&mut self, text: &str, sender: &ComponentSender<Self>) {
         let now = local_wall(crate::datefmt::now());
         let Some((title, span)) = quick::parse(text, now.date(), now.time(), self.prefs.default_minutes) else {
