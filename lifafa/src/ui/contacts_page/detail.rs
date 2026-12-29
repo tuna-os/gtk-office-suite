@@ -126,6 +126,28 @@ fn field_groups(
         }
     }
 
+    if !c.matrix_ids.is_empty() {
+        match crate::desktop::mandelbrot::installed_if_known() {
+            Some(true) => append_chat_group(detail, &c.matrix_ids),
+            Some(false) => {}
+            None => {
+                let slot = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                slot.set_visible(false);
+                detail.append(&slot);
+                let weak = slot.downgrade();
+                let ids = c.matrix_ids.clone();
+                gtk::glib::spawn_future_local(async move {
+                    if crate::desktop::mandelbrot::installed().await {
+                        if let Some(slot) = weak.upgrade() {
+                            append_chat_group(&slot, &ids);
+                            slot.set_visible(true);
+                        }
+                    }
+                });
+            }
+        }
+    }
+
     if !c.phones.is_empty() {
         let list = group(detail, &i18n("Phone"));
         for p in &c.phones {
@@ -197,6 +219,31 @@ fn field_groups(
             row.add_css_class("property");
             list.append(&row);
         }
+    }
+}
+
+/// The "Chat" group on a contact card: one row per Matrix user ID, with a
+/// copy button and a "Message" action that hands the user ID to Mandelbrot.
+fn append_chat_group(container: &gtk::Box, matrix_ids: &[String]) {
+    let list = group(container, &i18n("Chat"));
+    for id in matrix_ids {
+        let row = adw::ActionRow::new();
+        row.set_title(&gtk::glib::markup_escape_text(id));
+        let message = flat_button("chat-bubbles-text-symbolic", &i18n("Message"));
+        let target = id.clone();
+        message.connect_clicked(move |b| {
+            let window = b.root().and_downcast::<gtk::Window>();
+            crate::desktop::mandelbrot::open_chat(&target, window.as_ref());
+        });
+        row.add_suffix(&copy_button(id));
+        row.add_suffix(&message);
+        row.set_activatable(true);
+        let target = id.clone();
+        row.connect_activated(move |r| {
+            let window = r.root().and_downcast::<gtk::Window>();
+            crate::desktop::mandelbrot::open_chat(&target, window.as_ref());
+        });
+        list.append(&row);
     }
 }
 

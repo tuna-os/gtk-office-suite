@@ -722,7 +722,15 @@ mod imp {
                     self.preview_room(Some(room_uri));
                 }
                 MatrixIdUri::User(user_id) => {
-                    self.show_user_profile_dialog(user_id);
+                    if let Some(room) = self
+                        .session
+                        .upgrade()
+                        .and_then(|session| session.room_list().direct_chat(&user_id))
+                    {
+                        self.select_room(room);
+                    } else {
+                        self.show_user_profile_dialog(user_id);
+                    }
                 }
             }
         }

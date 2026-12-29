@@ -79,6 +79,9 @@
 # lists text/calendar. src/calendar/ical.rs: is_calendar_file claims a file by
 # its first line and size (at most 8 MiB), not by its suffix, so a broken or
 # huge .ics stays an ordinary file. Provider-neutral: upstream could take both.
+# Message on a contact with a Matrix ID (#3287): ContactDetails::matrix_ids
+# (details.rs, pinned by parsed.txt and vcard_tests.rs), and the detail
+# view's Chat group (detail.rs) calling into fork-only desktop/mandelbrot.rs.
 .github/workflows/build-appimage.yml
 .github/workflows/build-arm64.yml
 Cargo.lock
@@ -161,6 +164,7 @@ src/contacts/contact_sources.rs
 src/contacts/directory.rs
 src/contacts/directory/eds_source.rs
 src/contacts/directory/tests.rs
+src/contacts/details.rs
 src/contacts/edit.rs
 src/contacts/eds_write.rs
 src/contacts/graph_directory.rs
@@ -168,6 +172,8 @@ src/contacts/group_tests.rs
 src/contacts/import.rs
 src/contacts/import_tests.rs
 src/contacts/read.rs
+src/contacts/testdata/parsed.txt
+src/contacts/vcard_tests.rs
 src/desktop.rs
 src/desktop/background.rs
 src/desktop/brand.rs
@@ -285,6 +291,7 @@ src/ui/contact_sources/pages.rs
 src/ui/contact_tree.rs
 src/ui/contacts_browser.rs
 src/ui/contacts_page.rs
+src/ui/contacts_page/detail.rs
 src/ui/contacts_page/list.rs
 src/ui/contacts_page/menus.rs
 src/ui/contacts_page/move_dialog.rs

@@ -192,3 +192,35 @@ fn values_escape_and_unescape() {
     assert_eq!(split_vcard_line("no colon"), None);
     assert_eq!(unfold_vcard("A:1\r\n 2\r\n\t3\r\nB:4"), "A:123\r\nB:4");
 }
+
+#[test]
+fn matrix_ids_are_parsed_from_impp_and_x_matrix_without_rooms_or_duplicates() {
+    let card = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ada Lovelace\r\n\
+                IMPP:matrix:u/ada:example.org\r\n\
+                IMPP:matrix:@ada:example.org\r\n\
+                X-MATRIX:@ada:example.org\r\n\
+                IMPP;TYPE=WORK:matrix:u/ada%2Fwork:example.org:8448?action=chat\r\n\
+                IMPP:matrix:r/room:example.org\r\n\
+                IMPP:matrix:roomid/room:example.org\r\n\
+                IMPP:matrix:u/broken\r\n\
+                IMPP:xmpp:ada@example.org\r\n\
+                X-MATRIX:not-a-user\r\n\
+                END:VCARD\r\n";
+    let parsed = parse_vcard_fields(card).unwrap();
+    assert_eq!(
+        parsed.matrix_ids,
+        ["@ada:example.org", "@ada/work:example.org:8448"]
+    );
+
+    // Groups carry no Matrix IDs.
+    let group = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Team\r\nKIND:group\r\n\
+                 IMPP:matrix:u/ada:example.org\r\nEND:VCARD\r\n";
+    assert!(parse_vcard_fields(group).unwrap().matrix_ids.is_empty());
+
+    // A card with only a Matrix ID still parses and falls back to that ID for its name.
+    let matrix_only =
+        "BEGIN:VCARD\r\nVERSION:4.0\r\nIMPP:matrix:u/ada:example.org\r\nEND:VCARD\r\n";
+    let parsed = parse_vcard_fields(matrix_only).unwrap();
+    assert_eq!(parsed.name, "@ada:example.org");
+    assert_eq!(parsed.matrix_ids, ["@ada:example.org"]);
+}
