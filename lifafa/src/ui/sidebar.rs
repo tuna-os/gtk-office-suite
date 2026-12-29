@@ -39,6 +39,7 @@ mod tree;
 mod types;
 mod unified;
 mod unified_ring;
+mod update;
 mod widgets;
 
 pub(crate) use account_rail::{RailScope, ACCOUNT_RAIL_WIDTH};
@@ -309,6 +310,9 @@ pub(crate) struct Sidebar {
     tags_placement: crate::config::SectionPlacement,
     favorites_placement: crate::config::SectionPlacement,
     contacts_placement: crate::config::SectionPlacement,
+    /// The update indicator's tooltip while an update is pending (see
+    /// `update`).
+    update: Option<String>,
 }
 
 /// The sidebar's fixed frame: the boxes its per-account sections are
@@ -324,6 +328,7 @@ pub(crate) struct SidebarWidgets {
     sidebar_scroller: gtk::ScrolledWindow,
     normal_box: gtk::Box,
     footer_box: gtk::Box,
+    update_button: gtk::Button,
     freeze_frame: gtk::Picture,
 }
 
@@ -346,12 +351,34 @@ fn build_widgets(root: &gtk::Box) -> SidebarWidgets {
         .build();
     // Pinned footer, below the scroller: the Contacts and Attachments rows
     // stay put against the sidebar's bottom edge no matter how tall the
-    // account list above grows.
-    let footer_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    // account list above grows. The update indicator stands beside it, at
+    // the sidebar's bottom right corner (see `update`).
+    let footer_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .hexpand(true)
+        .build();
+    // Centred on the footer's last row (46px, in the list's 6px), at the
+    // sidebar's 12px edge.
+    let update_button = gtk::Button::builder()
+        .visible(false)
+        .valign(gtk::Align::End)
+        .margin_start(6)
+        .margin_end(12)
+        .margin_top(6)
+        .margin_bottom(12)
+        .icon_name("arrows-circle-rotated-symbolic")
+        // `sync_update_button` replaces this with the current state.
+        .tooltip_text(i18n("Update Available"))
+        .action_name("win.updates")
+        .css_classes(["circular", "update-indicator"])
+        .build();
+    let footer_line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    footer_line.append(&footer_box);
+    footer_line.append(&update_button);
     let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
     column.append(&pinned_box);
     column.append(&sidebar_scroller);
-    column.append(&footer_box);
+    column.append(&footer_line);
 
     // The account rail's strip (when it is on), then the sidebar itself.
     let rail_box = gtk::Box::builder()
@@ -393,6 +420,7 @@ fn build_widgets(root: &gtk::Box) -> SidebarWidgets {
         sidebar_scroller,
         normal_box,
         footer_box,
+        update_button,
         freeze_frame,
     }
 }
@@ -542,6 +570,7 @@ impl Component for Sidebar {
             tags_placement: crate::config::SectionPlacement::AboveAccounts,
             favorites_placement: crate::config::SectionPlacement::AboveAccounts,
             contacts_placement: crate::config::SectionPlacement::AboveAccounts,
+            update: None,
         };
 
         let widgets = build_widgets(&root);
@@ -623,6 +652,7 @@ impl Sidebar {
             }
             SidebarInput::OutboxRowSelected => self.on_outbox_row_selected(sender),
             SidebarInput::SetOutboxCount(count) => self.on_set_outbox_count(count, widgets, sender),
+            SidebarInput::SetUpdate(label) => self.on_set_update(label, widgets, sender),
             SidebarInput::UnifiedInboxRowSelected(index) => {
                 self.on_unified_inbox_row_selected(index, sender)
             }
