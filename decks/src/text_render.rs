@@ -281,6 +281,9 @@ pub enum Pitch {
     /// tables stood 21 px apart in Impress (1.12 of its 18.7 px size)
     /// where 1.2 put them 22.4 apart, and the tables ran off the slide.
     Font,
+    /// How tall a table row grows: `Font`, each line a `cell_line`. Lines
+    /// are drawn at `Font`'s pitch.
+    Row,
 }
 
 /// A font's vertical metrics from its OS/2 table, as fractions of the
@@ -352,13 +355,17 @@ fn font_line(layout: &pango::Layout, size_px: f64) -> Option<(f64, f64)> {
     Some(((m.ascent() + m.descent()) as f64 * k, m.ascent() as f64 * k))
 }
 
-/// A table cell's `font_line`, its height a `cell_line`: `pixel` is a 96 DPI
-/// pixel of the file's page.
-fn cell_font_line(layout: &pango::Layout, size_px: f64, pixel: f64) -> Option<(f64, f64)> {
-    font_line(layout, size_px).map(|(height, ascent)| (cell_line(height, pixel), ascent))
+/// A single line's height and baseline depth under `pitch`, `or` where the
+/// font cannot be measured. `pixel` is a 96 DPI pixel of the file's page.
+fn single_line(pitch: Pitch, layout: &pango::Layout, size_px: f64, pixel: f64, or: (f64, f64)) -> (f64, f64) {
+    if pitch == Pitch::Slide {
+        return (SINGLE_LINE * size_px, size_px);
+    }
+    let (height, ascent) = font_line(layout, size_px).unwrap_or(or);
+    (if pitch == Pitch::Row { cell_line(height, pixel) } else { height }, ascent)
 }
 
-/// A table cell's line for a font whose own line is `height`, where `pixel`
+/// A table row's line for a font whose own line is `height`, where `pixel`
 /// is a 96 DPI pixel of the file's page: the next whole pixel when that is
 /// at most half a pixel more, else `height`. LibreOffice 24.2 sets 14 pt
 /// Arial 21 px apart (the font's 20.86) and 28 pt Carlito 46 (45.6), so 24
@@ -875,9 +882,7 @@ fn place_inner(
             // them (90% in a box at 80% is 72%).
             let fraction = (fraction.unwrap_or(1.0) * line_k).max(0.1);
             // A single line, and its baseline's depth in it (`Pitch`).
-            let slide = (SINGLE_LINE * size_px, size_px);
-            let cell = || cell_font_line(&layout, size_px, scale.x * body.text_factor.get());
-            let (single, single_base) = if pitch == Pitch::Slide { slide } else { cell().unwrap_or((line_h, ascent)) };
+            let (single, single_base) = single_line(pitch, &layout, size_px, scale.x * body.text_factor.get(), (line_h, ascent));
             // Pango's factor multiplies the height the font gives a line
             // (its line gap included), not the line's extents.
             let font_line = layout.line_readonly(0).map_or(0, |l| l.height()) as f64 / pango::SCALE as f64;
@@ -979,7 +984,7 @@ fn place_inner(
 
 /// The height a text body needs laid out `w` canvas pixels wide, its
 /// insets included: what a table row grows to so its cells' text fits,
-/// its lines spaced as a cell's are (`Pitch::Font`).
+/// its lines sized as a cell's row counts them (`Pitch::Row`).
 pub fn text_body_height(
     cr: &cairo::Context,
     text: &str,
@@ -991,7 +996,7 @@ pub fn text_body_height(
 ) -> f64 {
     let scale = scale.into();
     let (_, t, _, b) = insets(body, (w, 0.0), scale);
-    place_inner(cr, text, runs, body, (0.0, 0.0, w, 0.0), scale, desc, None, Pitch::Font).1 + t + b
+    place_inner(cr, text, runs, body, (0.0, 0.0, w, 0.0), scale, desc, None, Pitch::Row).1 + t + b
 }
 
 /// Draw `layout` at `(x, y)`, its highlights painted here. Pango's own
@@ -1451,10 +1456,14 @@ mod tests {
             sized[0].style.font_size_hp = Some(half_points);
             let height = text_body_height(&ctx(), &text, &sized, &body, 2000.0, 4.0, &d);
             assert!((height / 21.0 - want).abs() < 0.05, "{type_size:?}: a line is {} px", height / 21.0);
+            // Only the row is sized so: the lines are drawn at the font's
+            // own pitch, as moving them lost a real deck's line to OCR.
+            let drawn = place_inner(&ctx(), &text, &sized, &body, (0.0, 0.0, 2000.0, 0.0), 4.0, &d, None, Pitch::Font).1;
+            assert!(drawn / 21.0 < want - 0.3, "{type_size:?}: drawn {} px apart", drawn / 21.0);
         }
     }
 
-    /// A cell's line is only ever rounded up, by half a pixel at most: 18 pt
+    /// A row's line is only ever rounded up, by half a pixel at most: 18 pt
     /// Carlito keeps its 29.3 px, which Impress draws no shorter (#3403).
     #[test]
     fn a_cells_line_is_never_rounded_down() {

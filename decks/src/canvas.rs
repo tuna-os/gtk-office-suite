@@ -194,13 +194,6 @@ pub fn slide_geometry(canvas_w: f64, canvas_h: f64) -> (f64, f64, f64, f64) {
     ((canvas_w - slide_w) / 2.0, (canvas_h - slide_h) / 2.0, slide_w, slide_h)
 }
 
-/// The canvas rect the render lab captures as the on-screen slide: the
-/// slide's own, moved to start on a whole pixel.
-pub fn capture_slide_rect(canvas_w: f64, canvas_h: f64) -> (f64, f64, f64, f64) {
-    let (x, y, w, h) = slide_geometry(canvas_w, canvas_h);
-    (x.round(), y.round(), w, h)
-}
-
 // ── Coordinate conversion ────────────────────────────────────────────
 
 /// Convert canvas (x,y) to slide coordinates (960x540 at 16:9).
@@ -2001,21 +1994,6 @@ pub fn render_slides_pdf(
 #[cfg(test)]
 mod capture_tests {
     use decks_core::engine::Deck;
-
-    /// The on-screen template is read from the canvas's own pixels: a clip
-    /// starting part way into one resamples them, and every 1 px table rule
-    /// came out two grey rows, so Tier B could not match the dense tall
-    /// sweep to the screen (mean diff 7.32, #3403).
-    #[test]
-    fn the_captured_slide_starts_on_a_whole_pixel() {
-        for (w, h) in [(1552.0, 874.0), (1500.0, 917.0), (901.0, 700.0)] {
-            let (x, y, cw, ch) = super::capture_slide_rect(w, h);
-            let slide = super::slide_geometry(w, h);
-            assert_eq!((x.fract(), y.fract()), (0.0, 0.0), "{w}x{h}");
-            assert!((x - slide.0).abs() <= 0.5 && (y - slide.1).abs() <= 0.5, "{w}x{h}");
-            assert_eq!((cw, ch), (slide.2, slide.3), "{w}x{h}");
-        }
-    }
 
     /// A capture is the deck's own page at 96 dpi, as LibreOffice's
     /// reference is, and no narrower than 1280 px (#3340).
