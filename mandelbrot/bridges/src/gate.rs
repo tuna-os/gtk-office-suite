@@ -56,6 +56,17 @@ pub enum MediaCheck {
     },
 }
 
+/// Whether a file can have a caption, and how long it can be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptionLimit {
+    /// Any caption, or nothing is known.
+    Unlimited,
+    /// At most this many characters.
+    Max(u32),
+    /// The network would lose the caption.
+    Unsupported,
+}
+
 /// How a message's length compares to the network's limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextLength {
@@ -148,6 +159,8 @@ pub trait FeatureGate {
     fn check_media(&self, msgtype: &str, media: MediaSize) -> MediaCheck;
     /// Whether any file of `msgtype` can be sent; for showing buttons.
     fn can_send_msgtype(&self, msgtype: &str) -> bool;
+    /// The caption that can go with a file of `msgtype`.
+    fn caption_limit(&self, msgtype: &str) -> CaptionLimit;
     /// The longest text message the network accepts, if limited.
     fn max_text_length(&self) -> Option<u32>;
     /// How a text message of `len` characters fits the network's limit.
@@ -406,6 +419,18 @@ impl FeatureGate for Option<&RoomFeatures> {
         })
     }
 
+    fn caption_limit(&self, msgtype: &str) -> CaptionLimit {
+        match self.and_then(|f| f.file.get(msgtype)) {
+            Some(file) if file.caption.is_lossy() => CaptionLimit::Unsupported,
+            // `0` means no limit, as absent does.
+            Some(file) => file
+                .max_caption_length
+                .filter(|&max| max > 0)
+                .map_or(CaptionLimit::Unlimited, CaptionLimit::Max),
+            None => CaptionLimit::Unlimited,
+        }
+    }
+
     fn max_text_length(&self) -> Option<u32> {
         // mautrix omits zero, meaning no limit.
         self.and_then(|f| f.max_text_length).filter(|max| *max > 0)
@@ -434,6 +459,28 @@ mod tests {
             "max_text_length": 65536
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn caption_limit_follows_the_file_type() {
+        let f: RoomFeatures = serde_json::from_value(json!({ "file": {
+            "m.image": { "caption": 2, "max_caption_length": 100 },
+            "m.video": { "caption": 2, "max_caption_length": 0 },
+            "m.audio": { "caption": -1 },
+            "m.file": { "max_caption_length": 5 },
+        }}))
+        .unwrap();
+        let g = Some(&f);
+        assert_eq!(g.caption_limit("m.image"), CaptionLimit::Max(100));
+        assert_eq!(g.caption_limit("m.video"), CaptionLimit::Unlimited);
+        // The network would lose the caption.
+        assert_eq!(g.caption_limit("m.audio"), CaptionLimit::Unsupported);
+        // Without a support level the bridge may still have a fallback.
+        assert_eq!(g.caption_limit("m.file"), CaptionLimit::Max(5));
+        // Nothing is said about this type, or there is no bridge.
+        assert_eq!(g.caption_limit("m.sticker"), CaptionLimit::Unlimited);
+        let none: Option<&RoomFeatures> = None;
+        assert_eq!(none.caption_limit("m.image"), CaptionLimit::Unlimited);
     }
 
     #[test]

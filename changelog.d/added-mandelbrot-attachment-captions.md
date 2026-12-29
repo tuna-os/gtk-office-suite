@@ -1,0 +1,1 @@
+- Mandelbrot: images, videos, audio and files can be sent with a caption, written in the preview before sending. In a bridged chat it keeps to the network's caption length (#3263).

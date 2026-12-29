@@ -33,9 +33,12 @@ const FIRST_ROOM: &str = "!first:matrix.example";
 const SECOND_ROOM: &str = "!second:matrix.example";
 /// A room where we may not send messages.
 const READ_ONLY_ROOM: &str = "!read-only:matrix.example";
+/// A room bridged to a network that has no bold text.
+const BRIDGED_ROOM: &str = "!bridged:matrix.example";
 
-/// The rooms where a message was sent, as they appear in the request paths.
-type SentTo = Arc<Mutex<Vec<String>>>;
+/// The rooms where a message was sent, as they appear in the request paths, and
+/// the content of the message.
+type SentTo = Arc<Mutex<Vec<(String, JsonValue)>>>;
 
 fn sync_response() -> JsonValue {
     let room = |power_levels: JsonValue| {
@@ -68,12 +71,45 @@ fn sync_response() -> JsonValue {
         json!({ "state": { "events": events } })
     };
 
+    let mut bridged = room(json!({ "users": { OWN_USER: 100 } }));
+    let bridge_state = [
+        (
+            "m.bridge",
+            json!({
+                "bridgebot": OWN_USER,
+                "protocol": { "id": "network" },
+                "channel": { "id": "channel" },
+            }),
+        ),
+        (
+            "com.beeper.room_features",
+            json!({
+                "formatting": { "bold": -2 },
+                "file": { "m.file": { "mime_types": { "*/*": 2 }, "caption": 2 } },
+            }),
+        ),
+    ];
+    for (kind, content) in bridge_state {
+        bridged["state"]["events"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "event_id": format!("${kind}"),
+                "origin_server_ts": 1,
+                "sender": OWN_USER,
+                "type": kind,
+                "state_key": "network",
+                "content": content,
+            }));
+    }
+
     json!({
         "next_batch": "1",
         "rooms": { "join": {
             FIRST_ROOM: room(json!({ "users": { OWN_USER: 100 } })),
             SECOND_ROOM: room(json!({ "users": { OWN_USER: 100 } })),
             READ_ONLY_ROOM: room(json!({ "events_default": 50 })),
+            BRIDGED_ROOM: bridged,
         } },
     })
 }
@@ -81,7 +117,7 @@ fn sync_response() -> JsonValue {
 /// Answer one request of a homeserver with the two rooms above.
 async fn answer(mut stream: TcpStream, sent_to: SentTo) -> Option<()> {
     let mut request = Vec::new();
-    let head = loop {
+    let (head, content) = loop {
         if stream.read_buf(&mut request).await.ok()? == 0 {
             return None;
         }
@@ -95,7 +131,8 @@ async fn answer(mut stream: TcpStream, sent_to: SentTo) -> Option<()> {
             .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok())
             .unwrap_or(0_usize);
         if request.len() >= head_len + 4 + body_len {
-            break head;
+            let content = serde_json::from_slice(&request[head_len + 4..]).unwrap_or_default();
+            break (head, content);
         }
     };
     let path = head.split_whitespace().nth(1)?.split('?').next()?;
@@ -113,7 +150,7 @@ async fn answer(mut stream: TcpStream, sent_to: SentTo) -> Option<()> {
     } else if let Some((room_path, _)) = path.split_once("/send/m.room.message/") {
         let room = room_path.rsplit('/').next()?;
         let room = room.replace("%21", "!").replace("%3A", ":");
-        sent_to.lock().unwrap().push(room);
+        sent_to.lock().unwrap().push((room, content));
         Some(json!({ "event_id": "$sent" }))
     } else {
         None
@@ -165,6 +202,7 @@ struct Fixture {
     toolbar: MessageToolbar,
     window: adw::Window,
     second_timeline: Timeline,
+    bridged_timeline: Timeline,
     read_only_timeline: Timeline,
     sent_to: SentTo,
     // The rooms only hold weak references to their session.
@@ -223,7 +261,7 @@ impl Fixture {
         // Timelines are preloaded one at a time, so don't wait for the rooms of
         // other tests. A room asks for its preload as soon as it is loaded, so
         // all of them must be told before we wait for any.
-        let rooms = [FIRST_ROOM, SECOND_ROOM, READ_ONLY_ROOM].map(|id| {
+        let rooms = [FIRST_ROOM, SECOND_ROOM, BRIDGED_ROOM, READ_ONLY_ROOM].map(|id| {
             let room = session.room_list().get(id.try_into().unwrap()).unwrap();
             room.live_timeline()
                 .connect_preload_notify(|timeline| timeline.set_preload(false));
@@ -248,10 +286,21 @@ impl Fixture {
             timelines.push(timeline);
         }
         let read_only_timeline = timelines.pop().unwrap();
+        let bridged_timeline = timelines.pop().unwrap();
         let second_timeline = timelines.pop().unwrap();
 
         let toolbar = glib::Object::new::<MessageToolbar>();
-        let window = adw::Window::builder().content(&toolbar).build();
+        // A window that can show toasts.
+        #[allow(deprecated)]
+        let window = {
+            let group = adw::PreferencesGroup::new();
+            group.add(&toolbar);
+            let page = adw::PreferencesPage::new();
+            page.add(&group);
+            let window = adw::PreferencesWindow::new();
+            window.add(&page);
+            window.upcast::<adw::Window>()
+        };
         toolbar.set_timeline(timelines.pop().as_ref());
         window.present();
 
@@ -259,6 +308,7 @@ impl Fixture {
             toolbar,
             window,
             second_timeline,
+            bridged_timeline,
             read_only_timeline,
             sent_to,
             _session: session,
@@ -268,6 +318,11 @@ impl Fixture {
     /// Show the other room, like another app can make us do.
     fn show_second_room(&self) {
         self.toolbar.set_timeline(Some(&self.second_timeline));
+    }
+
+    /// Show the bridged room.
+    fn show_bridged_room(&self) {
+        self.toolbar.set_timeline(Some(&self.bridged_timeline));
     }
 
     /// Show a room where we may not send messages.
@@ -291,7 +346,9 @@ impl Fixture {
             .window
             .visible_dialog()
             .and_downcast::<AttachmentDialog>()?;
-        find_button(dialog.upcast_ref(), "_Send")
+        find_widget(dialog.upcast_ref(), &|button: &gtk::Button| {
+            button.label().as_deref() == Some("_Send")
+        })
     }
 
     async fn assert_sent_to_the_first_room(&self) {
@@ -299,22 +356,30 @@ impl Fixture {
             !self.sent_to.lock().unwrap().is_empty()
         })
         .await;
-        assert_eq!(*self.sent_to.lock().unwrap(), [FIRST_ROOM]);
+        {
+            let sent_to = self.sent_to.lock().unwrap();
+            let rooms = sent_to.iter().map(|(room, _)| room).collect::<Vec<_>>();
+            assert_eq!(rooms, [FIRST_ROOM]);
+        }
         self.window.close();
     }
 }
 
-fn find_button(widget: &gtk::Widget, label: &str) -> Option<gtk::Button> {
-    if let Some(button) = widget.downcast_ref::<gtk::Button>()
-        && button.label().as_deref() == Some(label)
+/// Find the first descendant of the given type that matches.
+fn find_widget<T: IsA<gtk::Widget>>(
+    widget: &gtk::Widget,
+    matches: &impl Fn(&T) -> bool,
+) -> Option<T> {
+    if let Some(widget) = widget.downcast_ref::<T>()
+        && matches(widget)
     {
-        return Some(button.clone());
+        return Some(widget.clone());
     }
 
     let mut child = widget.first_child();
     while let Some(widget) = child {
-        if let Some(button) = find_button(&widget, label) {
-            return Some(button);
+        if let Some(found) = find_widget(&widget, matches) {
+            return Some(found);
         }
         child = widget.next_sibling();
     }
@@ -412,6 +477,91 @@ async fn a_chosen_file_goes_to_the_room_where_it_was_asked_for() {
     fixture.confirm_preview().await;
 
     fixture.assert_sent_to_the_first_room().await;
+}
+
+/// Send a text file with the given text in the caption field, and return the
+/// content of the message.
+async fn send_with_caption(caption: &str) -> JsonValue {
+    let fixture = Fixture::new().await;
+    fixture.toolbar.set_property("markdown-enabled", true);
+    let (file, _stream) = text_file();
+
+    let toolbar = fixture.toolbar.clone();
+    spawn!(async move {
+        toolbar.send_file(file).await;
+    });
+    wait_until("the preview is open", || {
+        fixture.preview_send_button().is_some()
+    })
+    .await;
+    let dialog = fixture.window.visible_dialog().unwrap();
+    find_widget(dialog.upcast_ref(), &|row: &adw::EntryRow| {
+        row.title() == "Caption"
+    })
+    .expect("the preview should have a caption field")
+    .set_text(caption);
+    fixture.confirm_preview().await;
+    fixture.assert_sent_to_the_first_room().await;
+
+    let sent_to = fixture.sent_to.lock().unwrap();
+    sent_to[0].1.clone()
+}
+
+#[gtk::test]
+async fn a_file_is_sent_with_its_caption() {
+    let content = send_with_caption(" The **final** report ").await;
+
+    assert_eq!(content["body"], "The **final** report");
+    assert_eq!(
+        content["formatted_body"],
+        "The <strong>final</strong> report"
+    );
+    assert!(content["filename"].as_str().unwrap().starts_with("report-"));
+    assert_eq!(content["m.mentions"], json!({}));
+}
+
+#[gtk::test]
+async fn a_file_without_a_caption_is_sent_like_before() {
+    let content = send_with_caption("  ").await;
+
+    let mut keys = content.as_object().unwrap().keys().collect::<Vec<_>>();
+    keys.sort();
+    assert_eq!(keys, ["body", "info", "msgtype", "url"]);
+    assert!(content["body"].as_str().unwrap().starts_with("report-"));
+}
+
+#[gtk::test]
+async fn a_caption_the_network_cannot_format_is_noticed() {
+    let fixture = Fixture::new().await;
+    fixture.toolbar.set_property("markdown-enabled", true);
+    fixture.show_bridged_room();
+    let (file, _stream) = text_file();
+
+    let toolbar = fixture.toolbar.clone();
+    spawn!(async move {
+        toolbar.send_file(file).await;
+    });
+    wait_until("the preview is open", || {
+        fixture.preview_send_button().is_some()
+    })
+    .await;
+    let dialog = fixture.window.visible_dialog().unwrap();
+    find_widget(dialog.upcast_ref(), &|row: &adw::EntryRow| {
+        row.title() == "Caption"
+    })
+    .expect("the preview should have a caption field")
+    .set_text("The **final** report");
+    fixture.confirm_preview().await;
+
+    wait_until("the dropped formatting is noticed", || {
+        find_widget(fixture.window.upcast_ref(), &|label: &gtk::Label| {
+            label.label().starts_with("Some formatting won’t show on")
+        })
+        .is_some()
+    })
+    .await;
+    assert_eq!(fixture.sent_to.lock().unwrap()[0].0, BRIDGED_ROOM);
+    fixture.window.close();
 }
 
 /// Paste what is in the clipboard, and show another room before it was read.
