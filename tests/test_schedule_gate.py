@@ -27,8 +27,12 @@ GATED = {
     ("gui-tests.yml", "smoke"),
     ("nightly.yml", "coverage"),
     ("nightly.yml", "oracle"),
+    ("release-gate.yml", "contract"),
     ("visual-matrix.yml", "matrix"),
 }
+# The release contract is cheap and always runs: only its scope step reads the
+# gate, and the release builds are skipped through that step's output.
+SCOPED = ("release-gate.yml", "contract")
 
 
 def run_record(run_id=1, **changes):
@@ -173,7 +177,7 @@ class Wiring(unittest.TestCase):
                 self.assertEqual(gate["with"], {"workflow": name})
 
     def test_every_later_step_carries_the_condition(self):
-        for name, job_name in GATED:
+        for name, job_name in GATED - {SCOPED}:
             job = workflow(name)["jobs"][job_name]
             for step in job["steps"][gate_index(job) + 1:]:
                 with self.subTest(f"{name} {job_name}: {step.get('name', step)}"):
@@ -218,6 +222,66 @@ class Wiring(unittest.TestCase):
                     ["bash", "-e", "-c", step["run"]], capture_output=True,
                     env={"PATH": os.environ["PATH"], "OUTCOME": outcome, "SKIP": skip})
                 self.assertEqual(done.returncode, code)
+
+
+class ReleaseGate(unittest.TestCase):
+    def setUp(self):
+        self.jobs = workflow(SCOPED[0])["jobs"]
+        steps = self.jobs[SCOPED[1]]["steps"]
+        self.later = steps[gate_index(self.jobs[SCOPED[1]]) + 1:]
+        self.scope = next(step for step in steps if step.get("id") == "scope")
+
+    def release(self, **env):
+        """(GITHUB_OUTPUT, step summary) of the scope script on a schedule."""
+        with tempfile.TemporaryDirectory() as tmp:
+            output, summary = os.path.join(tmp, "output"), os.path.join(tmp, "summary")
+            subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", self.scope["run"]], check=True, cwd=tmp,
+                env={
+                    "PATH": os.environ["PATH"],
+                    "GITHUB_EVENT_NAME": "schedule",
+                    "GITHUB_OUTPUT": output,
+                    "GITHUB_STEP_SUMMARY": summary,
+                    **env,
+                },
+            )
+            with open(output, encoding="utf-8") as handle:
+                written = handle.read()
+            note = ""
+            if os.path.exists(summary):
+                with open(summary, encoding="utf-8") as handle:
+                    note = handle.read()
+        return written, note
+
+    def test_a_skipped_night_builds_no_release(self):
+        written, note = self.release(SKIP="true")
+        self.assertEqual(written, "release=false\n")
+        self.assertEqual(len(note.splitlines()), 1)
+
+    def test_any_other_night_builds_the_release(self):
+        for env in ({"SKIP": "false"}, {"SKIP": ""}, {}):
+            with self.subTest(env=env):
+                self.assertEqual(self.release(**env), ("release=true\n", ""))
+
+    def test_only_the_scope_step_reads_the_gate(self):
+        self.assertEqual(self.scope["env"]["SKIP"], "${{ steps.gate.outputs.skip }}")
+        for step in self.later:
+            with self.subTest(step.get("name", step)):
+                self.assertNotIn("steps.gate", str(step.get("if", "")))
+                if step is not self.scope:
+                    self.assertNotIn("steps.gate", str(step))
+
+    def test_every_other_job_is_skipped_with_the_release(self):
+        scoped = "needs.contract.outputs.release == 'true'"
+        for name in ("reproducible-build", "source-archive", "aarch64-tests"):
+            with self.subTest(name):
+                self.assertIn(scoped, self.jobs[name]["if"])
+        # No `if` of their own, so a skipped dependency skips them.
+        for name, needed in (("reproducible-compare", "reproducible-build"),
+                             ("offline-flatpak", "source-archive")):
+            with self.subTest(name):
+                self.assertEqual(self.jobs[name]["needs"], needed)
+                self.assertNotIn("if", self.jobs[name])
 
 
 if __name__ == "__main__":
