@@ -1,0 +1,1 @@
+- Mandelbrot: the caption of an attachment can mention people, rooms and `@room`, completed like in the composer (#3263).
