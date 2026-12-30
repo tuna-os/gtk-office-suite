@@ -1188,11 +1188,11 @@ def decks(img):
         add_par(tf, n, text, 18, True)
     save(p, "autofit-over-columns", "A body shrunk to fit at 55% with lines 20% closer ends above a two-column bullet list; the body's last line and the list do not overlap and every line is readable")
 
-    # The blank paragraphs of slide 4 of the inclusion committee deck
-    # (#3010): their unsized end marks inherit the master's 32 pt, and the
-    # shrunk box rounds them to whole points as it does its runs. Impress
-    # 24.2 draws 20 pt with lines 10% closer; measured unrounded, the fit
-    # took 19 pt at full spacing.
+    # Blank paragraphs as on slide 4 of the inclusion committee deck
+    # (#3010): their unsized end marks inherit the master's size (32 pt in
+    # this template), and the shrunk box rounds them to whole points as it
+    # does its runs. Impress 24.2 draws 20 pt with lines 10% closer;
+    # measuring the end marks unrounded, Decks took 19 pt at full spacing.
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[1])
     title = s.shapes.title._element
