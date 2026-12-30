@@ -317,6 +317,8 @@ mod tests {
             Session, Timeline,
             pinned_events_tests::{Server, session_and_room, sync, wait_until},
         },
+        session_view::room_history::thread_panel::ThreadPanel,
+        utils::LoadingState,
     };
 
     /// A room history showing a room that received messages, and another room
@@ -354,6 +356,20 @@ mod tests {
             &json!({
                 "msgtype": "m.text",
                 "body": "a bassoon in a thread",
+                "m.relates_to": { "rel_type": "m.thread", "event_id": "$thread-root" },
+            }),
+        );
+        let updates = sync(&client).await;
+        session.room_list().handle_room_updates(updates);
+
+        server.receive_event_of_type(
+            "org.matrix.msc3381.poll.start",
+            "$thread-poll",
+            &json!({
+                "org.matrix.msc3381.poll.start": {
+                    "question": { "org.matrix.msc1767.text": "a clarinet or a flute?" },
+                    "answers": [{ "id": "1", "org.matrix.msc1767.text": "yes" }],
+                },
                 "m.relates_to": { "rel_type": "m.thread", "event_id": "$thread-root" },
             }),
         );
@@ -486,5 +502,112 @@ mod tests {
         assert_eq!(panel.room(), None);
         assert_eq!(listed(&panel), Vec::<String>::new());
         assert_eq!(panel.imp().entry.text(), "");
+    }
+
+    #[gtk::test]
+    async fn a_poll_in_a_thread_is_found_in_its_thread() {
+        let (_server, _session, history) = history_with_messages().await;
+
+        let panel = search_for(&history, "clarinet", event_id!("$thread-poll")).await;
+
+        let thread_root_id = panel.imp().hits.borrow()[0].thread_root_id.clone();
+        assert_eq!(thread_root_id.as_deref(), Some(event_id!("$thread-root")));
+    }
+
+    #[gtk::test]
+    async fn focusing_the_composer_closes_the_search() {
+        let (_server, _session, history) = history_with_messages().await;
+        let panel = search_for(&history, "xylophonist", event_id!("$noon")).await;
+
+        history.focus_composer(None);
+
+        // In a narrow window, the panel would cover the composer.
+        assert_eq!(panel.room(), None);
+    }
+
+    /// Wait long enough for requests that are repeated without a pause to
+    /// add up.
+    async fn requests_after_a_while(server: &Server) -> u32 {
+        // The first one waits for a token of a sync.
+        wait_until("the thread is requested", || {
+            server.relations_requests() > 0
+        })
+        .await;
+        glib::timeout_future(std::time::Duration::from_secs(2)).await;
+        server.relations_requests()
+    }
+
+    #[gtk::test]
+    async fn a_thread_that_cannot_be_loaded_is_not_requested_forever() {
+        let (server, _session, history) = history_with_messages().await;
+        server.fail_relations();
+
+        history.imp().show_thread(event_id!("$lost-root"), false);
+        let thread_panel = history.imp().thread_panel.get();
+        thread_panel.show_event(event_id!("$missing").to_owned());
+
+        let requests = requests_after_a_while(&server).await;
+        assert!((1..=3).contains(&requests), "{requests} requests");
+        assert_eq!(thread_panel.pending_event(), None);
+    }
+
+    #[gtk::test]
+    async fn a_change_of_layout_does_not_request_a_failed_thread_again() {
+        let (server, _session, history) = history_with_messages().await;
+        server.fail_relations();
+        let thread_panel = ThreadPanel::new();
+        let room = history.timeline().unwrap().room();
+        let timeline = Timeline::with_thread_root(&room, event_id!("$lost-root"));
+        thread_panel.set_timeline(Some(timeline.clone()));
+        wait_until("the loading failed", || {
+            timeline.state() == LoadingState::Error
+        })
+        .await;
+        let requests = server.relations_requests();
+
+        for _ in 0..5 {
+            // As when the spinner is hidden.
+            thread_panel.change_layout();
+            glib::timeout_future(std::time::Duration::from_millis(100)).await;
+        }
+
+        assert_eq!(server.relations_requests(), requests);
+    }
+
+    #[gtk::test]
+    async fn opening_a_failed_thread_again_loads_it_again() {
+        let (server, _session, history) = history_with_messages().await;
+        server.fail_relations();
+        let root = event_id!("$lost-root");
+        history.imp().show_thread(root, false);
+        let thread_panel = history.imp().thread_panel.get();
+        wait_until("the loading failed", || {
+            thread_panel
+                .timeline()
+                .is_some_and(|timeline| timeline.state() == LoadingState::Error)
+        })
+        .await;
+        let requests = server.relations_requests();
+
+        history.imp().show_thread(root, false);
+
+        wait_until("the thread is requested again", || {
+            server.relations_requests() > requests
+        })
+        .await;
+    }
+
+    #[gtk::test]
+    async fn a_message_that_is_not_in_the_thread_is_given_up() {
+        let (_server, _session, history) = history_with_messages().await;
+
+        history.imp().show_thread(event_id!("$thread-root"), false);
+        let thread_panel = history.imp().thread_panel.get();
+        thread_panel.show_event(event_id!("$missing").to_owned());
+
+        wait_until("the search for the message ended", || {
+            thread_panel.pending_event().is_none()
+        })
+        .await;
     }
 }

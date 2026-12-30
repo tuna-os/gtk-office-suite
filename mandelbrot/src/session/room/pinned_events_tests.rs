@@ -44,6 +44,10 @@ struct ServerState {
     incoming: Vec<JsonValue>,
     /// The ID that the homeserver gives the room, if not [`test_room_id()`].
     room_id: Option<OwnedRoomId>,
+    /// Whether the requests for the events of a thread fail.
+    are_relations_failing: bool,
+    /// The number of requests for the events of a thread.
+    relations_requests: u32,
 }
 
 /// The homeserver, that other clients can use too.
@@ -112,6 +116,11 @@ impl Server {
             return Some(json!({ "event_id": format!("$sent-{}", state.sent.len()) }));
         }
         if path.contains("/relations/") {
+            let mut state = self.0.lock().unwrap();
+            state.relations_requests += 1;
+            if state.are_relations_failing {
+                return None;
+            }
             return Some(json!({ "chunk": [] }));
         }
 
@@ -227,11 +236,21 @@ impl Server {
     /// Deliver a message of Alice with the given ID and content in the next
     /// sync.
     pub(crate) fn receive_event(&self, event_id: &str, content: &JsonValue) {
+        self.receive_event_of_type("m.room.message", event_id, content);
+    }
+
+    /// Deliver an event of Alice of the given type in the next sync.
+    pub(crate) fn receive_event_of_type(
+        &self,
+        event_type: &str,
+        event_id: &str,
+        content: &JsonValue,
+    ) {
         self.0.lock().unwrap().incoming.push(json!({
             "event_id": event_id,
             "origin_server_ts": 1000,
             "sender": ALICE,
-            "type": "m.room.message",
+            "type": event_type,
             "content": content,
         }));
     }
@@ -239,6 +258,16 @@ impl Server {
     /// Give the room another ID in the next syncs.
     pub(crate) fn set_room_id(&self, room_id: &RoomId) {
         self.0.lock().unwrap().room_id = Some(room_id.to_owned());
+    }
+
+    /// Make the requests for the events of a thread fail.
+    pub(crate) fn fail_relations(&self) {
+        self.0.lock().unwrap().are_relations_failing = true;
+    }
+
+    /// The number of requests for the events of a thread.
+    pub(crate) fn relations_requests(&self) -> u32 {
+        self.0.lock().unwrap().relations_requests
     }
 
     /// The content of the messages that were sent by our own user.

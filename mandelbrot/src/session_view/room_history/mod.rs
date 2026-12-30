@@ -1817,6 +1817,8 @@ mod imp {
             let needs_new_timeline = self.thread_panel.timeline().is_none_or(|timeline| {
                 timeline.room() != room
                     || timeline.thread_root_id().as_deref() != Some(root_event_id)
+                    // A failed loading is only tried again when asked for.
+                    || timeline.state() == LoadingState::Error
             });
 
             if needs_new_timeline {
@@ -2021,6 +2023,7 @@ impl RoomHistory {
             // On a narrow window, the side panel would cover the composer.
             imp.close_thread();
             imp.close_pinned();
+            imp.close_search();
             imp.message_toolbar.focus_composer();
         }
     }

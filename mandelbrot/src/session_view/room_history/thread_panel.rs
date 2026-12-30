@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gio, glib, glib::clone};
@@ -11,9 +13,12 @@ use super::{
 use crate::{
     prelude::*,
     session::{Event, Timeline, VirtualItem},
-    spawn,
+    spawn, toast,
     utils::{BoundObject, LoadingState},
 };
+
+/// How long after the end of the loading of a thread its items can arrive.
+const LATE_ITEMS_DELAY: Duration = Duration::from_secs(1);
 
 mod imp {
     use std::{
@@ -36,7 +41,7 @@ mod imp {
         /// Whether the follow button is being updated programmatically.
         updating_follow: Cell<bool>,
         #[template_child]
-        listview: TemplateChild<gtk::ListView>,
+        pub(super) listview: TemplateChild<gtk::ListView>,
         #[template_child]
         scrolled_window: TemplateChild<gtk::ScrolledWindow>,
         #[template_child]
@@ -52,7 +57,7 @@ mod imp {
         /// Whether the current scrolling is automatic.
         is_auto_scrolling: Cell<bool>,
         /// The event to scroll to when it is loaded.
-        event_to_show: RefCell<Option<OwnedEventId>>,
+        pub(super) event_to_show: RefCell<Option<OwnedEventId>>,
         items_handler: RefCell<Option<(gio::ListModel, glib::SignalHandlerId)>>,
     }
 
@@ -257,9 +262,13 @@ mod imp {
                     move |timeline| {
                         imp.update_view();
 
-                        if timeline.state() == LoadingState::Ready {
-                            imp.load_more_events_if_needed();
-                            imp.show_pending_event();
+                        match timeline.state() {
+                            LoadingState::Ready => {
+                                imp.load_more_events_if_needed();
+                                imp.load_until_pending_event();
+                            }
+                            LoadingState::Error => imp.give_up_pending_event_later(),
+                            _ => {}
                         }
                     }
                 ));
@@ -273,7 +282,9 @@ mod imp {
                     #[weak(rename_to = imp)]
                     self,
                     move |_, _, _, _| {
-                        imp.show_pending_event();
+                        // This must not start to load, as the loading itself
+                        // changes the items.
+                        imp.scroll_to_pending_event();
                     }
                 ));
                 self.items_handler.replace(Some((items, items_handler)));
@@ -373,13 +384,15 @@ mod imp {
 
         /// Load more events at the start of the thread, if needed.
         fn load_more_events_if_needed(&self) {
-            if !self.needs_more_events_at_the_start() {
-                return;
-            }
-
             let Some(timeline) = self.timeline.obj() else {
                 return;
             };
+
+            // A failed loading changes the layout, which must not start it
+            // again, or it would be repeated without end.
+            if timeline.state() == LoadingState::Error || !self.needs_more_events_at_the_start() {
+                return;
+            }
 
             spawn!(clone!(
                 #[weak(rename_to = imp)]
@@ -420,37 +433,54 @@ mod imp {
         /// Show the event with the given ID of this thread.
         pub(super) fn show_event(&self, event_id: OwnedEventId) {
             self.event_to_show.replace(Some(event_id));
-            self.show_pending_event();
+            self.load_until_pending_event();
+        }
+
+        /// Scroll to the event that must be shown, if it is loaded.
+        ///
+        /// Returns the identifier of the event if it is still to be shown.
+        fn scroll_to_pending_event(&self) -> Option<TimelineEventItemId> {
+            let timeline = self.timeline.obj()?;
+            let event_id = self.event_to_show.borrow().clone()?;
+            let key = TimelineEventItemId::EventId(event_id);
+
+            if timeline.find_event_position(&key).is_none() {
+                return Some(key);
+            }
+
+            self.event_to_show.take();
+            self.is_auto_scrolling.set(false);
+            self.is_sticky.set(false);
+
+            // Wait until the next tick, to make sure that the GtkListView has
+            // created the item before focusing it.
+            glib::idle_add_local_once(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move || {
+                    imp.scroll_to_event(&key);
+                }
+            ));
+            None
         }
 
         /// Scroll to the event that must be shown, loading the history of the
         /// thread until it is there.
-        fn show_pending_event(&self) {
+        fn load_until_pending_event(&self) {
+            let Some(key) = self.scroll_to_pending_event() else {
+                return;
+            };
             let Some(timeline) = self.timeline.obj() else {
                 return;
             };
-            let Some(event_id) = self.event_to_show.borrow().clone() else {
-                return;
-            };
-            let key = TimelineEventItemId::EventId(event_id);
 
-            if timeline.find_event_position(&key).is_some() {
-                self.event_to_show.take();
-                self.is_auto_scrolling.set(false);
-                self.is_sticky.set(false);
-
-                // Wait until the next tick, to make sure that the GtkListView
-                // has created the item before focusing it.
-                glib::idle_add_local_once(clone!(
-                    #[weak(rename_to = imp)]
-                    self,
-                    move || {
-                        imp.scroll_to_event(&key);
-                    }
-                ));
+            if timeline.has_reached_start() {
+                self.give_up_pending_event_later();
                 return;
             }
 
+            // This does nothing if the timeline is not ready or is already
+            // loading, then this is called again when its state changes.
             spawn!(async move {
                 timeline
                     .paginate_backwards(|| {
@@ -462,6 +492,42 @@ mod imp {
                     })
                     .await;
             });
+        }
+
+        /// Tell the person that the event to show cannot be found, unless it
+        /// arrives soon.
+        fn give_up_pending_event_later(&self) {
+            let Some(timeline) = self.timeline.obj() else {
+                return;
+            };
+            let Some(event_id) = self.event_to_show.borrow().clone() else {
+                return;
+            };
+
+            glib::timeout_add_local_once(
+                LATE_ITEMS_DELAY,
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    #[weak]
+                    timeline,
+                    move || {
+                        // Another event or thread might be wanted now, or
+                        // another attempt might be running.
+                        if imp.timeline.obj().as_ref() != Some(&timeline)
+                            || imp.event_to_show.borrow().as_ref() != Some(&event_id)
+                            || timeline.is_loading_start()
+                        {
+                            return;
+                        }
+
+                        if imp.scroll_to_pending_event().is_some() {
+                            imp.event_to_show.take();
+                            toast!(imp.obj(), gettext("Could not find message"));
+                        }
+                    }
+                ),
+            );
         }
 
         /// Get the event of the current timeline matching the given action
@@ -672,6 +738,19 @@ glib::wrapper! {
 }
 
 impl ThreadPanel {
+    /// The event that is still to be shown.
+    #[cfg(test)]
+    pub(super) fn pending_event(&self) -> Option<OwnedEventId> {
+        self.imp().event_to_show.borrow().clone()
+    }
+
+    /// Signal that the height of the list changed.
+    #[cfg(test)]
+    pub(super) fn change_layout(&self) {
+        let adj = self.imp().listview.vadjustment();
+        adj.expect("GtkListView has a vadjustment").notify("upper");
+    }
+
     /// Show the event with the given ID of the thread.
     pub(super) fn show_event(&self, event_id: OwnedEventId) {
         self.imp().show_event(event_id);

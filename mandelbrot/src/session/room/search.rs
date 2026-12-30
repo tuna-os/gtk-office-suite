@@ -8,7 +8,10 @@ use ruma::{
     EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId,
     events::{
         AnySyncMessageLikeEvent, AnySyncTimelineEvent,
-        room::message::{MessageType, OriginalSyncRoomMessageEvent, Relation},
+        poll::unstable_start::UnstablePollStartEventContent,
+        room::message::{
+            MessageType, OriginalSyncRoomMessageEvent, Relation, RelationWithoutReplacement,
+        },
     },
     html::HtmlSanitizerMode,
 };
@@ -294,9 +297,19 @@ async fn hit(room: &MatrixRoom, words: &[String], event_id: &EventId) -> Option<
         }
         AnySyncMessageLikeEvent::UnstablePollStart(event) => {
             let event = event.as_original()?;
+            let thread_root_id = match &event.content {
+                UnstablePollStartEventContent::New(content) => match &content.relates_to {
+                    Some(RelationWithoutReplacement::Thread(thread)) => {
+                        Some(thread.event_id.clone())
+                    }
+                    _ => None,
+                },
+                // Edits of polls are not indexed.
+                _ => None,
+            };
             Some(SearchHit {
                 event_id: event.event_id.clone(),
-                thread_root_id: None,
+                thread_root_id,
                 sender: event.sender.clone(),
                 timestamp: event.origin_server_ts,
                 snippet: Some(snippet(&event.content.poll_start().question.text, words)),
