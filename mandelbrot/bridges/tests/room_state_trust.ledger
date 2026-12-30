@@ -60,7 +60,7 @@ own-send  session_view/room_history/message_toolbar/mod.rs  bridge_file_rejectio
 own-send  session_view/room_history/message_toolbar/mod.rs  caption_limit  bridge_features()  # whether the caption field of a file of ours is shown, and its longest text
 own-send  session_view/room_history/message_toolbar/mod.rs  send_attachment_to  bridge_features()  # notice about dropped formatting of our caption
 own-send  session_view/room_history/message_toolbar/mod.rs  send_location  bridge_features()  # whether our own live location share is offered
-own-send  session_view/room_history/message_toolbar/mod.rs  update_sticker_button  bridge_features()  # whether the sticker button is offered
+own-send  session_view/room_history/message_toolbar/mod.rs  can_offer_stickers  bridge_features()  # whether stickers can be chosen in the picker
 own-send  session_view/room_history/message_toolbar/mod.rs  bridge_sticker_rejection  bridge_features()  # refuses a sticker of ours the network would not take
 own-send  session_view/room_details/general_page.rs  change_disappearing_timer  bridge_features()  # the kind of timer in the state event we send to this room
 own-send  session_view/room_details/general_page.rs  send_bridge_command  .bridge()  # the prefix of a relay command we send as text into this room

@@ -107,7 +107,7 @@ pub fn enabled_room_packs(content: &Value) -> Vec<(OwnedRoomId, String)> {
 }
 
 /// A pack event read from a room's state.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct RoomPackEvent {
     pub room_id: OwnedRoomId,
     /// One of [`ROOM_PACK_TYPES`].
@@ -116,27 +116,28 @@ pub struct RoomPackEvent {
     pub content: Value,
 }
 
-/// A pack whose images can be sent as stickers.
+/// A pack offered for one usage.
 #[derive(Clone, Debug)]
-pub struct StickerPack {
+pub struct OfferedPack {
     /// The room of the pack, or `None` for the user's own pack.
     pub room_id: Option<OwnedRoomId>,
     pub name: Option<String>,
     pub images: Vec<PackImage>,
 }
 
-/// The sticker packs to offer: the user's own, then the current `room`'s,
+/// The packs to offer for `usage`: the user's own, then the current `room`'s,
 /// then those `enabled` everywhere.
 ///
 /// A pack is identified by its room and state key, so it is listed once, and
 /// the stable event type wins over the `im.ponies` one, even if it was
 /// emptied or redacted.
-pub fn sticker_packs(
+pub fn offered_packs(
+    usage: &PackUsage,
     user: Option<&Value>,
     room: Vec<RoomPackEvent>,
     enabled: Vec<RoomPackEvent>,
-) -> Vec<StickerPack> {
-    let user = user.and_then(|content| sticker_pack(None, content));
+) -> Vec<OfferedPack> {
+    let user = user.and_then(|content| offered_pack(usage, None, content));
     let mut packs: Vec<_> = user.into_iter().collect();
     let mut seen = BTreeSet::new();
 
@@ -150,7 +151,7 @@ pub fn sticker_packs(
         });
         for event in events {
             if seen.insert((event.room_id.clone(), event.state_key)) {
-                packs.extend(sticker_pack(Some(event.room_id), &event.content));
+                packs.extend(offered_pack(usage, Some(event.room_id), &event.content));
             }
         }
     }
@@ -158,10 +159,17 @@ pub fn sticker_packs(
     packs
 }
 
-fn sticker_pack(room_id: Option<OwnedRoomId>, content: &Value) -> Option<StickerPack> {
+fn offered_pack(
+    usage: &PackUsage,
+    room_id: Option<OwnedRoomId>,
+    content: &Value,
+) -> Option<OfferedPack> {
     parse_pack(content)
-        .filter(|pack| pack.stickers)
-        .map(|pack| StickerPack {
+        .filter(|pack| match usage {
+            PackUsage::Emoticon => pack.emoticons,
+            _ => pack.stickers,
+        })
+        .map(|pack| OfferedPack {
             room_id,
             name: pack.name,
             images: pack.images,
@@ -274,7 +282,7 @@ mod tests {
         }
     }
 
-    fn names(packs: &[StickerPack]) -> Vec<&str> {
+    fn names(packs: &[OfferedPack]) -> Vec<&str> {
         packs.iter().filter_map(|p| p.name.as_deref()).collect()
     }
 
@@ -295,7 +303,7 @@ mod tests {
             event("!other:example.org", STABLE, "", "Other"),
             event("!here:example.org", STABLE, "a", "Room A"),
         ];
-        let packs = sticker_packs(Some(&user), room, enabled);
+        let packs = offered_packs(&PackUsage::Sticker, Some(&user), room, enabled);
         assert_eq!(names(&packs), ["Mine", "Room A", "Room B", "Other"]);
         assert_eq!(packs[0].room_id, None);
         assert_eq!(packs[3].room_id.as_deref().unwrap(), "!other:example.org");
@@ -308,7 +316,7 @@ mod tests {
             event("!here:example.org", STABLE, "", "Stable"),
             event("!here:example.org", LEGACY, "old", "Only legacy"),
         ];
-        let packs = sticker_packs(None, room, Vec::new());
+        let packs = offered_packs(&PackUsage::Sticker, None, room, Vec::new());
         assert_eq!(names(&packs), ["Stable", "Only legacy"]);
     }
 
@@ -326,7 +334,28 @@ mod tests {
         let old = event("!here:example.org", LEGACY, "removed", "Old");
         let user = json!({ "images": {} });
         let room = vec![redacted, empty, emoji, old, removed];
-        assert!(sticker_packs(Some(&user), room, Vec::new()).is_empty());
+        assert!(offered_packs(&PackUsage::Sticker, Some(&user), room, Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn collects_emoji_packs() {
+        let user = json!({
+            "pack": { "display_name": "Mine", "usage": ["emoticon"] },
+            "images": { "a": { "url": "mxc://example.org/a" } },
+        });
+        let mut stickers = event("!here:example.org", STABLE, "s", "Stickers only");
+        stickers.content["pack"]["usage"] = json!(["sticker"]);
+        let room = vec![
+            stickers,
+            event("!here:example.org", LEGACY, "a", "Legacy"),
+            event("!here:example.org", STABLE, "a", "Both"),
+        ];
+        let enabled = vec![
+            event("!here:example.org", STABLE, "a", "Both"),
+            event("!other:example.org", STABLE, "", "Other"),
+        ];
+        let packs = offered_packs(&PackUsage::Emoticon, Some(&user), room, enabled);
+        assert_eq!(names(&packs), ["Mine", "Both", "Other"]);
     }
 
     #[test]

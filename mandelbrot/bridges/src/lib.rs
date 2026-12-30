@@ -18,6 +18,7 @@
 //! * [`gate`]: which actions to offer in a room, from its room features.
 //! * [`commands`]: the bot-command fallback that works with every bridge.
 //! * [`image_pack`]: sticker and custom emoji packs of users and rooms.
+//! * [`custom_emoji`]: custom emoji in the text of a sent message.
 //! * [`beeper`]: Beeper's account API (`api.beeper.com`): email-code login and
 //!   `whoami` with every bridge on the account.
 
@@ -26,6 +27,7 @@ mod macros;
 
 pub mod beeper;
 pub mod commands;
+pub mod custom_emoji;
 pub mod endpoint;
 pub mod error;
 pub mod gate;

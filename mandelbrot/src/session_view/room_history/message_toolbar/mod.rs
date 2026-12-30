@@ -437,20 +437,8 @@ mod imp {
                             imp.update_visible_page();
                         }
                     ));
-                let send_sticker_permission_handler = timeline
-                    .room()
-                    .permissions()
-                    .connect_can_send_sticker_notify(clone!(
-                        #[weak(rename_to = imp)]
-                        self,
-                        move |_| {
-                            imp.update_sticker_button();
-                        }
-                    ));
-                self.permission_handlers.replace(vec![
-                    send_message_permission_handler,
-                    send_sticker_permission_handler,
-                ]);
+                self.permission_handlers
+                    .replace(vec![send_message_permission_handler]);
 
                 if let Some(session) = room.session() {
                     self.successor_room_list_info
@@ -829,13 +817,11 @@ mod imp {
                     self.enable_sending_non_text_messages(true);
                 }
             }
-
-            self.update_sticker_button();
         }
 
-        /// Offer stickers, except while editing, without the permission to send
-        /// them and where the bridged network does not take them.
-        fn update_sticker_button(&self) {
+        /// Whether a sticker can be sent: not while editing, without the
+        /// permission or where the bridged network does not take them.
+        pub(super) fn can_offer_stickers(&self) -> bool {
             let is_editing = matches!(
                 self.current_composer_state().related_to(),
                 Some(RelationInfo::Edit(_))
@@ -849,7 +835,7 @@ mod imp {
                         .can_send_msgtype("m.sticker")
             });
 
-            self.sticker_button.set_sensitive(!is_editing && can_send);
+            !is_editing && can_send
         }
 
         /// Set up the popover of the sticker button, filled each time it opens.
@@ -866,7 +852,7 @@ mod imp {
             self.sticker_button.set_popover(Some(&popover));
         }
 
-        /// Show the sticker packs of the current room in the given popover.
+        /// Show the packs of the current room in the given popover.
         async fn fill_sticker_picker(&self, popover: &gtk::Popover) {
             let Some(timeline) = self.timeline.upgrade() else {
                 return;
@@ -886,7 +872,7 @@ mod imp {
             let show_previews = session
                 .global_account_data()
                 .should_room_show_media_previews(&room);
-            let on_chosen: sticker_picker::OnChosen = Rc::new(clone!(
+            let on_sticker: sticker_picker::OnChosen = Rc::new(clone!(
                 #[weak(rename_to = imp)]
                 self,
                 #[weak]
@@ -896,8 +882,39 @@ mod imp {
                     spawn!(async move { imp.send_sticker(&timeline, &image).await });
                 }
             ));
-            let packs = Rc::new(packs);
-            sticker_picker::show_packs(popover, &room, &packs, show_previews, &on_chosen);
+            let on_emoji: sticker_picker::OnChosen = Rc::new(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                #[weak]
+                timeline,
+                move |image| {
+                    imp.sticker_button.popdown();
+                    if imp.timeline.upgrade().as_ref() == Some(&timeline) {
+                        imp.insert_custom_emoji(&image);
+                    }
+                }
+            ));
+            sticker_picker::show_picker(
+                popover,
+                &room,
+                packs,
+                self.can_offer_stickers(),
+                show_previews,
+                on_sticker,
+                on_emoji,
+            );
+        }
+
+        /// Type the shortcode of the given custom emoji in the message entry.
+        pub(super) fn insert_custom_emoji(&self, image: &PackImage) {
+            if !self.can_compose_message() {
+                return;
+            }
+
+            let buffer = self.message_entry.buffer();
+            buffer.delete_selection(true, true);
+            buffer.insert_at_cursor(&format!(":{}:", image.shortcode));
+            self.message_entry.grab_focus();
         }
 
         /// Send the given image as a sticker to the given timeline.
@@ -1300,7 +1317,7 @@ mod imp {
 
         /// Send the text message that is currently in the message entry.
         #[template_callback]
-        async fn send_text_message(&self) {
+        pub(super) async fn send_text_message(&self) {
             let Some(_send_guard) = self.send_guard.try_lock() else {
                 return;
             };
@@ -1317,7 +1334,7 @@ mod imp {
             let markdown_enabled = self.markdown_enabled.get();
 
             let Some(content) = ComposerParser::new(&composer_state, None)
-                .into_message_event_content(markdown_enabled)
+                .into_message_event_content(&timeline.room(), markdown_enabled)
                 .await
             else {
                 return;
