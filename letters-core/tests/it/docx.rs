@@ -2475,9 +2475,9 @@ fn multi_section_docx_round_trips_geometry_and_headers() {
         border: None,
     };
     d.sections = vec![
-        DocSection { id: 0, range: ParagraphRange::new(0, 1), geometry: portrait, header: None, footer: None, header_lines: Vec::new(), footer_lines: Vec::new() },
-        DocSection { id: 1, range: ParagraphRange::new(1, 2), geometry: landscape, header: Some("Appendix {page}".into()), footer: None, header_lines: Vec::new(), footer_lines: Vec::new() },
-        DocSection { id: 2, range: ParagraphRange::new(2, 4), geometry: portrait, header: None, footer: Some(String::new()), header_lines: Vec::new(), footer_lines: Vec::new() },
+        DocSection { id: 0, range: ParagraphRange::new(0, 1), geometry: portrait, header: None, footer: None, header_lines: Vec::new(), footer_lines: Vec::new(), header_pictures: Vec::new(), footer_pictures: Vec::new() },
+        DocSection { id: 1, range: ParagraphRange::new(1, 2), geometry: landscape, header: Some("Appendix {page}".into()), footer: None, header_lines: Vec::new(), footer_lines: Vec::new(), header_pictures: Vec::new(), footer_pictures: Vec::new() },
+        DocSection { id: 2, range: ParagraphRange::new(2, 4), geometry: portrait, header: None, footer: Some(String::new()), header_lines: Vec::new(), footer_lines: Vec::new(), header_pictures: Vec::new(), footer_pictures: Vec::new() },
     ];
     d.next_section_id = 3;
     d.page = Some(portrait);
@@ -2539,6 +2539,8 @@ fn later_section_header_and_footer_lines_round_trip() {
             footer: None,
             header_lines: Vec::new(),
             footer_lines: Vec::new(),
+            header_pictures: Vec::new(),
+            footer_pictures: Vec::new(),
         },
         DocSection {
             id: 1,
@@ -2548,6 +2550,8 @@ fn later_section_header_and_footer_lines_round_trip() {
             footer: Some("CONFIDENTIAL\ncontinued".into()),
             header_lines: vec![header_box.clone(), HfLine::default()],
             footer_lines: vec![footer_box.clone(), HfLine::default()],
+            header_pictures: Vec::new(),
+            footer_pictures: Vec::new(),
         },
     ];
 
@@ -2558,6 +2562,57 @@ fn later_section_header_and_footer_lines_round_trip() {
     assert_eq!(rt.sections[1].footer.as_deref(), Some("CONFIDENTIAL\ncontinued"));
     assert_eq!(rt.sections[1].header_lines, [header_box, HfLine::default()]);
     assert_eq!(rt.sections[1].footer_lines, [footer_box, HfLine::default()]);
+}
+
+/// A later section keeps its own header and footer pictures through a
+/// .docx save and reopen, apart from the document's, and a section that
+/// continues it shows them (#3405).
+#[test]
+fn later_section_header_and_footer_pictures_round_trip() {
+    let png: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01";
+    let dir = tempfile::tempdir().unwrap();
+    let img = dir.path().join("logo.png");
+    std::fs::write(&img, png).unwrap();
+    let picture = |alt: &str| Run {
+        text: alt.into(),
+        style: RunStyle { image: Some(img.to_string_lossy().into_owned()), image_extent_emu: Some((914_400, 457_200)), ..Default::default() },
+    };
+    let section = |id: u32| DocSection {
+        id,
+        range: ParagraphRange::new(id as usize, id as usize + 1),
+        geometry: PageGeometry::default(),
+        header: None,
+        footer: None,
+        header_lines: Vec::new(),
+        footer_lines: Vec::new(),
+        header_pictures: Vec::new(),
+        footer_pictures: Vec::new(),
+    };
+    let mut d = Document::from_plain_text("first\nsecond\nthird");
+    d.header = Some("Report".into());
+    d.header_pictures = vec![picture("cover")];
+    d.sections = vec![section(0), section(1), section(2)];
+    d.sections[1].header = Some("Appendix".into());
+    d.sections[1].header_pictures = vec![picture("appendix")];
+    // A footer of a picture alone.
+    d.sections[1].footer_pictures = vec![picture("seal")];
+    d.next_section_id = 3;
+
+    let rt = round_trip(&d);
+    let alts = |pictures: &[Run]| pictures.iter().map(|r| r.text.clone()).collect::<Vec<_>>();
+    assert_eq!(alts(&rt.header_pictures), ["cover"]);
+    assert!(rt.footer_pictures.is_empty(), "{:?}", rt.footer_pictures);
+    assert_eq!(rt.sections.len(), 3);
+    assert_eq!(rt.sections[1].header.as_deref(), Some("Appendix"));
+    assert_eq!(alts(&rt.sections[1].header_pictures), ["appendix"]);
+    assert_eq!(alts(&rt.sections[1].footer_pictures), ["seal"]);
+    let logo = &rt.sections[1].header_pictures[0].style;
+    assert_eq!(logo.image_extent_emu, Some((914_400, 457_200)));
+    assert_eq!(std::fs::read(logo.image.as_ref().unwrap()).unwrap(), png);
+    for k in [0, 2] {
+        assert!(rt.sections[k].header_pictures.is_empty() && rt.sections[k].footer_pictures.is_empty(), "section {k}");
+    }
+    assert_eq!((&rt.sections[2].header, &rt.sections[2].footer), (&None, &None));
 }
 
 /// A document of one section writes one `w:sectPr` and no section parts,

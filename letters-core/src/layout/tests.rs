@@ -2520,6 +2520,8 @@ fn sectioned(doc: &mut Document, starts: &[usize], pages: &[PageGeometry]) {
             footer: None,
             header_lines: Vec::new(),
             footer_lines: Vec::new(),
+            header_pictures: Vec::new(),
+            footer_pictures: Vec::new(),
         })
         .collect();
     doc.page = Some(pages[0]);
@@ -2527,6 +2529,22 @@ fn sectioned(doc: &mut Document, starts: &[usize], pages: &[PageGeometry]) {
 
 fn landscape_two_columns() -> PageGeometry {
     PageGeometry { width_pt: 841.9, height_pt: 595.3, margin_left_pt: 36.0, margin_right_pt: 36.0, columns: 2, column_gap_pt: 24.0, ..PageGeometry::default() }
+}
+
+/// A later section's own header picture is drawn on its pages, not the
+/// document's (#3405).
+#[test]
+fn a_sections_own_header_picture_is_drawn_on_its_pages() {
+    let mut d = doc_of(2, "x");
+    sectioned(&mut d, &[0, 1], &[PageGeometry::default(), PageGeometry::default()]);
+    d.sections[1].header = Some(String::new());
+    d.sections[1].header_pictures = vec![Run {
+        text: "logo".into(),
+        style: crate::model::RunStyle { image: Some("/nonexistent.png".into()), image_extent_emu: Some((914_400, 914_400)), ..Default::default() },
+    }];
+    let t = lay(&d);
+    let images: Vec<usize> = t.pages.iter().map(|p| p.items.iter().filter(|i| matches!(i, Item::Image { .. })).count()).collect();
+    assert_eq!(images, [0, 1]);
 }
 
 /// A later section's own footer is drawn by its own lines (#3363): a

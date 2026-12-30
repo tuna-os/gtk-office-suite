@@ -2517,8 +2517,8 @@ fn multi_section_geometry_survives_writer_both_ways() {
     let mut d = Document::from_plain_text("Portrait part.\nLandscape part, first column.\nMore landscape text.");
     d.header = Some("Report".into());
     d.sections = vec![
-        DocSection { id: 0, range: ParagraphRange::new(0, 1), geometry: portrait, header: None, footer: None, header_lines: Vec::new(), footer_lines: Vec::new() },
-        DocSection { id: 1, range: ParagraphRange::new(1, 3), geometry: landscape, header: Some("Appendix".into()), footer: None, header_lines: Vec::new(), footer_lines: Vec::new() },
+        DocSection { id: 0, range: ParagraphRange::new(0, 1), geometry: portrait, header: None, footer: None, header_lines: Vec::new(), footer_lines: Vec::new(), header_pictures: Vec::new(), footer_pictures: Vec::new() },
+        DocSection { id: 1, range: ParagraphRange::new(1, 3), geometry: landscape, header: Some("Appendix".into()), footer: None, header_lines: Vec::new(), footer_lines: Vec::new(), header_pictures: Vec::new(), footer_pictures: Vec::new() },
     ];
     d.page = Some(portrait);
     d.next_section_id = 2;
@@ -3104,6 +3104,8 @@ fn a_sections_own_floating_labels_survive_writer() {
         footer: footer.map(str::to_string),
         header_lines,
         footer_lines,
+        header_pictures: Vec::new(),
+        footer_pictures: Vec::new(),
     };
     d.sections = vec![
         section(0, 0, None, None, vec![], vec![]),
