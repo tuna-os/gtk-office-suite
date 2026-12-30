@@ -2663,6 +2663,8 @@ fn master_sections(
             footer,
             header_lines,
             footer_lines,
+            header_pictures: Vec::new(),
+            footer_pictures: Vec::new(),
             }
         })
         .collect()
@@ -7128,6 +7130,8 @@ mod tests {
             footer: footer.map(str::to_string),
             header_lines: Vec::new(),
             footer_lines: Vec::new(),
+            header_pictures: Vec::new(),
+            footer_pictures: Vec::new(),
         };
         d.sections = vec![
             section(0, 0, 2, portrait, None, None),
@@ -7183,6 +7187,8 @@ mod tests {
             footer: footer.map(str::to_string),
             header_lines,
             footer_lines,
+            header_pictures: Vec::new(),
+            footer_pictures: Vec::new(),
         };
         let kept = Some(HfBoxHeight { height_pt: 90.0, pad_top_pt: 0.0 });
         d.sections = vec![
