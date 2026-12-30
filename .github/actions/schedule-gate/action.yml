@@ -1,0 +1,23 @@
+name: Schedule gate
+description: >-
+  Sets `skip` to true when this scheduled run would repeat one that already
+  passed: the same workflow file, on a schedule, at the same commit (#3198).
+  The job needs `actions: read`.
+
+inputs:
+  workflow:
+    description: >-
+      File name of the workflow that may skip. A run of another workflow that
+      calls it through `workflow_call` never skips.
+    required: true
+  token:
+    description: Token that lists this repository's runs
+    default: ${{ github.token }}
+
+outputs:
+  skip:
+    description: "'true' or 'false'"
+
+runs:
+  using: node24
+  main: index.js
