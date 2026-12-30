@@ -17,7 +17,7 @@ name: Visual matrix
 
 on:
   schedule:
-    - cron: '30 4 * * *'   # nightly, after the stress campaign
+    - cron: '30 10 * * *'   # nightly, after the stress campaign
   # A release's evidence bundle runs it at the release (release-evidence.yml).
   workflow_call:
     inputs:
@@ -39,7 +39,7 @@ on:
 
 concurrency:
   group: visual-matrix-${{ inputs.revision || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read

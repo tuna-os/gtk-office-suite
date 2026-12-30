@@ -30,7 +30,7 @@ name: Render parity (real documents)
 
 on:
   schedule:
-    - cron: '50 3 * * *'
+    - cron: '50 8 * * *'
   # By hand, always main's copy (#1690):
   #   gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=render-real
   repository_dispatch:

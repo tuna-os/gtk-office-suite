@@ -16,7 +16,7 @@ on:
       - 'tests/gui/container/**'
       - '.github/workflows/gui-container.yml'
   schedule:
-    - cron: '0 5 * * 1'   # Mondays: pick up base-image security updates
+    - cron: '7 5 * * 1'   # Mondays: pick up base-image security updates
   repository_dispatch:   # by hand; always runs main's copy (#1690)
     types: [build-gui-test-image]
 
