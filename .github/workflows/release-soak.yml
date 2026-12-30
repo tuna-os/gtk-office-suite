@@ -111,6 +111,7 @@ jobs:
     needs: [image, plan]
     runs-on: ubuntu-24.04
     # Two attempts of ~24 minutes, the release build and the container start.
+    # Kept: p95 87.9 min, 2 measured jobs (slowest shard, as publish-flatpak soak / soak), 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 150
     strategy:
       # Every shard's verdict is evidence: one failing must not hide the rest.
@@ -198,6 +199,7 @@ jobs:
   matrix:
     needs: image
     runs-on: ubuntu-24.04
+    # Kept: p95 264.6 min, 2 measured jobs (as publish-flatpak soak / matrix), 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 340
     container:
       image: ${{ needs.image.outputs.ref }}  # zizmor: ignore[unpinned-images] the image job resolves this to the gui-test:main image that gui-container.yml publishes from main; pinning would change which image runs

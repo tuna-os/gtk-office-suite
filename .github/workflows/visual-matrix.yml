@@ -80,6 +80,7 @@ jobs:
       contents: read
       actions: read   # schedule-gate lists this workflow's runs
     runs-on: ubuntu-24.04
+    # Kept: p95 16.5 min, 2 measured jobs, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 120
     # Never blocks a caller; `verdict` reports a failure where it is seen.
     # A job that continues on error reads as a success to `needs`, so the

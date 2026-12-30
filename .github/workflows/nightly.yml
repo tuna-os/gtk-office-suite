@@ -71,7 +71,7 @@ jobs:
       contents: read
       actions: read   # schedule-gate lists this workflow's runs
     runs-on: ubuntu-24.04
-    # 1.5x p95 41.0 min over 30 runs (30 days) (#3199).
+    # Kept: 1.5x the earlier p95 41.0 min over 30 runs; p95 19.9 min, 11 measured jobs, 2026-12-01..30, run 52734082845 (#3199).
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7.0.1

@@ -138,6 +138,7 @@ jobs:
     # the contract itself fails, so one finding does not hide the other.
     if: ${{ !cancelled() && needs.contract.outputs.release == 'true' }}
     runs-on: ubuntu-24.04
+    # Kept: p95 14.0 min, 6 measured jobs (slowest leg), 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 90
     strategy:
       matrix:

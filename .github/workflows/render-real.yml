@@ -60,6 +60,7 @@ jobs:
   shard:
     name: Real documents shard (${{ matrix.app }} ${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
+    # Kept: p95 11.1 min, 4 measured jobs (slowest shard), 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 90
     # Read-only: on a pull request this runs the pull request's own code,
     # so it gets no token that can write (#1678). `publish` posts from main.

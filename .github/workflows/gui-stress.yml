@@ -76,7 +76,7 @@ jobs:
   campaign:
     needs: image
     runs-on: ubuntu-24.04
-    # Above 60: it took 200 min when measured over 30 days, so 1.5x that exceeds this cap (#3324).
+    # Kept: p95 190.9 min, 1 measured job, 2026-12-01..30, run 52734082845, too few to lower; #3324 measured 200 min.
     timeout-minutes: 300
     container:
       image: ${{ needs.image.outputs.ref }}  # zizmor: ignore[unpinned-images] the image job resolves this to the gui-test:main image that gui-container.yml publishes from main; pinning would change which image runs
@@ -242,7 +242,7 @@ jobs:
     if: github.event_name == 'schedule'
     needs: image
     runs-on: ubuntu-24.04
-    # Above 60: it took 228 min when measured over 30 days, so 1.5x that exceeds this cap (#3324).
+    # Kept: p95 181.2 min, 1 measured job, 2026-12-01..30, run 52734082845, too few to lower; #3324 measured 228 min.
     timeout-minutes: 300
     container:
       image: ${{ needs.image.outputs.ref }}  # zizmor: ignore[unpinned-images] the image job resolves this to the gui-test:main image that gui-container.yml publishes from main; pinning would change which image runs
