@@ -367,11 +367,18 @@ def app_argv(app, doc):
 # insolvency also stay on the single image. schedule-of-musts needs print
 # titles and LibreOffice's fit-to-width behaviour first (#2922, comment
 # 7643028708).
-# The real documents below are single-sheet and dump as many pages as
-# LibreOffice prints (#2922). fruit-and-vegetable (16 pages against 12) and
-# supervising (2 against 42) are single-sheet too, but do not match, so they
-# stay on the single image. Both are amber in baseline-real.json, so the
-# ratchet would not have reported the mismatch.
+# Single-sheet real documents tried paged and left on the single image
+# (#2922). Page count matches LibreOffice's, but the Tier A verdict falls
+# from green to amber (green needs SSIM 0.75 and scale 1.0 +/- 0.10) because
+# some pages score badly once aligned. Local run, LibreOffice 26.2.7, no
+# render-real run id:
+# - all-reservoir: 5/5 pages, SSIM 0.639
+# - avian-influenza: 78/78, SSIM 0.742
+# - bics: 6/6, scale 1.276
+# - service-reservoir: 6/6, SSIM 0.580, scale 1.245
+# Page count differs: fruit-and-vegetable (16 pages against 12) and
+# supervising (2 against 42). Both are already amber in baseline-real.json,
+# so the ratchet would not report the mismatch.
 PAGED_DUMP = {
     "tables/paginated",
     "tables/paginated-columns",
@@ -383,10 +390,6 @@ PAGED_DUMP = {
     "tables/paginated-ods-optimal-height",
     "tables/paginated-ods-optimal-height-long",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
-    "tables/real-all-reservoir-panel-engineers-contact-list",
-    "tables/real-avian-influenza-in-wild-birds-2026",
-    "tables/real-bics-sectoral-consumption-estimates",
-    "tables/real-service-reservoir-panel-engineers-contact-list",
 }
 
 
