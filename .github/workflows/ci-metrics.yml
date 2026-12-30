@@ -1,7 +1,7 @@
 name: CI metrics
 
-# CI cost (#3135) or artifact retention (#3116) over a manual UTC window, or a
-# snapshot of the Actions cache (#3117).
+# CI cost (#3135), artifact retention (#3116) or job durations (#3199) over a
+# manual UTC window, or a snapshot of the Actions cache (#3117).
 # Select one report per run so they do not share an API request budget.
 # How to compare: docs/CI-QUALITY-GATES.md.
 
@@ -23,6 +23,7 @@ on:
           - cost
           - artifacts
           - cache
+          - job-durations
         default: cost
         required: true
 
@@ -59,7 +60,8 @@ jobs:
             cost) report_option=--cost-report ;;
             artifacts) report_option=--artifact-report ;;
             cache) report_option=--cache-report ;;
-            *) echo "::error::report must be cost, artifacts or cache"; exit 1 ;;
+            job-durations) report_option=--job-durations-report ;;
+            *) echo "::error::report must be cost, artifacts, cache or job-durations"; exit 1 ;;
           esac
           python3 scripts/ci_queue_metrics.py --repo "$GITHUB_REPOSITORY" \
             --since "$SINCE" --until "$UNTIL" "$report_option" > ci-metrics-report.md

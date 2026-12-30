@@ -71,6 +71,12 @@ For the cost report, job numbers are scaled from a sample, and the report
 prints its size. Pipelines-as-Code checks are not Actions runs and are not in
 it. Issue #3116 stays open until the two-week after measurement is recorded.
 
+`-f report=job-durations` prints one row per workflow job (matrix legs apart):
+median, p95 and max run minutes of the jobs that succeeded or failed, 1.5x p95
+rounded up to 5 minutes (at least 10), and how many were cancelled or timed
+out. Use it to set `timeout-minutes` (#3199). It reads a sample of runs, and a
+row with fewer than 10 measured jobs is provisional.
+
 The next candidate is skipping a scheduled run whose commit already has a full
 green run. It is not built; decide it on those numbers.
 

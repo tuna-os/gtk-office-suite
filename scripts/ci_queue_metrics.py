@@ -25,6 +25,9 @@ comparison. Run numbers come from the run list; jobs are fetched for at most
 --max-job-requests requests, and the job-minutes are scaled from that sample.
 .github/workflows/ci-metrics.yml runs it.
 
+--job-durations-report prints how long each job of each workflow runs over the
+window, from the same sample, to set timeout-minutes by (issue #3199).
+
 --artifact-report reports how many artifacts were created per UTC day and
 their size and retention. It fetches at most --max-artifact-requests pages.
 The report is not printed if that request cap or the API rate limit is hit.
@@ -46,6 +49,7 @@ on parsed job dicts: each job carries the run's `event` and `workflow_name`
 import argparse
 import http.client
 import json
+import math
 import os
 import re
 import statistics
@@ -68,6 +72,7 @@ REF_KINDS = ("main", "pull request", "tag", "other")
 # such as "defaced" stays; a "sha256:" prefix goes with it.
 KEY_HASH = re.compile(r"(?<![0-9A-Za-z])(?:sha256:)?(?=[a-f]*[0-9])[0-9a-f]{7,}(?![0-9A-Za-z])")
 SEARCH_LIMIT = 1000  # a run list with a `created` filter returns no more
+PROVISIONAL_BELOW = 10  # measured jobs under which a duration row is provisional
 
 
 class RateLimited(Exception):
@@ -362,6 +367,50 @@ def render_cost_report(runs, jobs_by_run, since, until, now):
     return "\n".join(lines)
 
 
+def suggested_cap(p95_seconds):
+    """1.5 x p95 in minutes, rounded up to 5 minutes, at least 10."""
+    return max(10, 5 * math.ceil(p95_seconds * 1.5 / 300))
+
+
+def render_job_durations_report(runs, jobs_by_run, since, until, now):
+    """One row per (workflow, job name) over the sampled runs' jobs."""
+    seconds, cut_off = {}, {}
+    for r in runs:
+        for job in jobs_by_run.get(r["id"], {}).get("jobs", []):
+            conclusion = job.get("conclusion")
+            if job.get("status") != "completed" or not used_runner(job):
+                continue
+            key = workflow_name(r), job["name"]
+            if conclusion in ("success", "failure") and run_seconds(job) is not None:
+                seconds.setdefault(key, []).append(run_seconds(job))
+            elif conclusion in ("cancelled", "timed_out"):
+                cut_off[key] = cut_off.get(key, 0) + 1
+
+    header = ("Workflow", "Job", "Measured jobs", "Median (min)", "p95 (min)", "Max (min)",
+              "1.5x p95 cap (min)", "Cancelled / timed out", "Note")
+    lines = [f"## CI job durations, {since} to {until} (UTC, both included)", "",
+             f"These figures come from a sample: jobs were fetched for {len(jobs_by_run)} of {len(runs)} runs.", "",
+             "| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
+    for key in sorted(seconds.keys() | cut_off.keys()):
+        workflow, name = key
+        values = seconds.get(key, [])
+        p95 = percentile(values, 95)
+        cells = (f"`{workflow}`", name.replace("|", r"\|"), len(values),
+                 _fmt_min(statistics.median(values) if values else None), _fmt_min(p95),
+                 _fmt_min(max(values, default=None)), "n/a" if p95 is None else suggested_cap(p95),
+                 cut_off.get(key, 0), "provisional" if len(values) < PROVISIONAL_BELOW else "")
+        lines.append("| " + " | ".join(str(c) for c in cells) + " |")
+
+    lines += ["", "- Measured: completed jobs that concluded success or failure. Cancelled and timed_out jobs that "
+                  "held a runner are only counted; some may have been stopped by their cap.",
+              f"- Provisional: fewer than {PROVISIONAL_BELOW} measured jobs."]
+    if any(len(item["jobs"]) < item["total"] for item in jobs_by_run.values()):
+        lines.append("- Some runs' job lists were cut off by the request budget.")
+    if until >= now.date():
+        lines.append("- **The window ends on a day that is not over.**")
+    return "\n".join(lines)
+
+
 def render_artifact_report(artifacts, total_count, since, until, now):
     """Render artifact counts and bytes for each UTC day in an inclusive window."""
     days = {since + timedelta(days=n): {"count": 0, "bytes": 0, "expired": 0}
@@ -587,7 +636,8 @@ def count_org_jobs(org, since, until, token):
     return total
 
 
-def cost_report(repo, since, until, max_job_requests, token):
+def jobs_report(render, repo, since, until, max_job_requests, token):
+    """`render` over the window's runs and the jobs of a sample of them."""
     def runs_page(start, end, page):
         window = f"{start:%Y-%m-%dT%H:%M:%SZ}..{end:%Y-%m-%dT%H:%M:%SZ}"
         q = urllib.parse.urlencode({"created": window, "per_page": 100, "page": page})
@@ -600,7 +650,7 @@ def cost_report(repo, since, until, max_job_requests, token):
 
     runs = list_runs(day_slices(since, until), runs_page)
     jobs = fetch_sampled_jobs(sample_runs(runs, max_job_requests), jobs_page, max_job_requests)
-    return render_cost_report(runs, jobs, since, until, datetime.now(timezone.utc))
+    return render(runs, jobs, since, until, datetime.now(timezone.utc))
 
 
 def fetch_artifacts(since, until, get_page, max_requests):
@@ -678,19 +728,23 @@ def main(argv=None):
                          help="report created artifacts, size and retention instead")
     reports.add_argument("--cache-report", action="store_true",
                          help="report the Actions cache as it is now instead; ignores --since and --until")
+    reports.add_argument("--job-durations-report", action="store_true",
+                         help="print run minutes and a suggested timeout per workflow job instead")
     ap.add_argument("--max-job-requests", type=int, default=500,
-                    help="job requests --cost-report may spend (default %(default)s)")
+                    help="job requests --cost-report or --job-durations-report may spend (default %(default)s)")
     ap.add_argument("--max-artifact-requests", type=int, default=600,
                     help="artifact pages --artifact-report may request (default %(default)s)")
     args = ap.parse_args(argv)
-    if args.cost_report or args.artifact_report:
+    sampled_render = render_cost_report if args.cost_report else \
+        render_job_durations_report if args.job_durations_report else None
+    if sampled_render or args.artifact_report:
         try:
             since, until = parse_day(args.since), parse_day(args.until)
         except ValueError as error:
             ap.error(str(error))
         if since > until:
             ap.error("--since is after --until")
-        if args.cost_report and args.max_job_requests < 0:
+        if sampled_render and args.max_job_requests < 0:
             ap.error("--max-job-requests is negative")
         if args.artifact_report and args.max_artifact_requests < 1:
             ap.error("--max-artifact-requests must be positive")
@@ -699,8 +753,8 @@ def main(argv=None):
         print("set GITHUB_TOKEN or GH_TOKEN", file=sys.stderr)
         return 2
     try:
-        if args.cost_report:
-            report = cost_report(args.repo, since, until, args.max_job_requests, token)
+        if sampled_render:
+            report = jobs_report(sampled_render, args.repo, since, until, args.max_job_requests, token)
         elif args.artifact_report:
             report = artifact_report(args.repo, since, until, args.max_artifact_requests, token)
         elif args.cache_report:
