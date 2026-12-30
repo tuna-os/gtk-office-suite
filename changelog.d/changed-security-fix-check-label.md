@@ -1,0 +1,1 @@
+- Release: `tools/release/check_unreleased_security_fixes.py` with `--github-label NAME` also counts a merged pull request that has the label or closed an issue with it (#3018).
