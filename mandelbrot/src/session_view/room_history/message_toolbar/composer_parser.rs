@@ -8,7 +8,7 @@ use ruma::{
         Mentions,
         room::message::{
             EmoteMessageEventContent, FormattedBody, MessageType,
-            RoomMessageEventContentWithoutRelation,
+            RoomMessageEventContentWithoutRelation, TextMessageEventContent,
         },
     },
 };
@@ -16,6 +16,7 @@ use ruma::{
 use super::{
     ComposerState, RelationInfo,
     composer_state::{MENTION_END_TAG, MENTION_START_TAG},
+    outgoing_content::Caption,
 };
 use crate::{
     components::{AtRoom, Pill, PillSource},
@@ -106,12 +107,51 @@ impl<'a> ComposerParser<'a> {
         }
     }
 
-    /// Parse the content of the message composer into the content of a message
-    /// event.
-    pub(super) async fn into_message_event_content(
-        mut self,
-        markdown_enabled: bool,
-    ) -> Option<RoomMessageEventContentWithoutRelation> {
+    /// The body that the content of this composer would be sent with, without
+    /// the surrounding whitespace.
+    pub(super) fn into_caption_body(mut self) -> String {
+        let mut body = String::with_capacity(self.message_len());
+
+        while let Some(chunk) = self.next_chunk() {
+            match chunk {
+                ComposerChunk::Text(text) => body.push_str(&text),
+                ComposerChunk::Mention(source) => body.push_str(&Mention::name(&source)),
+            }
+        }
+
+        body.trim().to_owned()
+    }
+
+    /// Parse the content of the composer into the caption of an attachment.
+    ///
+    /// Returns `None` if there is nothing but whitespace.
+    pub(super) async fn into_caption(self, markdown_enabled: bool) -> Option<Caption> {
+        let (plain_body, formatted_body, mentions) = self.into_parts(markdown_enabled).await;
+        let plain_body = plain_body.trim();
+
+        if plain_body.is_empty() {
+            return None;
+        }
+
+        let mut content = TextMessageEventContent::plain(plain_body);
+        content.formatted = formatted_body.and_then(|body| {
+            let body = body.trim().to_owned();
+            if markdown_enabled {
+                FormattedBody::markdown(body)
+            } else {
+                Some(FormattedBody::html(body))
+            }
+        });
+
+        Some(Caption { content, mentions })
+    }
+
+    /// Parse the content of the composer into its plain body, the source of its
+    /// formatted body and its mentions.
+    ///
+    /// The source is Markdown if markdown is enabled. Otherwise it is HTML, and
+    /// is only returned if there are mentions to format.
+    async fn into_parts(mut self, markdown_enabled: bool) -> (String, Option<String>, Mentions) {
         let message_len = self.message_len();
 
         let mut has_rich_mentions = false;
@@ -150,11 +190,27 @@ impl<'a> ComposerParser<'a> {
             }
         }
 
+        let formatted_body = (markdown_enabled || has_rich_mentions).then_some(formatted_body);
+
+        (plain_body, formatted_body, mentions)
+    }
+
+    /// Parse the content of the message composer into the content of a message
+    /// event.
+    pub(super) async fn into_message_event_content(
+        self,
+        markdown_enabled: bool,
+    ) -> Option<RoomMessageEventContentWithoutRelation> {
+        let (mut plain_body, mut formatted_body, mentions) =
+            self.into_parts(markdown_enabled).await;
+
         // Remove the command of the emote.
         let is_emote = plain_body.starts_with("/me ");
         if is_emote {
             plain_body.replace_range(.."/me ".len(), "");
-            formatted_body.replace_range(.."/me ".len(), "");
+            if let Some(formatted_body) = &mut formatted_body {
+                formatted_body.replace_range(.."/me ".len(), "");
+            }
         }
 
         if plain_body.trim().is_empty() {
@@ -163,12 +219,12 @@ impl<'a> ComposerParser<'a> {
         }
 
         let html_body = if markdown_enabled {
-            FormattedBody::markdown(formatted_body).map(|b| b.body)
-        } else if has_rich_mentions {
-            // Already formatted with HTML.
-            Some(formatted_body)
+            formatted_body
+                .and_then(FormattedBody::markdown)
+                .map(|b| b.body)
         } else {
-            None
+            // Already formatted with HTML.
+            formatted_body
         };
 
         let mut content = if is_emote {
@@ -297,29 +353,37 @@ enum Mention {
 }
 
 impl Mention {
-    /// Construct a `Mention` from the given pill source.
-    async fn from_source(source: &PillSource) -> Self {
+    /// The text that stands for the given pill source in a message.
+    fn name(source: &PillSource) -> String {
         if let Some(user) = source.downcast_ref::<Member>() {
-            let name = if user.has_display_name() {
+            if user.has_display_name() {
                 user.display_name()
             } else {
                 user.user_id().to_string()
-            };
+            }
+        } else if let Some(room) = source.downcast_ref::<Room>() {
+            room.aliases()
+                .alias_string()
+                .unwrap_or_else(|| room.room_id_string())
+        } else if source.is::<AtRoom>() {
+            AT_ROOM.to_owned()
+        } else {
+            unreachable!()
+        }
+    }
 
+    /// Construct a `Mention` from the given pill source.
+    async fn from_source(source: &PillSource) -> Self {
+        if let Some(user) = source.downcast_ref::<Member>() {
             Self::Rich {
-                name,
+                name: Self::name(source),
                 uri: user.matrix_to_uri().to_string(),
                 user_id: Some(user.user_id().clone()),
             }
         } else if let Some(room) = source.downcast_ref::<Room>() {
             let matrix_to_uri = room.matrix_to_uri().await;
-            let name = room
-                .aliases()
-                .alias_string()
-                .unwrap_or_else(|| room.room_id_string());
-
             Self::Rich {
-                name,
+                name: Self::name(source),
                 uri: matrix_to_uri.to_string(),
                 user_id: None,
             }

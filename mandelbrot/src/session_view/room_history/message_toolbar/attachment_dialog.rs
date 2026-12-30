@@ -4,11 +4,16 @@ use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, gio, glib, glib::clone};
 use mandelbrot_bridges::gate::CaptionLimit;
+use sourceview::prelude::*;
 
+use super::{
+    ComposerState, completion::CompletionPopover, composer_parser::ComposerParser,
+    outgoing_content::Caption,
+};
 use crate::{
     components::MediaContentViewer,
-    gettext_f,
-    session::format_local_time,
+    gettext_f, ngettext_f,
+    session::{Room, format_local_time},
     spawn,
     utils::{OneshotNotifier, media::document::PreviewSource},
 };
@@ -22,7 +27,7 @@ const LIVE_LOCATION_DURATIONS: [Duration; 3] = [
 ];
 
 mod imp {
-    use std::cell::OnceCell;
+    use std::cell::{Cell, OnceCell};
 
     use super::*;
 
@@ -38,10 +43,13 @@ mod imp {
         #[template_child]
         pub(super) media: TemplateChild<MediaContentViewer>,
         #[template_child]
-        pub(super) caption_list: TemplateChild<gtk::ListBox>,
+        pub(super) caption_box: TemplateChild<gtk::Box>,
         /// The text to send with the attachment.
         #[template_child]
-        pub(super) caption_row: TemplateChild<adw::EntryRow>,
+        pub(super) caption_view: TemplateChild<sourceview::View>,
+        /// Why the caption cannot be sent.
+        #[template_child]
+        pub(super) caption_error_label: TemplateChild<gtk::Label>,
         /// The options for the preview of a document.
         #[template_child]
         pub(super) document_preview_list: TemplateChild<gtk::ListBox>,
@@ -57,6 +65,16 @@ mod imp {
         pub(super) duration_row: TemplateChild<adw::ComboRow>,
         #[template_child]
         pub(super) description_row: TemplateChild<adw::EntryRow>,
+        /// The state of the `caption_view`.
+        pub(super) composer_state: OnceCell<ComposerState>,
+        /// The completion of mentions in the caption.
+        completion: CompletionPopover,
+        /// The longest caption that can be sent, if limited.
+        max_caption_length: Cell<Option<u32>>,
+        /// Whether the caption is formatted as Markdown.
+        markdown_enabled: Cell<bool>,
+        /// Whether the preview is not ready yet.
+        loading: Cell<bool>,
         notifier: OnceCell<OneshotNotifier<Option<()>>>,
     }
 
@@ -67,6 +85,9 @@ mod imp {
         type ParentType = adw::Dialog;
 
         fn class_init(klass: &mut Self::Class) {
+            // The template uses it, and `TemplateChild` doesn't register it.
+            sourceview::View::ensure_type();
+
             Self::bind_template(klass);
             Self::bind_template_callbacks(klass);
         }
@@ -80,18 +101,23 @@ mod imp {
         fn constructed(&self) {
             self.parent_constructed();
 
+            self.init_caption();
             self.set_loading(true);
+        }
+
+        fn dispose(&self) {
+            self.completion.unparent();
         }
     }
 
     impl WidgetImpl for AttachmentDialog {
         fn grab_focus(&self) -> bool {
-            let loading = !self.send_button.is_sensitive();
-
-            if loading {
+            if self.loading.get() {
                 self.cancel_button.grab_focus()
-            } else {
+            } else if self.send_button.is_sensitive() {
                 self.send_button.grab_focus()
+            } else {
+                self.caption_view.grab_focus()
             }
         }
     }
@@ -104,10 +130,123 @@ mod imp {
 
     #[gtk::template_callbacks]
     impl AttachmentDialog {
+        /// Set up the field to write a caption.
+        ///
+        /// It has its own state, so the message being written in the room is
+        /// left alone.
+        fn init_caption(&self) {
+            let composer_state = self.composer_state.get_or_init(|| ComposerState::new(None));
+            composer_state.attach_to_view(Some(&self.caption_view));
+
+            composer_state.buffer().connect_changed(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    imp.update_send_state();
+                }
+            ));
+            composer_state.connect_widget_added(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    imp.update_send_state();
+                }
+            ));
+
+            self.completion.set_composer_state(Some(composer_state));
+            self.completion.set_parent(&*self.caption_view);
+        }
+
+        /// The state of the field to write a caption.
+        fn composer_state(&self) -> &ComposerState {
+            self.composer_state
+                .get()
+                .expect("the composer state is created with the dialog")
+        }
+
+        /// Show the field to write a caption, unless it would be lost.
+        pub(super) fn enable_caption(
+            &self,
+            limit: CaptionLimit,
+            room: Option<&Room>,
+            markdown_enabled: bool,
+        ) {
+            let max_length = match limit {
+                CaptionLimit::Unlimited => None,
+                CaptionLimit::Max(max) => Some(max),
+                CaptionLimit::Unsupported => return,
+            };
+            self.max_caption_length.set(max_length);
+            self.markdown_enabled.set(markdown_enabled);
+            self.composer_state()
+                .buffer()
+                .set_highlight_syntax(markdown_enabled);
+            self.completion.set_room(room);
+            self.caption_box.set_visible(true);
+            self.update_send_state();
+        }
+
+        /// The caption that the user wrote, if any.
+        pub(super) async fn caption(&self) -> Option<Caption> {
+            ComposerParser::new(self.composer_state(), None)
+                .into_caption(self.markdown_enabled.get())
+                .await
+        }
+
+        /// Allow to send if the preview is ready and the caption is not too
+        /// long.
+        fn update_send_state(&self) {
+            // Count what is sent: a mention is a single character in the field.
+            let too_long = self.max_caption_length.get().filter(|&max| {
+                let body = ComposerParser::new(self.composer_state(), None).into_caption_body();
+                body.chars().count() > usize::try_from(max).unwrap_or(usize::MAX)
+            });
+
+            if let Some(max) = too_long {
+                self.caption_error_label.set_label(&ngettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}',
+                    // this is a variable name.
+                    "The caption can be at most {max} character long",
+                    "The caption can be at most {max} characters long",
+                    max,
+                    &[("max", &max.to_string())],
+                ));
+            }
+            self.caption_error_label.set_visible(too_long.is_some());
+            self.send_button
+                .set_sensitive(!self.loading.get() && too_long.is_none());
+        }
+
+        /// Handle when a key was pressed in the caption field.
+        #[template_callback]
+        fn caption_key_pressed(
+            &self,
+            key: gdk::Key,
+            _keycode: u32,
+            modifier: gdk::ModifierType,
+        ) -> glib::Propagation {
+            // Do not capture key press if there is a mask other than CapsLock.
+            if modifier != gdk::ModifierType::NO_MODIFIER_MASK
+                && modifier != gdk::ModifierType::LOCK_MASK
+            {
+                return glib::Propagation::Proceed;
+            }
+
+            if matches!(
+                key,
+                gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter,
+            ) {
+                self.send();
+                return glib::Propagation::Stop;
+            }
+
+            glib::Propagation::Proceed
+        }
+
         /// Set whether this dialog is loading.
         fn set_loading(&self, loading: bool) {
-            let was_loading = !self.send_button.is_sensitive();
-            self.send_button.set_sensitive(!loading);
+            let was_loading = self.loading.replace(loading);
+            self.update_send_state();
 
             // This is called for every update of the location, only move the
             // focus when the loading starts or ends.
@@ -123,7 +262,7 @@ mod imp {
                 .root()
                 .and_then(|root| root.focus())
                 .is_some_and(|focus| {
-                    focus.is_ancestor(&*self.caption_list)
+                    focus.is_ancestor(&*self.caption_box)
                         || focus.is_ancestor(&*self.live_location_list)
                 });
             if !is_editing {
@@ -201,7 +340,9 @@ mod imp {
         /// Emit the signal that the user wants to send the attachment.
         #[template_callback]
         fn send(&self) {
-            // Enter in the caption field must wait for the preview too.
+            // Enter in the caption field must wait for the preview too. A name
+            // in the caption may have changed since it was last checked.
+            self.update_send_state();
             if !self.send_button.is_sensitive() {
                 return;
             }
@@ -276,23 +417,20 @@ impl AttachmentDialog {
     }
 
     /// Show the field to write a caption, unless it would be lost.
-    pub(crate) fn enable_caption(&self, limit: CaptionLimit) {
-        let imp = self.imp();
-        let max_length = match limit {
-            // `0` means no limit for the entry.
-            CaptionLimit::Unlimited => 0,
-            CaptionLimit::Max(max) => max.try_into().unwrap_or(i32::MAX),
-            CaptionLimit::Unsupported => return,
-        };
-        imp.caption_row.set_max_length(max_length);
-        imp.caption_list.set_visible(true);
+    ///
+    /// Mentions are completed with the members and rooms known from `room`.
+    pub(super) fn enable_caption(
+        &self,
+        limit: CaptionLimit,
+        room: Option<&Room>,
+        markdown_enabled: bool,
+    ) {
+        self.imp().enable_caption(limit, room, markdown_enabled);
     }
 
     /// The caption that the user wrote, if any.
-    pub(crate) fn caption(&self) -> Option<String> {
-        let text = self.imp().caption_row.text();
-        let caption = text.trim();
-        (!caption.is_empty()).then(|| caption.to_owned())
+    pub(super) async fn caption(&self) -> Option<Caption> {
+        self.imp().caption().await
     }
 
     /// Create an attachment dialog to preview and send a location.
@@ -356,6 +494,17 @@ mod tests {
         }
     }
 
+    fn texture() -> gdk::Texture {
+        gdk::MemoryTexture::new(
+            1,
+            1,
+            gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_static(&[0; 4]),
+            4,
+        )
+        .upcast()
+    }
+
     #[gtk::test]
     fn document_preview_can_be_left_out() {
         init();
@@ -368,20 +517,14 @@ mod tests {
         assert!(!imp.document_preview_list.get_visible());
         assert!(!dialog.includes_document_preview());
 
-        let texture = gdk::MemoryTexture::new(
-            1,
-            1,
-            gdk::MemoryFormat::R8g8b8a8,
-            &glib::Bytes::from_static(&[0; 4]),
-            4,
-        );
-        dialog.set_document_preview(texture.upcast_ref(), PreviewSource::Rendered);
+        let texture = texture();
+        dialog.set_document_preview(&texture, PreviewSource::Rendered);
 
         let subtitle = imp.include_preview_row.subtitle().unwrap();
         assert!(subtitle.contains("first page"), "{subtitle}");
 
         assert!(imp.send_button.is_sensitive());
-        assert_eq!(imp.media.texture().as_ref(), Some(texture.upcast_ref()));
+        assert_eq!(imp.media.texture().as_ref(), Some(&texture));
         assert!(imp.document_preview_list.get_visible());
         assert!(dialog.includes_document_preview());
 
@@ -429,15 +572,30 @@ mod tests {
 
         let dialog = AttachmentDialog::new("image.png");
         let imp = dialog.imp();
+        dialog.set_image(&texture());
 
-        dialog.enable_caption(CaptionLimit::Unsupported);
-        assert!(!imp.caption_list.get_visible());
+        assert!(!imp.caption_box.get_visible());
+        dialog.enable_caption(CaptionLimit::Unsupported, None, true);
+        assert!(!imp.caption_box.get_visible());
 
-        dialog.enable_caption(CaptionLimit::Max(5));
-        assert!(imp.caption_list.get_visible());
-        assert_eq!(dialog.caption(), None);
-        imp.caption_row.set_text("Größer");
-        assert_eq!(dialog.caption().as_deref(), Some("Größe"));
+        dialog.enable_caption(CaptionLimit::Max(5), None, true);
+        assert!(imp.caption_box.get_visible());
+
+        // Characters are counted, not bytes, and the text is never cut.
+        let buffer = imp.caption_view.buffer();
+        buffer.set_text(" Größe ");
+        assert!(imp.send_button.is_sensitive());
+        assert!(!imp.caption_error_label.get_visible());
+
+        buffer.set_text("Größer");
+        assert!(!imp.send_button.is_sensitive());
+        assert!(imp.caption_error_label.get_visible());
+        let (start, end) = buffer.bounds();
+        assert_eq!(buffer.text(&start, &end, true), "Größer");
+
+        // A preview that changes does not allow to send it.
+        dialog.set_image(&texture());
+        assert!(!imp.send_button.is_sensitive());
     }
 
     #[gtk::test]
@@ -447,24 +605,17 @@ mod tests {
         let window = adw::Window::new();
         window.present();
         let dialog = AttachmentDialog::new("image.png");
-        dialog.enable_caption(CaptionLimit::Unlimited);
+        dialog.enable_caption(CaptionLimit::Unlimited, None, true);
         dialog.present(Some(&window));
         let imp = dialog.imp();
-        assert!(imp.caption_row.grab_focus());
+        assert!(imp.caption_view.grab_focus());
 
-        let texture = gdk::MemoryTexture::new(
-            1,
-            1,
-            gdk::MemoryFormat::R8g8b8a8,
-            &glib::Bytes::from_static(&[0; 4]),
-            4,
-        );
-        dialog.set_image(texture.upcast_ref());
+        dialog.set_image(&texture());
 
         assert!(imp.send_button.is_sensitive());
         let focus = gtk::prelude::GtkWindowExt::focus(&window).expect("something has the focus");
         assert!(
-            focus.is_ancestor(&*imp.caption_row),
+            focus == *imp.caption_view.upcast_ref::<gtk::Widget>(),
             "the focus moved to {focus:?}"
         );
         window.close();

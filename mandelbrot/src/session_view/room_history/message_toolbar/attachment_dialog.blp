@@ -1,5 +1,6 @@
 using Gtk 4.0;
 using Adw 1;
+using GtkSource 5;
 
 template $AttachmentDialog: Adw.Dialog {
   content-width: 400;
@@ -71,21 +72,54 @@ template $AttachmentDialog: Adw.Dialog {
     }
 
     [bottom]
-    Gtk.ListBox caption_list {
+    Gtk.Box caption_box {
       visible: false;
-      selection-mode: none;
+      orientation: vertical;
+      spacing: 6;
       margin-top: 12;
       margin-bottom: 12;
       margin-start: 12;
       margin-end: 12;
 
-      styles [
-        "boxed-list",
-      ]
+      Gtk.Label {
+        label: _("Caption");
+        xalign: 0;
+        mnemonic-widget: caption_view;
+      }
 
-      Adw.EntryRow caption_row {
-        title: _("Caption");
-        entry-activated => $send() swapped;
+      Gtk.Frame {
+        Gtk.ScrolledWindow {
+          hscrollbar-policy: never;
+          max-content-height: 100;
+          propagate-natural-height: true;
+
+          GtkSource.View caption_view {
+            accepts-tab: false;
+            wrap-mode: word;
+            top-margin: 7;
+            bottom-margin: 7;
+            left-margin: 9;
+            right-margin: 9;
+
+            accessibility {
+              label: _("Caption");
+            }
+
+            Gtk.EventControllerKey {
+              key-pressed => $caption_key_pressed() swapped;
+            }
+          }
+        }
+      }
+
+      Gtk.Label caption_error_label {
+        visible: false;
+        wrap: true;
+        xalign: 0;
+
+        styles [
+          "error",
+        ]
       }
     }
 
