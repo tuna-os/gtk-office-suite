@@ -207,7 +207,8 @@ jobs:
     name: letters-core with the collab feature (clippy, nextest)
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # 1.5x the longest of 35 runs, 8.1 min (2026-12-26..30), rounded up to 5 (#3199).
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
         with:

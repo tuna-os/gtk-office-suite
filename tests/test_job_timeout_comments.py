@@ -1,9 +1,10 @@
-"""Job caps: a source for those above 60 minutes, a floor for image builds (#3199).
+"""Job caps: a source for those above 60 minutes, and floors under low ones (#3199).
 
 The timeout policy (docs/timeout-policy.md in tuna-os/ci) asks for a comment
 on the `timeout-minutes` line, or directly above it. A job that builds a
 container image gets at least 30 minutes (#3324): a measured duration that
-hit the layer cache says nothing about the rebuild a miss costs.
+hit the layer cache says nothing about the rebuild a miss costs. A small
+sample can also miss slow runs, as it did for `letters-core`.
 """
 
 import os
@@ -43,6 +44,13 @@ class LongCapsNameTheirSource(unittest.TestCase):
                 if cap and int(cap[1]) < 30 and builds.search(code):
                     short.append(f"{name}:{job.split(':')[0].strip()} ({cap[1]})")
         self.assertEqual(short, [], "image-building jobs capped below 30 minutes")
+
+    def test_letters_core_keeps_headroom_over_its_longest_run(self):
+        with open(os.path.join(WORKFLOWS, "collab-apps.yml"), encoding="utf-8") as handle:
+            job = handle.read().partition("\n  letters-core:\n")[2]
+        cap = re.search(r"(?m)^ {4}timeout-minutes:\s*(\d+)", job)
+        # 1.5x the longest of 35 runs, 8.1 min (2026-12-26..30), rounded up to 5.
+        self.assertGreaterEqual(int(cap[1]), 15)
 
 
 if __name__ == "__main__":
