@@ -99,7 +99,10 @@ pub(crate) fn timeout_schedule_duration(remaining: Duration) -> Duration {
 
 #[cfg(test)]
 pub(super) mod test_helpers {
-    use std::sync::{Arc, Mutex};
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
 
     use matrix_sdk::{
         Client, SessionMeta, SessionTokens, authentication::matrix::MatrixSession,
@@ -119,8 +122,23 @@ pub(super) mod test_helpers {
         room_id!("!room:example.org")
     }
 
+    /// What to do with the requests to send an event.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(in super::super) enum Fault {
+        /// Answer with this error status.
+        Status(u16),
+        /// Close the connection without answering, like a network failure.
+        Disconnect,
+        /// Do not answer until the fault is removed.
+        Hold,
+    }
+
     #[derive(Clone, Default)]
     pub(in super::super) struct MockHomeserver {
+        /// The fault of the requests whose path contains the string.
+        fault: Arc<Mutex<Option<(&'static str, Fault)>>>,
+        /// The paths of all the requests to send an event, accepted or not.
+        attempts: Arc<Mutex<Vec<String>>>,
         update: Arc<Mutex<JsonValue>>,
         /// The paths and bodies of the events that were sent.
         sent: Arc<Mutex<Vec<(String, JsonValue)>>>,
@@ -130,6 +148,28 @@ pub(super) mod test_helpers {
         /// The paths and bodies of the events that were sent, in order.
         pub(in super::super) fn sent(&self) -> Vec<(String, JsonValue)> {
             self.sent.lock().unwrap().clone()
+        }
+
+        /// Make the requests to send an event, whose path contains `path`,
+        /// fail.
+        pub(in super::super) fn set_fault(&self, path: &'static str, fault: Fault) {
+            *self.fault.lock().unwrap() = Some((path, fault));
+        }
+
+        /// Answer normally again.
+        pub(in super::super) fn remove_fault(&self) {
+            *self.fault.lock().unwrap() = None;
+        }
+
+        /// The number of requests to send an event whose path contains `path`.
+        pub(in super::super) fn attempts(&self, path: &str) -> usize {
+            let attempts = self.attempts.lock().unwrap();
+            attempts.iter().filter(|a| a.contains(path)).count()
+        }
+
+        fn fault_of(&self, target: &str) -> Option<Fault> {
+            let fault = *self.fault.lock().unwrap();
+            fault.and_then(|(path, fault)| target.contains(path).then_some(fault))
         }
 
         fn respond(&self, method: &str, target: &str, body: &[u8]) -> (u16, JsonValue) {
@@ -210,6 +250,23 @@ pub(super) mod test_helpers {
             client.sync_once(SyncSettings::default()).await.unwrap();
         }
 
+        /// Sync that our user was removed from the room.
+        pub(in super::super) async fn sync_leave(&self, client: &Client) {
+            *self.update.lock().unwrap() = json!({
+                "rooms": { "leave": { test_room_id().as_str(): {
+                    "timeline": { "events": [{
+                        "event_id": "$kick",
+                        "origin_server_ts": 3,
+                        "sender": ALICE,
+                        "type": "m.room.member",
+                        "state_key": OWN_USER,
+                        "content": { "membership": "leave" }
+                    }]}
+                }}}
+            });
+            client.sync_once(SyncSettings::default()).await.unwrap();
+        }
+
         pub(in super::super) async fn serve(self) -> String {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
@@ -220,7 +277,24 @@ pub(super) mod test_helpers {
                         let Some((method, target, body)) = read_request(&mut stream).await else {
                             return;
                         };
-                        let (status, body) = hs.respond(&method, &target, &body);
+                        if method == "PUT" {
+                            hs.attempts.lock().unwrap().push(target.clone());
+                        }
+                        while method == "PUT" && hs.fault_of(&target) == Some(Fault::Hold) {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                        let (status, body) = match hs.fault_of(&target) {
+                            Some(Fault::Disconnect) if method == "PUT" => return,
+                            Some(Fault::Status(status)) if method == "PUT" => {
+                                let errcode = if status == 403 {
+                                    "M_FORBIDDEN"
+                                } else {
+                                    "M_UNKNOWN"
+                                };
+                                (status, json!({ "errcode": errcode, "error": "" }))
+                            }
+                            _ => hs.respond(&method, &target, &body),
+                        };
                         let body = body.to_string();
                         let response = format!(
                             "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\n\

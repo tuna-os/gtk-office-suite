@@ -54,12 +54,12 @@ use super::{
 use crate::{
     Window,
     components::{DragOverlay, confirm_leave_room_dialog},
-    gettext_f, ngettext_f,
+    gettext_f, hand_off, lifafa, ngettext_f,
     prelude::*,
     session::{
-        CallManager, Event, LiveLocationManager, MemberList, Membership, MembershipListKind,
-        ReceiptPosition, Room, TargetRoomCategory, Timeline, VirtualItem, VirtualItemKind,
-        format_local_time,
+        CallManager, Event, LiveLocationManager, Member, MemberList, Membership,
+        MembershipListKind, ReceiptPosition, Room, TargetRoomCategory, Timeline, VirtualItem,
+        VirtualItemKind, format_local_time,
     },
     session_view::CallState,
     spawn, toast,
@@ -72,14 +72,31 @@ const SCROLL_TIMEOUT: Duration = Duration::from_millis(500);
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Show in `banner` until when we share our live location, if we do.
-fn update_live_location_banner(banner: &adw::Banner, end_time: Option<SystemTime>) {
+///
+/// `is_stopping` is whether our location is no longer sent, but the room was
+/// not told yet.
+fn update_live_location_banner(
+    banner: &adw::Banner,
+    end_time: Option<SystemTime>,
+    is_stopping: bool,
+) {
     if let Some(end_time) = end_time {
-        banner.set_title(&gettext_f(
+        let title = if is_stopping {
             // Translators: Do NOT translate the content between '{' and '}', this is a
             // variable name.
-            "Sharing live location until {time}",
-            &[("time", &format_local_time(end_time))],
-        ));
+            gettext_f(
+                "Location no longer sent, but still shown as live until {time}",
+                &[("time", &format_local_time(end_time))],
+            )
+        } else {
+            // Translators: Do NOT translate the content between '{' and '}', this is a
+            // variable name.
+            gettext_f(
+                "Sharing live location until {time}",
+                &[("time", &format_local_time(end_time))],
+            )
+        };
+        banner.set_title(&title);
     }
     banner.set_revealed(end_time.is_some());
 }
@@ -175,7 +192,7 @@ mod imp {
         read_timeout: RefCell<Option<glib::SourceId>>,
         room_handler: RefCell<Option<glib::SignalHandlerId>>,
         /// The signal of the live locations that we share.
-        live_location_handler: RefCell<Option<(LiveLocationManager, glib::SignalHandlerId)>>,
+        live_location_handlers: RefCell<Option<(LiveLocationManager, [glib::SignalHandlerId; 2])>>,
         permissions_handlers: RefCell<Vec<glib::SignalHandlerId>>,
         membership_handler: RefCell<Option<glib::SignalHandlerId>>,
         join_rule_handler: RefCell<Option<glib::SignalHandlerId>>,
@@ -208,6 +225,14 @@ mod imp {
             klass.install_action_async("room-history.forget", None, |obj, _, _| async move {
                 obj.imp().forget().await;
             });
+
+            klass.install_action_async(
+                "room-history.schedule-meeting",
+                None,
+                |obj, _, _| async move {
+                    obj.imp().schedule_meeting().await;
+                },
+            );
 
             klass.install_action("room-history.call", None, |obj, _, _| {
                 obj.imp().open_call();
@@ -582,8 +607,10 @@ mod imp {
                 call_manager.disconnect(handler);
             }
 
-            if let Some((live_location, handler)) = self.live_location_handler.take() {
-                live_location.disconnect(handler);
+            if let Some((live_location, handlers)) = self.live_location_handlers.take() {
+                for handler in handlers {
+                    live_location.disconnect(handler);
+                }
             }
 
             if let Some(room) = self.room() {
@@ -727,15 +754,25 @@ mod imp {
                         .replace(Some((call_manager, handler)));
 
                     let live_location = session.live_location();
-                    let handler = live_location.connect_changed(clone!(
+                    let changed_handler = live_location.connect_changed(clone!(
                         #[weak(rename_to = imp)]
                         self,
                         move |_| {
                             imp.update_live_location();
                         }
                     ));
-                    self.live_location_handler
-                        .replace(Some((live_location, handler)));
+                    let failed_handler = live_location.connect_failed(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move || {
+                            toast!(
+                                imp.obj(),
+                                gettext("Your live location can no longer be shared")
+                            );
+                        }
+                    ));
+                    self.live_location_handlers
+                        .replace(Some((live_location, [changed_handler, failed_handler])));
                 }
 
                 let empty_handler = timeline.connect_is_empty_notify(clone!(
@@ -832,10 +869,16 @@ mod imp {
         /// Update the banner about the live location that we share in the
         /// current room.
         fn update_live_location(&self) {
-            let end_time = self
-                .room()
-                .and_then(|room| room.session()?.live_location().end_time(room.room_id()));
-            update_live_location_banner(&self.live_location_banner, end_time);
+            let share = self.room().and_then(|room| {
+                let live_location = room.session()?.live_location();
+                let end_time = live_location.end_time(room.room_id())?;
+                Some((end_time, live_location.is_stopping(room.room_id())))
+            });
+            update_live_location_banner(
+                &self.live_location_banner,
+                share.map(|(end_time, _)| end_time),
+                share.is_some_and(|(_, is_stopping)| is_stopping),
+            );
         }
 
         /// Stop sharing our live location in the current room.
@@ -851,7 +894,12 @@ mod imp {
             let obj = self.obj().clone();
             spawn!(async move {
                 if session.live_location().stop(room.room_id()).await.is_err() {
-                    toast!(obj, gettext("Could not stop sharing live location"));
+                    toast!(
+                        obj,
+                        gettext(
+                            "Your location is no longer sent, but the room could not be told that sharing ended"
+                        )
+                    );
                 }
             });
         }
@@ -1042,7 +1090,87 @@ mod imp {
                 matches!(membership, Membership::Leave | Membership::Ban),
             );
 
+            let lifafa_installed = lifafa::installed_if_known();
+            obj.action_set_enabled(
+                "room-history.schedule-meeting",
+                membership == Membership::Join && lifafa_installed == Some(true),
+            );
+            if lifafa_installed.is_none() {
+                spawn!(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    async move {
+                        lifafa::installed().await;
+                        imp.update_room_menu();
+                    }
+                ));
+            }
+
             self.room_menu.set_visible(true);
+        }
+
+        /// Ask whether to include the names of the members, then open
+        /// Lifafa's event editor filled in for a meeting of this room.
+        async fn schedule_meeting(&self) {
+            let Some(room) = self.room() else {
+                return;
+            };
+            let obj = self.obj();
+            let members = room.get_or_create_members();
+
+            // Off unless the person turns it on, and offered only once all the
+            // members are known, so that no name is silently left out.
+            let include_names = gtk::CheckButton::builder()
+                .label(gettext("_Include member names"))
+                .use_underline(true)
+                .sensitive(members.state() == LoadingState::Ready)
+                .build();
+            let state_handler = members.connect_state_notify(clone!(
+                #[weak]
+                include_names,
+                move |members| {
+                    include_names.set_sensitive(members.state() == LoadingState::Ready);
+                }
+            ));
+
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Schedule Meeting"))
+                .body(gettext(
+                    "The event opens in the mail app with the name and link of the room. Nothing is saved or sent until you do it there.",
+                ))
+                .extra_child(&include_names)
+                .default_response("schedule")
+                .close_response("cancel")
+                .build();
+            dialog.add_responses(&[
+                ("cancel", &gettext("Cancel")),
+                ("schedule", &gettext("Schedule")),
+            ]);
+            dialog.set_response_appearance("schedule", adw::ResponseAppearance::Suggested);
+
+            let response = dialog.choose_future(Some(&*obj)).await;
+            members.disconnect(state_handler);
+            if response != "schedule" {
+                return;
+            }
+
+            let member_names = if include_names.is_active() {
+                members
+                    .membership_list(MembershipListKind::Join)
+                    .iter::<Member>()
+                    .filter_map(Result::ok)
+                    .map(|member| member.display_name())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let link = room.matrix_to_uri().await.to_string();
+            let uri = hand_off::new_event_uri(&room.display_name(), &link, &member_names);
+
+            if let Err(error) = lifafa::new_event(&uri, &*obj).await {
+                error!("Could not open the event editor of the mail app: {error}");
+                toast!(obj, gettext("Could not open the mail app"));
+            }
         }
 
         /// Update the view for the current state.

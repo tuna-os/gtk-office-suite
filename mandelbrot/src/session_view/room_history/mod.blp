@@ -14,6 +14,12 @@ menu room-menu-model {
       action: "room-history.invite-members";
       hidden-when: "action-disabled";
     }
+
+    item {
+      label: _("_Schedule Meeting…");
+      action: "room-history.schedule-meeting";
+      hidden-when: "action-disabled";
+    }
   }
 
   section {

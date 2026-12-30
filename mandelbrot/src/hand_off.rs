@@ -24,6 +24,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use gtk::glib;
 use matrix_sdk::RoomState;
 use ruma::{OwnedUserId, UserId};
 use secular::normalized_lower_lay_string;
@@ -51,6 +52,24 @@ pub(crate) fn draft_from_message(text: &str) -> MailDraft {
         body: text.to_owned(),
         ..MailDraft::default()
     }
+}
+
+/// The `lifafa:new-event` URI that "Schedule Meeting" opens Lifafa's event
+/// editor with: the room's name as the title, its link, and the names of the
+/// members as the description, one per line, if the person asked for them.
+pub(crate) fn new_event_uri(title: &str, link: &str, member_names: &[String]) -> String {
+    // Everything but the unreserved characters of RFC 3986 is encoded.
+    let encode = |value: &str| glib::Uri::escape_string(value, None, false);
+    let mut uri = format!(
+        "lifafa:new-event?title={}&link={}",
+        encode(title),
+        encode(link)
+    );
+    if !member_names.is_empty() {
+        uri.push_str("&description=");
+        uri.push_str(&encode(&member_names.join("\n")));
+    }
+    uri
 }
 
 /// Why a `target` could not be understood.
@@ -397,6 +416,35 @@ mod tests {
             "org.tunaos.letters"
         ])));
         assert!(!lifafa_listed(&[]));
+    }
+
+    #[test]
+    fn a_new_event_has_the_name_and_link_of_the_room_and_no_members() {
+        assert_eq!(
+            new_event_uri("Suite", "https://matrix.to/#/#suite:example.org", &[]),
+            "lifafa:new-event?title=Suite\
+             &link=https%3A%2F%2Fmatrix.to%2F%23%2F%23suite%3Aexample.org"
+        );
+    }
+
+    #[test]
+    fn a_new_event_names_the_members_given_one_per_line() {
+        let names = ["Ada".to_owned(), "Grace Hopper".to_owned()];
+        assert_eq!(
+            new_event_uri("Suite", "matrix:r/a:b.org", &names),
+            "lifafa:new-event?title=Suite&link=matrix%3Ar%2Fa%3Ab.org\
+             &description=Ada%0AGrace%20Hopper"
+        );
+    }
+
+    #[test]
+    fn a_new_event_cannot_be_changed_by_what_a_name_holds() {
+        let names = ["a&link=x".to_owned()];
+        assert_eq!(
+            new_event_uri("Q&A = ?# +50% Zoë", "l", &names),
+            "lifafa:new-event?title=Q%26A%20%3D%20%3F%23%20%2B50%25%20Zo%C3%AB\
+             &link=l&description=a%26link%3Dx"
+        );
     }
 
     #[test]

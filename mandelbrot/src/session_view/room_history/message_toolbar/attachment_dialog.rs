@@ -106,16 +106,27 @@ mod imp {
     impl AttachmentDialog {
         /// Set whether this dialog is loading.
         fn set_loading(&self, loading: bool) {
+            let was_loading = !self.send_button.is_sensitive();
             self.send_button.set_sensitive(!loading);
 
-            // Someone writing a caption must not have the focus moved to the
-            // Send button, or their next key press sends half of it.
-            let is_writing_caption = self
+            // This is called for every update of the location, only move the
+            // focus when the loading starts or ends.
+            if was_loading == loading {
+                return;
+            }
+
+            // Someone writing a caption or choosing the options of a live
+            // location must not have the focus moved to the Send button, or
+            // their next key press sends what they did not finish.
+            let is_editing = self
                 .obj()
                 .root()
                 .and_then(|root| root.focus())
-                .is_some_and(|focus| focus.is_ancestor(&*self.caption_row));
-            if !is_writing_caption {
+                .is_some_and(|focus| {
+                    focus.is_ancestor(&*self.caption_list)
+                        || focus.is_ancestor(&*self.live_location_list)
+                });
+            if !is_editing {
                 self.grab_focus();
             }
         }
@@ -454,6 +465,45 @@ mod tests {
             focus.is_ancestor(&*imp.caption_row),
             "the focus moved to {focus:?}"
         );
+        window.close();
+    }
+
+    #[gtk::test]
+    fn location_updates_do_not_take_the_focus_from_the_options() {
+        adw::init().unwrap();
+        let resource = gio::Resource::load(format!("{BUILD_DIR}/src/ui-resources.gresource"))
+            .expect("Could not load gresource file");
+        gio::resources_register(&resource);
+
+        let window = adw::Window::new();
+        window.present();
+        let dialog = AttachmentDialog::new("Your Location");
+        dialog.enable_live_location();
+        dialog.present(Some(&window));
+        let imp = dialog.imp();
+        imp.live_location_row.set_active(true);
+        let geo_uri: geo_uri::GeoUri = "geo:1,2".parse().unwrap();
+
+        let rows: [&gtk::Widget; 3] = [
+            imp.live_location_row.upcast_ref(),
+            imp.duration_row.upcast_ref(),
+            imp.description_row.upcast_ref(),
+        ];
+        for row in rows {
+            // The first update finishes the loading, the next ones must not
+            // move the focus either.
+            for _ in 0..2 {
+                assert!(row.grab_focus());
+                dialog.set_location(&geo_uri);
+
+                let focus =
+                    gtk::prelude::GtkWindowExt::focus(&window).expect("something has the focus");
+                assert!(
+                    &focus == row || focus.is_ancestor(row),
+                    "the focus moved to {focus:?}"
+                );
+            }
+        }
         window.close();
     }
 }

@@ -7,7 +7,7 @@ use gtk::glib;
 use serde_json::{Value as JsonValue, json};
 use tokio::sync::mpsc;
 
-use super::live_location::test_helpers::{MockHomeserver, create_test_client, test_room_id};
+use super::live_location::test_helpers::{Fault, MockHomeserver, create_test_client, test_room_id};
 use crate::{
     session::{LiveLocationManager, Room, Session},
     session_view::room_history::update_live_location_banner,
@@ -132,7 +132,7 @@ async fn sharing_sends_updates_until_stopped() {
 
     let end_time = manager.end_time(room.room_id()).expect("share is active");
     assert!(end_time > SystemTime::now());
-    update_live_location_banner(&banner, Some(end_time));
+    update_live_location_banner(&banner, Some(end_time), false);
     assert!(banner.is_revealed());
     assert!(banner.title().starts_with("Sharing live location until "));
 
@@ -160,7 +160,7 @@ async fn sharing_sends_updates_until_stopped() {
     assert_eq!(infos.len(), 2);
     assert_eq!(infos[1]["live"], json!(false));
     assert_eq!(manager.end_time(room.room_id()), None);
-    update_live_location_banner(&banner, manager.end_time(room.room_id()));
+    update_live_location_banner(&banner, manager.end_time(room.room_id()), false);
     assert!(!banner.is_revealed());
 
     wait_until("the location stream is dropped", || updates.is_closed()).await;
@@ -249,4 +249,180 @@ async fn live_location_permission_needs_both_events() {
         })
         .await;
     }
+}
+
+const BEACON: &str = "/send/org.matrix.msc3672.beacon/";
+const BEACON_INFO: &str = "/state/org.matrix.msc3672.beacon_info/";
+
+/// Let the main loop and the requests run for a while.
+async fn settle(duration: Duration) {
+    glib::timeout_future(duration).await;
+}
+
+#[gtk::test]
+async fn no_location_is_sent_after_stop() {
+    for fault in [Fault::Status(503), Fault::Hold] {
+        let homeserver = MockHomeserver::default();
+        let (session, room) = load_room(homeserver.clone()).await;
+        let manager = session.live_location();
+        homeserver.set_fault(BEACON, fault);
+
+        let _updates = start(&manager, &room, HOUR, "geo:1,2").await;
+        wait_until("a location is being sent", || {
+            homeserver.attempts(BEACON) == 1
+        })
+        .await;
+        manager.stop(room.room_id()).await.unwrap();
+        // Give the abort time to reach the request before the server recovers.
+        settle(Duration::from_millis(100)).await;
+        let attempts = homeserver.attempts(BEACON);
+        if fault != Fault::Hold {
+            // A held request was already received by the server.
+            homeserver.remove_fault();
+        }
+
+        // Longer than the first delays of the retries of the SDK.
+        settle(Duration::from_secs(3)).await;
+        assert_eq!(homeserver.attempts(BEACON), attempts, "{fault:?}");
+        if fault != Fault::Hold {
+            assert_eq!(beacons(&homeserver).len(), 0, "{fault:?}");
+        }
+    }
+}
+
+#[gtk::test]
+async fn a_refused_location_ends_the_share() {
+    let homeserver = MockHomeserver::default();
+    let (session, room) = load_room(homeserver.clone()).await;
+    let manager = session.live_location();
+    homeserver.set_fault(BEACON, Fault::Status(403));
+
+    let updates = start(&manager, &room, HOUR, "geo:1,2").await;
+
+    wait_until("the share ends", || {
+        manager.end_time(room.room_id()).is_none()
+    })
+    .await;
+    wait_until("the location stream is dropped", || updates.is_closed()).await;
+    settle(Duration::from_millis(200)).await;
+    assert_eq!(homeserver.attempts(BEACON), 1);
+    assert_eq!(beacon_infos(&homeserver)[1]["live"], json!(false));
+}
+
+#[gtk::test]
+async fn leaving_the_room_ends_the_share() {
+    let homeserver = MockHomeserver::default();
+    let (session, room) = load_room(homeserver.clone()).await;
+    let manager = session.live_location();
+
+    let updates = start(&manager, &room, HOUR, "geo:1,2").await;
+    wait_until("the first location is sent", || {
+        beacons(&homeserver).len() == 1
+    })
+    .await;
+
+    let homeserver_clone = homeserver.clone();
+    let client = session.client();
+    spawn_tokio!(async move { homeserver_clone.sync_leave(&client).await })
+        .await
+        .unwrap();
+
+    wait_until("the share ends", || {
+        manager.end_time(room.room_id()).is_none()
+    })
+    .await;
+    wait_until("the location stream is dropped", || updates.is_closed()).await;
+}
+
+#[gtk::test]
+async fn a_failed_stop_can_be_retried() {
+    let homeserver = MockHomeserver::default();
+    let (session, room) = load_room(homeserver.clone()).await;
+    let manager = session.live_location();
+
+    let updates = start(&manager, &room, HOUR, "geo:1,2").await;
+    homeserver.set_fault(BEACON_INFO, Fault::Disconnect);
+    assert!(manager.stop(room.room_id()).await.is_err());
+
+    // The updates stop at once, but the share can still be stopped.
+    wait_until("the location stream is dropped", || updates.is_closed()).await;
+    assert!(manager.is_stopping(room.room_id()));
+    let banner = adw::Banner::builder().use_markup(false).build();
+    update_live_location_banner(&banner, manager.end_time(room.room_id()), true);
+    assert!(banner.is_revealed());
+    assert!(banner.title().starts_with("Location no longer sent"));
+
+    homeserver.remove_fault();
+    manager.stop(room.room_id()).await.unwrap();
+    assert_eq!(beacon_infos(&homeserver)[1]["live"], json!(false));
+    assert_eq!(manager.end_time(room.room_id()), None);
+}
+
+#[gtk::test]
+async fn a_failed_replacement_keeps_the_old_share() {
+    let homeserver = MockHomeserver::default();
+    let (session, room) = load_room(homeserver.clone()).await;
+    let manager = session.live_location();
+
+    let first = start(&manager, &room, HOUR, "geo:1,2").await;
+    let end_time = manager.end_time(room.room_id());
+    homeserver.set_fault(BEACON_INFO, Fault::Status(403));
+    let (_, updates) = mock_updates();
+    let result = manager
+        .start(
+            room.matrix_room().clone(),
+            None,
+            HOUR,
+            geo_uri("geo:5,6"),
+            updates,
+        )
+        .await;
+    assert!(result.is_err());
+
+    assert_eq!(manager.end_time(room.room_id()), end_time);
+    first.send(geo_uri("geo:3,4")).unwrap();
+    wait_until("the old share still sends", || {
+        beacons(&homeserver)
+            .iter()
+            .any(|b| b["org.matrix.msc3488.location"]["uri"] == json!("geo:3,4"))
+    })
+    .await;
+}
+
+#[gtk::test]
+async fn stop_applies_to_a_share_that_is_starting() {
+    let homeserver = MockHomeserver::default();
+    let (session, room) = load_room(homeserver.clone()).await;
+    let manager = session.live_location();
+    homeserver.set_fault(BEACON_INFO, Fault::Hold);
+
+    let (updates, stream) = mock_updates();
+    let start = manager.start(
+        room.matrix_room().clone(),
+        None,
+        HOUR,
+        geo_uri("geo:1,2"),
+        stream,
+    );
+    let stop = async {
+        wait_until("the share is starting", || {
+            homeserver.attempts(BEACON_INFO) == 1
+        })
+        .await;
+        let stop = manager.stop(room.room_id());
+        let release = async {
+            settle(Duration::from_millis(50)).await;
+            homeserver.remove_fault();
+        };
+        futures_util::future::join(stop, release).await.0
+    };
+    let (started, stopped) = futures_util::future::join(start, stop).await;
+    started.unwrap();
+    stopped.unwrap();
+
+    settle(Duration::from_millis(200)).await;
+    assert_eq!(homeserver.attempts(BEACON), 0);
+    assert_eq!(beacon_infos(&homeserver)[1]["live"], json!(false));
+    assert_eq!(manager.end_time(room.room_id()), None);
+    assert!(updates.is_closed());
 }

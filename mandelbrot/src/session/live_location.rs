@@ -1,18 +1,21 @@
 //! Sharing our own live location (MSC3489 / MSC3672).
 
 use std::{
+    cell::Cell,
     pin::pin,
+    rc::Rc,
     time::{Duration, Instant, SystemTime},
 };
 
-use futures_util::{StreamExt, future, stream};
+use futures_util::{StreamExt, future, lock::Mutex, stream};
 use geo_uri::GeoUri;
 use gtk::{gio, glib, glib::clone, prelude::*, subclass::prelude::*};
-use matrix_sdk::Room as MatrixRoom;
+use matrix_sdk::{Room as MatrixRoom, RoomState};
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, RoomId,
     events::{beacon::BeaconEventContent, beacon_info::BeaconInfoEventContent},
 };
+use tokio::task::AbortHandle;
 use tracing::error;
 
 use crate::{
@@ -49,6 +52,61 @@ pub(crate) fn format_local_time(time: SystemTime) -> String {
         .unwrap_or_default()
 }
 
+/// Aborts a tokio task when it is dropped.
+///
+/// Dropping a `JoinHandle` only detaches its task, which would keep sending a
+/// location, or retrying to, after the share was stopped.
+struct AbortOnDrop(AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Why a request could not be sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SendError {
+    /// The request might succeed later.
+    Transient,
+    /// The request will keep failing.
+    Permanent,
+}
+
+impl SendError {
+    /// Log `error` and tell whether it is worth retrying after it.
+    fn new(what: &str, error: &matrix_sdk::Error) -> Self {
+        error!("Could not send {what}: {error}");
+
+        let is_transient = match error {
+            matrix_sdk::Error::Http(error) => {
+                error.as_client_api_error().is_none_or(|error| {
+                    let status = error.status_code;
+                    // Request Timeout and Too Many Requests.
+                    status.is_server_error() || matches!(status.as_u16(), 408 | 429)
+                })
+            }
+            matrix_sdk::Error::ConcurrentRequestFailed | matrix_sdk::Error::Timeout => true,
+            _ => false,
+        };
+
+        if is_transient {
+            Self::Transient
+        } else {
+            Self::Permanent
+        }
+    }
+}
+
+/// What is needed to order the changes of the shares of a room.
+#[derive(Debug, Default)]
+struct RoomControl {
+    /// Keeps the `beacon_info` events of the room in order.
+    lock: Mutex<()>,
+    /// The number of times that the user asked to stop sharing.
+    stop_count: Cell<u64>,
+}
+
 /// A live location that we are sharing in a room.
 #[derive(Debug)]
 struct Share {
@@ -57,18 +115,16 @@ struct Share {
     room: MatrixRoom,
     content: BeaconInfoEventContent,
     end_time: SystemTime,
-    /// The task sending the location.
+    /// Whether no more locations are sent, but the room was not told yet.
+    is_stopping: bool,
+    /// The task sending the location, or waiting for the end of a share that is
+    /// stopping.
     task: glib::JoinHandle<()>,
 }
 
 mod imp {
-    use std::{
-        cell::{Cell, RefCell},
-        collections::HashMap,
-        sync::LazyLock,
-    };
+    use std::{cell::RefCell, collections::HashMap, sync::LazyLock};
 
-    use futures_util::lock::Mutex;
     use glib::subclass::Signal;
 
     use super::*;
@@ -77,8 +133,8 @@ mod imp {
     pub struct LiveLocationManager {
         /// The active shares.
         pub(super) shares: RefCell<HashMap<OwnedRoomId, Share>>,
-        /// Keeps the `beacon_info` events in order.
-        pub(super) lock: Mutex<()>,
+        /// The rooms where a share was started.
+        pub(super) rooms: RefCell<HashMap<OwnedRoomId, Rc<RoomControl>>>,
         /// Whether the session is gone.
         pub(super) is_cleared: Cell<bool>,
         /// The ID of the latest share.
@@ -96,8 +152,12 @@ mod imp {
 
     impl ObjectImpl for LiveLocationManager {
         fn signals() -> &'static [Signal] {
-            static SIGNALS: LazyLock<Vec<Signal>> =
-                LazyLock::new(|| vec![Signal::builder("changed").build()]);
+            static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
+                vec![
+                    Signal::builder("changed").build(),
+                    Signal::builder("failed").build(),
+                ]
+            });
             SIGNALS.as_ref()
         }
     }
@@ -111,8 +171,9 @@ glib::wrapper! {
 impl LiveLocationManager {
     /// Start sharing our location in `room` for `duration`.
     ///
-    /// This replaces the share that is active in that room. `location` is the
-    /// current location, and `updates` yields the following ones.
+    /// This replaces the share that is active in that room, once the room was
+    /// told about the new one. `location` is the current location, and
+    /// `updates` yields the following ones.
     pub(crate) async fn start(
         &self,
         room: MatrixRoom,
@@ -123,19 +184,26 @@ impl LiveLocationManager {
     ) -> Result<(), ()> {
         let imp = self.imp();
         let room_id = room.room_id().to_owned();
-        self.remove(&room_id);
-        let _guard = imp.lock.lock().await;
-        // Another share might have started while we were waiting.
-        self.remove(&room_id);
+        let control = imp
+            .rooms
+            .borrow_mut()
+            .entry(room_id.clone())
+            .or_default()
+            .clone();
+        let stop_count = control.stop_count.get();
+        let _guard = control.lock.lock().await;
+        let is_stop_requested = || control.stop_count.get() != stop_count;
 
-        if imp.is_cleared.get() {
+        if imp.is_cleared.get() || is_stop_requested() {
             return Ok(());
         }
 
         let start = MilliSecondsSinceUnixEpoch::now();
         let content = BeaconInfoEventContent::new(description, duration, true, Some(start));
         let end_time = start.to_system_time().ok_or(())? + duration;
-        let beacon_info_id = send_beacon_info(room.clone(), content.clone()).await?;
+        let beacon_info_id = send_beacon_info(room.clone(), content.clone())
+            .await
+            .map_err(|_| ())?;
 
         if imp.is_cleared.get() {
             return Ok(());
@@ -144,73 +212,197 @@ impl LiveLocationManager {
         let id = imp.last_id.get() + 1;
         imp.last_id.set(id);
 
-        #[cfg(not(test))]
-        let min_interval = MIN_UPDATE_INTERVAL;
-        #[cfg(test)]
-        let min_interval = imp.min_update_interval.get().unwrap_or(MIN_UPDATE_INTERVAL);
+        // If the user pressed Stop in the meantime, no location must be sent.
+        // The call to `stop()` that is waiting for us tells the room.
+        let is_stopping = is_stop_requested();
+        let task = if is_stopping {
+            self.spawn_expiry(room.clone(), id, end_time)
+        } else {
+            self.spawn_updates(
+                room.clone(),
+                id,
+                beacon_info_id,
+                location,
+                updates,
+                end_time,
+            )
+        };
 
-        let task = spawn!(clone!(
-            #[weak(rename_to = obj)]
-            self,
-            #[strong]
-            room,
-            #[strong]
-            room_id,
-            async move {
-                send_updates(
-                    room,
-                    beacon_info_id,
-                    location,
-                    updates,
-                    end_time,
-                    min_interval,
-                )
-                .await;
-                obj.expire(&room_id, id);
-            }
-        ));
-
-        imp.shares.borrow_mut().insert(
+        let previous = imp.shares.borrow_mut().insert(
             room_id,
             Share {
                 id,
                 room,
                 content,
                 end_time,
+                is_stopping,
                 task,
             },
         );
+        if let Some(previous) = previous {
+            previous.task.abort();
+        }
         self.emit_changed();
 
         Ok(())
     }
 
+    /// Send the locations of the share with the given ID, until it ends.
+    fn spawn_updates(
+        &self,
+        room: MatrixRoom,
+        id: u64,
+        beacon_info_id: OwnedEventId,
+        location: GeoUri,
+        updates: TokioDrop<LocationStream>,
+        end_time: SystemTime,
+    ) -> glib::JoinHandle<()> {
+        #[cfg(not(test))]
+        let min_interval = MIN_UPDATE_INTERVAL;
+        #[cfg(test)]
+        let min_interval = self
+            .imp()
+            .min_update_interval
+            .get()
+            .unwrap_or(MIN_UPDATE_INTERVAL);
+
+        spawn!(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                let send = pin!(send_updates(
+                    room.clone(),
+                    beacon_info_id,
+                    location,
+                    updates,
+                    end_time,
+                    min_interval,
+                ));
+                let has_failed = match future::select(send, pin!(left_room(&room))).await {
+                    future::Either::Left((result, _)) => result.is_err(),
+                    future::Either::Right(_) => true,
+                };
+
+                if has_failed {
+                    obj.fail(room.room_id(), id);
+                } else {
+                    obj.remove_if_current(room.room_id(), id);
+                }
+            }
+        ))
+    }
+
+    /// Forget the share with the given ID, which is stopping, when it cannot be
+    /// stopped anymore.
+    fn spawn_expiry(
+        &self,
+        room: MatrixRoom,
+        id: u64,
+        end_time: SystemTime,
+    ) -> glib::JoinHandle<()> {
+        spawn!(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                future::select(pin!(sleep_until(end_time)), pin!(left_room(&room))).await;
+                obj.remove_if_current(room.room_id(), id);
+            }
+        ))
+    }
+
     /// Stop sharing our location in the room with the given ID.
     ///
-    /// Returns an error if the room could not be told that the share ended. No
-    /// more locations are sent in any case.
+    /// No more locations are sent in any case. Returns an error if the room
+    /// could not be told that the share ended. If it is worth trying again, the
+    /// share stays until then, or until its end time.
     pub(crate) async fn stop(&self, room_id: &RoomId) -> Result<(), ()> {
-        let Some(mut share) = self.remove(room_id) else {
+        let Some(control) = self.imp().rooms.borrow().get(room_id).cloned() else {
+            return Ok(());
+        };
+        control.stop_count.set(control.stop_count.get() + 1);
+        self.halt(room_id);
+
+        let _guard = control.lock.lock().await;
+        self.send_stop(room_id).await
+    }
+
+    /// Stop sending the locations of the share in the room with the given ID.
+    fn halt(&self, room_id: &RoomId) {
+        {
+            let mut shares = self.imp().shares.borrow_mut();
+            let Some(share) = shares.get_mut(room_id) else {
+                return;
+            };
+            if share.is_stopping {
+                return;
+            }
+
+            share.task.abort();
+            share.task = self.spawn_expiry(share.room.clone(), share.id, share.end_time);
+            share.is_stopping = true;
+        }
+        self.emit_changed();
+    }
+
+    /// Tell the room with the given ID that our share ended.
+    ///
+    /// The lock of the room must be held.
+    async fn send_stop(&self, room_id: &RoomId) -> Result<(), ()> {
+        self.halt(room_id);
+
+        let Some((id, room, mut content)) = self
+            .imp()
+            .shares
+            .borrow()
+            .get(room_id)
+            .map(|share| (share.id, share.room.clone(), share.content.clone()))
+        else {
             return Ok(());
         };
 
-        let _guard = self.imp().lock.lock().await;
-        // A new share replaces the state of the old one, do not overwrite it.
-        if self.imp().shares.borrow().contains_key(room_id) {
-            return Ok(());
+        content.stop();
+        let result = send_beacon_info(room, content).await;
+
+        if !matches!(result, Err(SendError::Transient)) {
+            self.remove_if_current(room_id, id);
         }
 
-        share.content.stop();
-        send_beacon_info(share.room, share.content)
-            .await
-            .map(|_| ())
+        result.map(|_| ()).map_err(|_| ())
     }
 
-    /// Stop all the shares.
+    /// End the share with the given ID, because its locations cannot be sent.
+    fn fail(&self, room_id: &RoomId, id: u64) {
+        if !self.is_current(room_id, id) {
+            return;
+        }
+        let Some(control) = self.imp().rooms.borrow().get(room_id).cloned() else {
+            return;
+        };
+
+        // This is called by the task of the share, which `halt()` aborts.
+        let room_id = room_id.to_owned();
+        self.halt(&room_id);
+        self.emit_by_name::<()>("failed", &[]);
+
+        spawn!(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                let _guard = control.lock.lock().await;
+                // Do not stop a share that replaced this one.
+                if obj.is_current(&room_id, id) {
+                    // The error is already logged.
+                    let _ = obj.send_stop(&room_id).await;
+                }
+            }
+        ));
+    }
+
+    /// Stop all the shares, including those that are starting.
     pub(crate) async fn stop_all(&self) {
         let room_ids = self
             .imp()
-            .shares
+            .rooms
             .borrow()
             .keys()
             .cloned()
@@ -245,34 +437,49 @@ impl LiveLocationManager {
             .map(|share| share.end_time)
     }
 
-    /// Stop sending locations in the given room, and forget the share.
-    fn remove(&self, room_id: &RoomId) -> Option<Share> {
-        let share = self.imp().shares.borrow_mut().remove(room_id)?;
-        share.task.abort();
-        self.emit_changed();
-        Some(share)
-    }
-
-    /// Forget the share with the given ID, which reached its end time.
-    fn expire(&self, room_id: &RoomId, id: u64) {
-        let is_current = self
-            .imp()
+    /// Whether our location is no longer sent in the room with the given ID,
+    /// but the room was not told yet.
+    pub(crate) fn is_stopping(&self, room_id: &RoomId) -> bool {
+        self.imp()
             .shares
             .borrow()
             .get(room_id)
-            .is_some_and(|share| share.id == id);
+            .is_some_and(|share| share.is_stopping)
+    }
 
-        if is_current {
-            self.imp().shares.borrow_mut().remove(room_id);
-            self.emit_changed();
+    /// Whether the share with the given ID is the one of the room.
+    fn is_current(&self, room_id: &RoomId, id: u64) -> bool {
+        self.imp()
+            .shares
+            .borrow()
+            .get(room_id)
+            .is_some_and(|share| share.id == id)
+    }
+
+    /// Forget the share with the given ID, if it was not replaced.
+    fn remove_if_current(&self, room_id: &RoomId, id: u64) {
+        if !self.is_current(room_id, id) {
+            return;
         }
+
+        let share = self.imp().shares.borrow_mut().remove(room_id);
+        if let Some(share) = share {
+            share.task.abort();
+        }
+        self.emit_changed();
     }
 
     fn emit_changed(&self) {
         self.emit_by_name::<()>("changed", &[]);
     }
 
-    /// Connect to the signal emitted when a share starts or ends.
+    /// Connect to the signal emitted when a share ends because our location
+    /// cannot be sent anymore.
+    pub(crate) fn connect_failed<F: Fn() + 'static>(&self, f: F) -> glib::SignalHandlerId {
+        self.connect_closure("failed", true, glib::closure_local!(move |_: Self| f()))
+    }
+
+    /// Connect to the signal emitted when a share starts, stops or ends.
     pub(crate) fn connect_changed<F: Fn(&Self) + 'static>(&self, f: F) -> glib::SignalHandlerId {
         self.connect_closure(
             "changed",
@@ -302,7 +509,7 @@ impl Default for LiveLocationManager {
 async fn send_beacon_info(
     room: MatrixRoom,
     content: BeaconInfoEventContent,
-) -> Result<OwnedEventId, ()> {
+) -> Result<OwnedEventId, SendError> {
     let handle = spawn_tokio!(async move {
         let own_user_id = room.own_user_id().to_owned();
         room.send_state_event_for_key(&own_user_id, content)
@@ -313,12 +520,32 @@ async fn send_beacon_info(
     handle
         .await
         .expect("task was not aborted")
-        .map_err(|error| {
-            error!("Could not send live location state: {error}");
-        })
+        .map_err(|error| SendError::new("live location state", &error))
+}
+
+/// Wait until we are not in `room` anymore.
+async fn left_room(room: &MatrixRoom) {
+    let mut info = room.subscribe_info();
+
+    while room.state() == RoomState::Joined {
+        if info.next().await.is_none() {
+            break;
+        }
+    }
+}
+
+/// Wait until the wall clock reaches `end_time`.
+async fn sleep_until(end_time: SystemTime) {
+    while let Ok(remaining) = end_time.duration_since(SystemTime::now())
+        && !remaining.is_zero()
+    {
+        glib::timeout_future(remaining.min(CLOCK_CHECK_INTERVAL)).await;
+    }
 }
 
 /// Send the locations of a share until its end time.
+///
+/// Returns an error if they cannot be sent anymore.
 async fn send_updates(
     room: MatrixRoom,
     beacon_info_id: OwnedEventId,
@@ -326,7 +553,7 @@ async fn send_updates(
     mut updates: TokioDrop<LocationStream>,
     end_time: SystemTime,
     min_interval: Duration,
-) {
+) -> Result<(), ()> {
     // Keep waiting for the end time if the location API stops sending updates.
     let mut updates = (&mut *updates).chain(stream::pending());
     let mut pending = Some(location.to_string());
@@ -346,15 +573,17 @@ async fn send_updates(
             let content = BeaconEventContent::new(beacon_info_id.clone(), geo_uri.clone(), None);
             let room = room.clone();
             let handle = spawn_tokio!(async move { room.send(content).await.map(|_| ()) });
+            // Cancel the request and its retries if the share is stopped.
+            let _guard = AbortOnDrop(handle.abort_handle());
 
             // A slow request must not delay the end of the share.
             match future::select(handle, glib::timeout_future(remaining)).await {
                 future::Either::Left((result, _)) => match result.expect("task was not aborted") {
                     Ok(()) => last_sent = Some(geo_uri),
-                    Err(error) => {
-                        error!("Could not send live location: {error}");
-                        pending = Some(geo_uri);
-                    }
+                    Err(error) => match SendError::new("live location", &error) {
+                        SendError::Transient => pending = Some(geo_uri),
+                        SendError::Permanent => return Err(()),
+                    },
                 },
                 future::Either::Right(_) => break,
             }
@@ -373,4 +602,6 @@ async fn send_updates(
             pending = (last_sent.as_ref() != Some(&geo_uri)).then_some(geo_uri);
         }
     }
+
+    Ok(())
 }
