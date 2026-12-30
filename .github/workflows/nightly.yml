@@ -78,6 +78,9 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: rust-stable-oracle
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install LibreOffice (headless Writer, Calc, Impress)
         run: |
           sudo apt-get update -qq
