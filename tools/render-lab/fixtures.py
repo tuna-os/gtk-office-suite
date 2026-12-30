@@ -1099,6 +1099,29 @@ def tables(img=None):
         "Manual row break after row 6 and column break after column B split a compact sheet into four pages",
     )
 
+    wb, ws = book()
+    # LibreOffice prints every visible sheet, in workbook order, and most
+    # real workbooks have several (#2922). The hidden sheet between the two
+    # prints no page, and the second visible one runs onto two.
+    ws.title = "Summary"
+    hidden = wb.create_sheet("Scratch")
+    hidden.sheet_state = "hidden"
+    detail = wb.create_sheet("Detail")
+    for sheet, rows, label in ((ws, 8, "Summary total"), (hidden, 5, "Hidden scratch"), (detail, 60, "Detail entry")):
+        sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
+        sheet.page_setup.orientation = "portrait"
+        sheet.column_dimensions["A"].width = 24
+        sheet.column_dimensions["B"].width = 16
+        for r in range(1, rows + 1):
+            sheet.row_dimensions[r].height = 18
+            sheet.cell(r, 1, f"{label} {r:03d}")
+            sheet.cell(r, 2, f"{label.split()[0]} {r * 10}")
+    save(
+        wb,
+        "paginated-sheets",
+        "Two visible sheets around a hidden one print three pages: Summary on one, Detail on two, the hidden sheet none",
+    )
+
     # Reduced from real-hmt-annual-report-and-accounts-core-tables-2025
     # and real-bics-sectoral-consumption-estimates (#2922): active ODS
     # header/footer boxes reserve fo:min-height + margin on top of the page
