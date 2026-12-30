@@ -59,6 +59,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      actions: read   # the called workflow's schedule-gate asks for it
     uses: $/.github/workflows/visual-matrix.yml
     with:
       revision: ${{ needs.tag.outputs.sha }}
