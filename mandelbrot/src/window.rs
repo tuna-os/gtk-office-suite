@@ -204,6 +204,10 @@ mod imp {
                 }
             ));
 
+            // The notification only comes on a change, and the list starts empty:
+            // without this, the first run's greeter offers a way back.
+            self.obj().action_set_enabled("win.show-session", false);
+
             let app = Application::default();
             let session_list = app.session_list();
 
