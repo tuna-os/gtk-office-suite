@@ -143,6 +143,7 @@ jobs:
             tests/test_ci_test_list.py \
             tests/test_ci_scope.py \
             tests/test_ci_queue_metrics.py \
+            tests/test_timeout_audit_step.py \
             tests/test_render_lab_rules.py \
             tests/test_render_lab_words.py \
             tests/test_render_lab_office_render.py \
@@ -190,6 +191,20 @@ jobs:
             tests/test_mandelbrot_files_share.py \
             tests/test_artifact_retention.py \
             tests/adaptive_editor_contract.py
+
+      # The org's job-timeout policy (tuna-os/ci docs/timeout-policy.md),
+      # report-only: without --check the audit lists findings and exits 0
+      # (#3199).
+      - name: Fetch the job-timeout audit
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: tuna-os/ci
+          ref: 4361deffaa6a756542c37d44377f45c253d67956
+          path: .tuna-ci
+          persist-credentials: false
+
+      - name: Job-timeout audit (report-only)
+        run: python3 .tuna-ci/scripts/timeout-audit.py --dir .
 
       # E1-E3: green rows cite evidence, referenced paths exist, journey-gated
       # features are not green on model-only evidence.
@@ -273,6 +288,7 @@ jobs:
             tests/test_ci_test_list.py \
             tests/test_ci_scope.py \
             tests/test_ci_queue_metrics.py \
+            tests/test_timeout_audit_step.py \
             tests/test_render_lab_rules.py \
             tests/test_render_lab_words.py \
             tests/test_render_lab_office_render.py \
