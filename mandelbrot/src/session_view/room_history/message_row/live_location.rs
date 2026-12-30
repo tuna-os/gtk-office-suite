@@ -135,6 +135,9 @@ pub(super) mod test_helpers {
         LoseReply,
         /// Like [`Fault::LoseReply`], for the next request only.
         LoseReplyOnce,
+        /// Accept the event, then answer 504, like a reverse proxy that gave up
+        /// waiting for the server.
+        GatewayTimeout,
     }
 
     #[derive(Clone, Default)]
@@ -297,6 +300,10 @@ pub(super) mod test_helpers {
                                 }
                                 hs.respond(&method, &target, &body);
                                 return;
+                            }
+                            Some(Fault::GatewayTimeout) if method == "PUT" => {
+                                hs.respond(&method, &target, &body);
+                                (504, json!({ "errcode": "M_UNKNOWN", "error": "" }))
                             }
                             Some(Fault::Status(status)) if method == "PUT" => {
                                 let errcode = if status == 403 {

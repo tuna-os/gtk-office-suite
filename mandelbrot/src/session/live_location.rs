@@ -31,6 +31,11 @@ const MIN_UPDATE_INTERVAL: Duration = Duration::from_secs(5);
 /// Timers do not advance while the system is suspended, but the end time of a
 /// share does not move.
 const CLOCK_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+/// The longest time to wait for the server to accept a `beacon_info`.
+///
+/// The SDK retries server errors for minutes, during which there is no share
+/// that could be stopped.
+const BEACON_INFO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Format the local time of day of `time`, following the clock format of the
 /// system.
@@ -142,6 +147,9 @@ mod imp {
         /// A shorter interval between updates, for tests.
         #[cfg(test)]
         pub(super) min_update_interval: Cell<Option<Duration>>,
+        /// A shorter time to wait for the server, for tests.
+        #[cfg(test)]
+        pub(super) request_timeout: Cell<Option<Duration>>,
     }
 
     #[glib::object_subclass]
@@ -205,12 +213,13 @@ impl LiveLocationManager {
         let start = MilliSecondsSinceUnixEpoch::now();
         let content = BeaconInfoEventContent::new(description, duration, true, Some(start));
         let mut end_time = start.to_system_time().ok_or(())? + duration;
-        let beacon_info_id = match send_beacon_info(room.clone(), content.clone()).await {
-            Ok(event_id) => Some(event_id),
-            // The server may have the event, and only the reply was lost.
-            Err(SendError::Transient) => None,
-            Err(SendError::Permanent) => return Err(()),
-        };
+        let beacon_info_id =
+            match send_beacon_info(room.clone(), content.clone(), self.request_timeout()).await {
+                Ok(event_id) => Some(event_id),
+                // The server may have the event, and only the reply was lost.
+                Err(SendError::Transient) => None,
+                Err(SendError::Permanent) => return Err(()),
+            };
         let is_unconfirmed = beacon_info_id.is_none();
 
         if imp.is_cleared.get() {
@@ -271,6 +280,21 @@ impl LiveLocationManager {
             let _ = self.send_stop(&room_id).await;
         }
         Err(())
+    }
+
+    /// The longest time to wait for the server to accept a `beacon_info`.
+    #[cfg_attr(not(test), allow(clippy::unused_self))]
+    fn request_timeout(&self) -> Duration {
+        #[cfg(not(test))]
+        let timeout = BEACON_INFO_TIMEOUT;
+        #[cfg(test)]
+        let timeout = self
+            .imp()
+            .request_timeout
+            .get()
+            .unwrap_or(BEACON_INFO_TIMEOUT);
+
+        timeout
     }
 
     /// Send the locations of the share with the given ID, until it ends.
@@ -387,7 +411,7 @@ impl LiveLocationManager {
         };
 
         content.stop();
-        let result = send_beacon_info(room, content).await;
+        let result = send_beacon_info(room, content, self.request_timeout()).await;
 
         if !matches!(result, Err(SendError::Transient)) {
             self.remove_if_current(room_id, id);
@@ -519,6 +543,12 @@ impl LiveLocationManager {
     pub(crate) fn set_min_update_interval(&self, interval: Duration) {
         self.imp().min_update_interval.set(Some(interval));
     }
+
+    /// Give up a `beacon_info` request sooner.
+    #[cfg(test)]
+    pub(crate) fn set_request_timeout(&self, timeout: Duration) {
+        self.imp().request_timeout.set(Some(timeout));
+    }
 }
 
 impl Default for LiveLocationManager {
@@ -532,21 +562,28 @@ impl Default for LiveLocationManager {
 /// `Room::send_location_beacon` and `Room::stop_live_location_share` of the SDK
 /// are not used, because they read the state of the local store, which does not
 /// have the new event before the next sync.
+///
+/// The request and its retries are given up after `timeout`. The server may
+/// have the event anyway.
 async fn send_beacon_info(
     room: MatrixRoom,
     content: BeaconInfoEventContent,
+    timeout: Duration,
 ) -> Result<OwnedEventId, SendError> {
     let handle = spawn_tokio!(async move {
         let own_user_id = room.own_user_id().to_owned();
-        room.send_state_event_for_key(&own_user_id, content)
+        let request = room.send_state_event_for_key(&own_user_id, content);
+        tokio::time::timeout(timeout, request.into_future())
             .await
-            .map(|response| response.event_id)
+            .map(|result| result.map(|response| response.event_id))
     });
 
-    handle
-        .await
-        .expect("task was not aborted")
-        .map_err(|error| SendError::new("live location state", &error))
+    let Ok(result) = handle.await.expect("task was not aborted") else {
+        error!("Could not send live location state: the server did not answer in time");
+        return Err(SendError::Transient);
+    };
+
+    result.map_err(|error| SendError::new("live location state", &error))
 }
 
 /// Wait until we are not in `room` anymore.

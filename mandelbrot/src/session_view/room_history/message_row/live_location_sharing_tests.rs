@@ -1,7 +1,11 @@
 //! Tests for sharing our own live location (MSC3489 / MSC3672).
 
-use std::time::{Duration, Instant, SystemTime};
+use std::{
+    pin::pin,
+    time::{Duration, Instant, SystemTime},
+};
 
+use futures_util::future::Either;
 use geo_uri::GeoUri;
 use gtk::glib;
 use serde_json::{Value as JsonValue, json};
@@ -525,4 +529,45 @@ async fn a_replacement_whose_reply_is_lost_stops_the_old_share() {
         json!(false)
     );
     assert_eq!(manager.end_time(room.room_id()), None);
+}
+
+/// Wait for `future`, which must not take more than a few seconds.
+async fn within_a_few_seconds<F: Future>(what: &str, future: F) -> F::Output {
+    let timeout = glib::timeout_future(Duration::from_secs(5));
+    match futures_util::future::select(pin!(future), pin!(timeout)).await {
+        Either::Left((output, _)) => output,
+        Either::Right(_) => panic!("timed out: {what}"),
+    }
+}
+
+#[gtk::test]
+async fn a_beacon_info_request_is_given_up() {
+    let homeserver = MockHomeserver::default();
+    let (session, room) = load_room(homeserver.clone()).await;
+    let manager = session.live_location();
+    manager.set_request_timeout(Duration::from_millis(500));
+    // The SDK retries a 504 for minutes.
+    homeserver.set_fault(BEACON_INFO, Fault::GatewayTimeout);
+
+    let updates = within_a_few_seconds("start", start_without_reply(&manager, &room, HOUR)).await;
+
+    // The server has the event, so the share must still be stoppable.
+    assert_eq!(beacon_infos(&homeserver)[0]["live"], json!(true));
+    assert!(manager.end_time(room.room_id()).is_some());
+    assert!(manager.is_stopping(room.room_id()));
+    assert!(updates.is_closed());
+    assert_eq!(homeserver.attempts(BEACON), 0);
+
+    let stopped = within_a_few_seconds("stop", manager.stop(room.room_id())).await;
+    assert!(stopped.is_err());
+    assert!(manager.is_stopping(room.room_id()));
+
+    homeserver.remove_fault();
+    manager.stop(room.room_id()).await.unwrap();
+    assert_eq!(
+        beacon_infos(&homeserver).last().unwrap()["live"],
+        json!(false)
+    );
+    assert_eq!(manager.end_time(room.room_id()), None);
+    assert_eq!(homeserver.attempts(BEACON), 0);
 }

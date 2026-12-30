@@ -1256,7 +1256,7 @@ mod imp {
         /// Shows a preview of the location first and asks the user to confirm
         /// the action.
         async fn send_location(&self) {
-            let Some(_send_guard) = self.send_guard.try_lock() else {
+            let Some(send_guard) = self.send_guard.try_lock() else {
                 return;
             };
             if !self.can_compose_message() {
@@ -1342,6 +1342,9 @@ mod imp {
             };
 
             if let Some((duration, description)) = dialog.live_location() {
+                // Starting a share waits for the server, which must not block
+                // the composer. The manager orders the shares of a room itself.
+                drop(send_guard);
                 self.share_live_location(
                     &timeline,
                     description,
