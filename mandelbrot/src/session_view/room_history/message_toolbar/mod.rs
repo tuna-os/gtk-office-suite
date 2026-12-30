@@ -142,7 +142,7 @@ mod imp {
         #[template_child]
         send_button: TemplateChild<gtk::Button>,
         #[template_child]
-        sticker_button: TemplateChild<gtk::MenuButton>,
+        pub(super) sticker_button: TemplateChild<gtk::MenuButton>,
         #[template_child]
         bridge_commands_button: TemplateChild<gtk::MenuButton>,
         /// Bot chats where `help` was already sent on first open (#2590).
@@ -170,7 +170,7 @@ mod imp {
         timeline: glib::WeakRef<Timeline>,
         successor_room_list_info: RoomListRoomInfo,
         room_handlers: RefCell<Vec<glib::SignalHandlerId>>,
-        send_message_permission_handler: RefCell<Option<glib::SignalHandlerId>>,
+        permission_handlers: RefCell<Vec<glib::SignalHandlerId>>,
         /// Whether outgoing messages should be interpreted as markdown.
         #[property(get, set)]
         markdown_enabled: Cell<bool>,
@@ -436,8 +436,20 @@ mod imp {
                             imp.update_visible_page();
                         }
                     ));
-                self.send_message_permission_handler
-                    .replace(Some(send_message_permission_handler));
+                let send_sticker_permission_handler = timeline
+                    .room()
+                    .permissions()
+                    .connect_can_send_sticker_notify(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_| {
+                            imp.update_sticker_button();
+                        }
+                    ));
+                self.permission_handlers.replace(vec![
+                    send_message_permission_handler,
+                    send_sticker_permission_handler,
+                ]);
 
                 if let Some(session) = room.session() {
                     self.successor_room_list_info
@@ -659,7 +671,7 @@ mod imp {
         }
 
         /// The current composer state.
-        fn current_composer_state(&self) -> ComposerState {
+        pub(super) fn current_composer_state(&self) -> ComposerState {
             let timeline = self.timeline.upgrade();
             self.composer_state(timeline)
         }
@@ -819,20 +831,23 @@ mod imp {
             self.update_sticker_button();
         }
 
-        /// Offer stickers, except while editing and where the bridged network
-        /// does not take them.
+        /// Offer stickers, except while editing, without the permission to send
+        /// them and where the bridged network does not take them.
         fn update_sticker_button(&self) {
             let is_editing = matches!(
                 self.current_composer_state().related_to(),
                 Some(RelationInfo::Edit(_))
             );
-            let features = self
-                .timeline
-                .upgrade()
-                .and_then(|timeline| timeline.room().bridge_features());
+            let can_send = self.timeline.upgrade().is_some_and(|timeline| {
+                let room = timeline.room();
+                room.permissions().can_send_sticker()
+                    && room
+                        .bridge_features()
+                        .as_ref()
+                        .can_send_msgtype("m.sticker")
+            });
 
-            self.sticker_button
-                .set_sensitive(!is_editing && features.as_ref().can_send_msgtype("m.sticker"));
+            self.sticker_button.set_sensitive(!is_editing && can_send);
         }
 
         /// Set up the popover of the sticker button, filled each time it opens.
@@ -884,15 +899,22 @@ mod imp {
         }
 
         /// Send the given image as a sticker to the given timeline.
-        async fn send_sticker(&self, timeline: &Timeline, image: &PackImage) {
+        pub(super) async fn send_sticker(&self, timeline: &Timeline, image: &PackImage) {
             let Some(_send_guard) = self.send_guard.try_lock() else {
                 return;
             };
             if !self.can_compose_message() || self.timeline.upgrade().as_ref() != Some(timeline) {
                 return;
             }
-            let features = timeline.room().bridge_features();
-            if !features.as_ref().can_send_msgtype("m.sticker") {
+            if !timeline.room().permissions().can_send_sticker() {
+                toast!(
+                    self.obj(),
+                    gettext("You do not have the permission to send stickers in this room")
+                );
+                return;
+            }
+            if let Some(message) = bridge_sticker_rejection(&timeline.room(), image) {
+                toast!(self.obj(), message);
                 return;
             }
 
@@ -2206,7 +2228,7 @@ mod imp {
                     room.disconnect(handler);
                 }
 
-                if let Some(handler) = self.send_message_permission_handler.take() {
+                for handler in self.permission_handlers.take() {
                     room.permissions().disconnect(handler);
                 }
             }
@@ -2378,7 +2400,7 @@ fn bridge_file_rejection(
     mime: &mime::Mime,
     info: &AttachmentInfo,
 ) -> Option<String> {
-    use mandelbrot_bridges::gate::{FileCheck, MediaSize};
+    use mandelbrot_bridges::gate::MediaSize;
 
     let room = timeline.room();
     let features = room.bridge_features()?;
@@ -2414,22 +2436,47 @@ fn bridge_file_rejection(
         },
         AttachmentInfo::File(_) => MediaSize::default(),
     };
-    match Some(&features).check_file(msgtype, mime.essence_str(), size) {
-        FileCheck::Ok => media_rejection(Some(&features).check_media(msgtype, media), &network),
+    bridge_rejection(
+        Some(&features).check_file(msgtype, mime.essence_str(), size),
+        Some(&features).check_media(msgtype, media),
+        &network,
+    )
+}
+
+/// Why the bridged network of `room` would not accept this sticker, if it would
+/// not.
+fn bridge_sticker_rejection(room: &Room, image: &PackImage) -> Option<String> {
+    let features = room.bridge_features()?;
+    let (file, media) = Some(&features).check_sticker(image.info.as_ref());
+    let network = room
+        .bridge()
+        .map(|bridge| bridge.network_name())
+        .unwrap_or_default();
+
+    bridge_rejection(file, media, &network)
+}
+
+/// The message about a file that failed the checks of the bridged `network`.
+fn bridge_rejection(
+    file: mandelbrot_bridges::gate::FileCheck,
+    media: mandelbrot_bridges::gate::MediaCheck,
+    network: &str,
+) -> Option<String> {
+    use mandelbrot_bridges::gate::FileCheck;
+
+    match file {
+        FileCheck::Ok => media_rejection(media, network),
         FileCheck::Unsupported => Some(crate::gettext_f(
             // Translators: Do NOT translate the content between '{' and '}', this is a
             // variable name.
             "{network} does not accept this kind of file",
-            &[("network", &network)],
+            &[("network", network)],
         )),
         FileCheck::TooLarge { max_size } => Some(crate::gettext_f(
             // Translators: Do NOT translate the content between '{' and '}', these are
             // variable names.
             "This file is too large for {network}, which accepts up to {size}",
-            &[
-                ("network", &network),
-                ("size", &glib::format_size(max_size)),
-            ],
+            &[("network", network), ("size", &glib::format_size(max_size))],
         )),
     }
 }

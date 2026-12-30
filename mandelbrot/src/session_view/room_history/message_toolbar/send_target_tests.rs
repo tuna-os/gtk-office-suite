@@ -1,29 +1,32 @@
 //! Tests of the room that an attachment is sent to, when the toolbar is moved
-//! to another room while it is being sent.
+//! to another room while it is being sent, and of sending stickers.
 
 use std::{
     pin::pin,
+    rc::Rc,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib, subclass::prelude::*};
+use mandelbrot_bridges::image_pack::{PackImage, StickerPack};
 use matrix_sdk::{
     Client, SessionMeta, SessionTokens, authentication::matrix::MatrixSession,
     config::SyncSettings, store::RoomLoadSettings,
 };
-use ruma::{owned_device_id, owned_user_id};
+use matrix_sdk_ui::timeline::TimelineEventItemId;
+use ruma::{event_id, owned_device_id, owned_user_id};
 use serde_json::{Value as JsonValue, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
 
-use super::{AttachmentDialog, MessageToolbar};
+use super::{AttachmentDialog, MessageToolbar, sticker_picker};
 use crate::{
     config::tests::BUILD_DIR,
-    session::{Session, Timeline},
+    session::{Session, Timeline, pinned_events_tests::event_ids},
     spawn, spawn_tokio,
     utils::LoadingState,
 };
@@ -35,12 +38,29 @@ const SECOND_ROOM: &str = "!second:matrix.example";
 const READ_ONLY_ROOM: &str = "!read-only:matrix.example";
 /// A room bridged to a network that has no bold text.
 const BRIDGED_ROOM: &str = "!bridged:matrix.example";
+/// A room where we may send messages, but no stickers.
+const NO_STICKERS_ROOM: &str = "!no-stickers:matrix.example";
+/// A room with a sticker pack, that we have left.
+const LEFT_ROOM: &str = "!left:matrix.example";
 
 /// The rooms where a message was sent, as they appear in the request paths, and
 /// the content of the message.
 type SentTo = Arc<Mutex<Vec<(String, JsonValue)>>>;
 
 fn sync_response() -> JsonValue {
+    let pack = |name: &str| {
+        json!({
+            "event_id": "$pack",
+            "origin_server_ts": 1,
+            "sender": OWN_USER,
+            "type": "m.room.image_pack",
+            "state_key": "",
+            "content": {
+                "pack": { "display_name": name },
+                "images": { "a": { "url": "mxc://matrix.example/a" } },
+            },
+        })
+    };
     let room = |power_levels: JsonValue| {
         let events = [
             (
@@ -85,7 +105,10 @@ fn sync_response() -> JsonValue {
             "com.beeper.room_features",
             json!({
                 "formatting": { "bold": -2 },
-                "file": { "m.file": { "mime_types": { "*/*": 2 }, "caption": 2 } },
+                "file": {
+                    "m.file": { "mime_types": { "*/*": 2 }, "caption": 2 },
+                    "m.sticker": { "mime_types": { "image/webp": 2 } },
+                },
             }),
         ),
     ];
@@ -103,11 +126,36 @@ fn sync_response() -> JsonValue {
             }));
     }
 
+    let mut first = room(json!({ "users": { OWN_USER: 100 } }));
+    // Our own message: an unread one would update the badge of the app.
+    first["timeline"] = json!({ "events": [{
+        "event_id": "$question",
+        "origin_server_ts": 2,
+        "sender": OWN_USER,
+        "type": "m.room.message",
+        "content": { "msgtype": "m.text", "body": "A question" },
+    }] });
+    let mut second = room(json!({ "users": { OWN_USER: 100 } }));
+    second["state"]["events"]
+        .as_array_mut()
+        .unwrap()
+        .push(pack("Joined pack"));
+
     json!({
         "next_batch": "1",
-        "rooms": { "join": {
-            FIRST_ROOM: room(json!({ "users": { OWN_USER: 100 } })),
-            SECOND_ROOM: room(json!({ "users": { OWN_USER: 100 } })),
+        "account_data": { "events": [{
+            "type": "m.image_pack.rooms",
+            "content": { "rooms": {
+                SECOND_ROOM: { "": {} },
+                LEFT_ROOM: { "": {} },
+            } },
+        }] },
+        "rooms": { "leave": {
+            LEFT_ROOM: { "state": { "events": [pack("Left pack")] } },
+        }, "join": {
+            FIRST_ROOM: first,
+            SECOND_ROOM: second,
+            NO_STICKERS_ROOM: room(json!({ "events": { "m.sticker": 50 } })),
             READ_ONLY_ROOM: room(json!({ "events_default": 50 })),
             BRIDGED_ROOM: bridged,
         } },
@@ -147,7 +195,19 @@ async fn answer(mut stream: TcpStream, sent_to: SentTo) -> Option<()> {
         Some(json!({ "content_uri": "mxc://matrix.example/file" }))
     } else if path.ends_with("/messages") {
         Some(json!({ "chunk": [], "start": "start" }))
-    } else if let Some((room_path, _)) = path.split_once("/send/m.room.message/") {
+    } else if path.contains("/event/") {
+        Some(json!({
+            "event_id": "$question",
+            "room_id": FIRST_ROOM,
+            "origin_server_ts": 2,
+            "sender": OWN_USER,
+            "type": "m.room.message",
+            "content": { "msgtype": "m.text", "body": "A question" },
+        }))
+    } else if let Some((room_path, _)) = path
+        .split_once("/send/m.room.message/")
+        .or_else(|| path.split_once("/send/m.sticker/"))
+    {
         let room = room_path.rsplit('/').next()?;
         let room = room.replace("%21", "!").replace("%3A", ":");
         sent_to.lock().unwrap().push((room, content));
@@ -204,6 +264,7 @@ struct Fixture {
     second_timeline: Timeline,
     bridged_timeline: Timeline,
     read_only_timeline: Timeline,
+    no_stickers_timeline: Timeline,
     sent_to: SentTo,
     // The rooms only hold weak references to their session.
     _session: Session,
@@ -261,7 +322,14 @@ impl Fixture {
         // Timelines are preloaded one at a time, so don't wait for the rooms of
         // other tests. A room asks for its preload as soon as it is loaded, so
         // all of them must be told before we wait for any.
-        let rooms = [FIRST_ROOM, SECOND_ROOM, BRIDGED_ROOM, READ_ONLY_ROOM].map(|id| {
+        let rooms = [
+            FIRST_ROOM,
+            SECOND_ROOM,
+            BRIDGED_ROOM,
+            NO_STICKERS_ROOM,
+            READ_ONLY_ROOM,
+        ]
+        .map(|id| {
             let room = session.room_list().get(id.try_into().unwrap()).unwrap();
             room.live_timeline()
                 .connect_preload_notify(|timeline| timeline.set_preload(false));
@@ -286,6 +354,7 @@ impl Fixture {
             timelines.push(timeline);
         }
         let read_only_timeline = timelines.pop().unwrap();
+        let no_stickers_timeline = timelines.pop().unwrap();
         let bridged_timeline = timelines.pop().unwrap();
         let second_timeline = timelines.pop().unwrap();
 
@@ -310,6 +379,7 @@ impl Fixture {
             second_timeline,
             bridged_timeline,
             read_only_timeline,
+            no_stickers_timeline,
             sent_to,
             _session: session,
         }
@@ -615,4 +685,144 @@ async fn a_pasted_file_is_kept_when_a_read_only_room_is_shown() {
     paste_and_show(&fixture, Fixture::show_read_only_room).await;
 
     fixture.assert_sent_to_the_first_room().await;
+}
+
+/// An image of a sticker pack, of the given type.
+fn sticker(mimetype: &str) -> PackImage {
+    PackImage {
+        shortcode: "cat".to_owned(),
+        url: "mxc://matrix.example/cat".into(),
+        body: "A cat".to_owned(),
+        info: serde_json::from_value(json!({ "mimetype": mimetype })).ok(),
+    }
+}
+
+/// Wait for a toast with the given text.
+async fn wait_for_toast(fixture: &Fixture, text: &str) {
+    wait_until("the reason is given", || {
+        find_widget(fixture.window.upcast_ref(), &|label: &gtk::Label| {
+            label.label().contains(text)
+        })
+        .is_some()
+    })
+    .await;
+}
+
+#[gtk::test]
+async fn a_sticker_reply_keeps_the_text_and_clears_the_reply() {
+    let fixture = Fixture::new().await;
+    let imp = fixture.toolbar.imp();
+    let timeline = fixture.toolbar.timeline().unwrap();
+    wait_until("the message is shown", || !event_ids(&timeline).is_empty()).await;
+    let event = timeline
+        .event_by_identifier(&TimelineEventItemId::EventId(
+            event_id!("$question").to_owned(),
+        ))
+        .unwrap();
+    fixture.toolbar.set_reply_to(event);
+    let composer_state = imp.current_composer_state();
+    composer_state.buffer().set_text("Not done yet");
+    assert!(composer_state.has_relation());
+    assert!(imp.sticker_button.is_sensitive());
+
+    imp.send_sticker(&timeline, &sticker("image/png")).await;
+
+    wait_until("the sticker is sent", || {
+        !fixture.sent_to.lock().unwrap().is_empty()
+    })
+    .await;
+    let content = fixture.sent_to.lock().unwrap()[0].1.clone();
+    assert_eq!(content["url"], "mxc://matrix.example/cat");
+    assert_eq!(
+        content["m.relates_to"]["m.in_reply_to"]["event_id"],
+        "$question"
+    );
+    assert!(!composer_state.has_relation());
+    let buffer = composer_state.buffer();
+    let (start, end) = buffer.bounds();
+    assert_eq!(buffer.text(&start, &end, true), "Not done yet");
+    fixture.window.close();
+}
+
+#[gtk::test]
+async fn a_sticker_the_network_does_not_take_is_not_sent() {
+    let fixture = Fixture::new().await;
+    fixture.show_bridged_room();
+    let imp = fixture.toolbar.imp();
+    wait_until("stickers can be chosen", || {
+        fixture.bridged_timeline.room().bridge_features().is_some()
+            && imp.sticker_button.is_sensitive()
+    })
+    .await;
+
+    imp.send_sticker(&fixture.bridged_timeline, &sticker("image/png"))
+        .await;
+
+    wait_for_toast(&fixture, "does not accept this kind of file").await;
+    assert!(fixture.sent_to.lock().unwrap().is_empty());
+    fixture.window.close();
+}
+
+#[gtk::test]
+async fn no_sticker_is_sent_without_the_permission() {
+    let fixture = Fixture::new().await;
+    fixture
+        .toolbar
+        .set_timeline(Some(&fixture.no_stickers_timeline));
+    let imp = fixture.toolbar.imp();
+    assert!(imp.can_compose_message());
+    assert!(!imp.sticker_button.is_sensitive());
+
+    imp.send_sticker(&fixture.no_stickers_timeline, &sticker("image/png"))
+        .await;
+
+    wait_for_toast(&fixture, "You do not have the permission").await;
+    assert!(fixture.sent_to.lock().unwrap().is_empty());
+
+    // The button follows the room that is shown.
+    fixture.show_second_room();
+    assert!(imp.sticker_button.is_sensitive());
+    fixture.window.close();
+}
+
+#[gtk::test]
+async fn packs_of_left_rooms_are_not_offered() {
+    let fixture = Fixture::new().await;
+    let room = fixture.toolbar.timeline().unwrap().room();
+
+    let packs = sticker_picker::load_packs(&room).await;
+
+    let names = packs
+        .iter()
+        .filter_map(|pack| pack.name.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["Joined pack"]);
+    fixture.window.close();
+}
+
+#[gtk::test]
+async fn the_sticker_picker_fits_a_narrow_window() {
+    let fixture = Fixture::new().await;
+    let room = fixture.toolbar.timeline().unwrap().room();
+    let packs = Rc::new(vec![StickerPack {
+        room_id: None,
+        name: None,
+        images: vec![sticker("image/png"); 8],
+    }]);
+    let on_chosen: sticker_picker::OnChosen = Rc::new(|_| {});
+    let popover = gtk::Popover::new();
+
+    for show_previews in [true, false] {
+        sticker_picker::show_packs(&popover, &room, &packs, show_previews, &on_chosen);
+        let (min_width, ..) = popover
+            .child()
+            .unwrap()
+            .measure(gtk::Orientation::Horizontal, -1);
+        // The window can be 360 pixels wide, and the popover adds its padding.
+        assert!(
+            min_width <= 320,
+            "{min_width} with previews: {show_previews}"
+        );
+    }
+    fixture.window.close();
 }

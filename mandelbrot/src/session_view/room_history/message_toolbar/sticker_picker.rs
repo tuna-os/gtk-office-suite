@@ -12,7 +12,7 @@ use mandelbrot_bridges::image_pack::{
     ENABLED_PACKS_TYPES, PackImage, ROOM_PACK_TYPES, RoomPackEvent, StickerPack, USER_PACK_TYPE,
     enabled_room_packs, sticker_packs,
 };
-use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
+use matrix_sdk::{RoomState, deserialized_responses::RawAnySyncOrStrippedState};
 use ruma::{
     OwnedRoomId,
     api::client::media::get_content_thumbnail::v3::Method,
@@ -84,7 +84,12 @@ pub(super) async fn load_packs(room: &Room) -> Vec<StickerPack> {
             .map(enabled_room_packs)
             .unwrap_or_default()
         {
-            let Some(pack_room) = client.get_room(&room_id) else {
+            // The images of rooms we have left can't be accessed, and their
+            // packs aren't updated anymore.
+            let Some(pack_room) = client
+                .get_room(&room_id)
+                .filter(|room| room.state() == RoomState::Joined)
+            else {
                 continue;
             };
             for event_type in ROOM_PACK_TYPES {
@@ -195,7 +200,8 @@ pub(super) fn show_packs(
 
         let grid = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
-            .min_children_per_line(if show_previews { 4 } else { 2 })
+            // Few enough to fit the narrowest window.
+            .min_children_per_line(2)
             .max_children_per_line(if show_previews { 4 } else { 2 })
             .homogeneous(true)
             .build();
