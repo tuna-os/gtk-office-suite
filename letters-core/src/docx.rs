@@ -822,32 +822,38 @@ fn header_footer_extras(path: &str) -> ([PartExtras; 2], FirstParts) {
     let mut extras = |part: Option<String>| -> PartExtras {
         let Some(part) = part else { return empty() };
         let Some(xml) = part_text(&mut zip, &part) else { return empty() };
-        let (dir, file) = part.rsplit_once('/').unwrap_or(("", part.as_str()));
-        let part_rels = part_text(&mut zip, &format!("{dir}/_rels/{file}.rels")).unwrap_or_default();
-        let pictures = crate::docx_anchors::pictures_in(&xml)
-            .into_iter()
-            .filter_map(|pic| {
-                let target = crate::docx_anchors::relationship_target(&part_rels, &pic.embed)?;
-                let mut bytes = Vec::new();
-                std::io::Read::read_to_end(&mut zip.by_name(&target).ok()?, &mut bytes).ok()?;
-                let path = suite_common_core::media_cache::persist(&bytes).ok()?;
-                Some(Run {
-                    text: pic.alt,
-                    style: RunStyle {
-                        image: Some(path.to_string_lossy().into_owned()),
-                        image_extent_emu: pic.extent,
-                        image_anchor: pic.anchor,
-                        ..Default::default()
-                    },
-                })
-            })
-            .collect();
+        let pictures = part_pictures(&mut zip, &part, &xml);
         let (text, lines) = crate::docx_fields::story(&xml, &styles);
         PartExtras { pictures, alignment: crate::docx_fields::alignment(&xml, &styles), text, lines }
     };
     let defaults = [extras(h), extras(f)];
     let first = first.map(|(h, f)| [h.map(|p| extras(Some(p))), f.map(|p| extras(Some(p)))]);
     (defaults, first)
+}
+
+/// The pictures of header or footer part `part` (its markup `xml`), each
+/// kept in the media cache.
+fn part_pictures(zip: &mut zip::ZipArchive<impl std::io::Read + std::io::Seek>, part: &str, xml: &str) -> Vec<Run> {
+    let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
+    let part_rels = part_text(zip, &format!("{dir}/_rels/{file}.rels")).unwrap_or_default();
+    crate::docx_anchors::pictures_in(xml)
+        .into_iter()
+        .filter_map(|pic| {
+            let target = crate::docx_anchors::relationship_target(&part_rels, &pic.embed)?;
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut zip.by_name(&target).ok()?, &mut bytes).ok()?;
+            let path = suite_common_core::media_cache::persist(&bytes).ok()?;
+            Some(Run {
+                text: pic.alt,
+                style: RunStyle {
+                    image: Some(path.to_string_lossy().into_owned()),
+                    image_extent_emu: pic.extent,
+                    image_anchor: pic.anchor,
+                    ..Default::default()
+                },
+            })
+        })
+        .collect()
 }
 
 /// A zip part's text, if it is there.
@@ -1579,7 +1585,7 @@ fn read_sections(
     table_lens: &[usize],
     paragraphs: &[Paragraph],
 ) -> Option<(Vec<crate::model::DocSection>, Option<String>, Option<String>)> {
-    type Story = (String, Vec<crate::model::HfLine>);
+    type Story = (String, Vec<crate::model::HfLine>, Vec<Run>);
 
     let n = paragraphs.len();
     let body_len = kept_before.len().checked_sub(1)?;
@@ -1593,7 +1599,10 @@ fn read_sections(
     let styles = zip.as_mut().and_then(|z| part_text(z, "word/styles.xml")).unwrap_or_default();
     let mut story = |id: Option<&String>| -> Option<Story> {
         let part = crate::docx_fields::relationship_target(&rels, id?)?;
-        Some(crate::docx_fields::story(&part_text(zip.as_mut()?, &part)?, &styles))
+        let zip = zip.as_mut()?;
+        let xml = part_text(zip, &part)?;
+        let (text, lines) = crate::docx_fields::story(&xml, &styles);
+        Some((text, lines, part_pictures(zip, &part, &xml)))
     };
     // Whether `para` continues the table the paragraph before it is in:
     // a section cannot start there.
@@ -1634,16 +1643,15 @@ fn read_sections(
         };
         previous = geometry;
         let (carried_header, carried_footer) = std::mem::take(&mut carried);
-        let (header, mut header_lines) = story(s.header.as_ref())
-            .or(carried_header)
-            .map_or((None, Vec::new()), |(text, lines)| (Some(text), lines));
-        let (footer, mut footer_lines) = story(s.footer.as_ref())
-            .or(carried_footer)
-            .map_or((None, Vec::new()), |(text, lines)| (Some(text), lines));
+        let header = story(s.header.as_ref()).or(carried_header);
+        let footer = story(s.footer.as_ref()).or(carried_footer);
         if end <= start {
-            carried = (header.map(|text| (text, header_lines)), footer.map(|text| (text, footer_lines)));
+            carried = (header, footer);
             continue;
         }
+        let split = |story: Option<Story>| story.map_or((None, Vec::new(), Vec::new()), |(text, lines, pictures)| (Some(text), lines, pictures));
+        let (header, mut header_lines, header_pictures) = split(header);
+        let (footer, mut footer_lines, footer_pictures) = split(footer);
         for line in header_lines.iter_mut().chain(&mut footer_lines) {
             if line.float_width_pt.is_some_and(|w| w >= geometry.width_pt - 1.0) {
                 line.float_width_pt = None;
@@ -1658,6 +1666,8 @@ fn read_sections(
             footer,
             header_lines,
             footer_lines,
+            header_pictures,
+            footer_pictures,
         });
         start = end;
     }
@@ -1667,6 +1677,8 @@ fn read_sections(
     // The first section's header and footer are the document's own.
     let header = sections[0].header.take();
     let footer = sections[0].footer.take();
+    sections[0].header_pictures.clear();
+    sections[0].footer_pictures.clear();
     Some((sections, header, footer))
 }
 
@@ -1868,10 +1880,11 @@ fn section_properties_xml(refs: &str, page: &PageGeometry) -> String {
 ///
 /// The first section shows the document's own header and footer (rdocx's
 /// parts, which its references on the body's last `w:sectPr` name) unless
-/// it has its own. A section with its own text gets a part of its own
+/// it has its own. A section with a story of its own
+/// (`sections::own_story`: text or pictures) gets a part of its own
 /// (`word/lettersSectionHeader{k}.xml`), its "{page}" and "{total}" as
-/// fields and its header/footer lines; one without continues the one
-/// before and gets no reference.
+/// fields, its header/footer lines and pictures; one without continues
+/// the one before and gets no reference.
 /// A paragraph's `w:sectPr` goes last in its properties, where the
 /// schema has it, whatever the post pass put after it.
 fn with_sections(package: &[u8], sections: &[crate::model::DocSection]) -> Result<Vec<u8>, String> {
@@ -1904,13 +1917,15 @@ fn with_sections(package: &[u8], sections: &[crate::model::DocSection]) -> Resul
     let mut parts: Vec<(String, String)> = Vec::new();
     let mut new_rels = String::new();
     let mut new_types = String::new();
+    // The sections' pictures, and their parts' relationships.
+    let mut media: Vec<(String, Vec<u8>)> = Vec::new();
     let mut props: Vec<String> = Vec::with_capacity(sections.len());
     for (k, s) in sections.iter().enumerate() {
         let mut refs = String::new();
-        for (is_header, text, own) in [(true, &s.header, own[0]), (false, &s.footer, own[1])] {
+        for (is_header, pictures, own) in [(true, &s.header_pictures, own[0]), (false, &s.footer_pictures, own[1])] {
             let (element, kind, content_type, rel_type) =
                 if is_header { ("w:headerReference", "Header", HEADER_TYPE, HEADER_REL) } else { ("w:footerReference", "Footer", FOOTER_TYPE, FOOTER_REL) };
-            match text {
+            match crate::sections::own_story(s, is_header) {
                 Some(text) => {
                     let file = format!("lettersSection{kind}{k}.xml");
                     let id = format!("rIdLettersSection{kind}{k}");
@@ -1919,15 +1934,35 @@ fn with_sections(package: &[u8], sections: &[crate::model::DocSection]) -> Resul
                     } else {
                         &s.footer_lines
                     };
-                    let (xml, _) = crate::docx_anchors::header_footer_part(
+                    let (xml, images) = crate::docx_anchors::header_footer_part(
                         is_header,
                         text,
-                        &[],
+                        pictures,
                         Alignment::Left,
                         lines,
                         s.geometry.width_pt,
                     );
                     parts.push((format!("word/{file}"), crate::docx_fields::fields(&xml)));
+                    let mut part_rels = String::new();
+                    for (i, (rel, bytes, name)) in images.into_iter().enumerate() {
+                        // As rdocx types the document's own header's.
+                        let format = oxml_media::resolve(&bytes, &name);
+                        let (ext, mime) = (format.extension(), format.content_type());
+                        let mut stem = format!("lettersSection{kind}{k}_{i}");
+                        while zin.index_for_name(&format!("word/media/{stem}.{ext}")).is_some() {
+                            stem.push('_');
+                        }
+                        part_rels.push_str(&format!("<Relationship Id=\"{rel}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/{stem}.{ext}\"/>"));
+                        let default = format!("Extension=\"{ext}\"");
+                        if !types.contains(&default) && !new_types.contains(&default) {
+                            new_types.push_str(&format!("<Default {default} ContentType=\"{mime}\"/>"));
+                        }
+                        media.push((format!("word/media/{stem}.{ext}"), bytes));
+                    }
+                    if !part_rels.is_empty() {
+                        let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{part_rels}</Relationships>");
+                        parts.push((format!("word/_rels/{file}.rels"), xml));
+                    }
                     new_rels.push_str(&format!("<Relationship Id=\"{id}\" Type=\"{rel_type}\" Target=\"{file}\"/>"));
                     new_types.push_str(&format!("<Override PartName=\"/word/{file}\" ContentType=\"{content_type}\"/>"));
                     refs.push_str(&format!("<{element} w:type=\"default\" r:id=\"{id}\"/>"));
@@ -1982,9 +2017,9 @@ fn with_sections(package: &[u8], sections: &[crate::model::DocSection]) -> Resul
         out.start_file(name, options).map_err(|e| e.to_string())?;
         std::io::Write::write_all(&mut out, &data).map_err(|e| e.to_string())?;
     }
-    for (name, xml) in parts {
+    for (name, data) in parts.into_iter().map(|(name, xml)| (name, xml.into_bytes())).chain(media) {
         out.start_file(name, options).map_err(|e| e.to_string())?;
-        std::io::Write::write_all(&mut out, xml.as_bytes()).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut out, &data).map_err(|e| e.to_string())?;
     }
     Ok(out.finish().map_err(|e| e.to_string())?.into_inner())
 }

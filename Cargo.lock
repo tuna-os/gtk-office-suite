@@ -2873,6 +2873,7 @@ dependencies = [
  "image",
  "jiff",
  "loro",
+ "oxml-media",
  "pango",
  "pangocairo",
  "proptest",
