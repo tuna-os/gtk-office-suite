@@ -658,6 +658,10 @@
     "A": "green",
     "B": "green"
   },
+  "tables/paginated-sheets": {
+    "A": "green",
+    "B": "green"
+  },
   "tables/pivot-crosstab": {
     "A": "green",
     "B": "green",

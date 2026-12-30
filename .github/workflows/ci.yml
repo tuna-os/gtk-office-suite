@@ -120,6 +120,7 @@ jobs:
             tests/test_lifafa_sync_upstream.py \
             tests/test_flatpak_installation_writable.py \
             tests/test_workflow_env_contexts.py \
+            tests/test_rust_cache_keys.py \
             tests/test_lifafa_with_suite_common.py \
             tests/test_lifafa_go_toolchain.py \
             tests/test_letters_field_map.py \
@@ -143,6 +144,7 @@ jobs:
             tests/test_matrix_sdk_pin.py \
             tests/test_ci_test_list.py \
             tests/test_schedule_stagger.py \
+            tests/test_schedule_gate.py \
             tests/test_ci_scope.py \
             tests/test_ci_queue_metrics.py \
             tests/test_timeout_audit_step.py \
@@ -267,6 +269,7 @@ jobs:
             tests/test_lifafa_sync_upstream.py \
             tests/test_flatpak_installation_writable.py \
             tests/test_workflow_env_contexts.py \
+            tests/test_rust_cache_keys.py \
             tests/test_lifafa_with_suite_common.py \
             tests/test_lifafa_go_toolchain.py \
             tests/test_letters_field_map.py \
@@ -290,6 +293,7 @@ jobs:
             tests/test_matrix_sdk_pin.py \
             tests/test_ci_test_list.py \
             tests/test_schedule_stagger.py \
+            tests/test_schedule_gate.py \
             tests/test_ci_scope.py \
             tests/test_ci_queue_metrics.py \
             tests/test_timeout_audit_step.py \
@@ -484,6 +488,7 @@ jobs:
         if: steps.scope.outputs.heavy == 'true'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: rust-stable
 
       # No separate `cargo check --workspace`: clippy below runs the same
       # checks over every target, so it compiled the workspace twice.
@@ -650,13 +655,11 @@ jobs:
           manifest-path: flatpak/org.tunaos.${{ matrix.app }}.json
           # The action's own upload cannot set a retention; the next step does.
           upload-artifact: false
-          # Keyed by commit, this cache could never be restored by a later
-          # run, and the module does `cargo clean` and rebuilds from its
-          # source directory regardless; every pull request push only
-          # uploaded three more entries that evicted the caches other jobs
-          # do reuse. Off on pull requests.
-          cache: ${{ github.event_name != 'pull_request' }}
-          cache-key: flatpak-${{ matrix.app }}-${{ github.sha }}
+          # Off: a cache keyed by commit is never restored by a later commit,
+          # and the module does `cargo clean` and rebuilds from its source
+          # directory regardless. The entries only evicted the caches other
+          # jobs do reuse (#3117).
+          cache: false
 
       # Under the name the action gave it. Before the page-ink check, so the
       # bundle is kept when that check fails.

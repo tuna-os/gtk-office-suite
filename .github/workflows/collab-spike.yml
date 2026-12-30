@@ -131,6 +131,7 @@ jobs:
             tools/collab-spike
             tools/collab-spike/dcp-p2p
           shared-key: collab-spike-check
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version
@@ -182,6 +183,7 @@ jobs:
         with:
           workspaces: tools/collab-spike
           shared-key: collab-spike-core
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # dcp-conformance's tests/mutation.rs is part of this: each deliberately
       # broken store must be caught by the journey it breaks.
       - name: cargo test -p dcp-core -p dcp-conformance
@@ -214,6 +216,7 @@ jobs:
         with:
           workspaces: tools/collab-spike
           shared-key: collab-spike-matrix
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Output directory
         run: mkdir -p "$GITHUB_WORKSPACE/measurements"
@@ -295,6 +298,7 @@ jobs:
         with:
           workspaces: tools/collab-spike
           shared-key: collab-spike-wopi
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build everything in dcp-wopi (including the Collabora test)
         run: cargo test -p dcp-wopi --all-targets --no-run --locked
       - name: Simulator tests (WopiHost, WopiClientStore, conformance over WOPI)
@@ -361,6 +365,7 @@ jobs:
         with:
           workspaces: tools/collab-spike
           shared-key: collab-spike-interop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Output directory
         run: mkdir -p "$GITHUB_WORKSPACE/out"
       - name: Build tests
@@ -431,6 +436,7 @@ jobs:
         with:
           workspaces: tools/collab-spike
           shared-key: collab-spike-interop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Output directory
         run: mkdir -p "$GITHUB_WORKSPACE/out"
       - name: Build tests
@@ -508,6 +514,7 @@ jobs:
         with:
           workspaces: tools/collab-spike
           shared-key: collab-spike-collabora
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Output directory
         run: mkdir -p "$GITHUB_WORKSPACE/out"
       - name: Build the Collabora tests
@@ -662,6 +669,7 @@ jobs:
         with:
           workspaces: tools/collab-spike
           shared-key: collab-spike-streams
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Output directory
         run: mkdir -p "$GITHUB_WORKSPACE/streams-logs"
@@ -767,6 +775,7 @@ jobs:
         with:
           workspaces: tools/collab-spike
           shared-key: collab-spike-streams-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Output directory
         run: mkdir -p "$GITHUB_WORKSPACE/streams-logs"
@@ -871,6 +880,7 @@ jobs:
         with:
           workspaces: tools/collab-spike/dcp-p2p
           shared-key: collab-spike-p2p-test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Output directory
         run: mkdir -p "$GITHUB_WORKSPACE/results"
       - name: Build tests
@@ -927,7 +937,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: tools/collab-spike/dcp-p2p
-          shared-key: collab-spike-p2p-measure
+          shared-key: collab-spike-p2p-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Machine
         run: |
           mkdir -p "$GITHUB_WORKSPACE/results"
@@ -968,6 +979,7 @@ jobs:
         with:
           workspaces: tools/collab-spike/dcp-p2p
           shared-key: collab-spike-p2p-relay
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Spike C's relay test (nodes given the relay URL and no direct address, iroh's in-process relay
       # server) also reads iroh's path data: a relay path must have existed, and whether the
       # connection upgraded to the loopback address is printed. The shaped, real-relay runs are the wan jobs.
@@ -1005,6 +1017,7 @@ jobs:
         with:
           workspaces: tools/collab-spike/dcp-p2p
           shared-key: collab-spike-p2p-test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Flatpak and the GNOME-style runtime
         run: |
           mkdir -p "$GITHUB_WORKSPACE/results"
@@ -1124,6 +1137,7 @@ jobs:
         with:
           workspaces: tools/collab-spike
           shared-key: collab-spike-webdav
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version
@@ -1280,7 +1294,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: tools/collab-spike
-          shared-key: collab-spike-tls
+          shared-key: collab-spike-streams
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Output directory
         run: mkdir -p "$GITHUB_WORKSPACE/tls-logs"
@@ -1525,7 +1540,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: tools/collab-spike
-          shared-key: collab-spike-tls-release
+          shared-key: collab-spike-streams-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Output directory
         run: mkdir -p "$GITHUB_WORKSPACE/tls-logs"
@@ -1675,6 +1691,7 @@ jobs:
         with:
           workspaces: tools/collab-spike
           shared-key: collab-spike-q15
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Output directory and versions
         run: |
           mkdir -p "$GITHUB_WORKSPACE/out"
@@ -1884,7 +1901,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: tools/collab-spike/dcp-p2p
-          shared-key: collab-spike-relay-build
+          shared-key: collab-spike-p2p-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache iroh-relay
         id: relay-cache
         uses: actions/cache@v6.1.0

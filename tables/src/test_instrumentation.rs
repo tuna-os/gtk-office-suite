@@ -48,6 +48,7 @@ pub fn attach(
         // reference prints exactly that (headings and gridlines on), so
         // both images show the same cells.
         let (area, ctl, h, v) = (drawing_area.clone(), controller.clone(), h_adj.clone(), v_adj.clone());
+        let file = controller.borrow().file_path.clone();
         let act = gtk4::gio::SimpleAction::new("test-render-dump", None);
         act.connect_activate(move |_, _| {
             let Some(dir) = suite_common::render_dump::dump_dir() else { return };
@@ -70,13 +71,20 @@ pub fn attach(
             let (w, h) = used.unwrap_or((aw, ah));
             let rect = (0.0, 0.0, w.min(aw), h.min(ah));
             suite_common::render_dump::write_geometry(&area, &[rect]);
-            // A sheet that prints on several pages gets one image per
-            // page, as LibreOffice's reference has (#1619). One page keeps
+            // A workbook that prints on several pages gets one image per
+            // page, every visible sheet in order, as LibreOffice's
+            // reference has (#1619, #2922). One page keeps
             // the on-screen capture below.
             // Only when the lab asks (GTK_OFFICE_RENDER_PAGES): the page
             // model is not yet faithful enough to score real documents.
             let tiles = if std::env::var_os("GTK_OFFICE_RENDER_PAGES").is_some() {
-                tables_core::paginate::pages(&state.borrow().sheet())
+                let hidden = file
+                    .borrow()
+                    .as_ref()
+                    .map_or_else(Vec::new, |f| tables_core::io::hidden_sheets(&f.to_string_lossy()));
+                let st = state.borrow();
+                let sheets: Vec<_> = st.sheets.iter().map(|s| s.borrow()).collect();
+                tables_core::paginate::workbook_pages(sheets.iter().map(|s| &**s), &hidden)
             } else {
                 Vec::new()
             };
@@ -89,11 +97,19 @@ pub fn attach(
                     eprintln!("render-dump: {e}");
                 }
                 let accent = suite_common::accent_rgb(&area);
-                for (i, tile) in tiles.iter().enumerate() {
+                // The page renderer draws the active sheet, so each page's
+                // sheet is switched to, and the opened one put back.
+                let opened = state.borrow().active_sheet;
+                for (i, &(sheet, tile)) in tiles.iter().enumerate() {
                     let page = suite_common::render_dump::page_path(&dir, i);
-                    if let Err(e) = crate::grid_render::render_page_png(&state, *tile, accent, &page) {
+                    let switched = state.borrow_mut().switch_sheet(sheet);
+                    let drawn = switched.and_then(|()| crate::grid_render::render_page_png(&state, tile, accent, &page));
+                    if let Err(e) = drawn {
                         eprintln!("render-dump: page {}: {e}", i + 1);
                     }
+                }
+                if let Err(e) = state.borrow_mut().switch_sheet(opened) {
+                    eprintln!("render-dump: {e}");
                 }
                 return;
             }

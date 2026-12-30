@@ -166,6 +166,15 @@ pub(super) async fn send_sticker(
         .map_err(|error| error!("Could not send sticker: {error}"))
 }
 
+/// The caption of an attachment.
+#[derive(Debug)]
+pub(super) struct Caption {
+    /// The text of the caption.
+    pub(super) content: TextMessageEventContent,
+    /// The users and rooms that it mentions.
+    pub(super) mentions: Mentions,
+}
+
 /// Send the attachment with the given data to the given timeline.
 pub(super) async fn send_attachment(
     timeline: &Timeline,
@@ -173,14 +182,17 @@ pub(super) async fn send_attachment(
     mime: mime::Mime,
     info: AttachmentInfo,
     thumbnail: Option<Thumbnail>,
-    caption: Option<TextMessageEventContent>,
+    caption: Option<Caption>,
 ) -> Result<(), ()> {
+    // Like for text messages, always set the mentions with a caption, to avoid
+    // triggering legacy push rules.
+    let (caption, mentions) = caption
+        .map(|caption| (caption.content, caption.mentions))
+        .unzip();
     let config = AttachmentConfig {
         info: Some(info),
         thumbnail,
-        // Like for text messages, always set the mentions with a caption, to
-        // avoid triggering legacy push rules.
-        mentions: caption.as_ref().map(|_| Mentions::new()),
+        mentions,
         caption,
         ..Default::default()
     };

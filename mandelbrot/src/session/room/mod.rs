@@ -58,6 +58,7 @@ mod notification_count;
 mod permissions;
 #[cfg(test)]
 pub(crate) mod pinned_events_tests;
+mod search;
 #[cfg(test)]
 mod search_index_tests;
 mod timeline;
@@ -73,6 +74,7 @@ pub(crate) use self::{
     member::{Member, Membership},
     member_list::*,
     permissions::*,
+    search::{MessageSearch, SearchHit, SearchStatus, SearchView, is_search_query},
     timeline::*,
     typing_list::TypingList,
     widgets::{OpenedWidget, WIDGET_EVENT_TYPE, Widget, WidgetContext, WidgetWindowAction},
