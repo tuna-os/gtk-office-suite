@@ -3,6 +3,7 @@
 
     check_unreleased_security_fixes.py [--tag-pattern GLOB] [--subject REGEX]
         [--max-age-days N] [--ref REF] [--path PATH ...] [--commit SHA ...]
+        [--github-label NAME [--github-repo OWNER/NAME]]
 
 A security fix that is merged and in no release protects nobody who installs
 a published build, and nothing else says that a release is due. This check
@@ -22,8 +23,14 @@ ties the two together:
 3. Exit 1 when the oldest commit in the list was committed more than
    `--max-age-days` ago (7 by default). The list is printed either way.
 
-Exit 2 is a check that could not run: no tag of the family, or a shallow
-clone. A shallow clone has no history to read, and a check that passes
+`--github-label` asks GitHub for the merged pull requests and also counts the
+merge commit of one that has the label, or that closed an issue with it. The
+label can be added after the merge. `--path` compares such a commit with its
+first parent. The query needs a token in `GH_TOKEN` that can read pull
+requests and issues.
+
+Exit 2 is a check that could not run: no tag of the family, a failed query,
+or a shallow clone. A shallow clone has no history to read, and a check that passes
 because it saw nothing is worse than one that fails (in a workflow, give
 actions/checkout `fetch-depth: 0`).
 
@@ -31,10 +38,14 @@ Only the standard library and `git` are needed.
 """
 
 import argparse
+import calendar
+import json
+import os
 import re
 import subprocess
 import sys
 import time
+import urllib.request
 
 DAY = 24 * 60 * 60
 
@@ -46,6 +57,24 @@ class CannotRun(Exception):
 # GitHub's squash merge can put the messages of the branch's commits in a list,
 # so the line counts anywhere in the message and not only among the trailers.
 MARKER = re.compile(r"^\s*Security-Fix:\s*yes\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+# Most recently updated first, so paging can stop at the age of the range.
+QUERY = """
+query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: MERGED, first: 100, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        updatedAt
+        mergeCommit { oid }
+        labels(first: 50) { nodes { name } }
+        closingIssuesReferences(first: 20) { nodes { labels(first: 50) { nodes { name } } } }
+      }
+    }
+  }
+}
+"""
 
 
 def git(*args: str) -> str:
@@ -68,22 +97,63 @@ def newest_tag(ref: str, pattern: str) -> str:
     return result.stdout.strip()
 
 
+def labelled_commits(repository: str, label: str, since: int) -> set[str]:
+    """Merge commits of the pull requests that have the label or closed an issue with it."""
+    token = os.environ.get("GH_TOKEN")
+    owner, _, name = repository.partition("/")
+    if not (token and owner and name):
+        raise CannotRun("the GitHub query needs GH_TOKEN and --github-repo OWNER/NAME")
+    url = os.environ.get("GITHUB_GRAPHQL_URL", "https://api.github.com/graphql")
+    found, after = set(), None
+    while True:
+        body = {"query": QUERY, "variables": {"owner": owner, "name": name, "after": after}}
+        request = urllib.request.Request(url, json.dumps(body).encode(), {"Authorization": f"bearer {token}"})
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                answer = json.load(response)
+            if answer.get("errors"):
+                raise CannotRun(f"GitHub query: {answer['errors']}")
+            pulls = answer["data"]["repository"]["pullRequests"]
+            for pull in pulls["nodes"]:
+                # A merge updates its pull request, so no later one is in the range.
+                if calendar.timegm(time.strptime(pull["updatedAt"], "%Y-%m-%dT%H:%M:%SZ")) < since - DAY:
+                    return found
+                marked = [pull, *pull["closingIssuesReferences"]["nodes"]]
+                names = {item["name"].lower() for one in marked for item in one["labels"]["nodes"]}
+                if label.lower() in names and pull["mergeCommit"]:
+                    found.add(pull["mergeCommit"]["oid"])
+            if not pulls["pageInfo"]["hasNextPage"]:
+                return found
+            after = pulls["pageInfo"]["endCursor"]
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise CannotRun(f"GitHub query failed: {error!r}") from error
+
+
 def unreleased(
-    ref: str, tag: str, pattern: str, subject: re.Pattern, paths: list[str], commits: list[str]
+    ref: str, tag: str, pattern: str, subject: re.Pattern, paths: list[str], commits: list[str],
+    labelled: set[str],
 ) -> list[tuple[str, int, str]]:
     """(sha, commit time, subject) of each security fix in no tag of the family, oldest first."""
-    log = git("log", "--reverse", "-z", "--format=%H%x09%ct%x09%s%n%b", f"{tag}..{ref}", "--", *paths)
+    fields = ("log", "-z", "--format=%H%x09%ct%x09%s%n%b")
+    records = git(*fields, "--reverse", f"{tag}..{ref}", "--", *paths).split("\0")
+    # A path limit can drop a merge commit from the log, so add the labelled ones back.
+    listed = {record.split("\t", 1)[0] for record in records}
+    for sha in git("rev-list", f"{tag}..{ref}").split():
+        if sha in labelled and sha not in listed:
+            records += git(*fields, "-1", sha).split("\0")
     named = {sha.lower() for sha in commits}
     found = []
-    for record in filter(None, log.split("\0")):
+    for record in filter(None, records):
         sha, committed, rest = record.split("\t", 2)
         title, message = rest.split("\n", 1) if "\n" in rest else (rest, "")
-        if not (subject.search(title) or MARKER.search(message) or sha in named):
+        by_label = sha in labelled and (not paths or git("diff", "--name-only", f"{sha}^1", sha, "--", *paths))
+        if not (subject.search(title) or MARKER.search(message) or sha in named or by_label):
             continue
         if git("tag", "--list", pattern, "--contains", sha).strip():
             continue
         found.append((sha, int(committed), title))
-    return found
+    # Added-back merge commits are at the end of the list; without them the log order stands.
+    return sorted(found, key=lambda fix: fix[1]) if labelled else found
 
 
 def main(argv: list[str]) -> int:
@@ -104,6 +174,13 @@ def main(argv: list[str]) -> int:
         metavar="SHA",
         help="full hash of a commit that is a security fix whatever its subject (repeatable)",
     )
+    parser.add_argument("--github-label", metavar="NAME", help="also count pull requests with this label")
+    parser.add_argument(
+        "--github-repo",
+        default=os.environ.get("GITHUB_REPOSITORY", ""),
+        metavar="OWNER/NAME",
+        help="repository to ask (default: GITHUB_REPOSITORY)",
+    )
     args = parser.parse_args(argv[1:])
     for sha in args.commit:
         if not re.fullmatch(r"[0-9a-fA-F]{40}", sha):
@@ -117,7 +194,12 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         tag = newest_tag(args.ref, args.tag_pattern)
-        waiting = unreleased(args.ref, tag, args.tag_pattern, subject, args.path, args.commit)
+        labelled = set()
+        if args.github_label:
+            times = git("log", "--format=%ct", f"{tag}..{args.ref}").split()
+            if times:
+                labelled = labelled_commits(args.github_repo, args.github_label, min(map(int, times)))
+        waiting = unreleased(args.ref, tag, args.tag_pattern, subject, args.path, args.commit, labelled)
     except CannotRun as error:
         print(f"check_unreleased_security_fixes: {error}", file=sys.stderr)
         return 2

@@ -5,10 +5,13 @@ A fix on the default branch that no published build carries protects nobody,
 and nothing else says that a release is due. Each case here is a small git
 repository made for the test, with commit dates set in the past."""
 
+import json
 import os
 import subprocess
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOL = os.path.join(REPO, "tools", "release", "check_unreleased_security_fixes.py")
@@ -193,3 +196,95 @@ def test_a_shallow_clone_cannot_run(tmp_path):
     result = check(shallow)
     assert result.returncode == 2
     assert "shallow" in result.stderr
+
+
+def rev(repo, name="HEAD"):
+    return subprocess.run(["git", "-C", str(repo), "rev-parse", name], capture_output=True, text=True).stdout.strip()
+
+
+def pull(sha, labels=(), closes=()):
+    """One merged pull request as GitHub answers it; `closes` holds each closed issue's labels."""
+
+    def named(names):
+        return {"nodes": [{"name": name} for name in names]}
+
+    return {
+        "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "mergeCommit": {"oid": sha},
+        "labels": named(labels),
+        "closingIssuesReferences": {"nodes": [{"labels": named(issue)} for issue in closes]},
+    }
+
+
+def check_labelled(repo, pulls, *args, status=200, answer=None):
+    """Run the check with a local server that gives a recorded answer, one pull request a page."""
+
+    class Recorded(BaseHTTPRequestHandler):
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            page = int(request["variables"]["after"] or 0)
+            info = {"hasNextPage": page + 1 < len(pulls), "endCursor": str(page + 1)}
+            found = {"pageInfo": info, "nodes": pulls[page : page + 1]}
+            body = answer or {"data": {"repository": {"pullRequests": found}}}
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Recorded)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    env = dict(os.environ, GH_TOKEN="test", GITHUB_REPOSITORY="o/r", no_proxy="127.0.0.1")
+    env["GITHUB_GRAPHQL_URL"] = f"http://127.0.0.1:{server.server_port}/graphql"
+    try:
+        command = [sys.executable, TOOL, "--github-label", "security", *args]
+        return subprocess.run(command, cwd=repo, capture_output=True, text=True, env=env)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_label_counts_a_fix_with_a_plain_title(tmp_path):
+    repo = released_repo(tmp_path)
+    commit(repo, "tables: a crafted file no longer ends the app (#1)", 9)
+    closed_an_issue = rev(repo)
+    commit(repo, "fix: bound reads (#2)", 8)
+    labelled_itself = rev(repo)
+    commit(repo, "feat: unrelated (#3)", 8)
+    unrelated = rev(repo)
+    commit(repo, "harden the docs (#4)", 8, path="docs/file.txt")
+    outside = rev(repo)
+    pulls = [
+        pull(closed_an_issue, closes=[["bug", "security"]]),
+        pull(labelled_itself, labels=["security"]),
+        pull(unrelated, labels=["bug"], closes=[["bug"]]),
+        pull(outside, labels=["security"]),
+    ]
+    result = check_labelled(repo, pulls, "--path", "app")
+    assert result.returncode == 1, result.stderr
+    assert "crafted file" in result.stdout
+    assert "bound reads" in result.stdout
+    assert "unrelated" not in result.stdout
+    assert "harden the docs" not in result.stdout
+    assert check(repo, "--path", "app").returncode == 0
+
+
+def test_a_labelled_merge_commit_is_compared_with_its_first_parent(tmp_path):
+    repo = released_repo(tmp_path)
+    git(repo, "checkout", "-b", "topic")
+    commit(repo, "bound a read", 10)
+    git(repo, "checkout", "main")
+    git(repo, "merge", "--no-ff", "-m", "Merge pull request #5", "topic", days_ago=9)
+    result = check_labelled(repo, [pull(rev(repo), labels=["security"])], "--path", "app")
+    assert result.returncode == 1, result.stderr
+    assert "Merge pull request #5" in result.stdout
+
+
+def test_a_failed_query_cannot_run(tmp_path):
+    repo = released_repo(tmp_path)
+    commit(repo, "fix: bound reads (#2)", 9)
+    for failure in ({"status": 502}, {"answer": {"errors": [{"message": "no access"}]}}):
+        result = check_labelled(repo, [], **failure)
+        assert result.returncode == 2, result.stdout
+        assert "GitHub" in result.stderr
