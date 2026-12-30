@@ -342,12 +342,23 @@ mod tests {
     use super::*;
     use crate::config::tests::BUILD_DIR;
 
+    /// Initialize GTK and register the resources of the dialog, including
+    /// those of the map that shows a location.
+    fn init() {
+        adw::init().unwrap();
+        for path in [
+            "data/resources/resources.gresource",
+            "src/ui-resources.gresource",
+        ] {
+            let resource = gio::Resource::load(format!("{BUILD_DIR}/{path}"))
+                .expect("Could not load gresource file");
+            gio::resources_register(&resource);
+        }
+    }
+
     #[gtk::test]
     fn document_preview_can_be_left_out() {
-        adw::init().unwrap();
-        let resource = gio::Resource::load(format!("{BUILD_DIR}/src/ui-resources.gresource"))
-            .expect("Could not load gresource file");
-        gio::resources_register(&resource);
+        init();
 
         let dialog = AttachmentDialog::new("document.odt");
         let imp = dialog.imp();
@@ -385,10 +396,7 @@ mod tests {
 
     #[gtk::test]
     fn live_location_has_a_finite_duration() {
-        adw::init().unwrap();
-        let resource = gio::Resource::load(format!("{BUILD_DIR}/src/ui-resources.gresource"))
-            .expect("Could not load gresource file");
-        gio::resources_register(&resource);
+        init();
 
         let dialog = AttachmentDialog::new("Your Location");
         let imp = dialog.imp();
@@ -417,10 +425,7 @@ mod tests {
 
     #[gtk::test]
     fn caption_keeps_to_the_limit() {
-        adw::init().unwrap();
-        let resource = gio::Resource::load(format!("{BUILD_DIR}/src/ui-resources.gresource"))
-            .expect("Could not load gresource file");
-        gio::resources_register(&resource);
+        init();
 
         let dialog = AttachmentDialog::new("image.png");
         let imp = dialog.imp();
@@ -437,10 +442,7 @@ mod tests {
 
     #[gtk::test]
     fn loading_does_not_take_the_focus_from_the_caption() {
-        adw::init().unwrap();
-        let resource = gio::Resource::load(format!("{BUILD_DIR}/src/ui-resources.gresource"))
-            .expect("Could not load gresource file");
-        gio::resources_register(&resource);
+        init();
 
         let window = adw::Window::new();
         window.present();
@@ -470,10 +472,7 @@ mod tests {
 
     #[gtk::test]
     fn location_updates_do_not_take_the_focus_from_the_options() {
-        adw::init().unwrap();
-        let resource = gio::Resource::load(format!("{BUILD_DIR}/src/ui-resources.gresource"))
-            .expect("Could not load gresource file");
-        gio::resources_register(&resource);
+        init();
 
         let window = adw::Window::new();
         window.present();

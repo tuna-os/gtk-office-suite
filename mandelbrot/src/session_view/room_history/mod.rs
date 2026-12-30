@@ -85,7 +85,7 @@ fn update_live_location_banner(
             // Translators: Do NOT translate the content between '{' and '}', this is a
             // variable name.
             gettext_f(
-                "Location no longer sent, but still shown as live until {time}",
+                "Location not sent, but may still be shown as live until {time}",
                 &[("time", &format_local_time(end_time))],
             )
         } else {

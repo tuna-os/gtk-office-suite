@@ -131,6 +131,10 @@ pub(super) mod test_helpers {
         Disconnect,
         /// Do not answer until the fault is removed.
         Hold,
+        /// Accept the event, then close the connection without answering.
+        LoseReply,
+        /// Like [`Fault::LoseReply`], for the next request only.
+        LoseReplyOnce,
     }
 
     #[derive(Clone, Default)]
@@ -285,6 +289,15 @@ pub(super) mod test_helpers {
                         }
                         let (status, body) = match hs.fault_of(&target) {
                             Some(Fault::Disconnect) if method == "PUT" => return,
+                            Some(fault @ (Fault::LoseReply | Fault::LoseReplyOnce))
+                                if method == "PUT" =>
+                            {
+                                if fault == Fault::LoseReplyOnce {
+                                    hs.remove_fault();
+                                }
+                                hs.respond(&method, &target, &body);
+                                return;
+                            }
                             Some(Fault::Status(status)) if method == "PUT" => {
                                 let errcode = if status == 403 {
                                     "M_FORBIDDEN"

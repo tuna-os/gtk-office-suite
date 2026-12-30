@@ -174,6 +174,10 @@ impl LiveLocationManager {
     /// This replaces the share that is active in that room, once the room was
     /// told about the new one. `location` is the current location, and
     /// `updates` yields the following ones.
+    ///
+    /// Returns an error if the server did not accept the share. If only the
+    /// reply might be lost, a share that is stopping is kept until the room was
+    /// told that it ended.
     pub(crate) async fn start(
         &self,
         room: MatrixRoom,
@@ -200,13 +204,23 @@ impl LiveLocationManager {
 
         let start = MilliSecondsSinceUnixEpoch::now();
         let content = BeaconInfoEventContent::new(description, duration, true, Some(start));
-        let end_time = start.to_system_time().ok_or(())? + duration;
-        let beacon_info_id = send_beacon_info(room.clone(), content.clone())
-            .await
-            .map_err(|_| ())?;
+        let mut end_time = start.to_system_time().ok_or(())? + duration;
+        let beacon_info_id = match send_beacon_info(room.clone(), content.clone()).await {
+            Ok(event_id) => Some(event_id),
+            // The server may have the event, and only the reply was lost.
+            Err(SendError::Transient) => None,
+            Err(SendError::Permanent) => return Err(()),
+        };
+        let is_unconfirmed = beacon_info_id.is_none();
 
         if imp.is_cleared.get() {
-            return Ok(());
+            return if is_unconfirmed { Err(()) } else { Ok(()) };
+        }
+
+        // The server may also not have the event, so the previous share must
+        // be stoppable as long as before.
+        if is_unconfirmed && let Some(previous_end_time) = self.end_time(&room_id) {
+            end_time = end_time.max(previous_end_time);
         }
 
         let id = imp.last_id.get() + 1;
@@ -214,22 +228,27 @@ impl LiveLocationManager {
 
         // If the user pressed Stop in the meantime, no location must be sent.
         // The call to `stop()` that is waiting for us tells the room.
-        let is_stopping = is_stop_requested();
-        let task = if is_stopping {
-            self.spawn_expiry(room.clone(), id, end_time)
-        } else {
-            self.spawn_updates(
-                room.clone(),
-                id,
-                beacon_info_id,
-                location,
-                updates,
-                end_time,
-            )
+        let is_stop_requested = is_stop_requested();
+        let (task, is_stopping) = match beacon_info_id {
+            Some(beacon_info_id) if !is_stop_requested => {
+                let task = self.spawn_updates(
+                    room.clone(),
+                    id,
+                    beacon_info_id,
+                    location,
+                    updates,
+                    end_time,
+                );
+                (task, false)
+            }
+            _ => {
+                drop(updates);
+                (self.spawn_expiry(room.clone(), id, end_time), true)
+            }
         };
 
         let previous = imp.shares.borrow_mut().insert(
-            room_id,
+            room_id.clone(),
             Share {
                 id,
                 room,
@@ -244,7 +263,14 @@ impl LiveLocationManager {
         }
         self.emit_changed();
 
-        Ok(())
+        if !is_unconfirmed {
+            return Ok(());
+        }
+        if !is_stop_requested {
+            // The error is already logged.
+            let _ = self.send_stop(&room_id).await;
+        }
+        Err(())
     }
 
     /// Send the locations of the share with the given ID, until it ends.
