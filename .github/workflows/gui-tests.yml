@@ -150,6 +150,7 @@ jobs:
         if: steps.scope.outputs.heavy == 'true'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: rust-stable-gui-container-smoke
 
       - name: Build app binaries
         if: steps.scope.outputs.heavy == 'true'
@@ -324,11 +325,14 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: rust-stable-app-bins
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Build binary
-        env:
-          APP: ${{ matrix.app }}
-        run: cargo build --bin "$APP"
+      # All three apps in every leg: the legs and file-corpus share one cache
+      # entry, and whichever saves first must save the whole set.
+      - name: Build binaries
+        run: cargo build --bin letters --bin tables --bin decks
 
       - name: Install GUI test dependencies
         run: |
