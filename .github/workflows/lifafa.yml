@@ -91,6 +91,7 @@ jobs:
           workspaces: lifafa
           shared-key: lifafa
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version

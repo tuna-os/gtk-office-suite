@@ -99,6 +99,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: collab-apps-product
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version
@@ -132,6 +133,7 @@ jobs:
           workspaces: collab
           shared-key: collab-apps-sidecar
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version
@@ -223,6 +225,7 @@ jobs:
         with:
           shared-key: collab-apps-letters-core
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version
@@ -293,6 +296,7 @@ jobs:
         with:
           shared-key: collab-apps-letters-ui
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version
@@ -337,6 +341,7 @@ jobs:
             collab
           shared-key: collab-apps-letters-headless
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version
@@ -410,6 +415,7 @@ jobs:
             collab/headless
           shared-key: collab-apps-headless
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version

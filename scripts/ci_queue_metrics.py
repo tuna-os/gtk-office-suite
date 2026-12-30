@@ -32,6 +32,11 @@ The report is not printed if that request cap or the API rate limit is hit.
   scripts/ci_queue_metrics.py --repo tuna-os/gtk-office-suite \\
       --since 2026-12-12 --until 2026-12-18 --artifact-report
 
+--cache-report reports the Actions cache as it is now: total size and count,
+both grouped by ref kind and by key family, and how many entries were never
+accessed again. It reads only the cache usage and cache list endpoints, and
+ignores --since and --until (issue #3117).
+
 The API fetching is separate from the pure report functions. Cost metrics work
 on parsed job dicts: each job carries the run's `event` and `workflow_name`
 (attached by fetch_jobs) next to the API's `name`, `created_at`, `started_at`,
@@ -42,6 +47,7 @@ import argparse
 import http.client
 import json
 import os
+import re
 import statistics
 import sys
 import time as _time
@@ -57,6 +63,10 @@ API = "https://api.github.com"
 RETRY_STATUSES = (500, 502, 503, 504)
 MAX_ATTEMPTS = 4  # in total, the first request included
 BACKOFF_START = 2  # seconds; doubles after each failed attempt
+REF_KINDS = ("main", "pull request", "tag", "other")
+# A run of 7 or more hex digits with at least one decimal digit, so that a word
+# such as "defaced" stays; a "sha256:" prefix goes with it.
+KEY_HASH = re.compile(r"(?<![0-9A-Za-z])(?:sha256:)?(?=[a-f]*[0-9])[0-9a-f]{7,}(?![0-9A-Za-z])")
 SEARCH_LIMIT = 1000  # a run list with a `created` filter returns no more
 
 
@@ -399,6 +409,56 @@ def render_artifact_report(artifacts, total_count, since, until, now):
     return "\n".join(lines)
 
 
+# ---- Cache report (issue #3117) -------------------------------------------
+
+def ref_kind(ref):
+    if ref == "refs/heads/main":
+        return "main"
+    if ref.startswith("refs/pull/"):
+        return "pull request"
+    return "tag" if ref.startswith("refs/tags/") else "other"
+
+
+def key_family(key):
+    """The cache key with its hashes and SHAs replaced by `*`."""
+    return KEY_HASH.sub("*", key)
+
+
+def never_accessed(cache):
+    """Last access is the creation time, to the second."""
+    age = parse_ts(cache["last_accessed_at"]) - parse_ts(cache["created_at"])
+    return abs(age.total_seconds()) < 1
+
+
+def _gib(size):
+    return f"{size / 1024 ** 3:.2f}"
+
+
+def render_cache_report(usage, caches, now):
+    """`usage` is the cache usage endpoint's answer, `caches` the listed entries."""
+    kinds = {kind: [] for kind in REF_KINDS}
+    families = {}
+    for cache in caches:
+        kinds[ref_kind(cache["ref"])].append(cache["size_in_bytes"])
+        families.setdefault(key_family(cache["key"]), []).append(cache["size_in_bytes"])
+    lines = [
+        "# Actions cache report",
+        f"- Generated: {now:%Y-%m-%d %H:%M UTC}. A snapshot: `since` and `until` are ignored.",
+        f"- Total: **{_gib(usage['active_caches_size_in_bytes'])} GB** in "
+        f"**{usage['active_caches_count']}** caches (GB is 2^30 bytes)",
+        f"- Not accessed since created: **{sum(map(never_accessed, caches))}** of {len(caches)} listed",
+        "",
+        "| Ref kind | GB | Caches |",
+        "|---|---:|---:|",
+    ]
+    lines += [f"| {kind} | {_gib(sum(sizes))} | {len(sizes)} |" for kind, sizes in kinds.items()]
+    lines += ["", "| Key family | GB | Caches |", "|---|---:|---:|"]
+    for family, sizes in sorted(families.items(), key=lambda kv: (-sum(kv[1]), kv[0])):
+        name = family.replace("|", r"\|")
+        lines.append(f"| `{name}` | {_gib(sum(sizes))} | {len(sizes)} |")
+    return "\n".join(lines)
+
+
 def day_slices(since, until):
     """[(first second, last second)] of each day, both dates included."""
     return [(start, start + timedelta(days=1, seconds=-1))
@@ -590,6 +650,16 @@ def artifact_report(repo, since, until, max_requests, token):
     return render_artifact_report(artifacts, total_count, since, until, datetime.now(timezone.utc))
 
 
+def cache_report(repo, token):
+    usage = _get(f"{API}/repos/{repo}/actions/cache/usage", token)
+    # Oldest first, so a restore during the listing does not reorder the pages;
+    # by id, so an entry that moves between pages still counts once.
+    caches = {c["id"]: c for c in _paginate(f"/repos/{repo}/actions/caches",
+                                            {"sort": "created_at", "direction": "asc"},
+                                            "actions_caches", token)}
+    return render_cache_report(usage, list(caches.values()), datetime.now(timezone.utc))
+
+
 def parse_day(value):
     return datetime.strptime(value, "%Y-%m-%d").date()
 
@@ -606,6 +676,8 @@ def main(argv=None):
                          help="print cost, failure rate and wall time per workflow and event instead")
     reports.add_argument("--artifact-report", action="store_true",
                          help="report created artifacts, size and retention instead")
+    reports.add_argument("--cache-report", action="store_true",
+                         help="report the Actions cache as it is now instead; ignores --since and --until")
     ap.add_argument("--max-job-requests", type=int, default=500,
                     help="job requests --cost-report may spend (default %(default)s)")
     ap.add_argument("--max-artifact-requests", type=int, default=600,
@@ -631,6 +703,8 @@ def main(argv=None):
             report = cost_report(args.repo, since, until, args.max_job_requests, token)
         elif args.artifact_report:
             report = artifact_report(args.repo, since, until, args.max_artifact_requests, token)
+        elif args.cache_report:
+            report = cache_report(args.repo, token)
         else:
             jobs = fetch_jobs(args.repo, args.since, args.until, token)
             org_total = count_org_jobs(args.org, args.since, args.until, token) \

@@ -57,7 +57,8 @@ jobs:
           tags: gui-test:candidate
           cache-from: type=gha
           # The GHA cache can hit its budget and become read-only; a failed cache export must not fail the build.
-          cache-to: type=gha,mode=max,ignore-error=true
+          # Only main saves: a pull request's cache is readable by nothing else (#3117).
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,ignore-error=true' || '' }}
 
       # The image is only useful if the tools the journeys call are all
       # present and runnable. Checking that here means a broken image

@@ -796,7 +796,8 @@ jobs:
         with:
           bundle: ${{ matrix.app }}.flatpak
           manifest-path: flatpak/org.tunaos.${{ matrix.app }}.json
-          cache-key: render-lab-flatpak-${{ matrix.app }}-${{ github.sha }}
+          # No later commit could restore a cache keyed by this one (#3117).
+          cache: false
           upload-artifact: false
       - uses: actions/upload-artifact@v7.0.2
         with:
