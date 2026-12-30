@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
@@ -57,8 +57,9 @@ use crate::{
     gettext_f, hand_off, lifafa, ngettext_f,
     prelude::*,
     session::{
-        CallManager, Event, Member, MemberList, Membership, MembershipListKind, ReceiptPosition,
-        Room, TargetRoomCategory, Timeline, VirtualItem, VirtualItemKind,
+        CallManager, Event, LiveLocationManager, Member, MemberList, Membership,
+        MembershipListKind, ReceiptPosition, Room, TargetRoomCategory, Timeline, VirtualItem,
+        VirtualItemKind, format_local_time,
     },
     session_view::CallState,
     spawn, toast,
@@ -69,6 +70,36 @@ use crate::{
 const SCROLL_TIMEOUT: Duration = Duration::from_millis(500);
 /// The time to wait before considering that messages on a screen where read.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Show in `banner` until when we share our live location, if we do.
+///
+/// `is_stopping` is whether our location is no longer sent, but the room was
+/// not told yet.
+fn update_live_location_banner(
+    banner: &adw::Banner,
+    end_time: Option<SystemTime>,
+    is_stopping: bool,
+) {
+    if let Some(end_time) = end_time {
+        let title = if is_stopping {
+            // Translators: Do NOT translate the content between '{' and '}', this is a
+            // variable name.
+            gettext_f(
+                "Location not sent, but may still be shown as live until {time}",
+                &[("time", &format_local_time(end_time))],
+            )
+        } else {
+            // Translators: Do NOT translate the content between '{' and '}', this is a
+            // variable name.
+            gettext_f(
+                "Sharing live location until {time}",
+                &[("time", &format_local_time(end_time))],
+            )
+        };
+        banner.set_title(&title);
+    }
+    banner.set_revealed(end_time.is_some());
+}
 
 mod imp {
     use std::{
@@ -94,6 +125,8 @@ mod imp {
         room_title: TemplateChild<RoomHistoryTitle>,
         #[template_child]
         room_menu: TemplateChild<gtk::MenuButton>,
+        #[template_child]
+        live_location_banner: TemplateChild<adw::Banner>,
         #[template_child]
         pending_knocks_banner: TemplateChild<adw::Banner>,
         #[template_child]
@@ -158,6 +191,8 @@ mod imp {
         scroll_timeout: RefCell<Option<glib::SourceId>>,
         read_timeout: RefCell<Option<glib::SourceId>>,
         room_handler: RefCell<Option<glib::SignalHandlerId>>,
+        /// The signal of the live locations that we share.
+        live_location_handlers: RefCell<Option<(LiveLocationManager, [glib::SignalHandlerId; 2])>>,
         permissions_handlers: RefCell<Vec<glib::SignalHandlerId>>,
         membership_handler: RefCell<Option<glib::SignalHandlerId>>,
         join_rule_handler: RefCell<Option<glib::SignalHandlerId>>,
@@ -572,6 +607,12 @@ mod imp {
                 call_manager.disconnect(handler);
             }
 
+            if let Some((live_location, handlers)) = self.live_location_handlers.take() {
+                for handler in handlers {
+                    live_location.disconnect(handler);
+                }
+            }
+
             if let Some(room) = self.room() {
                 if let Some(handler) = self.room_handler.take() {
                     room.disconnect(handler);
@@ -711,6 +752,27 @@ mod imp {
                     ));
                     self.call_activity_handler
                         .replace(Some((call_manager, handler)));
+
+                    let live_location = session.live_location();
+                    let changed_handler = live_location.connect_changed(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_| {
+                            imp.update_live_location();
+                        }
+                    ));
+                    let failed_handler = live_location.connect_failed(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move || {
+                            toast!(
+                                imp.obj(),
+                                gettext("Your live location can no longer be shared")
+                            );
+                        }
+                    ));
+                    self.live_location_handlers
+                        .replace(Some((live_location, [changed_handler, failed_handler])));
                 }
 
                 let empty_handler = timeline.connect_is_empty_notify(clone!(
@@ -781,6 +843,7 @@ mod imp {
             self.update_invite_action();
             self.update_pending_knocks();
             self.update_call_ui();
+            self.update_live_location();
 
             self.message_toolbar.set_timeline(
                 self.timeline
@@ -801,6 +864,44 @@ mod imp {
             };
 
             present_call_dialog(&*self.obj(), &session, &room);
+        }
+
+        /// Update the banner about the live location that we share in the
+        /// current room.
+        fn update_live_location(&self) {
+            let share = self.room().and_then(|room| {
+                let live_location = room.session()?.live_location();
+                let end_time = live_location.end_time(room.room_id())?;
+                Some((end_time, live_location.is_stopping(room.room_id())))
+            });
+            update_live_location_banner(
+                &self.live_location_banner,
+                share.map(|(end_time, _)| end_time),
+                share.is_some_and(|(_, is_stopping)| is_stopping),
+            );
+        }
+
+        /// Stop sharing our live location in the current room.
+        #[template_callback]
+        fn stop_live_location(&self) {
+            let Some(room) = self.room() else {
+                return;
+            };
+            let Some(session) = room.session() else {
+                return;
+            };
+
+            let obj = self.obj().clone();
+            spawn!(async move {
+                if session.live_location().stop(room.room_id()).await.is_err() {
+                    toast!(
+                        obj,
+                        gettext(
+                            "Your location is no longer sent, but the room could not be told that sharing ended"
+                        )
+                    );
+                }
+            });
         }
 
         /// Update the call button and the call bar for the current room.

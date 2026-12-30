@@ -5,6 +5,7 @@ use std::{
 
 use adw::{prelude::*, subclass::prelude::*};
 use futures_util::{StreamExt, future, lock::Mutex, pin_mut};
+use geo_uri::GeoUri;
 use gettextrs::{gettext, pgettext};
 use gtk::{gdk, gio, glib, glib::clone};
 use mandelbrot_bridges::{
@@ -51,7 +52,7 @@ use crate::{
     session::{Event, Member, Room, RoomListRoomInfo, Timeline},
     spawn, spawn_tokio, toast,
     utils::{
-        Location, LocationError, TemplateCallbacks, TokioDrop,
+        Location, LocationError, LocationStream, TemplateCallbacks, TokioDrop,
         media::{
             FileInfo,
             audio_recorder::{AudioRecorder, AudioRecorderError, MAX_RECORDING_DURATION},
@@ -1255,7 +1256,7 @@ mod imp {
         /// Shows a preview of the location first and asks the user to confirm
         /// the action.
         async fn send_location(&self) {
-            let Some(_send_guard) = self.send_guard.try_lock() else {
+            let Some(send_guard) = self.send_guard.try_lock() else {
                 return;
             };
             if !self.can_compose_message() {
@@ -1279,16 +1280,27 @@ mod imp {
             // Show the dialog as loading.
             let obj = self.obj();
             let dialog = AttachmentDialog::new(&gettext("Your Location"));
+            // A live location is a state of the room, so it cannot be part of a
+            // thread.
+            let room = timeline.room();
+            if !timeline.is_thread()
+                && room.permissions().can_send_live_location()
+                && room.bridge_features().as_ref().can_send_location()
+            {
+                dialog.enable_live_location();
+            }
             let response_fut = dialog.response_future(&*obj);
             pin_mut!(response_fut);
 
             // Listen whether the user cancels before the location stream is ready.
-            let location_stream_fut = location.updates_stream();
+            let location_stream_fut = location.into_updates_stream();
             pin_mut!(location_stream_fut);
             let (mut location_stream, response_fut) =
                 match future::select(location_stream_fut, response_fut).await {
                     future::Either::Left((stream_res, response_fut)) => match stream_res {
-                        Ok(stream) => (stream, response_fut),
+                        // The linux location stream requires a tokio executor when
+                        // dropped.
+                        Ok(stream) => (TokioDrop::new(stream), response_fut),
                         Err(error) => {
                             dialog.close();
                             self.location_error_toast(error);
@@ -1316,9 +1328,6 @@ mod imp {
                         response_fut_wrapper.replace(response_fut);
                     }
                     future::Either::Right((response, _)) => {
-                        // The linux location stream requires a tokio executor when dropped.
-                        let _ = TokioDrop::new(location_stream);
-
                         if response == gtk::ResponseType::Ok {
                             break;
                         }
@@ -1331,6 +1340,22 @@ mod imp {
             let Some(geo_uri) = geo_uri_wrapper else {
                 return;
             };
+
+            if let Some((duration, description)) = dialog.live_location() {
+                // Starting a share waits for the server, which must not block
+                // the composer. The manager orders the shares of a room itself.
+                drop(send_guard);
+                self.share_live_location(
+                    &timeline,
+                    description,
+                    duration,
+                    geo_uri,
+                    location_stream,
+                )
+                .await;
+                return;
+            }
+            drop(location_stream);
 
             let geo_uri_string = geo_uri.to_string();
             let timestamp =
@@ -1365,6 +1390,37 @@ mod imp {
             }
 
             self.emit_message_sent(&timeline, result.is_ok());
+        }
+
+        /// Start sharing the live location in the room of `timeline`.
+        async fn share_live_location(
+            &self,
+            timeline: &Timeline,
+            description: Option<String>,
+            duration: Duration,
+            location: GeoUri,
+            updates: TokioDrop<LocationStream>,
+        ) {
+            let room = timeline.room();
+            let Some(session) = room.session() else {
+                return;
+            };
+
+            let result = session
+                .live_location()
+                .start(
+                    room.matrix_room().clone(),
+                    description,
+                    duration,
+                    location,
+                    updates,
+                )
+                .await;
+            if result.is_err() {
+                toast!(self.obj(), gettext("Could not share live location"));
+            }
+
+            self.emit_message_sent(timeline, result.is_ok());
         }
 
         /// Create a poll and send it.

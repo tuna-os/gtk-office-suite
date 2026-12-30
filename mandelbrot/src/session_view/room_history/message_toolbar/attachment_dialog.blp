@@ -32,6 +32,45 @@ template $AttachmentDialog: Adw.Dialog {
     content: $MediaContentViewer media {};
 
     [bottom]
+    Gtk.ListBox live_location_list {
+      visible: false;
+      selection-mode: none;
+      margin-top: 12;
+      margin-bottom: 12;
+      margin-start: 12;
+      margin-end: 12;
+
+      styles [
+        "boxed-list",
+      ]
+
+      Adw.SwitchRow live_location_row {
+        title: _("Share Live Location");
+        notify::active => $update_live_location_rows() swapped;
+      }
+
+      Adw.ComboRow duration_row {
+        title: _("Duration");
+        visible: bind live_location_row.active;
+        notify::selected => $update_live_location_rows() swapped;
+
+        model: Gtk.StringList {
+          strings [
+            _("15 minutes"),
+            _("1 hour"),
+            _("8 hours"),
+          ]
+        };
+      }
+
+      Adw.EntryRow description_row {
+        title: _("Description (optional)");
+        visible: bind live_location_row.active;
+        entry-activated => $send() swapped;
+      }
+    }
+
+    [bottom]
     Gtk.ListBox caption_list {
       visible: false;
       selection-mode: none;
