@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
@@ -57,8 +57,9 @@ use crate::{
     gettext_f, ngettext_f,
     prelude::*,
     session::{
-        CallManager, Event, MemberList, Membership, MembershipListKind, ReceiptPosition, Room,
-        TargetRoomCategory, Timeline, VirtualItem, VirtualItemKind,
+        CallManager, Event, LiveLocationManager, MemberList, Membership, MembershipListKind,
+        ReceiptPosition, Room, TargetRoomCategory, Timeline, VirtualItem, VirtualItemKind,
+        format_local_time,
     },
     session_view::CallState,
     spawn, toast,
@@ -69,6 +70,19 @@ use crate::{
 const SCROLL_TIMEOUT: Duration = Duration::from_millis(500);
 /// The time to wait before considering that messages on a screen where read.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Show in `banner` until when we share our live location, if we do.
+fn update_live_location_banner(banner: &adw::Banner, end_time: Option<SystemTime>) {
+    if let Some(end_time) = end_time {
+        banner.set_title(&gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', this is a
+            // variable name.
+            "Sharing live location until {time}",
+            &[("time", &format_local_time(end_time))],
+        ));
+    }
+    banner.set_revealed(end_time.is_some());
+}
 
 mod imp {
     use std::{
@@ -94,6 +108,8 @@ mod imp {
         room_title: TemplateChild<RoomHistoryTitle>,
         #[template_child]
         room_menu: TemplateChild<gtk::MenuButton>,
+        #[template_child]
+        live_location_banner: TemplateChild<adw::Banner>,
         #[template_child]
         pending_knocks_banner: TemplateChild<adw::Banner>,
         #[template_child]
@@ -158,6 +174,8 @@ mod imp {
         scroll_timeout: RefCell<Option<glib::SourceId>>,
         read_timeout: RefCell<Option<glib::SourceId>>,
         room_handler: RefCell<Option<glib::SignalHandlerId>>,
+        /// The signal of the live locations that we share.
+        live_location_handler: RefCell<Option<(LiveLocationManager, glib::SignalHandlerId)>>,
         permissions_handlers: RefCell<Vec<glib::SignalHandlerId>>,
         membership_handler: RefCell<Option<glib::SignalHandlerId>>,
         join_rule_handler: RefCell<Option<glib::SignalHandlerId>>,
@@ -564,6 +582,10 @@ mod imp {
                 call_manager.disconnect(handler);
             }
 
+            if let Some((live_location, handler)) = self.live_location_handler.take() {
+                live_location.disconnect(handler);
+            }
+
             if let Some(room) = self.room() {
                 if let Some(handler) = self.room_handler.take() {
                     room.disconnect(handler);
@@ -703,6 +725,17 @@ mod imp {
                     ));
                     self.call_activity_handler
                         .replace(Some((call_manager, handler)));
+
+                    let live_location = session.live_location();
+                    let handler = live_location.connect_changed(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_| {
+                            imp.update_live_location();
+                        }
+                    ));
+                    self.live_location_handler
+                        .replace(Some((live_location, handler)));
                 }
 
                 let empty_handler = timeline.connect_is_empty_notify(clone!(
@@ -773,6 +806,7 @@ mod imp {
             self.update_invite_action();
             self.update_pending_knocks();
             self.update_call_ui();
+            self.update_live_location();
 
             self.message_toolbar.set_timeline(
                 self.timeline
@@ -793,6 +827,33 @@ mod imp {
             };
 
             present_call_dialog(&*self.obj(), &session, &room);
+        }
+
+        /// Update the banner about the live location that we share in the
+        /// current room.
+        fn update_live_location(&self) {
+            let end_time = self
+                .room()
+                .and_then(|room| room.session()?.live_location().end_time(room.room_id()));
+            update_live_location_banner(&self.live_location_banner, end_time);
+        }
+
+        /// Stop sharing our live location in the current room.
+        #[template_callback]
+        fn stop_live_location(&self) {
+            let Some(room) = self.room() else {
+                return;
+            };
+            let Some(session) = room.session() else {
+                return;
+            };
+
+            let obj = self.obj().clone();
+            spawn!(async move {
+                if session.live_location().stop(room.room_id()).await.is_err() {
+                    toast!(obj, gettext("Could not stop sharing live location"));
+                }
+            });
         }
 
         /// Update the call button and the call bar for the current room.

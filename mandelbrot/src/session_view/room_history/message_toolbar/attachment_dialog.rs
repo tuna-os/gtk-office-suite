@@ -1,3 +1,5 @@
+use std::time::{Duration, SystemTime};
+
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, gio, glib, glib::clone};
@@ -5,9 +7,19 @@ use mandelbrot_bridges::gate::CaptionLimit;
 
 use crate::{
     components::MediaContentViewer,
+    gettext_f,
+    session::format_local_time,
     spawn,
     utils::{OneshotNotifier, media::document::PreviewSource},
 };
+
+/// How long a live location can be shared, in the order of the choices of the
+/// `duration_row`.
+const LIVE_LOCATION_DURATIONS: [Duration; 3] = [
+    Duration::from_mins(15),
+    Duration::from_hours(1),
+    Duration::from_hours(8),
+];
 
 mod imp {
     use std::cell::OnceCell;
@@ -36,6 +48,15 @@ mod imp {
         /// Whether to send the preview of a document.
         #[template_child]
         pub(super) include_preview_row: TemplateChild<adw::SwitchRow>,
+        /// The options to share a live location.
+        #[template_child]
+        pub(super) live_location_list: TemplateChild<gtk::ListBox>,
+        #[template_child]
+        pub(super) live_location_row: TemplateChild<adw::SwitchRow>,
+        #[template_child]
+        pub(super) duration_row: TemplateChild<adw::ComboRow>,
+        #[template_child]
+        pub(super) description_row: TemplateChild<adw::EntryRow>,
         notifier: OnceCell<OneshotNotifier<Option<()>>>,
     }
 
@@ -142,7 +163,28 @@ mod imp {
         /// Set the location to preview.
         pub(super) fn set_location(&self, geo_uri: &geo_uri::GeoUri) {
             self.media.view_location(geo_uri);
+            self.update_live_location_rows();
             self.set_loading(false);
+        }
+
+        /// The duration chosen to share the live location.
+        pub(super) fn duration(&self) -> Duration {
+            LIVE_LOCATION_DURATIONS
+                .get(self.duration_row.selected() as usize)
+                .copied()
+                .unwrap_or(LIVE_LOCATION_DURATIONS[0])
+        }
+
+        /// Show when the live location would stop being shared.
+        #[template_callback]
+        fn update_live_location_rows(&self) {
+            let end_time = format_local_time(SystemTime::now() + self.duration());
+            self.duration_row.set_subtitle(&gettext_f(
+                // Translators: Do NOT translate the content between '{' and '}', this is a
+                // variable name.
+                "Ends at {time}",
+                &[("time", &end_time)],
+            ));
         }
 
         /// Emit the signal that the user wants to send the attachment.
@@ -247,6 +289,31 @@ impl AttachmentDialog {
         self.imp().set_location(geo_uri);
     }
 
+    /// Offer to share the live location instead of the current one.
+    pub(crate) fn enable_live_location(&self) {
+        let imp = self.imp();
+        imp.live_location_list.set_visible(true);
+        // Leave some room for the map.
+        self.set_content_height(560);
+    }
+
+    /// The duration and description of the live location, if the user wants to
+    /// share it.
+    pub(crate) fn live_location(&self) -> Option<(Duration, Option<String>)> {
+        let imp = self.imp();
+        // Do not use `is_visible()`, it depends on the ancestors and this is
+        // called when the dialog is closed.
+        if !imp.live_location_list.get_visible() || !imp.live_location_row.is_active() {
+            return None;
+        }
+
+        let text = imp.description_row.text();
+        let description = text.trim();
+        let description = (!description.is_empty()).then(|| description.to_owned());
+
+        Some((imp.duration(), description))
+    }
+
     /// Present the dialog and wait for the user to select a response.
     ///
     /// The response is [`gtk::ResponseType::Ok`] if the user clicked on send,
@@ -303,6 +370,38 @@ mod tests {
 
         imp.include_preview_row.set_active(false);
         assert!(!dialog.includes_document_preview());
+    }
+
+    #[gtk::test]
+    fn live_location_has_a_finite_duration() {
+        adw::init().unwrap();
+        let resource = gio::Resource::load(format!("{BUILD_DIR}/src/ui-resources.gresource"))
+            .expect("Could not load gresource file");
+        gio::resources_register(&resource);
+
+        let dialog = AttachmentDialog::new("Your Location");
+        let imp = dialog.imp();
+        assert!(!imp.live_location_list.get_visible());
+        assert_eq!(dialog.live_location(), None);
+
+        dialog.enable_live_location();
+        assert!(imp.live_location_list.get_visible());
+        // It is off by default.
+        assert_eq!(dialog.live_location(), None);
+
+        imp.live_location_row.set_active(true);
+        let choices = imp.duration_row.model().unwrap().n_items();
+        assert_eq!(choices as usize, LIVE_LOCATION_DURATIONS.len());
+        for (index, duration) in (0..).zip(LIVE_LOCATION_DURATIONS) {
+            imp.duration_row.set_selected(index);
+            assert_eq!(dialog.live_location(), Some((duration, None)));
+            let subtitle = imp.duration_row.subtitle().unwrap();
+            assert!(subtitle.starts_with("Ends at "), "{subtitle}");
+        }
+
+        imp.description_row.set_text(" Walk ");
+        let (_, description) = dialog.live_location().unwrap();
+        assert_eq!(description.as_deref(), Some("Walk"));
     }
 
     #[gtk::test]

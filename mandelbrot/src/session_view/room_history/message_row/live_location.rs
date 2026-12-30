@@ -122,12 +122,28 @@ pub(super) mod test_helpers {
     #[derive(Clone, Default)]
     pub(in super::super) struct MockHomeserver {
         update: Arc<Mutex<JsonValue>>,
+        /// The paths and bodies of the events that were sent.
+        sent: Arc<Mutex<Vec<(String, JsonValue)>>>,
     }
 
     impl MockHomeserver {
-        fn respond(&self, target: &str) -> (u16, JsonValue) {
+        /// The paths and bodies of the events that were sent, in order.
+        pub(in super::super) fn sent(&self) -> Vec<(String, JsonValue)> {
+            self.sent.lock().unwrap().clone()
+        }
+
+        fn respond(&self, method: &str, target: &str, body: &[u8]) -> (u16, JsonValue) {
             let url = url::Url::parse(&format!("http://localhost{target}")).unwrap();
             let path = url.path();
+
+            if method == "PUT" {
+                let mut sent = self.sent.lock().unwrap();
+                sent.push((
+                    path.to_owned(),
+                    serde_json::from_slice(body).unwrap_or_default(),
+                ));
+                return (200, json!({ "event_id": format!("$sent{}", sent.len()) }));
+            }
 
             if path == "/_matrix/client/versions" {
                 return (200, json!({ "versions": ["v1.11"] }));
@@ -201,10 +217,10 @@ pub(super) mod test_helpers {
                 while let Ok((mut stream, _)) = listener.accept().await {
                     let hs = self.clone();
                     tokio::spawn(async move {
-                        let Some(target) = read_request_target(&mut stream).await else {
+                        let Some((method, target, body)) = read_request(&mut stream).await else {
                             return;
                         };
-                        let (status, body) = hs.respond(&target);
+                        let (status, body) = hs.respond(&method, &target, &body);
                         let body = body.to_string();
                         let response = format!(
                             "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\n\
@@ -220,7 +236,8 @@ pub(super) mod test_helpers {
         }
     }
 
-    async fn read_request_target(stream: &mut TcpStream) -> Option<String> {
+    /// Read the method, target and body of a request.
+    async fn read_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
         let mut request = Vec::new();
         loop {
             let mut buf = [0; 4096];
@@ -239,7 +256,10 @@ pub(super) mod test_helpers {
                 .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok())
                 .unwrap_or(0);
             if request.len() >= head_len + 4 + body_len {
-                return head.split_whitespace().nth(1).map(ToOwned::to_owned);
+                let mut words = head.split_whitespace();
+                let method = words.next()?.to_owned();
+                let target = words.next()?.to_owned();
+                return Some((method, target, request.split_off(head_len + 4)));
             }
         }
     }
