@@ -33,20 +33,68 @@ pub fn escape_text(text: &str) -> String {
         .replace('\n', "<br>")
 }
 
-/// The text of a shortcode as found in HTML.
-fn unescape_html(text: &str) -> String {
-    text.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&")
+/// Give the emoji of `packs` the shortcodes to type them with: each one stands
+/// for its own image, and is left as typed by Markdown.
+///
+/// A name that needs no change goes to the first pack that has it. The other
+/// images are renamed, with a number if the name is taken.
+pub(crate) fn name_emoji(packs: &mut [OfferedPack]) {
+    let mut taken = HashMap::new();
+    for image in packs.iter().flat_map(|pack| &pack.images) {
+        if typable_shortcode(&image.shortcode) == image.shortcode {
+            taken
+                .entry(image.shortcode.clone())
+                .or_insert_with(|| image.url.clone());
+        }
+    }
+
+    for image in packs.iter_mut().flat_map(|pack| &mut pack.images) {
+        let base = typable_shortcode(&image.shortcode);
+        let mut name = base.clone();
+        let mut number = 1;
+        while taken.get(&name).is_some_and(|url| *url != image.url) {
+            number += 1;
+            name = format!("{base}-{number}");
+        }
+        taken.insert(name.clone(), image.url.clone());
+        image.shortcode = name;
+    }
+}
+
+/// `name` without what would keep it from being found in a message: whitespace,
+/// colons, and Markdown or HTML syntax.
+///
+/// Letters, digits, `+` and `-` are kept. An `_` only stays between letters or
+/// digits, where it is not emphasis.
+fn typable_shortcode(name: &str) -> String {
+    let mut shortcode = String::with_capacity(name.len());
+    let mut separated = false;
+    for c in name.chars() {
+        if c.is_alphanumeric() || c == '+' || c == '-' {
+            if separated && c.is_alphanumeric() && shortcode.ends_with(char::is_alphanumeric) {
+                shortcode.push('_');
+            }
+            separated = false;
+            shortcode.push(c);
+        } else {
+            separated = true;
+        }
+    }
+
+    // `:-:` would be the syntax of a table.
+    if shortcode.contains(char::is_alphanumeric) {
+        shortcode
+    } else {
+        "emoji".to_owned()
+    }
 }
 
 /// The formatted body of a message with custom emoji.
 ///
 /// `html` is the formatted body that the message has without them, if any,
-/// else it is made from the typed `text`. When a shortcode is in several packs,
-/// the first one wins.
+/// else it is made from the typed `text`. The `packs` are those of
+/// [`offered_packs`](crate::image_pack::offered_packs), whose shortcodes it has
+/// made typable and unique.
 ///
 /// Shortcodes in code, in tags, in addresses and in mentions are left as they
 /// are.
@@ -60,9 +108,7 @@ pub fn insert_custom_emoji(
 ) -> Option<String> {
     let mut emoji = HashMap::new();
     for image in packs.iter().flat_map(|pack| &pack.images) {
-        if !image.shortcode.is_empty() {
-            emoji.entry(image.shortcode.as_str()).or_insert(&image.url);
-        }
+        emoji.entry(image.shortcode.as_str()).or_insert(&image.url);
     }
 
     let escaped;
@@ -171,11 +217,10 @@ fn replace_in_word(result: &mut String, word: &str, emoji: &HashMap<&str, &Owned
         let Some((name, following)) = after.split_once(':') else {
             break;
         };
-        let shortcode = unescape_html(name);
 
-        if let Some(url) = emoji.get(shortcode.as_str()) {
+        if let Some(url) = emoji.get(name) {
             let url = escape_html(url.as_str());
-            let shortcode = escape_html(&shortcode);
+            let shortcode = escape_html(name);
             result.push_str(before);
             let _ = write!(
                 result,
@@ -202,26 +247,27 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::image_pack::offered_packs;
+    use crate::image_pack::{ROOM_PACK_TYPES, RoomPackEvent, offered_packs};
+
+    /// A pack event of a room, with the given images.
+    fn room_pack(images: &serde_json::Value) -> RoomPackEvent {
+        RoomPackEvent {
+            room_id: "!here:example.org".try_into().unwrap(),
+            event_type: ROOM_PACK_TYPES[0].to_owned(),
+            state_key: String::new(),
+            content: json!({ "images": images }),
+        }
+    }
 
     fn packs() -> Vec<OfferedPack> {
         let user = json!({ "images": {
             "cat": { "url": "mxc://example.org/cat" },
-            "a&b": { "url": "mxc://example.org/ab" },
-            "q\"<": { "url": "mxc://example.org/q" },
         }});
-        let mut packs = offered_packs(&PackUsage::Emoticon, Some(&user), vec![], vec![]);
-        let other = json!({ "images": {
+        let room = room_pack(&json!({
             "cat": { "url": "mxc://example.org/other-cat" },
             "dog": { "url": "mxc://example.org/dog" },
-        }});
-        packs.extend(offered_packs(
-            &PackUsage::Emoticon,
-            Some(&other),
-            vec![],
-            vec![],
-        ));
-        packs
+        }));
+        offered_packs(&PackUsage::Emoticon, Some(&user), vec![room], vec![])
     }
 
     fn img(url: &str, shortcode: &str) -> String {
@@ -239,6 +285,81 @@ mod tests {
 
     fn plain(text: &str) -> Option<String> {
         insert_custom_emoji(None, text, &packs())
+    }
+
+    /// Every offered emoji is sent as its own image, however it is named.
+    #[test]
+    fn each_offered_emoji_is_sent_as_itself() {
+        let names = [
+            "cat",
+            "_cat_",
+            "__b__",
+            "a*b*c",
+            "~~x~~",
+            "`y`",
+            "<b>",
+            "a\\_b",
+            "-_d_-",
+            "e_-_f",
+            "my cat",
+            "a:b",
+            "no\u{a0}break",
+            "a&b",
+            "q\"<",
+            "h~i",
+            "://",
+            "+1",
+            "-1",
+            "-",
+            "",
+            "party_cat",
+            "cat-2",
+        ];
+        let images: serde_json::Map<_, _> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let url = format!("mxc://example.org/{i}");
+                ((*name).to_owned(), json!({ "url": url }))
+            })
+            .collect();
+        let user = json!({ "images": images });
+        // The room's pack has the same names, for other images.
+        let room = room_pack(&json!({
+            "cat": { "url": "mxc://example.org/room-cat" },
+            "my cat": { "url": "mxc://example.org/room-my-cat" },
+        }));
+        let packs = offered_packs(&PackUsage::Emoticon, Some(&user), vec![room], vec![]);
+
+        let offered: Vec<_> = packs.iter().flat_map(|pack| &pack.images).collect();
+        assert_eq!(offered.len(), names.len() + 2);
+        for image in &offered {
+            let emoji = format!(":{}:", image.shortcode);
+            let src = format!("src=\"{}\"", image.url);
+            // Alone, and repeated in other text.
+            for (text, count) in [(emoji.clone(), 1), (format!("{emoji} x {emoji}"), 2)] {
+                let html = FormattedBody::markdown(&text).map(|f| f.body);
+                for source in [html.as_deref(), None] {
+                    let sent = insert_custom_emoji(source, &text, &packs);
+                    let sent = sent.unwrap_or_else(|| panic!("{text} is not sent"));
+                    assert_eq!(sent.matches(&src).count(), count, "{text}: {sent}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn names_emoji_so_that_they_can_be_typed() {
+        let user = json!({ "images": {
+            "_cat_": { "url": "mxc://example.org/1" },
+            "cat": { "url": "mxc://example.org/2" },
+            "my cat": { "url": "mxc://example.org/3" },
+            "party_cat": { "url": "mxc://example.org/4" },
+        }});
+        let packs = offered_packs(&PackUsage::Emoticon, Some(&user), vec![], vec![]);
+        let shortcodes: Vec<_> = packs[0].images.iter().map(|i| &i.shortcode).collect();
+        // A name that needs no change is not taken by one that does.
+        assert_eq!(shortcodes, ["cat-2", "cat", "my_cat", "party_cat"]);
     }
 
     #[test]
@@ -276,10 +397,15 @@ mod tests {
             plain("<b>\"x\" & y</b>\n:cat:"),
             Some(format!("&lt;b&gt;&quot;x&quot; &amp; y&lt;/b&gt;<br>{cat}"))
         );
-        let ab = img("ab", "a&amp;b");
-        assert_eq!(plain(":a&b:"), Some(ab.clone()));
-        assert_eq!(markdown("*x* :a&b:"), Some(format!("<em>x</em> {ab}")));
-        assert_eq!(plain(":q\"<:"), Some(img("q", "q&quot;&lt;")));
+        assert_eq!(markdown("*x* :cat:"), Some(format!("<em>x</em> {cat}")));
+
+        // Packs drop such a URL, but it must not end the attribute.
+        let mut packs = packs();
+        packs[0].images[0].url = "mxc://example.org/a\"&<".into();
+        assert_eq!(
+            insert_custom_emoji(None, ":cat:", &packs),
+            Some(img("a&quot;&amp;&lt;", "cat"))
+        );
     }
 
     #[test]

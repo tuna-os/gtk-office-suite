@@ -273,6 +273,7 @@ pub fn html_formatting(html: &str) -> BTreeSet<&'static str> {
             "table" => "table",
             "details" => "details_summary",
             "a" => matrix_to_link(attrs),
+            "img" if attrs.contains("data-mx-emoticon") => "custom_emoji",
             "span" if attrs.contains("data-mx-spoiler") => "spoiler",
             _ => continue,
         };
@@ -842,6 +843,18 @@ mod tests {
         let none: Option<&RoomFeatures> = None;
         assert!(none.can_send_state("m.room.name"));
         assert!(none.can_member_action("kick"));
+    }
+
+    #[test]
+    fn custom_emoji_are_formatting() {
+        let emoji = r#"a <img data-mx-emoticon src="mxc://example.org/a" alt=":a:">"#;
+        assert_eq!(html_formatting(emoji), BTreeSet::from(["custom_emoji"]));
+        // Other images are not.
+        assert!(html_formatting(r#"<img src="mxc://example.org/a">"#).is_empty());
+
+        let f: RoomFeatures =
+            serde_json::from_value(json!({ "formatting": { "bold": 2 } })).unwrap();
+        assert_eq!(Some(&f).unsupported_formatting(emoji), ["custom_emoji"]);
     }
 
     #[test]

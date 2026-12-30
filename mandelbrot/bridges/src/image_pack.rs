@@ -21,6 +21,8 @@ use ruma::{
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use crate::custom_emoji::name_emoji;
+
 /// State event types of a room's packs; the state key identifies the pack.
 pub const ROOM_PACK_TYPES: [&str; 2] = ["m.room.image_pack", "im.ponies.room_emotes"];
 /// Account data type of the user's own pack (never made it into the spec).
@@ -131,6 +133,9 @@ pub struct OfferedPack {
 /// A pack is identified by its room and state key, so it is listed once, and
 /// the stable event type wins over the `im.ponies` one, even if it was
 /// emptied or redacted.
+///
+/// Custom emoji get shortcodes that are typable and unique, which may differ
+/// from the names in their packs.
 pub fn offered_packs(
     usage: &PackUsage,
     user: Option<&Value>,
@@ -154,6 +159,10 @@ pub fn offered_packs(
                 packs.extend(offered_pack(usage, Some(event.room_id), &event.content));
             }
         }
+    }
+
+    if *usage == PackUsage::Emoticon {
+        name_emoji(&mut packs);
     }
 
     packs
