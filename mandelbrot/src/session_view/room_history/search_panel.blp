@@ -46,7 +46,9 @@ template $RoomHistorySearchPanel: Adw.Bin {
       }
 
       Gtk.Label {
-        label: _("Only messages received on this device since Mandelbrot was started are searched, so older ones may be missing.");
+        label: _(
+          "Only messages received on this device since Mandelbrot was started are searched, so older ones may be missing. Words are found by how they start: text inside a word is not, including in languages written without spaces."
+        );
         wrap: true;
         xalign: 0;
         margin-start: 12;
@@ -105,6 +107,16 @@ template $RoomHistorySearchPanel: Adw.Bin {
           child: Adw.StatusPage {
             icon-name: "error-symbolic";
             title: _("Could Not Search Messages");
+
+            child: Gtk.Button {
+              label: _("Try Again");
+              halign: center;
+              clicked => $load_more() swapped;
+
+              styles [
+                "pill",
+              ]
+            };
 
             styles [
               "compact",

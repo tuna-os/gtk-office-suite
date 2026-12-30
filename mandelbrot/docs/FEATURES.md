@@ -149,6 +149,12 @@ one opens it in context, or in its thread. It works in encrypted rooms too.
 Only messages received on this device since Mandelbrot was started are
 searched, so older ones may be missing. The server's search is not used.
 
+Words are matched by how they start, whatever their case: `meet` finds
+"meetings", but `eet` does not. A language written without spaces, such as
+Chinese or Japanese, is therefore only searched from the start of a sentence or
+after punctuation. A run of 40 bytes or more without a space or punctuation,
+which is about 13 Chinese or Japanese characters, is not indexed at all.
+
 ## Spaces
 
 * **Space switcher**: once you have joined a space, a rail on the left of the

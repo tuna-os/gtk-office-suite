@@ -1,6 +1,6 @@
 //! Search in the messages of a room, in the index that the SDK keeps of them.
 
-use std::{collections::HashSet, pin::Pin};
+use std::{collections::HashSet, pin::Pin, sync::LazyLock};
 
 use futures_util::{Stream, StreamExt};
 use matrix_sdk::{Room as MatrixRoom, message_search::SearchResult};
@@ -39,25 +39,52 @@ pub(crate) struct SearchHit {
     pub(crate) snippet: Option<String>,
 }
 
+/// The length in bytes from which the index leaves a word out.
+const INDEXED_WORD_LIMIT: usize = 40;
+
+/// The letter or digit that sorts after all the others, to end the range of
+/// the words that start the same way.
+static LAST_WORD_CHAR: LazyLock<char> = LazyLock::new(|| {
+    (char::MIN..=char::MAX)
+        .rev()
+        .find(|c| c.is_alphanumeric())
+        .expect("there are letters")
+});
+
 /// The words of what the user typed, as the index splits text.
+///
+/// Their case is left to the index, which does not lowercase like
+/// [`str::to_lowercase()`].
 fn words(input: &str) -> Vec<String> {
     input
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
+        .map(ToOwned::to_owned)
         .collect()
 }
 
-/// The query for the index that finds the messages with all the given words.
+/// The query for the index that finds the messages with words that start with
+/// each of the given words, or `None` if the index cannot have them.
 ///
-/// The words have no punctuation and are lowercase, so none of them is taken
-/// for an operator.
-fn index_query(words: &[String]) -> String {
-    words
+/// A range or a quoted word is never taken for an operator.
+fn index_query(words: &[String]) -> Option<String> {
+    let last = *LAST_WORD_CHAR;
+
+    let clauses = words
         .iter()
-        .map(|word| format!("+{word}"))
-        .collect::<Vec<_>>()
-        .join(" ")
+        .map(|word| {
+            if word.len() >= INDEXED_WORD_LIMIT {
+                None
+            } else if word.len() + last.len_utf8() >= INDEXED_WORD_LIMIT {
+                // The end of the range would be too long for the index.
+                Some(format!("+body:\"{word}\""))
+            } else {
+                Some(format!("+body:[{word} TO {word}{last}]"))
+            }
+        })
+        .collect::<Option<Vec<_>>>()?;
+
+    Some(clauses.join(" "))
 }
 
 /// Whether the given input has something to search.
@@ -65,8 +92,17 @@ pub(crate) fn is_search_query(input: &str) -> bool {
     !words(input).is_empty()
 }
 
-/// The part of `text` around the first of the `words` that is in it, on a
-/// single line.
+/// The characters of `text`, to compare them whatever their case.
+///
+/// There is one for each character of the text, to keep the positions.
+fn fold_case(text: &[char]) -> Vec<char> {
+    text.iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect()
+}
+
+/// The part of `text` around the first word that starts with one of the
+/// `words`, on a single line.
 fn snippet(text: &str, words: &[String]) -> String {
     let chars: Vec<char> = text
         .split_whitespace()
@@ -74,19 +110,19 @@ fn snippet(text: &str, words: &[String]) -> String {
         .join(" ")
         .chars()
         .collect();
-    // One character for each one of the text, to keep the positions.
-    let lower: Vec<char> = chars
-        .iter()
-        .map(|c| c.to_lowercase().next().unwrap_or(*c))
-        .collect();
+    let folded = fold_case(&chars);
 
     let found = words
         .iter()
         .filter_map(|word| {
-            let word: Vec<char> = word.chars().collect();
-            lower
+            let word = fold_case(&word.chars().collect::<Vec<_>>());
+            folded
                 .windows(word.len().max(1))
-                .position(|window| window == word)
+                .enumerate()
+                .find(|(position, window)| {
+                    *window == word && (*position == 0 || !folded[position - 1].is_alphanumeric())
+                })
+                .map(|(position, _)| position)
         })
         .min()
         .unwrap_or_default();
@@ -151,12 +187,22 @@ impl SearchView {
 
 type Pages = Pin<Box<dyn Stream<Item = Result<SearchResult, String>> + Send>>;
 
+/// The pages of results of the index for the given query.
+fn pages(room: &MatrixRoom, query: &str) -> Pages {
+    let pages = room
+        .search_messages(query.to_owned())
+        .map(|page| page.map_err(|error| error.to_string()));
+    Box::pin(pages)
+}
+
 /// A search in the messages of one room, newest first.
 ///
 /// Only the messages that were received since the app started are indexed.
 pub(crate) struct MessageSearch {
     room: MatrixRoom,
     words: Vec<String>,
+    /// The query for the index.
+    query: String,
     pages: Pages,
     /// The number of results of the index that were read.
     read: usize,
@@ -174,18 +220,25 @@ impl MessageSearch {
             return None;
         }
 
-        let pages = room
-            .search_messages(index_query(&words))
-            .map(|page| page.map_err(|error| error.to_string()));
+        let query = index_query(&words)?;
 
         Some(Self {
+            pages: pages(&room, &query),
             room,
             words,
-            pages: Box::pin(pages),
+            query,
             read: 0,
             returned: HashSet::new(),
             has_more: true,
         })
+    }
+
+    /// Make the next page of results fail.
+    #[cfg(test)]
+    pub(crate) fn fail_next_page(&mut self) {
+        let failure = async { Err("failed on purpose".to_owned()) };
+        self.pages = Box::pin(futures_util::stream::once(failure));
+        self.has_more = true;
     }
 
     /// Whether there might be more results.
@@ -195,7 +248,8 @@ impl MessageSearch {
 
     /// The next results. It is only empty if there are none left.
     ///
-    /// Messages that cannot be loaded, or were removed, are skipped.
+    /// Messages that cannot be loaded, or were removed, are skipped. After an
+    /// error, the next call tries again.
     ///
     /// This must run in the tokio runtime.
     pub(crate) async fn next_page(&mut self) -> Result<Vec<SearchHit>, String> {
@@ -206,7 +260,12 @@ impl MessageSearch {
                 self.has_more = false;
                 break;
             };
-            let page = page.inspect_err(|_| self.has_more = false)?;
+            let page = page.inspect_err(|_| {
+                // The stream ends with an error. The results that were
+                // returned are skipped by the new one.
+                self.pages = pages(&self.room, &self.query);
+                self.read = 0;
+            })?;
             self.read += page.events.len();
             self.has_more = self.read < page.total_count;
 
@@ -347,11 +406,19 @@ mod tests {
     #[test]
     fn the_query_has_no_syntax_of_the_index() {
         let query = |input| index_query(&words(input));
+        let last = *LAST_WORD_CHAR;
 
-        assert_eq!(query("Hello  World"), "+hello +world");
         // Would be errors, or search something else.
-        assert_eq!(query("\"at 12:30\" (AND -x"), "+at +12 +30 +and +x");
+        assert_eq!(
+            query("\"12:30\" (AND").unwrap(),
+            format!("+body:[12 TO 12{last}] +body:[30 TO 30{last}] +body:[AND TO AND{last}]")
+        );
         assert!(!is_search_query(" :\" *"));
+
+        // The index does not keep very long words.
+        let long = "x".repeat(INDEXED_WORD_LIMIT - 1);
+        assert_eq!(query(&long), Some(format!("+body:\"{long}\"")));
+        assert_eq!(query(&format!("a {long}x")), None);
     }
 
     #[test]
@@ -359,6 +426,13 @@ mod tests {
         let found = ["needle".to_owned()];
 
         assert_eq!(snippet("a\nNeedle  here", &found), "a Needle here");
+        // The start of a word, whatever its case.
+        let text = format!("pineneedle {} Needles", "a".repeat(300));
+        assert!(snippet(&text, &found).ends_with("Needles"));
+        for word in ["ΟΔΟΣ", "İstanbul"] {
+            let text = format!("{} {word}", "a".repeat(300));
+            assert!(snippet(&text, &[word.to_owned()]).ends_with(word));
+        }
 
         let text = format!("{} NEEDLE {}", "a".repeat(300), "b".repeat(300));
         let snippet = snippet(&text, &found);

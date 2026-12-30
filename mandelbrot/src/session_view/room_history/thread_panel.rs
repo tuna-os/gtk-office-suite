@@ -35,6 +35,8 @@ mod imp {
     #[properties(wrapper_type = super::ThreadPanel)]
     pub struct ThreadPanel {
         #[template_child]
+        error_banner: TemplateChild<adw::Banner>,
+        #[template_child]
         stack: TemplateChild<gtk::Stack>,
         #[template_child]
         follow_button: TemplateChild<gtk::ToggleButton>,
@@ -111,6 +113,10 @@ mod imp {
                     obj.imp().scroll_to_event(&event_key);
                 },
             );
+
+            klass.install_action("room-history.retry-thread", None, |obj, _, _| {
+                obj.imp().retry();
+            });
 
             klass.install_action("room-history.edit-latest-message", None, |obj, _, _| {
                 obj.imp().edit_latest_message();
@@ -308,14 +314,18 @@ mod imp {
         /// Update the visible page for the current state.
         fn update_view(&self) {
             let Some(timeline) = self.timeline.obj() else {
+                self.error_banner.set_revealed(false);
                 self.stack.set_visible_child_name("loading");
                 return;
             };
 
-            let visible_child_name = if timeline.is_empty() {
-                "loading"
-            } else {
-                "content"
+            let has_failed = timeline.state() == LoadingState::Error;
+            self.error_banner.set_revealed(has_failed);
+
+            let visible_child_name = match (timeline.is_empty(), has_failed) {
+                (false, _) => "content",
+                (true, false) => "loading",
+                (true, true) => "error",
             };
             self.stack.set_visible_child_name(visible_child_name);
         }
@@ -394,6 +404,33 @@ mod imp {
                 return;
             }
 
+            self.load_more_events(timeline);
+        }
+
+        /// Try again to load the thread, after a failure.
+        fn retry(&self) {
+            let Some(timeline) = self.timeline.obj() else {
+                return;
+            };
+            if timeline.state() != LoadingState::Error {
+                return;
+            }
+
+            // Without events, the timeline itself might have failed to load.
+            if timeline.is_empty()
+                && let Some(root_id) = timeline.thread_root_id()
+            {
+                let event_to_show = self.event_to_show.take();
+                self.set_timeline(Some(Timeline::with_thread_root(&timeline.room(), &root_id)));
+                self.event_to_show.replace(event_to_show);
+            } else {
+                self.load_more_events(timeline);
+            }
+        }
+
+        /// Load events at the start of the given timeline, as long as more are
+        /// needed.
+        fn load_more_events(&self, timeline: Timeline) {
             spawn!(clone!(
                 #[weak(rename_to = imp)]
                 self,

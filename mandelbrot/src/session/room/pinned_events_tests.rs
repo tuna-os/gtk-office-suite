@@ -265,6 +265,11 @@ impl Server {
         self.0.lock().unwrap().are_relations_failing = true;
     }
 
+    /// Make the requests for the events of a thread succeed again.
+    pub(crate) fn recover_relations(&self) {
+        self.0.lock().unwrap().are_relations_failing = false;
+    }
+
     /// The number of requests for the events of a thread.
     pub(crate) fn relations_requests(&self) -> u32 {
         self.0.lock().unwrap().relations_requests

@@ -31,7 +31,7 @@ mod imp {
         #[template_child]
         pub(super) list: TemplateChild<gtk::ListBox>,
         #[template_child]
-        more_button: TemplateChild<gtk::Button>,
+        pub(super) more_button: TemplateChild<gtk::Button>,
         /// The ancestor room history of this panel.
         #[property(get, set = Self::set_room_history, nullable)]
         room_history: glib::WeakRef<RoomHistory>,
@@ -40,11 +40,11 @@ mod imp {
         /// The messages of the rows of the list.
         pub(super) hits: RefCell<Vec<SearchHit>>,
         /// The current search, `None` while a page of it is loading.
-        search: RefCell<Option<MessageSearch>>,
+        pub(super) search: RefCell<Option<MessageSearch>>,
         /// The number of the current search, to ignore late replies to the
         /// previous ones.
         generation: Cell<u64>,
-        status: Cell<SearchStatus>,
+        pub(super) status: Cell<SearchStatus>,
     }
 
     impl std::fmt::Debug for SearchPanel {
@@ -185,6 +185,12 @@ mod imp {
                 !self.hits.borrow().is_empty(),
             );
             self.stack.set_visible_child_name(view.page_name());
+            self.more_button
+                .set_label(&if self.status.get() == SearchStatus::Failed {
+                    gettext("Try Again")
+                } else {
+                    gettext("Load More")
+                });
             self.more_button.set_visible(
                 self.search
                     .borrow()
@@ -195,7 +201,9 @@ mod imp {
 
         #[template_callback]
         fn edge_reached(&self, position: gtk::PositionType) {
-            if position == gtk::PositionType::Bottom {
+            // A failed loading changes the layout, which must not start it
+            // again.
+            if position == gtk::PositionType::Bottom && self.status.get() != SearchStatus::Failed {
                 self.load_more();
             }
         }
@@ -342,6 +350,10 @@ mod tests {
         server.receive_event("$noon", &text("the xylophonist arrives at noon"));
         server.receive_event("$unrelated", &text("something else"));
         server.receive_event("$first-draft", &text("a tuba"));
+        server.receive_event("$greek", &text("ΟΔΟΣ closed"));
+        server.receive_event("$turkish", &text("İstanbul trip"));
+        server.receive_event("$plural", &text("two meetings"));
+        server.receive_event("$operators", &text("not to be, and in or out"));
         server.receive_event(
             "$edit",
             &json!({
@@ -479,6 +491,59 @@ mod tests {
     }
 
     #[gtk::test]
+    async fn words_are_found_as_typed_and_by_how_they_start() {
+        let (_server, _session, history) = history_with_messages().await;
+
+        search_for(&history, "ΟΔΟΣ", event_id!("$greek")).await;
+        search_for(&history, "İstanbul", event_id!("$turkish")).await;
+        search_for(&history, "Meet", event_id!("$plural")).await;
+        search_for(&history, "NOT TO AND IN OR", event_id!("$operators")).await;
+        // Too long to be completed, so it is searched as a whole word.
+        let long = "x".repeat(38);
+        let panel = search_for(&history, "meetings", event_id!("$plural")).await;
+        for text in [long, format!("meetings {}", "x".repeat(60))] {
+            panel.imp().entry.set_text(&text);
+            panel.imp().search();
+            wait_until("nothing is found", || view(&panel) == "empty").await;
+        }
+    }
+
+    #[gtk::test]
+    async fn a_failed_page_of_results_can_be_loaded_again() {
+        let (_server, _session, history) = history_with_messages().await;
+        let panel = search_for(&history, "xylophonist", event_id!("$noon")).await;
+
+        panel
+            .imp()
+            .search
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .fail_next_page();
+        panel.imp().load_more();
+        wait_until("the page failed", || {
+            panel.imp().status.get() == SearchStatus::Failed
+        })
+        .await;
+
+        // The results stay, and there is a button to try again.
+        assert_eq!(listed(&panel), ["$noon"]);
+        assert!(panel.imp().more_button.is_visible());
+        assert_eq!(
+            panel.imp().more_button.label().as_deref(),
+            Some("Try Again")
+        );
+
+        panel.imp().more_button.emit_clicked();
+        wait_until("the page is loaded", || {
+            panel.imp().status.get() == SearchStatus::Done
+        })
+        .await;
+        assert_eq!(listed(&panel), ["$noon"]);
+        assert!(!panel.imp().more_button.is_visible());
+    }
+
+    #[gtk::test]
     async fn late_results_are_dropped() {
         let (_server, session, history) = history_with_messages().await;
         let panel = search_for(&history, "xylophonist", event_id!("$noon")).await;
@@ -572,6 +637,47 @@ mod tests {
         }
 
         assert_eq!(server.relations_requests(), requests);
+    }
+
+    /// Fail to load the thread of the given root, then make the server work
+    /// again and ask to try again.
+    async fn retry_failed_thread(root: &EventId, has_messages: bool) {
+        let (server, _session, history) = history_with_messages().await;
+        server.fail_relations();
+        history.imp().show_thread(root, false);
+        let thread_panel = history.imp().thread_panel.get();
+        // A thread with messages is only loaded further if something is
+        // looked for, as the panel of this test has no size.
+        thread_panel.show_event(event_id!("$missing").to_owned());
+        wait_until("the loading failed", || {
+            thread_panel
+                .timeline()
+                .is_some_and(|timeline| timeline.state() == LoadingState::Error)
+        })
+        .await;
+        assert_eq!(!thread_panel.timeline().unwrap().is_empty(), has_messages);
+
+        server.recover_relations();
+        thread_panel
+            .activate_action("room-history.retry-thread", None)
+            .unwrap();
+
+        wait_until("the thread is loaded", || {
+            thread_panel.timeline().is_some_and(|timeline| {
+                timeline.state() == LoadingState::Ready && timeline.has_reached_start()
+            })
+        })
+        .await;
+    }
+
+    #[gtk::test]
+    async fn a_failed_thread_with_messages_can_be_tried_again() {
+        retry_failed_thread(event_id!("$thread-root"), true).await;
+    }
+
+    #[gtk::test]
+    async fn a_failed_thread_without_messages_can_be_tried_again() {
+        retry_failed_thread(event_id!("$lost-root"), false).await;
     }
 
     #[gtk::test]
