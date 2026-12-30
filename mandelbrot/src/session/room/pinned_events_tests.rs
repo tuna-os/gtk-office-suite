@@ -246,9 +246,19 @@ impl Server {
         event_id: &str,
         content: &JsonValue,
     ) {
+        self.push_event(event_type, event_id, 1000, content);
+    }
+
+    /// Deliver a message of Alice that was sent at the given time, in
+    /// milliseconds, in the next sync.
+    pub(crate) fn receive_event_at(&self, event_id: &str, timestamp: u64, content: &JsonValue) {
+        self.push_event("m.room.message", event_id, timestamp, content);
+    }
+
+    fn push_event(&self, event_type: &str, event_id: &str, timestamp: u64, content: &JsonValue) {
         self.0.lock().unwrap().incoming.push(json!({
             "event_id": event_id,
-            "origin_server_ts": 1000,
+            "origin_server_ts": timestamp,
             "sender": ALICE,
             "type": event_type,
             "content": content,

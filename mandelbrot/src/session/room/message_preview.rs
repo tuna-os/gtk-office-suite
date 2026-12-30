@@ -264,7 +264,8 @@ pub(super) fn has_spoiler(msgtype: &MessageType) -> bool {
 
 /// Whether the HTML hides a part of its text.
 pub(super) fn html_has_spoiler(html: &str) -> bool {
-    html.contains("data-mx-spoiler")
+    // The names of HTML attributes are not case-sensitive.
+    html.to_ascii_lowercase().contains("data-mx-spoiler")
 }
 
 /// The line for a poll with the given question.

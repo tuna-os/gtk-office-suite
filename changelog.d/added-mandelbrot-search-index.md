@@ -1,1 +1,1 @@
-- Mandelbrot: messages this device receives are now indexed for search. The index is kept in memory only. (#3262).
+- Mandelbrot: messages this device receives are now indexed for search. The index is kept in memory only (#3262).

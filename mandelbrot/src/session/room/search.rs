@@ -10,7 +10,8 @@ use ruma::{
         AnySyncMessageLikeEvent, AnySyncTimelineEvent,
         poll::unstable_start::UnstablePollStartEventContent,
         room::message::{
-            MessageType, OriginalSyncRoomMessageEvent, Relation, RelationWithoutReplacement,
+            MessageFormat, MessageType, OriginalSyncRoomMessageEvent, Relation,
+            RelationWithoutReplacement,
         },
     },
     html::HtmlSanitizerMode,
@@ -378,6 +379,21 @@ async fn hit(room: &MatrixRoom, words: &[String], event_id: &EventId) -> Option<
     }
 }
 
+/// Whether the text or the caption of the message hides a part of itself.
+fn hides_text(msgtype: &MessageType) -> bool {
+    let caption = match msgtype {
+        MessageType::Audio(content) => content.formatted.as_ref(),
+        MessageType::File(content) => content.formatted.as_ref(),
+        MessageType::Image(content) => content.formatted.as_ref(),
+        MessageType::Video(content) => content.formatted.as_ref(),
+        _ => return has_spoiler(msgtype),
+    };
+
+    caption.is_some_and(|caption| {
+        caption.format == MessageFormat::Html && html_has_spoiler(&caption.body)
+    })
+}
+
 /// The result for the given message, whose current content is `msgtype`.
 fn message_hit(
     words: &[String],
@@ -395,7 +411,7 @@ fn message_hit(
         },
         sender: event.sender.clone(),
         timestamp: event.origin_server_ts,
-        snippet: (!has_spoiler(&msgtype)).then(|| snippet(msgtype.body(), words)),
+        snippet: (!hides_text(&msgtype)).then(|| snippet(msgtype.body(), words)),
     }
 }
 

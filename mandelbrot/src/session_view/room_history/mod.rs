@@ -158,7 +158,7 @@ mod imp {
         #[template_child]
         pub(super) thread_split_view: TemplateChild<adw::OverlaySplitView>,
         #[template_child]
-        side_stack: TemplateChild<gtk::Stack>,
+        pub(super) side_stack: TemplateChild<gtk::Stack>,
         #[template_child]
         pub(super) thread_panel: TemplateChild<ThreadPanel>,
         #[template_child]
@@ -1827,7 +1827,6 @@ mod imp {
             }
 
             self.close_pinned();
-            self.close_search();
             self.side_stack.set_visible_child_name("thread");
             self.thread_split_view.set_show_sidebar(true);
 
@@ -1885,7 +1884,6 @@ mod imp {
             }
 
             self.close_thread();
-            self.close_search();
             self.pinned_panel
                 .set_timeline(Some(Timeline::pinned_events(&room)));
             self.side_stack.set_visible_child_name("pinned");
@@ -1909,19 +1907,31 @@ mod imp {
                 return;
             };
 
-            let is_open = self.search_panel.room().is_some();
-            if is_open && self.thread_split_view.shows_sidebar() {
+            if self.is_search_visible() {
                 self.close_search();
                 return;
             }
 
             self.close_thread();
             self.close_pinned();
-            // A search that was only hidden to show a result is kept.
+            // A search that was only hidden is kept.
             self.search_panel.set_room(Some(room));
             self.side_stack.set_visible_child_name("search");
             self.thread_split_view.set_show_sidebar(true);
             self.search_panel.focus_entry();
+        }
+
+        /// Whether the search panel is visible.
+        fn is_search_visible(&self) -> bool {
+            self.thread_split_view.shows_sidebar()
+                && self.side_stack.visible_child_name().as_deref() == Some("search")
+        }
+
+        /// Hide the search panel if it is visible, but keep the search.
+        pub(super) fn hide_search(&self) {
+            if self.is_search_visible() {
+                self.thread_split_view.set_show_sidebar(false);
+            }
         }
 
         /// Close the search panel, and forget the search.
@@ -1930,7 +1940,8 @@ mod imp {
                 return;
             }
 
-            self.thread_split_view.set_show_sidebar(false);
+            // Another panel might have taken its place.
+            self.hide_search();
             self.search_panel.set_room(None);
         }
 
@@ -2023,7 +2034,7 @@ impl RoomHistory {
             // On a narrow window, the side panel would cover the composer.
             imp.close_thread();
             imp.close_pinned();
-            imp.close_search();
+            imp.hide_search();
             imp.message_toolbar.focus_composer();
         }
     }

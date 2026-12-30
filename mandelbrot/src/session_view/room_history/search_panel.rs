@@ -163,7 +163,10 @@ mod imp {
             ));
         }
 
-        /// Add rows for the given messages.
+        /// Add rows for the given messages, newest first.
+        ///
+        /// The index places an edited message at the time of its edit, but the
+        /// row shows the time of the message, so the rows are sorted by that.
         fn add_hits(&self, hits: Vec<SearchHit>) {
             let Some(room) = self.room.borrow().clone() else {
                 return;
@@ -172,8 +175,13 @@ mod imp {
 
             for hit in hits {
                 let sender = members.get_or_create(hit.sender.clone());
-                self.list.append(&result_row(&sender.display_name(), &hit));
-                self.hits.borrow_mut().push(hit);
+                let row = result_row(&sender.display_name(), &hit);
+                let mut hits = self.hits.borrow_mut();
+                let position = hits.partition_point(|other| other.timestamp >= hit.timestamp);
+                hits.insert(position, hit);
+                drop(hits);
+                self.list
+                    .insert(&row, position.try_into().unwrap_or(i32::MAX));
             }
         }
 
@@ -410,9 +418,30 @@ mod tests {
         stack.visible_child_name().unwrap_or_default().into()
     }
 
+    /// The name of the side panel that is visible, if any.
+    fn side_panel(history: &RoomHistory) -> Option<String> {
+        let imp = history.imp();
+        imp.thread_split_view
+            .shows_sidebar()
+            .then(|| imp.side_stack.visible_child_name().unwrap().into())
+    }
+
+    /// The text of the labels of the row at the given index.
+    fn row_text(panel: &SearchPanel, index: i32) -> String {
+        let row = panel.imp().list.row_at_index(index).unwrap();
+        let content = row.child().unwrap();
+        let snippet = content.last_child().and_downcast::<gtk::Label>().unwrap();
+        snippet.label().into()
+    }
+
     /// Open the search of the room history, and search the given text until the
     /// expected message is listed. Messages are indexed in the background.
     async fn search_for(history: &RoomHistory, text: &str, expected: &EventId) -> SearchPanel {
+        search_for_all(history, text, &[expected.as_str()]).await
+    }
+
+    /// Like [`search_for()`], with all the expected messages in order.
+    async fn search_for_all(history: &RoomHistory, text: &str, expected: &[&str]) -> SearchPanel {
         let panel = history.imp().search_panel.get();
         if panel.room().is_none() {
             history
@@ -424,7 +453,7 @@ mod tests {
         for _ in 0..250 {
             panel.imp().search();
             wait_until("the search is done", || view(&panel) != "searching").await;
-            if listed(&panel) == [expected.as_str()] {
+            if listed(&panel) == expected {
                 return panel;
             }
             glib::timeout_future(std::time::Duration::from_millis(20)).await;
@@ -486,8 +515,113 @@ mod tests {
             contains(thread_panel.timeline(), reply)
         })
         .await;
-        // The panels share the same place.
+        // The panels share the same place, but the search is kept.
+        assert_eq!(side_panel(&history), Some("thread".to_owned()));
+
+        // The thread stays when something closes the hidden search.
+        history
+            .activate_action("room-history.toggle-search", None)
+            .unwrap();
+        assert_eq!(side_panel(&history), Some("search".to_owned()));
+        assert_eq!(panel.imp().entry.text(), "bassoon");
+        assert_eq!(listed(&panel), ["$thread-reply"]);
+
+        activate_first_result(&panel);
+        history
+            .activate_action("room-history.close-search", None)
+            .unwrap();
+        assert_eq!(side_panel(&history), Some("thread".to_owned()));
         assert_eq!(panel.room(), None);
+    }
+
+    #[gtk::test]
+    async fn the_search_is_kept_when_another_panel_takes_its_place() {
+        let (_server, _session, history) = history_with_messages().await;
+        let panel = search_for(&history, "xylophonist", event_id!("$noon")).await;
+        let toggle = |action| history.activate_action(action, None).unwrap();
+
+        history.imp().show_thread(event_id!("$thread-root"), false);
+        toggle("room-history.toggle-search");
+        assert_eq!(side_panel(&history), Some("search".to_owned()));
+        assert_eq!(listed(&panel), ["$noon"]);
+
+        toggle("room-history.toggle-pinned");
+        toggle("room-history.toggle-search");
+        assert_eq!(side_panel(&history), Some("search".to_owned()));
+        assert_eq!(listed(&panel), ["$noon"]);
+
+        // Visible, so this closes it.
+        toggle("room-history.toggle-search");
+        assert_eq!(side_panel(&history), None);
+        assert_eq!(panel.room(), None);
+    }
+
+    #[gtk::test]
+    async fn an_edited_message_is_listed_at_the_time_that_it_shows() {
+        let (server, session, history) = history_with_messages().await;
+        let text = |body: &str| json!({ "msgtype": "m.text", "body": body });
+        server.set_room_id(room_id!("!room:matrix.example"));
+        server.receive_event_at("$old", 1000, &text("a harp"));
+        server.receive_event_at("$new", 5_000_000, &text("another harp"));
+        server.receive_event_at(
+            "$old-edit",
+            9_000_000,
+            &json!({
+                "msgtype": "m.text",
+                "body": "* a golden harp",
+                "m.new_content": text("a golden harp"),
+                "m.relates_to": { "rel_type": "m.replace", "event_id": "$old" },
+            }),
+        );
+        let updates = sync(&session.client()).await;
+        session.room_list().handle_room_updates(updates);
+
+        let panel = search_for_all(&history, "harp", &["$new", "$old"]).await;
+
+        // The rows are in the same order.
+        activate_first_result(&panel);
+        assert_eq!(panel.imp().hits.borrow()[0].event_id, event_id!("$new"));
+        assert!(row_text(&panel, 0).contains("another harp"));
+        assert!(row_text(&panel, 1).contains("a golden harp"));
+    }
+
+    #[gtk::test]
+    async fn a_spoiler_in_a_media_caption_is_not_shown() {
+        let (server, session, history) = history_with_messages().await;
+        let image = |caption: &str, html: &str| {
+            json!({
+                "msgtype": "m.image",
+                "url": "mxc://matrix.example/x",
+                "filename": "x.png",
+                "body": caption,
+                "format": "org.matrix.custom.html",
+                "formatted_body": html,
+            })
+        };
+        let hidden = "<span data-mx-spoiler>the butler did it</span>";
+        server.set_room_id(room_id!("!room:matrix.example"));
+        // Captions are not sanitized, so the case of the attribute is kept.
+        let upper = hidden.replace("data-mx-spoiler", "DATA-MX-SPOILER");
+        server.receive_event_at("$image", 500, &image("the butler did it", &upper));
+        server.receive_event_at("$plain", 1000, &image("a suspect", "a suspect"));
+        server.receive_event_at(
+            "$image-edit",
+            3000,
+            &json!({
+                "msgtype": "m.image",
+                "url": "mxc://matrix.example/x",
+                "body": "* the butler again",
+                "m.new_content": image("the butler again", hidden),
+                "m.relates_to": { "rel_type": "m.replace", "event_id": "$plain" },
+            }),
+        );
+        let updates = sync(&session.client()).await;
+        session.room_list().handle_room_updates(updates);
+
+        let panel = search_for_all(&history, "butler", &["$plain", "$image"]).await;
+
+        let snippets = panel.imp().hits.borrow();
+        assert!(snippets.iter().all(|hit| hit.snippet.is_none()));
     }
 
     #[gtk::test]
@@ -580,14 +714,18 @@ mod tests {
     }
 
     #[gtk::test]
-    async fn focusing_the_composer_closes_the_search() {
+    async fn focusing_the_composer_hides_the_search() {
         let (_server, _session, history) = history_with_messages().await;
         let panel = search_for(&history, "xylophonist", event_id!("$noon")).await;
 
         history.focus_composer(None);
 
         // In a narrow window, the panel would cover the composer.
-        assert_eq!(panel.room(), None);
+        assert_eq!(side_panel(&history), None);
+        history
+            .activate_action("room-history.toggle-search", None)
+            .unwrap();
+        assert_eq!(listed(&panel), ["$noon"]);
     }
 
     /// Wait long enough for requests that are repeated without a pause to
