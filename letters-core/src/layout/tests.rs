@@ -2547,6 +2547,47 @@ fn a_sections_own_header_picture_is_drawn_on_its_pages() {
     assert_eq!(images, [0, 1]);
 }
 
+/// A later section with a picture and no text of its own has a story of
+/// its own, empty but for the picture: the page view draws no inherited
+/// text on its pages, and so reads the same after a .docx round trip.
+#[test]
+fn a_sections_picture_alone_is_drawn_the_same_after_a_docx_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let img = dir.path().join("logo.png");
+    std::fs::write(&img, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01").unwrap();
+    let logo = Run {
+        text: "logo".into(),
+        style: crate::model::RunStyle { image: Some(img.to_string_lossy().into_owned()), image_extent_emu: Some((914_400, 457_200)), ..Default::default() },
+    };
+    let mut d = doc_of(2, "x");
+    sectioned(&mut d, &[0, 1], &[PageGeometry::default(), PageGeometry::default()]);
+    d.header = Some("Report".into());
+    d.footer = Some("Main".into());
+    d.sections[1].header_pictures = vec![logo.clone()];
+    d.sections[1].footer_pictures = vec![logo];
+    d.next_section_id = 2;
+
+    let drawn = |d: &Document| -> Vec<(Vec<String>, usize)> {
+        lay(d)
+            .pages
+            .iter()
+            .map(|p| {
+                let text = p.items.iter().filter_map(|i| match i {
+                    Item::Line { source: Source::Header | Source::Footer, text, .. } => Some(text.trim().to_string()).filter(|t| !t.is_empty()),
+                    _ => None,
+                });
+                (text.collect(), p.items.iter().filter(|i| matches!(i, Item::Image { .. })).count())
+            })
+            .collect()
+    };
+    let before = drawn(&d);
+    assert_eq!(before, [(vec!["Report".to_string(), "Main".to_string()], 0), (Vec::new(), 2)]);
+    let path = dir.path().join("t.docx");
+    let path = path.to_str().unwrap();
+    crate::docx::write(&d, path).expect("write docx");
+    assert_eq!(drawn(&crate::docx::read(path).expect("read docx")), before);
+}
+
 /// A later section's own footer is drawn by its own lines (#3363): a
 /// floating, centred label stays against the page's foot, in its box and
 /// look, not set as plain text at the margin.

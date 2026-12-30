@@ -2615,6 +2615,48 @@ fn later_section_header_and_footer_pictures_round_trip() {
     assert_eq!((&rt.sections[2].header, &rt.sections[2].footer), (&None, &None));
 }
 
+/// A later section's vector pictures keep their format: the part is named
+/// and typed as EMF or WMF, as the document's own header's are, though the
+/// media cache's file name says nothing (#3405).
+#[test]
+fn later_section_vector_pictures_keep_their_format() {
+    let mut emf = vec![1, 0, 0, 0];
+    emf.resize(40, 0);
+    emf.extend_from_slice(b" EMF");
+    let wmf = [&b"\xd7\xcd\xc6\x9a"[..], &[0; 40]].concat();
+    let dir = tempfile::tempdir().unwrap();
+    // In the media cache, where the reader puts a file's pictures.
+    let picture = |name: &str, bytes: &[u8]| {
+        let path = suite_common_core::media_cache::persist(bytes).unwrap();
+        Run { text: name.into(), style: RunStyle { image: Some(path.to_string_lossy().into_owned()), image_extent_emu: Some((914_400, 457_200)), ..Default::default() } }
+    };
+    let section = |id: u32| DocSection {
+        id,
+        range: ParagraphRange::new(id as usize, id as usize + 1),
+        geometry: PageGeometry::default(),
+        header: None,
+        footer: None,
+        header_lines: Vec::new(),
+        footer_lines: Vec::new(),
+        header_pictures: Vec::new(),
+        footer_pictures: Vec::new(),
+    };
+    let mut d = Document::from_plain_text("first\nsecond");
+    d.sections = vec![section(0), section(1)];
+    d.sections[1].header_pictures = vec![picture("crest", &emf)];
+    d.sections[1].footer_pictures = vec![picture("seal", &wmf)];
+    d.next_section_id = 2;
+
+    let path = dir.path().join("vector.docx");
+    docx::write(&d, &path).expect("write docx");
+    let types = package_part(&path, "[Content_Types].xml");
+    for (kind, ext) in [("Header", "emf"), ("Footer", "wmf")] {
+        let rels = package_part(&path, &format!("word/_rels/lettersSection{kind}1.xml.rels"));
+        assert!(rels.contains(&format!("Target=\"media/lettersSection{kind}1_0.{ext}\"")), "{rels}");
+        assert!(types.contains(&format!("Extension=\"{ext}\" ContentType=\"image/{ext}\"")), "{types}");
+    }
+}
+
 /// A document of one section writes one `w:sectPr` and no section parts,
 /// and reads back as one section.
 #[test]

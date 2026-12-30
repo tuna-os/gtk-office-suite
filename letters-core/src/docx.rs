@@ -1880,10 +1880,11 @@ fn section_properties_xml(refs: &str, page: &PageGeometry) -> String {
 ///
 /// The first section shows the document's own header and footer (rdocx's
 /// parts, which its references on the body's last `w:sectPr` name) unless
-/// it has its own. A section with its own text gets a part of its own
+/// it has its own. A section with a story of its own
+/// (`sections::own_story`: text or pictures) gets a part of its own
 /// (`word/lettersSectionHeader{k}.xml`), its "{page}" and "{total}" as
-/// fields and its header/footer lines; one without continues the one
-/// before and gets no reference.
+/// fields, its header/footer lines and pictures; one without continues
+/// the one before and gets no reference.
 /// A paragraph's `w:sectPr` goes last in its properties, where the
 /// schema has it, whatever the post pass put after it.
 fn with_sections(package: &[u8], sections: &[crate::model::DocSection]) -> Result<Vec<u8>, String> {
@@ -1921,10 +1922,10 @@ fn with_sections(package: &[u8], sections: &[crate::model::DocSection]) -> Resul
     let mut props: Vec<String> = Vec::with_capacity(sections.len());
     for (k, s) in sections.iter().enumerate() {
         let mut refs = String::new();
-        for (is_header, text, pictures, own) in [(true, &s.header, &s.header_pictures, own[0]), (false, &s.footer, &s.footer_pictures, own[1])] {
+        for (is_header, pictures, own) in [(true, &s.header_pictures, own[0]), (false, &s.footer_pictures, own[1])] {
             let (element, kind, content_type, rel_type) =
                 if is_header { ("w:headerReference", "Header", HEADER_TYPE, HEADER_REL) } else { ("w:footerReference", "Footer", FOOTER_TYPE, FOOTER_REL) };
-            match (text.is_some() || !pictures.is_empty()).then(|| text.as_deref().unwrap_or("")) {
+            match crate::sections::own_story(s, is_header) {
                 Some(text) => {
                     let file = format!("lettersSection{kind}{k}.xml");
                     let id = format!("rIdLettersSection{kind}{k}");
@@ -1944,7 +1945,9 @@ fn with_sections(package: &[u8], sections: &[crate::model::DocSection]) -> Resul
                     parts.push((format!("word/{file}"), crate::docx_fields::fields(&xml)));
                     let mut part_rels = String::new();
                     for (i, (rel, bytes, name)) in images.into_iter().enumerate() {
-                        let (ext, mime) = image_type(&bytes, &name);
+                        // As rdocx types the document's own header's.
+                        let format = oxml_media::resolve(&bytes, &name);
+                        let (ext, mime) = (format.extension(), format.content_type());
                         let mut stem = format!("lettersSection{kind}{k}_{i}");
                         while zin.index_for_name(&format!("word/media/{stem}.{ext}")).is_some() {
                             stem.push('_');
@@ -2019,22 +2022,6 @@ fn with_sections(package: &[u8], sections: &[crate::model::DocSection]) -> Resul
         std::io::Write::write_all(&mut out, &data).map_err(|e| e.to_string())?;
     }
     Ok(out.finish().map_err(|e| e.to_string())?.into_inner())
-}
-
-/// A picture's file extension and MIME type, by how its bytes start, else
-/// by its file `name`'s extension, else PNG.
-fn image_type(bytes: &[u8], name: &str) -> (&'static str, &'static str) {
-    const TYPES: [(&str, &str); 7] = [("png", "image/png"), ("jpeg", "image/jpeg"), ("gif", "image/gif"), ("tiff", "image/tiff"), ("bmp", "image/bmp"), ("webp", "image/webp"), ("svg", "image/svg+xml")];
-    let magic: [(&[u8], &str); 7] = [(b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF8", "gif"), (b"II*\0", "tiff"), (b"MM\0*", "tiff"), (b"BM", "bmp"), (b"RIFF", "webp")];
-    let sniffed = magic.iter().find(|(start, _)| bytes.starts_with(start)).map(|(_, ext)| *ext);
-    let sniffed = sniffed.or_else(|| bytes.windows(4).take(4096).any(|w| w == b"<svg").then_some("svg"));
-    let named = std::path::Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let ext = sniffed.unwrap_or(match named.as_str() {
-        "jpg" => "jpeg",
-        "tif" => "tiff",
-        other => other,
-    });
-    TYPES.into_iter().find(|(e, _)| *e == ext).unwrap_or(TYPES[0])
 }
 
 /// Read a DOCX and retain package members this reader does not interpret.

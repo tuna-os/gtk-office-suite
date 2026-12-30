@@ -22,7 +22,8 @@
 // - A section's `header`/`footer` of `None` continues the one before it
 //   (Word's "link to previous"); the first section's falls back to the
 //   document's own (`Document::header`, its pictures and alignment).
-//   `Some("")` is a section with no header.
+//   `Some("")` is a section with no header. Pictures make a story the
+//   section's own too: `None` with pictures reads as "" (`own_story`).
 // - Ids are stable: an id is never given again once used
 //   (`Document::next_section_id`), and an undo puts the vector back
 //   verbatim (`edit::apply`).
@@ -62,7 +63,8 @@ impl ParagraphRange {
 }
 
 /// One section: its paragraphs, its page, and its own header and footer
-/// text (`None` continues the section before's) with each line of it
+/// text (`None` continues the section before's, see `own_story`), pictures,
+/// and each line of the text
 /// (`Document::header_lines`' like, empty where the file keeps none).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DocSection {
@@ -144,35 +146,38 @@ pub fn runs(doc: &Document, default_page: PageGeometry) -> Vec<(ParagraphRange, 
     doc.sections.iter().map(|s| (s.range, s.geometry)).collect()
 }
 
+/// Section `s`'s own header (`header`) or footer text, "" for one that is
+/// pictures alone, or `None` when it continues the one before. Its text,
+/// lines and pictures all go by this.
+pub fn own_story(s: &DocSection, header: bool) -> Option<&str> {
+    let (text, pictures) = if header { (&s.header, &s.header_pictures) } else { (&s.footer, &s.footer_pictures) };
+    text.as_deref().or((!pictures.is_empty()).then_some(""))
+}
+
+/// The section whose own header or footer shows on section `k`'s pages;
+/// `None` for the document's.
+fn owner(doc: &Document, k: usize, header: bool) -> Option<&DocSection> {
+    let upto = (k + 1).min(doc.sections.len());
+    doc.sections[..upto].iter().rev().find(|s| own_story(s, header).is_some())
+}
+
 /// The header text on section `k`'s pages, and whether it is the
-/// document's own (`Document::header`, which its pictures go with).
+/// document's own (`Document::header`).
 pub fn header(doc: &Document, k: usize) -> (Option<&str>, bool) {
-    story(doc, k, |s| &s.header, &doc.header)
+    owner(doc, k, true).map_or((doc.header.as_deref(), true), |s| (own_story(s, true), false))
 }
 
 /// The footer text on section `k`'s pages, and whether it is the
 /// document's own.
 pub fn footer(doc: &Document, k: usize) -> (Option<&str>, bool) {
-    story(doc, k, |s| &s.footer, &doc.footer)
-}
-
-fn story<'a>(doc: &'a Document, k: usize, own: impl Fn(&'a DocSection) -> &'a Option<String>, default: &'a Option<String>) -> (Option<&'a str>, bool) {
-    let upto = k.min(doc.sections.len().saturating_sub(1));
-    for s in doc.sections.iter().take(upto + 1).rev() {
-        if let Some(text) = own(s) {
-            return (Some(text.as_str()), false);
-        }
-    }
-    (default.as_deref(), true)
+    owner(doc, k, false).map_or((doc.footer.as_deref(), true), |s| (own_story(s, false), false))
 }
 
 /// The lines of the header (`header`) or footer text on section `k`'s
 /// pages: those of the section whose own text shows there, or the
 /// document's.
 pub fn lines(doc: &Document, k: usize, header: bool) -> &[HfLine] {
-    let upto = (k + 1).min(doc.sections.len());
-    let own = doc.sections[..upto].iter().rev().find(|s| if header { s.header.is_some() } else { s.footer.is_some() });
-    match own {
+    match owner(doc, k, header) {
         Some(s) if header => &s.header_lines,
         Some(s) => &s.footer_lines,
         None if header => &doc.header_lines,
@@ -181,13 +186,9 @@ pub fn lines(doc: &Document, k: usize, header: bool) -> &[HfLine] {
 }
 
 /// The pictures of the header (`header`) or footer on section `k`'s pages:
-/// those of the latest section with a story of its own, or the document's.
+/// those of the section whose own story shows there, or the document's.
 pub fn pictures(doc: &Document, k: usize, header: bool) -> &[Run] {
-    let upto = (k + 1).min(doc.sections.len());
-    let own = doc.sections[..upto].iter().rev().find(|s| {
-        if header { s.header.is_some() || !s.header_pictures.is_empty() } else { s.footer.is_some() || !s.footer_pictures.is_empty() }
-    });
-    match own {
+    match owner(doc, k, header) {
         Some(s) if header => &s.header_pictures,
         Some(s) => &s.footer_pictures,
         None if header => &doc.header_pictures,

@@ -1,0 +1,1 @@
+- Letters: a later section of a .docx keeps its own header and footer pictures, on screen and when saved, where they were dropped. .odt files do not keep them yet. (#3405)
