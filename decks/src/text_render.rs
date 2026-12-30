@@ -1755,6 +1755,37 @@ mod tests {
         assert!((span(0.0) - span(0.2) - 4.8).abs() < 0.01, "{} {}", span(0.0), span(0.2));
     }
 
+    /// A body of four 32 pt lines with a blank paragraph between each, whose
+    /// unsized end marks inherit that size, 6 pt before every paragraph, on
+    /// a 13.33 in slide (`decks/autofit-blank-lines`). LibreOffice 24.2
+    /// draws it at 20 pt with lines 10% closer, 56.5, 56.5 and 56 pt apart.
+    /// The blank lines keep their own spacing and round to whole points:
+    /// unrounded, the fit took 19 pt at full spacing (#3010).
+    #[test]
+    fn shrunk_blank_paragraphs_are_as_tall_as_impress_draws_them() {
+        use decks_core::engine::text_body::FileTextFactor;
+        use decks_core::engine::Spacing;
+        use decks_core::layouts::Placeholder;
+        let style = RunStyle { font_size_hp: Some(48), font_family: Some("Liberation Sans".into()), ..Default::default() };
+        let para = ParaStyle { space_before: Spacing::Units(6.0), ..Default::default() };
+        let blank = ParaStyle { end_run: Some(style.clone()), ..para.clone() };
+        let body = TextBody {
+            paras: (0..7).map(|i| if i % 2 == 0 { para.clone() } else { blank.clone() }).collect(),
+            insets: Some(Insets { left: 7.2, top: 3.6, right: 7.2, bottom: 3.6 }),
+            autofit: Some(Autofit { font_scale: 1.0, line_reduction: 0.0 }),
+            placeholder: Some(Placeholder::Body),
+            text_factor: FileTextFactor { type_size: Some(750), stretch: None },
+            ..Default::default()
+        };
+        let text = "Alpha line of text\n\nBravo line of text\n\nCharlie line of text\n\nDelta line of text";
+        let runs = vec![Run { text: text.into(), style }];
+        let placed = place(&ctx(), text, &runs, &body, (0.0, 0.0, 820.0, 200.0), 1.0, &desc());
+        for (pair, impress) in [(0, 56.5), (2, 56.5), (4, 56.0)] {
+            let gap = placed[pair + 2].y - placed[pair].y;
+            assert!((gap - impress).abs() < 0.75, "{gap} where Impress draws {impress}");
+        }
+    }
+
     #[test]
     fn a_stale_autofit_cache_is_recomputed_not_honoured() {
         let big = vec![Run { text: "a\nb".into(), style: RunStyle { font_size_hp: Some(48), ..Default::default() } }];
