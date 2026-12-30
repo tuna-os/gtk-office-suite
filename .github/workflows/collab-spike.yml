@@ -937,7 +937,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: tools/collab-spike/dcp-p2p
-          shared-key: collab-spike-p2p-measure
+          shared-key: collab-spike-p2p-release
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Machine
         run: |
@@ -1294,7 +1294,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: tools/collab-spike
-          shared-key: collab-spike-tls
+          shared-key: collab-spike-streams
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Output directory
@@ -1540,7 +1540,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: tools/collab-spike
-          shared-key: collab-spike-tls-release
+          shared-key: collab-spike-streams-release
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Output directory
@@ -1901,7 +1901,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: tools/collab-spike/dcp-p2p
-          shared-key: collab-spike-relay-build
+          shared-key: collab-spike-p2p-release
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache iroh-relay
         id: relay-cache

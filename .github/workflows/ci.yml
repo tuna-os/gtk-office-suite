@@ -120,6 +120,7 @@ jobs:
             tests/test_lifafa_sync_upstream.py \
             tests/test_flatpak_installation_writable.py \
             tests/test_workflow_env_contexts.py \
+            tests/test_rust_cache_keys.py \
             tests/test_lifafa_with_suite_common.py \
             tests/test_letters_field_map.py \
             tests/test_decks_action_inventory.py \
@@ -142,6 +143,7 @@ jobs:
             tests/test_matrix_sdk_pin.py \
             tests/test_ci_test_list.py \
             tests/test_schedule_stagger.py \
+            tests/test_schedule_gate.py \
             tests/test_ci_scope.py \
             tests/test_ci_queue_metrics.py \
             tests/test_timeout_audit_step.py \
@@ -266,6 +268,7 @@ jobs:
             tests/test_lifafa_sync_upstream.py \
             tests/test_flatpak_installation_writable.py \
             tests/test_workflow_env_contexts.py \
+            tests/test_rust_cache_keys.py \
             tests/test_lifafa_with_suite_common.py \
             tests/test_letters_field_map.py \
             tests/test_decks_action_inventory.py \
@@ -288,6 +291,7 @@ jobs:
             tests/test_matrix_sdk_pin.py \
             tests/test_ci_test_list.py \
             tests/test_schedule_stagger.py \
+            tests/test_schedule_gate.py \
             tests/test_ci_scope.py \
             tests/test_ci_queue_metrics.py \
             tests/test_timeout_audit_step.py \
@@ -482,6 +486,7 @@ jobs:
         if: steps.scope.outputs.heavy == 'true'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: rust-stable
 
       # No separate `cargo check --workspace`: clippy below runs the same
       # checks over every target, so it compiled the workspace twice.

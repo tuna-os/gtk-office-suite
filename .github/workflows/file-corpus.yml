@@ -28,8 +28,18 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The same as gui-tests.yml: rust-cache hashes these into its key, and this
+# workflow shares an entry with that one's vlm-audit.
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: 0
+
 jobs:
   corpus:
+    permissions:
+      contents: read
+      actions: read   # schedule-gate lists this workflow's runs
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -40,7 +50,14 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      # A scheduled run of a commit this workflow already passed on a
+      # schedule does nothing more (#3198).
+      - id: gate
+        uses: $/.github/actions/schedule-gate
+        with:
+          workflow: file-corpus.yml
       - name: Install office producer and GUI dependencies
+        if: steps.gate.outputs.skip != 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libreoffice libgtk-4-dev libadwaita-1-dev \
@@ -48,13 +65,20 @@ jobs:
             python3-dogtail python3-pytest python3-pil python3-requests
           python3 -m pip install --break-system-packages --require-hashes -r tests/gui/requirements-capture.txt
       - uses: dtolnay/rust-toolchain@master
+        if: steps.gate.outputs.skip != 'true'
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2.9.3
+        if: steps.gate.outputs.skip != 'true'
         with:
+          shared-key: rust-stable-app-bins
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo build --locked --bin ${{ matrix.app }}
+      # All three apps in every leg: the legs and vlm-audit share one cache
+      # entry, and whichever saves first must save the whole set.
+      - run: cargo build --locked --bin letters --bin tables --bin decks
+        if: steps.gate.outputs.skip != 'true'
       - name: Generate and validate actual documents
+        if: steps.gate.outputs.skip != 'true'
         run: |
           python3 -m unittest discover -s tests -p 'test_open_corpus.py'
           # Swatinem/rust-cache restores target/, so a previous run's
@@ -66,12 +90,13 @@ jobs:
           rm -rf target/open-corpus
           python3 interop/build_open_corpus.py target/open-corpus
       - name: Open edit save copy and reopen
+        if: steps.gate.outputs.skip != 'true'
         env:
           GUI_FILE_CORPUS: ${{ github.workspace }}/target/open-corpus/manifest.json
           GUI_TEST_ARTIFACT_DIR: ${{ github.workspace }}/target/file-corpus-evidence
         run: tests/gui/run_gui_tests.sh test_file_corpus.py -k '${{ matrix.app }}' --junitxml='${{ github.workspace }}/target/file-corpus.xml'
       - name: Retain fixtures provenance failures and results
-        if: always()
+        if: always() && steps.gate.outputs.skip != 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: file-corpus-${{ matrix.app }}-${{ github.run_id }}

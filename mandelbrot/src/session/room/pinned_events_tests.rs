@@ -40,10 +40,14 @@ struct ServerState {
     syncs: u32,
     /// The content of the messages that were sent by our own user.
     sent: Vec<JsonValue>,
-    /// The text of a message of Alice that the next sync delivers.
-    incoming: Option<String>,
+    /// The events of Alice that the next sync delivers.
+    incoming: Vec<JsonValue>,
     /// The ID that the homeserver gives the room, if not [`test_room_id()`].
     room_id: Option<OwnedRoomId>,
+    /// Whether the requests for the events of a thread fail.
+    are_relations_failing: bool,
+    /// The number of requests for the events of a thread.
+    relations_requests: u32,
 }
 
 /// The homeserver, that other clients can use too.
@@ -74,15 +78,7 @@ impl Server {
                 state.syncs += 1;
                 (state.pinned.clone(), state.own_power_level, state.syncs)
             };
-            let timeline = self.0.lock().unwrap().incoming.take().map(|body| {
-                json!({
-                    "event_id": "$incoming",
-                    "origin_server_ts": 1000,
-                    "sender": ALICE,
-                    "type": "m.room.message",
-                    "content": { "msgtype": "m.text", "body": body },
-                })
-            });
+            let timeline = std::mem::take(&mut self.0.lock().unwrap().incoming);
             let events = [
                 self.state_event("m.room.create", "", &json!({ "room_version": "10" })),
                 self.state_event("m.room.member", ALICE, &json!({ "membership": "join" })),
@@ -100,7 +96,7 @@ impl Server {
                 "next_batch": syncs.to_string(),
                 "rooms": { "join": { room_id.as_str(): {
                     "state": { "events": events },
-                    "timeline": { "events": Vec::from_iter(timeline) },
+                    "timeline": { "events": timeline },
                 } } },
             }));
         }
@@ -120,6 +116,11 @@ impl Server {
             return Some(json!({ "event_id": format!("$sent-{}", state.sent.len()) }));
         }
         if path.contains("/relations/") {
+            let mut state = self.0.lock().unwrap();
+            state.relations_requests += 1;
+            if state.are_relations_failing {
+                return None;
+            }
             return Some(json!({ "chunk": [] }));
         }
 
@@ -229,12 +230,59 @@ impl Server {
 
     /// Deliver a message of Alice with the given text in the next sync.
     pub(crate) fn receive(&self, body: &str) {
-        self.0.lock().unwrap().incoming = Some(body.to_owned());
+        self.receive_event("$incoming", &json!({ "msgtype": "m.text", "body": body }));
+    }
+
+    /// Deliver a message of Alice with the given ID and content in the next
+    /// sync.
+    pub(crate) fn receive_event(&self, event_id: &str, content: &JsonValue) {
+        self.receive_event_of_type("m.room.message", event_id, content);
+    }
+
+    /// Deliver an event of Alice of the given type in the next sync.
+    pub(crate) fn receive_event_of_type(
+        &self,
+        event_type: &str,
+        event_id: &str,
+        content: &JsonValue,
+    ) {
+        self.push_event(event_type, event_id, 1000, content);
+    }
+
+    /// Deliver a message of Alice that was sent at the given time, in
+    /// milliseconds, in the next sync.
+    pub(crate) fn receive_event_at(&self, event_id: &str, timestamp: u64, content: &JsonValue) {
+        self.push_event("m.room.message", event_id, timestamp, content);
+    }
+
+    fn push_event(&self, event_type: &str, event_id: &str, timestamp: u64, content: &JsonValue) {
+        self.0.lock().unwrap().incoming.push(json!({
+            "event_id": event_id,
+            "origin_server_ts": timestamp,
+            "sender": ALICE,
+            "type": event_type,
+            "content": content,
+        }));
     }
 
     /// Give the room another ID in the next syncs.
     pub(crate) fn set_room_id(&self, room_id: &RoomId) {
         self.0.lock().unwrap().room_id = Some(room_id.to_owned());
+    }
+
+    /// Make the requests for the events of a thread fail.
+    pub(crate) fn fail_relations(&self) {
+        self.0.lock().unwrap().are_relations_failing = true;
+    }
+
+    /// Make the requests for the events of a thread succeed again.
+    pub(crate) fn recover_relations(&self) {
+        self.0.lock().unwrap().are_relations_failing = false;
+    }
+
+    /// The number of requests for the events of a thread.
+    pub(crate) fn relations_requests(&self) -> u32 {
+        self.0.lock().unwrap().relations_requests
     }
 
     /// The content of the messages that were sent by our own user.
@@ -248,7 +296,7 @@ impl Server {
 }
 
 /// Sync the given client once.
-async fn sync(client: &Client) -> matrix_sdk::sync::RoomUpdates {
+pub(crate) async fn sync(client: &Client) -> matrix_sdk::sync::RoomUpdates {
     let client = client.clone();
     spawn_tokio!(async move {
         client

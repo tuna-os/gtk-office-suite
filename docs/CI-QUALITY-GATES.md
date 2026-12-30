@@ -89,9 +89,10 @@ not planned. A job should save only what a later run can restore:
   `cache: false`; `tests/test_workflow_gha_cache.py` rejects a new one.
 - Save from `main` only (`save-if` for `Swatinem/rust-cache`, a conditional
   `cache-to` for buildx). A pull request still restores main's caches.
-- Exceptions: `collab-letters-gui.yml` also saves from `collab/**`, on purpose.
-  `feature-verification.yml` runs only on pull requests, so a main-only rule
-  would mean it never saves; it is still to be measured.
+- Exception: `collab-letters-gui.yml` also saves from `collab/**`, on purpose.
+  `feature-verification.yml` runs only on pull requests, so it never saves; it
+  restores the `shared-key` that other GUI container jobs save on `main`. Its
+  effect is still to be measured.
 
 Baseline, from the issue: **9.8 GB in 296 caches** (Actions API, 2026-12-18).
 For the after measurement, wait until the change has been on `main` for at

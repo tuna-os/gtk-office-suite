@@ -61,6 +61,9 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: rust-stable-capture
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build app binaries
         run: cargo build --bin letters --bin tables --bin decks

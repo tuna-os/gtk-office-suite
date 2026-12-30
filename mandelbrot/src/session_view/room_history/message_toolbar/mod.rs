@@ -21,7 +21,6 @@ use ruma::events::{
     room::{
         message::{
             FormattedBody, LocationMessageEventContent, MessageType, RoomMessageEventContent,
-            TextMessageEventContent,
         },
         tombstone::RoomTombstoneEventContent,
     },
@@ -42,9 +41,11 @@ mod sticker_picker;
 
 pub(crate) use self::composer_state::{ComposerState, MessageEventSource, RelationInfo};
 use self::{
-    attachment_dialog::AttachmentDialog, completion::CompletionPopover,
-    composer_parser::ComposerParser, create_poll_dialog::CreatePollDialog,
-    outgoing_content::SendFailure,
+    attachment_dialog::AttachmentDialog,
+    completion::CompletionPopover,
+    composer_parser::ComposerParser,
+    create_poll_dialog::CreatePollDialog,
+    outgoing_content::{Caption, SendFailure},
 };
 use super::message_row::MessageContent;
 use crate::{
@@ -726,6 +727,7 @@ mod imp {
             let obj = self.obj();
 
             composer_state.attach_to_view(Some(&self.message_entry));
+            self.completion.set_composer_state(Some(&composer_state));
 
             // Actions on changes in message entry.
             let text_notify_handler = buffer.connect_text_notify(clone!(
@@ -1658,7 +1660,7 @@ mod imp {
             mime: mime::Mime,
             info: AttachmentInfo,
             thumbnail: Option<Thumbnail>,
-            caption: Option<String>,
+            caption: Option<Caption>,
         ) {
             // Check the file against what the bridged network accepts (#2581).
             if let Some(message) = bridge_file_rejection(timeline, &source, &mime, &info) {
@@ -1666,19 +1668,12 @@ mod imp {
                 return;
             }
 
-            let caption = caption.map(|caption| {
-                if self.markdown_enabled.get() {
-                    TextMessageEventContent::markdown(caption)
-                } else {
-                    TextMessageEventContent::plain(caption)
-                }
-            });
             // Say if the network drops formatting of the caption, like for a
             // text message.
             let room = timeline.room();
             let formatted = caption
                 .as_ref()
-                .and_then(|caption| caption.formatted.as_ref());
+                .and_then(|caption| caption.content.formatted.as_ref());
             let drops_formatting = drops_formatting(room.bridge_features().as_ref(), formatted);
 
             let result =
@@ -1848,7 +1843,11 @@ mod imp {
             let obj = self.obj();
             let filename = filename_for_mime(Some(mime::IMAGE_PNG.as_ref()), None);
             let dialog = AttachmentDialog::new(&filename);
-            dialog.enable_caption(caption_limit(timeline, &mime::IMAGE_PNG));
+            dialog.enable_caption(
+                caption_limit(timeline, &mime::IMAGE_PNG),
+                Some(&timeline.room()),
+                self.markdown_enabled.get(),
+            );
             dialog.set_image(&image);
 
             if dialog.response_future(&*obj).await != gtk::ResponseType::Ok {
@@ -1868,7 +1867,7 @@ mod imp {
                 bytes: bytes.to_vec(),
                 filename,
             };
-            let caption = dialog.caption();
+            let caption = dialog.caption().await;
             self.send_attachment_to(timeline, source, mime::IMAGE_PNG, info, thumbnail, caption)
                 .await;
         }
@@ -1978,7 +1977,11 @@ mod imp {
 
             // Show the dialog as loading.
             let dialog = AttachmentDialog::new(&file_info.filename);
-            dialog.enable_caption(caption_limit(timeline, &file_info.mime));
+            dialog.enable_caption(
+                caption_limit(timeline, &file_info.mime),
+                Some(&timeline.room()),
+                self.markdown_enabled.get(),
+            );
             let response_fut = dialog.response_future(&*obj);
             pin_mut!(response_fut);
 
@@ -2017,7 +2020,7 @@ mod imp {
             });
 
             let source = path.into();
-            let caption = dialog.caption();
+            let caption = dialog.caption().await;
             self.send_attachment_to(timeline, source, file_info.mime, info, thumbnail, caption)
                 .await;
         }

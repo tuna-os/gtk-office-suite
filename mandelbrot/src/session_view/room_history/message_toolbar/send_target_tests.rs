@@ -32,6 +32,8 @@ use crate::{
 };
 
 const OWN_USER: &str = "@user:matrix.example";
+/// The other member of the rooms.
+const BOB: &str = "@bob:matrix.example";
 const FIRST_ROOM: &str = "!first:matrix.example";
 const SECOND_ROOM: &str = "!second:matrix.example";
 /// A room where we may not send messages.
@@ -87,6 +89,14 @@ fn sync_response() -> JsonValue {
                 "content": content,
             })
         })
+        .chain([json!({
+            "event_id": "$bob",
+            "origin_server_ts": 1,
+            "sender": BOB,
+            "type": "m.room.member",
+            "state_key": BOB,
+            "content": { "membership": "join", "displayname": "Bob" },
+        })])
         .collect::<Vec<_>>();
         json!({ "state": { "events": events } })
     };
@@ -106,7 +116,11 @@ fn sync_response() -> JsonValue {
             json!({
                 "formatting": { "bold": -2 },
                 "file": {
-                    "m.file": { "mime_types": { "*/*": 2 }, "caption": 2 },
+                    "m.file": {
+                        "mime_types": { "*/*": 2 },
+                        "caption": 2,
+                        "max_caption_length": 22,
+                    },
                     "m.sticker": { "mime_types": { "image/webp": 2 } },
                 },
             }),
@@ -549,10 +563,8 @@ async fn a_chosen_file_goes_to_the_room_where_it_was_asked_for() {
     fixture.assert_sent_to_the_first_room().await;
 }
 
-/// Send a text file with the given text in the caption field, and return the
-/// content of the message.
-async fn send_with_caption(caption: &str) -> JsonValue {
-    let fixture = Fixture::new().await;
+/// Open the preview of a text file, and return the field to write its caption.
+async fn open_caption(fixture: &Fixture) -> sourceview::View {
     fixture.toolbar.set_property("markdown-enabled", true);
     let (file, _stream) = text_file();
 
@@ -565,16 +577,131 @@ async fn send_with_caption(caption: &str) -> JsonValue {
     })
     .await;
     let dialog = fixture.window.visible_dialog().unwrap();
-    find_widget(dialog.upcast_ref(), &|row: &adw::EntryRow| {
-        row.title() == "Caption"
+    find_widget(dialog.upcast_ref(), &|_: &sourceview::View| true)
+        .expect("the preview should have a caption field")
+}
+
+/// Choose the first suggestion for the word at the end of the caption.
+async fn complete_mention(caption: &sourceview::View, word: &str) {
+    let buffer = caption.buffer();
+    buffer.insert(&mut buffer.end_iter(), word);
+
+    let popover = find_widget(caption.upcast_ref(), &|_: &gtk::Popover| true)
+        .expect("the caption field should complete mentions");
+    wait_until("the suggestions are shown", || {
+        if !popover.is_visible() {
+            // The members may still be loading: search again.
+            buffer.place_cursor(&buffer.start_iter());
+            buffer.place_cursor(&buffer.end_iter());
+        }
+        popover.is_visible()
     })
-    .expect("the preview should have a caption field")
-    .set_text(caption);
+    .await;
+    find_widget(popover.upcast_ref(), &|row: &gtk::ListBoxRow| {
+        row.is_selected()
+    })
+    .expect("a suggestion should be selected")
+    .activate();
+}
+
+/// The content of the message sent to the first room, once it is.
+async fn sent_content(fixture: &Fixture) -> JsonValue {
     fixture.confirm_preview().await;
     fixture.assert_sent_to_the_first_room().await;
-
     let sent_to = fixture.sent_to.lock().unwrap();
     sent_to[0].1.clone()
+}
+
+/// Send a text file with the given text in the caption field, and return the
+/// content of the message.
+async fn send_with_caption(caption: &str) -> JsonValue {
+    let fixture = Fixture::new().await;
+    open_caption(&fixture).await.buffer().set_text(caption);
+    sent_content(&fixture).await
+}
+
+#[gtk::test]
+async fn a_caption_mentions_who_was_picked() {
+    let fixture = Fixture::new().await;
+    // What was being written in the room stays there.
+    let composer = fixture.toolbar.current_composer_state().buffer();
+    composer.set_text("Not sent yet");
+    let caption = open_caption(&fixture).await;
+    // The room of the file, not the one that is shown when completing.
+    fixture.show_second_room();
+
+    caption.buffer().set_text("For ");
+    complete_mention(&caption, "@bo").await;
+    let content = sent_content(&fixture).await;
+
+    assert_eq!(content["body"], "For Bob");
+    assert_eq!(
+        content["formatted_body"],
+        "For <a href=\"https://matrix.to/#/@bob:matrix.example\">Bob</a>"
+    );
+    assert_eq!(content["m.mentions"], json!({ "user_ids": [BOB] }));
+    let (start, end) = composer.bounds();
+    assert_eq!(composer.text(&start, &end, true), "Not sent yet");
+}
+
+#[gtk::test]
+async fn a_caption_can_mention_the_room() {
+    let fixture = Fixture::new().await;
+    let caption = open_caption(&fixture).await;
+
+    complete_mention(&caption, "@roo").await;
+    let content = sent_content(&fixture).await;
+
+    assert_eq!(content["body"], "@room");
+    assert_eq!(content["m.mentions"], json!({ "room": true }));
+}
+
+#[gtk::test]
+async fn a_caption_that_starts_like_an_emote_is_sent_as_written() {
+    let content = send_with_caption("/me waves").await;
+
+    assert_eq!(content["msgtype"], "m.file");
+    assert_eq!(content["body"], "/me waves");
+}
+
+#[gtk::test]
+async fn a_caption_too_long_with_its_mention_is_not_sent() {
+    let fixture = Fixture::new().await;
+    fixture.show_bridged_room();
+    let caption = open_caption(&fixture).await;
+    let buffer = caption.buffer();
+    wait_until("the preview can be sent", || {
+        fixture.preview_send_button().unwrap().is_sensitive()
+    })
+    .await;
+
+    // 20 characters and the mention, which is only one in the field, but 3 in
+    // the message.
+    buffer.set_text("This is the report, ");
+    complete_mention(&caption, "@bo").await;
+    assert_eq!(buffer.char_count(), 21);
+
+    let send_button = fixture.preview_send_button().unwrap();
+    assert!(!send_button.is_sensitive());
+    let dialog = fixture.window.visible_dialog().unwrap();
+    find_widget(dialog.upcast_ref(), &|label: &gtk::Label| {
+        label.is_visible() && label.label().contains("at most 22 characters")
+    })
+    .expect("the preview should say why it cannot be sent");
+
+    // It can be sent once it is short enough.
+    buffer.delete(&mut buffer.start_iter(), &mut buffer.iter_at_offset(5));
+    assert!(send_button.is_sensitive());
+    send_button.emit_clicked();
+    wait_until("the attachment is sent", || {
+        !fixture.sent_to.lock().unwrap().is_empty()
+    })
+    .await;
+    assert_eq!(
+        fixture.sent_to.lock().unwrap()[0].1["body"],
+        "is the report, Bob"
+    );
+    fixture.window.close();
 }
 
 #[gtk::test]
@@ -616,11 +743,10 @@ async fn a_caption_the_network_cannot_format_is_noticed() {
     })
     .await;
     let dialog = fixture.window.visible_dialog().unwrap();
-    find_widget(dialog.upcast_ref(), &|row: &adw::EntryRow| {
-        row.title() == "Caption"
-    })
-    .expect("the preview should have a caption field")
-    .set_text("The **final** report");
+    find_widget(dialog.upcast_ref(), &|_: &sourceview::View| true)
+        .expect("the preview should have a caption field")
+        .buffer()
+        .set_text("The **final** report");
     fixture.confirm_preview().await;
 
     wait_until("the dropped formatting is noticed", || {
