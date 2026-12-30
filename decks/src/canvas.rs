@@ -191,7 +191,9 @@ pub fn slide_geometry(canvas_w: f64, canvas_h: f64) -> (f64, f64, f64, f64) {
     let scale = (canvas_w / 960.0).min(canvas_h / 540.0).max(0.05) * 0.92;
     let slide_w = 960.0 * scale;
     let slide_h = 540.0 * scale;
-    ((canvas_w - slide_w) / 2.0, (canvas_h - slide_h) / 2.0, slide_w, slide_h)
+    // A whole-pixel origin: at a fraction, every glyph and line of the slide
+    // is spread over two pixels, and how badly depends on the window's height.
+    (((canvas_w - slide_w) / 2.0).round(), ((canvas_h - slide_h) / 2.0).round(), slide_w, slide_h)
 }
 
 // ── Coordinate conversion ────────────────────────────────────────────
