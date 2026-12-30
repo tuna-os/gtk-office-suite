@@ -5160,6 +5160,20 @@ class TablesAccessibleGeometrySmoke(BaseGUITestCase):
             return
         self.wait_until(size, lambda s: s != before, description=f"the grid to resize from {before}")
 
+    def test_the_wheel_scrolls_the_grid(self):
+        """Wheel down over the grid and back up: the first row leaves the
+        view and returns, with the active cell left where it is."""
+        from dogtail import rawinput
+        rows = lambda: [r for r, *_ in self.trigger_snapshot(self.AID)["cell_rects"]]
+        self.wait_until(rows, bool, description="the grid to be laid out")
+        selection = self.trigger_snapshot(self.AID)["sheet"]["selection"]
+        x, y = 300, 400
+        for button, back in ((5, False), (4, True)):
+            for _ in range(4):
+                rawinput.click(x, y, button)
+            self.wait_until(rows, lambda r: (0 in r) == back, description=f"the view after wheel button {button}")
+        self.assertEqual(self.trigger_snapshot(self.AID)["sheet"]["selection"], selection)
+
     def test_cell_nodes_follow_scroll_and_resize(self):
         from dogtail import rawinput
         self.wait_until(lambda: self.trigger_snapshot(self.AID)["cell_rects"], bool, description="the grid to be laid out")

@@ -62,6 +62,7 @@ mod grid;
 mod history;
 mod keyboard;
 mod pointer;
+mod scroll;
 mod sheets;
 mod test_mode;
 mod toolbar_actions;
@@ -179,6 +180,7 @@ impl TablesWindow {
         autosave::register(&core, &autosave_notices);
         history::register(&core, &grid, &sheets, &shared.refresh_sel);
         keyboard::connect(&core, &grid, &fx, &shared.refresh_sel);
+        scroll::connect(&core, &grid);
 
         let Core { controller, state, current_path, autosave_slot, .. } = core;
         Self {

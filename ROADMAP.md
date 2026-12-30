@@ -71,7 +71,7 @@ gtk-office-suite is the org's flagship **end-user product bet** and a cornerston
 
   | file | lines | ceiling |
   |---|---|---|
-  | `tables/src/window.rs` | 321 | 400 |
+  | `tables/src/window.rs` | 323 | 400 |
   | `decks/src/window.rs` | 1608 | 1800 |
   | `letters/src/window.rs` | 1296 | 1300 |
 
