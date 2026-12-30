@@ -121,6 +121,7 @@ jobs:
             tests/test_flatpak_installation_writable.py \
             tests/test_workflow_env_contexts.py \
             tests/test_lifafa_with_suite_common.py \
+            tests/test_lifafa_go_toolchain.py \
             tests/test_letters_field_map.py \
             tests/test_decks_action_inventory.py \
             tests/test_gui_sleeps.py \
@@ -267,6 +268,7 @@ jobs:
             tests/test_flatpak_installation_writable.py \
             tests/test_workflow_env_contexts.py \
             tests/test_lifafa_with_suite_common.py \
+            tests/test_lifafa_go_toolchain.py \
             tests/test_letters_field_map.py \
             tests/test_decks_action_inventory.py \
             tests/test_gui_sleeps.py \
