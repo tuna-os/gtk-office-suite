@@ -271,6 +271,63 @@ class CostReport(unittest.TestCase):
                 self.main(*extra, get=None)
 
 
+class JobDurationsReport(unittest.TestCase):
+    def rows(self, jobs):
+        """The report's table rows for one run that had these (name, job) pairs."""
+        jobs = [{**item, "name": name, "status": "completed"} for name, item in jobs]
+        out = m.render_job_durations_report(
+            [run(1, 0, 10)], {1: {"jobs": jobs, "total": len(jobs)}}, date(2026, 12, 1), date(2026, 12, 7), NOW)
+        return [line for line in out.splitlines() if line.startswith("| `")]
+
+    def test_percentiles_and_the_cap_rounded_up_to_five_minutes(self):
+        # 1..20 min: p95 is the 19th value; 1.5 x 19 = 28.5, so 30.
+        jobs = [("test (a)", job(0, n)) for n in range(1, 21)] + [("test (b)", job(0, 1))] * 10
+        self.assertEqual(self.rows(jobs), [
+            "| `gui-tests` | test (a) | 20 | 10.5 | 19.0 | 20.0 | 30 | 0 |  |",
+            "| `gui-tests` | test (b) | 10 | 1.0 | 1.0 | 1.0 | 10 | 0 |  |"])
+
+    def test_only_verdicts_are_measured_and_cut_off_jobs_are_counted_apart(self):
+        jobs = [("e2e", job(0, 10)), ("e2e", job(0, 20, "failure")),
+                ("e2e", job(0, 300, "cancelled")), ("e2e", job(0, 360, "timed_out")),
+                ("e2e", job(0, 90, "cancelled", None)), ("e2e", job(0, 90, "skipped")),
+                ("never ran", job(0, 90, "skipped")), ("cut | off", job(0, 30, "cancelled"))]
+        self.assertEqual(self.rows(jobs), [
+            "| `gui-tests` | cut \\| off | 0 | n/a | n/a | n/a | n/a | 1 | provisional |",
+            "| `gui-tests` | e2e | 2 | 15.0 | 20.0 | 20.0 | 30 | 2 | provisional |"])
+
+    def test_nine_jobs_are_provisional_and_an_unfinished_one_is_not_measured(self):
+        jobs = [{**job(0, 5), "name": "a", "status": "completed"}] * 9
+        jobs.append({"name": "a", "status": "in_progress", "conclusion": None, "runner_id": 7})
+        out = m.render_job_durations_report(
+            [run(1, 0, 10)], {1: {"jobs": jobs, "total": 10}}, date(2026, 12, 1), date(2026, 12, 7), NOW)
+        self.assertIn("| `gui-tests` | a | 9 | 5.0 | 5.0 | 5.0 | 10 | 0 | provisional |", out)
+
+    def test_dispatch_fetches_within_the_budget_and_states_the_sample(self):
+        calls = []
+
+        def urlopen(req, timeout):
+            calls.append(req.full_url)
+            if "/jobs?" in req.full_url:
+                data = {"total_count": 1, "jobs": [{**job(0, 12), "name": "test", "status": "completed"}]}
+            elif "2026-12-01T00" in req.full_url:
+                data = {"total_count": 3, "workflow_runs": [run(i, i, i + 1) for i in range(3)]}
+            else:
+                data = {"total_count": 0, "workflow_runs": []}
+            return io.BytesIO(json.dumps(data).encode())
+
+        out = io.StringIO()
+        with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "x"}), \
+                mock.patch.object(m.urllib.request, "urlopen", urlopen), redirect_stdout(out):
+            code = m.main(["--repo", "o/r", "--since", "2026-12-01", "--until", "2026-12-02",
+                           "--job-durations-report", "--max-job-requests", "2"])
+        self.assertEqual(code, 0)
+        self.assertEqual(sum("/jobs?" in url for url in calls), 2)
+        self.assertIn("2026-12-01 to 2026-12-02", out.getvalue())
+        self.assertIn("2 of 3 runs", out.getvalue())
+        self.assertIn("sample", out.getvalue())
+        self.assertIn("| `gui-tests` | test | 2 | 12.0 | 12.0 | 12.0 | 20 | 0 | provisional |", out.getvalue())
+
+
 class GetRetries(unittest.TestCase):
     URL = "https://api.github.com/repos/o/r/actions/artifacts?per_page=100&page=7"
 
