@@ -94,8 +94,12 @@ mod imp {
     #[glib::derived_properties]
     impl ObjectImpl for ComposerState {
         fn signals() -> &'static [Signal] {
-            static SIGNALS: LazyLock<Vec<Signal>> =
-                LazyLock::new(|| vec![Signal::builder("related-to-changed").build()]);
+            static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
+                vec![
+                    Signal::builder("related-to-changed").build(),
+                    Signal::builder("widget-added").build(),
+                ]
+            });
             SIGNALS.as_ref()
         }
 
@@ -295,6 +299,7 @@ mod imp {
 
             view.add_child_at_anchor(&widget, &anchor);
             self.widgets.borrow_mut().push((widget, anchor));
+            self.obj().emit_by_name::<()>("widget-added", &[]);
         }
 
         /// Get the widget at the given anchor, if any.
@@ -726,6 +731,22 @@ impl ComposerState {
     /// Get the widget at the given anchor, if any.
     pub(crate) fn widget_at_anchor(&self, anchor: &gtk::TextChildAnchor) -> Option<gtk::Widget> {
         self.imp().widget_at_anchor(anchor)
+    }
+
+    /// Connect to the signal emitted when a widget was added to the text.
+    ///
+    /// The buffer changes before the widget is known.
+    pub(crate) fn connect_widget_added<F: Fn(&Self) + 'static>(
+        &self,
+        f: F,
+    ) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "widget-added",
+            true,
+            closure_local!(move |obj: Self| {
+                f(&obj);
+            }),
+        )
     }
 
     /// Connect to the signal emitted when the relation changed.
