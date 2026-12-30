@@ -277,6 +277,16 @@ mod tests {
         }
     }
 
+    /// Wait for `done`, up to 3 s: a scroll is animated in some GTK versions
+    /// (4.14) and not in others. False if it never came.
+    fn wait_for(done: impl Fn() -> bool) -> bool {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !done() && std::time::Instant::now() < end {
+            gtk::glib::MainContext::default().iteration(false);
+        }
+        done()
+    }
+
     fn descendant(w: &gtk::Widget, is: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk::Widget> {
         if is(w) {
             return Some(w.clone());
@@ -335,11 +345,11 @@ mod tests {
             let list = descendant(split.upcast_ref(), &|w| w.is_mapped() && w.is::<gtk::ListBox>()).and_downcast::<gtk::ListBox>().unwrap();
             let at = || list.parent().and_downcast::<gtk::Viewport>().unwrap().vadjustment().unwrap();
             assert_eq!(list.selected_row().unwrap().index(), 59);
-            assert!(at().value() + at().page_size() > at().upper() - 10.0, "the last row is in view: {} of {}", at().value(), at().upper());
+            assert!(wait_for(|| at().value() + at().page_size() > at().upper() - 10.0), "the last row is in view: {} of {}", at().value(), at().upper());
             buf.place_cursor(&buf.start_iter());
             settle(200);
             assert_eq!(list.selected_row().unwrap().index(), 0);
-            assert!(at().value() < 10.0, "and the first again: {}", at().value());
+            assert!(wait_for(|| at().value() < 10.0), "and the first again: {}", at().value());
             win.destroy();
         });
     }
