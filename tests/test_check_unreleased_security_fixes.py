@@ -13,6 +13,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import pytest
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOL = os.path.join(REPO, "tools", "release", "check_unreleased_security_fixes.py")
 
@@ -216,7 +218,7 @@ def pull(sha, labels=(), closes=()):
     }
 
 
-def check_labelled(repo, pulls, *args, status=200, answer=None):
+def check_labelled(repo, pulls, *args, status=200, answer=None, truncated=False, raw=None, env_extra=None):
     """Run the check with a local server that gives a recorded answer, one pull request a page."""
 
     class Recorded(BaseHTTPRequestHandler):
@@ -226,9 +228,15 @@ def check_labelled(repo, pulls, *args, status=200, answer=None):
             info = {"hasNextPage": page + 1 < len(pulls), "endCursor": str(page + 1)}
             found = {"pageInfo": info, "nodes": pulls[page : page + 1]}
             body = answer or {"data": {"repository": {"pullRequests": found}}}
+            if raw:
+                self.wfile.write(raw)
+                return
+            sent = json.dumps(body).encode()
             self.send_response(status)
+            if truncated:
+                self.send_header("Content-Length", str(len(sent) + 100))
             self.end_headers()
-            self.wfile.write(json.dumps(body).encode())
+            self.wfile.write(sent)
 
         def log_message(self, *_):
             pass
@@ -237,6 +245,7 @@ def check_labelled(repo, pulls, *args, status=200, answer=None):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     env = dict(os.environ, GH_TOKEN="test", GITHUB_REPOSITORY="o/r", no_proxy="127.0.0.1")
     env["GITHUB_GRAPHQL_URL"] = f"http://127.0.0.1:{server.server_port}/graphql"
+    env.update(env_extra or {})
     try:
         command = [sys.executable, TOOL, "--github-label", "security", *args]
         return subprocess.run(command, cwd=repo, capture_output=True, text=True, env=env)
@@ -281,10 +290,45 @@ def test_a_labelled_merge_commit_is_compared_with_its_first_parent(tmp_path):
     assert "Merge pull request #5" in result.stdout
 
 
-def test_a_failed_query_cannot_run(tmp_path):
+def test_the_path_limits_a_labelled_commit_that_counts_for_another_reason_too(tmp_path):
+    repo = released_repo(tmp_path)
+    commit(repo, "fix(security): docs only (#6)", 9, path="docs/file.txt")
+    titled = rev(repo)
+    commit(repo, "docs: marked (#7)\n\nSecurity-Fix: yes", 9, path="docs/file.txt")
+    marked = rev(repo)
+    commit(repo, "docs: named (#8)", 9, path="docs/file.txt")
+    named = rev(repo)
+    pulls = [pull(sha, labels=["security"]) for sha in (titled, marked, named)]
+    result = check_labelled(repo, pulls, "--path", "app", "--commit", named)
+    assert result.returncode == 0, result.stdout
+    assert "no security fix is waiting" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        {"status": 502},
+        {"answer": {"errors": [{"message": "no access"}]}},
+        {"answer": {"data": {"repository": None}}},
+        {"answer": ["not an object"]},
+        {"answer": {"data": {"repository": {"pullRequests": {"nodes": [None]}}}}},
+        {"truncated": True},
+        {"raw": b"not HTTP\r\n\r\n"},
+        {"env_extra": {"GITHUB_GRAPHQL_URL": "no-scheme"}},
+    ],
+    ids=["status", "errors", "null", "not-an-object", "null-node", "truncated", "status-line", "url"],
+)
+def test_a_failed_query_cannot_run(tmp_path, failure):
     repo = released_repo(tmp_path)
     commit(repo, "fix: bound reads (#2)", 9)
-    for failure in ({"status": 502}, {"answer": {"errors": [{"message": "no access"}]}}):
-        result = check_labelled(repo, [], **failure)
-        assert result.returncode == 2, result.stdout
-        assert "GitHub" in result.stderr
+    result = check_labelled(repo, [], **failure)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "GitHub query" in result.stderr
+
+
+def test_a_token_with_a_line_end_is_not_printed(tmp_path):
+    repo = released_repo(tmp_path)
+    commit(repo, "fix: bound reads (#2)", 9)
+    result = check_labelled(repo, [], env_extra={"GH_TOKEN": "s3cret\n"})
+    assert result.returncode == 0, result.stderr
+    assert "s3cret" not in result.stdout + result.stderr

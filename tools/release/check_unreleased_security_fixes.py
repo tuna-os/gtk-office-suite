@@ -99,7 +99,7 @@ def newest_tag(ref: str, pattern: str) -> str:
 
 def labelled_commits(repository: str, label: str, since: int) -> set[str]:
     """Merge commits of the pull requests that have the label or closed an issue with it."""
-    token = os.environ.get("GH_TOKEN")
+    token = os.environ.get("GH_TOKEN", "").strip()
     owner, _, name = repository.partition("/")
     if not (token and owner and name):
         raise CannotRun("the GitHub query needs GH_TOKEN and --github-repo OWNER/NAME")
@@ -107,8 +107,8 @@ def labelled_commits(repository: str, label: str, since: int) -> set[str]:
     found, after = set(), None
     while True:
         body = {"query": QUERY, "variables": {"owner": owner, "name": name, "after": after}}
-        request = urllib.request.Request(url, json.dumps(body).encode(), {"Authorization": f"bearer {token}"})
         try:
+            request = urllib.request.Request(url, json.dumps(body).encode(), {"Authorization": f"bearer {token}"})
             with urllib.request.urlopen(request, timeout=60) as response:
                 answer = json.load(response)
             if answer.get("errors"):
@@ -125,29 +125,37 @@ def labelled_commits(repository: str, label: str, since: int) -> set[str]:
             if not pulls["pageInfo"]["hasNextPage"]:
                 return found
             after = pulls["pageInfo"]["endCursor"]
-        except (OSError, ValueError, KeyError, TypeError) as error:
+        except CannotRun:
+            raise
+        # Every other failure too: an uncaught exception exits 1, which says that a release is due.
+        except Exception as error:
             raise CannotRun(f"GitHub query failed: {error!r}") from error
 
 
 def unreleased(
-    ref: str, tag: str, pattern: str, subject: re.Pattern, paths: list[str], commits: list[str],
+    ref: str,
+    tag: str,
+    pattern: str,
+    subject: re.Pattern,
+    paths: list[str],
+    commits: list[str],
     labelled: set[str],
 ) -> list[tuple[str, int, str]]:
     """(sha, commit time, subject) of each security fix in no tag of the family, oldest first."""
     fields = ("log", "-z", "--format=%H%x09%ct%x09%s%n%b")
     records = git(*fields, "--reverse", f"{tag}..{ref}", "--", *paths).split("\0")
-    # A path limit can drop a merge commit from the log, so add the labelled ones back.
+    # A path limit can drop a merge commit from the log, so add back the labelled ones
+    # that change the paths against their first parent. Everything in `records` then does.
     listed = {record.split("\t", 1)[0] for record in records}
     for sha in git("rev-list", f"{tag}..{ref}").split():
-        if sha in labelled and sha not in listed:
+        if sha in labelled and sha not in listed and git("diff", "--name-only", f"{sha}^1", sha, "--", *paths):
             records += git(*fields, "-1", sha).split("\0")
     named = {sha.lower() for sha in commits}
     found = []
     for record in filter(None, records):
         sha, committed, rest = record.split("\t", 2)
         title, message = rest.split("\n", 1) if "\n" in rest else (rest, "")
-        by_label = sha in labelled and (not paths or git("diff", "--name-only", f"{sha}^1", sha, "--", *paths))
-        if not (subject.search(title) or MARKER.search(message) or sha in named or by_label):
+        if not (subject.search(title) or MARKER.search(message) or sha in named or sha in labelled):
             continue
         if git("tag", "--list", pattern, "--contains", sha).strip():
             continue
