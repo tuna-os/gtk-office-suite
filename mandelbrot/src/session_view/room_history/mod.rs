@@ -54,11 +54,11 @@ use super::{
 use crate::{
     Window,
     components::{DragOverlay, confirm_leave_room_dialog},
-    gettext_f, ngettext_f,
+    gettext_f, hand_off, lifafa, ngettext_f,
     prelude::*,
     session::{
-        CallManager, Event, MemberList, Membership, MembershipListKind, ReceiptPosition, Room,
-        TargetRoomCategory, Timeline, VirtualItem, VirtualItemKind,
+        CallManager, Event, Member, MemberList, Membership, MembershipListKind, ReceiptPosition,
+        Room, TargetRoomCategory, Timeline, VirtualItem, VirtualItemKind,
     },
     session_view::CallState,
     spawn, toast,
@@ -190,6 +190,14 @@ mod imp {
             klass.install_action_async("room-history.forget", None, |obj, _, _| async move {
                 obj.imp().forget().await;
             });
+
+            klass.install_action_async(
+                "room-history.schedule-meeting",
+                None,
+                |obj, _, _| async move {
+                    obj.imp().schedule_meeting().await;
+                },
+            );
 
             klass.install_action("room-history.call", None, |obj, _, _| {
                 obj.imp().open_call();
@@ -981,7 +989,87 @@ mod imp {
                 matches!(membership, Membership::Leave | Membership::Ban),
             );
 
+            let lifafa_installed = lifafa::installed_if_known();
+            obj.action_set_enabled(
+                "room-history.schedule-meeting",
+                membership == Membership::Join && lifafa_installed == Some(true),
+            );
+            if lifafa_installed.is_none() {
+                spawn!(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    async move {
+                        lifafa::installed().await;
+                        imp.update_room_menu();
+                    }
+                ));
+            }
+
             self.room_menu.set_visible(true);
+        }
+
+        /// Ask whether to include the names of the members, then open
+        /// Lifafa's event editor filled in for a meeting of this room.
+        async fn schedule_meeting(&self) {
+            let Some(room) = self.room() else {
+                return;
+            };
+            let obj = self.obj();
+            let members = room.get_or_create_members();
+
+            // Off unless the person turns it on, and offered only once all the
+            // members are known, so that no name is silently left out.
+            let include_names = gtk::CheckButton::builder()
+                .label(gettext("_Include member names"))
+                .use_underline(true)
+                .sensitive(members.state() == LoadingState::Ready)
+                .build();
+            let state_handler = members.connect_state_notify(clone!(
+                #[weak]
+                include_names,
+                move |members| {
+                    include_names.set_sensitive(members.state() == LoadingState::Ready);
+                }
+            ));
+
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Schedule Meeting"))
+                .body(gettext(
+                    "The event opens in the mail app with the name and link of the room. Nothing is saved or sent until you do it there.",
+                ))
+                .extra_child(&include_names)
+                .default_response("schedule")
+                .close_response("cancel")
+                .build();
+            dialog.add_responses(&[
+                ("cancel", &gettext("Cancel")),
+                ("schedule", &gettext("Schedule")),
+            ]);
+            dialog.set_response_appearance("schedule", adw::ResponseAppearance::Suggested);
+
+            let response = dialog.choose_future(Some(&*obj)).await;
+            members.disconnect(state_handler);
+            if response != "schedule" {
+                return;
+            }
+
+            let member_names = if include_names.is_active() {
+                members
+                    .membership_list(MembershipListKind::Join)
+                    .iter::<Member>()
+                    .filter_map(Result::ok)
+                    .map(|member| member.display_name())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let link = room.matrix_to_uri().await.to_string();
+            let uri = hand_off::new_event_uri(&room.display_name(), &link, &member_names);
+
+            if let Err(error) = lifafa::new_event(&uri, &*obj).await {
+                error!("Could not open the event editor of the mail app: {error}");
+                toast!(obj, gettext("Could not open the mail app"));
+            }
         }
 
         /// Update the view for the current state.
