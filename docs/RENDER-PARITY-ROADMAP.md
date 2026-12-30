@@ -102,12 +102,13 @@ how close is it to LibreOffice?*
 
 ### Fixtures: one feature per file
 
-`fixtures.py` generates about 45 documents with python-docx, openpyxl and
-python-pptx. These are foreign writers, so our readers see input we didn't
-produce. Each file isolates one feature (`letters/bullet-list`,
-`tables/merged`, `decks/shapes` …). Its manifest entry states in one line
-what must be visible. When something regresses, the red row names the
-feature.
+`fixtures.py` generates the documents with python-docx, openpyxl and
+python-pptx (the Letters and Decks ones are written in
+`fixtures_letters.py` and `fixtures_decks.py`). These are foreign writers,
+so our readers see input we didn't produce. Each file isolates one feature
+(`letters/bullet-list`, `tables/merged`, `decks/shapes` …). Its manifest
+entry states in one line what must be visible. When something regresses,
+the red row names the feature.
 
 A second corpus of *real* documents (government forms, open-data
 spreadsheets, published decks) is in `tools/render-lab/real_corpus/`
