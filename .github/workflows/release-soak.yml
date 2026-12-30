@@ -129,6 +129,9 @@ jobs:
           ref: ${{ inputs.revision || github.sha }}
 
       - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: rust-stable-gui-container-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Release binaries, not debug: the thing being soaked has to be the
       # thing being shipped. A debug build has different timing, and timing
@@ -206,6 +209,9 @@ jobs:
           ref: ${{ inputs.revision || github.sha }}
 
       - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: rust-stable-gui-container-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build the candidate binaries
         run: cargo build --release --bin letters --bin tables --bin decks

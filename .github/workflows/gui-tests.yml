@@ -150,6 +150,7 @@ jobs:
         if: steps.scope.outputs.heavy == 'true'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: rust-stable-gui-container
 
       - name: Build app binaries
         if: steps.scope.outputs.heavy == 'true'
@@ -324,6 +325,9 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: rust-stable
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build binary
         env:
