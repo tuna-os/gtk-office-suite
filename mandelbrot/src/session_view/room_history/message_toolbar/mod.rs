@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -10,6 +11,7 @@ use gettextrs::{gettext, pgettext};
 use gtk::{gdk, gio, glib, glib::clone};
 use mandelbrot_bridges::{
     gate::{CaptionLimit, FeatureGate, TextLength},
+    image_pack::{PackImage, sticker_content},
     room::RoomFeatures,
 };
 use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo, Thumbnail};
@@ -36,6 +38,7 @@ mod outgoing_content;
 #[cfg(test)]
 mod send_target_tests;
 mod spell_underline;
+mod sticker_picker;
 
 pub(crate) use self::composer_state::{ComposerState, MessageEventSource, RelationInfo};
 use self::{
@@ -138,6 +141,8 @@ mod imp {
         attach_button: TemplateChild<gtk::Button>,
         #[template_child]
         send_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        sticker_button: TemplateChild<gtk::MenuButton>,
         #[template_child]
         bridge_commands_button: TemplateChild<gtk::MenuButton>,
         /// Bot chats where `help` was already sent on first open (#2590).
@@ -289,6 +294,8 @@ mod imp {
             spell_underline::add_suggestion_menu(&*self.message_entry);
             self.init_spell_language_menu();
 
+            self.init_sticker_picker();
+
             // Tab auto-completion.
             self.completion.set_parent(&*self.message_entry);
 
@@ -368,6 +375,7 @@ mod imp {
             // Discard any ongoing voice message recording, it belongs to the
             // previous timeline.
             self.discard_voice_recording();
+            self.sticker_button.popdown();
 
             if let Some(timeline) = timeline {
                 let room = timeline.room();
@@ -807,6 +815,114 @@ mod imp {
                     self.enable_sending_non_text_messages(true);
                 }
             }
+
+            self.update_sticker_button();
+        }
+
+        /// Offer stickers, except while editing and where the bridged network
+        /// does not take them.
+        fn update_sticker_button(&self) {
+            let is_editing = matches!(
+                self.current_composer_state().related_to(),
+                Some(RelationInfo::Edit(_))
+            );
+            let features = self
+                .timeline
+                .upgrade()
+                .and_then(|timeline| timeline.room().bridge_features());
+
+            self.sticker_button
+                .set_sensitive(!is_editing && features.as_ref().can_send_msgtype("m.sticker"));
+        }
+
+        /// Set up the popover of the sticker button, filled each time it opens.
+        fn init_sticker_picker(&self) {
+            let popover = gtk::Popover::new();
+            popover.connect_show(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |popover| {
+                    let popover = popover.clone();
+                    spawn!(async move { imp.fill_sticker_picker(&popover).await });
+                }
+            ));
+            self.sticker_button.set_popover(Some(&popover));
+        }
+
+        /// Show the sticker packs of the current room in the given popover.
+        async fn fill_sticker_picker(&self, popover: &gtk::Popover) {
+            let Some(timeline) = self.timeline.upgrade() else {
+                return;
+            };
+            let room = timeline.room();
+            let Some(session) = room.session() else {
+                return;
+            };
+
+            sticker_picker::show_loading(popover);
+            let packs = sticker_picker::load_packs(&room).await;
+
+            if self.timeline.upgrade().as_ref() != Some(&timeline) {
+                return;
+            }
+
+            let show_previews = session
+                .global_account_data()
+                .should_room_show_media_previews(&room);
+            let on_chosen: sticker_picker::OnChosen = Rc::new(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                #[weak]
+                timeline,
+                move |image| {
+                    imp.sticker_button.popdown();
+                    spawn!(async move { imp.send_sticker(&timeline, &image).await });
+                }
+            ));
+            let packs = Rc::new(packs);
+            sticker_picker::show_packs(popover, &room, &packs, show_previews, &on_chosen);
+        }
+
+        /// Send the given image as a sticker to the given timeline.
+        async fn send_sticker(&self, timeline: &Timeline, image: &PackImage) {
+            let Some(_send_guard) = self.send_guard.try_lock() else {
+                return;
+            };
+            if !self.can_compose_message() || self.timeline.upgrade().as_ref() != Some(timeline) {
+                return;
+            }
+            let features = timeline.room().bridge_features();
+            if !features.as_ref().can_send_msgtype("m.sticker") {
+                return;
+            }
+
+            let composer_state = self.current_composer_state();
+            let reply_to = match composer_state.related_to() {
+                Some(RelationInfo::Reply(message_event)) => Some(message_event.event_id()),
+                Some(RelationInfo::Edit(_)) => return,
+                None => None,
+            };
+
+            let result =
+                outgoing_content::send_sticker(timeline, sticker_content(image), reply_to.clone())
+                    .await;
+            if result.is_err() {
+                toast!(self.obj(), gettext("Could not send sticker"));
+            }
+
+            // Keep the text in the composer, and whatever the user started to
+            // do in the meantime.
+            if reply_to.is_some()
+                && matches!(
+                    composer_state.related_to(),
+                    Some(RelationInfo::Reply(message_event))
+                        if Some(message_event.event_id()) == reply_to
+                )
+            {
+                composer_state.set_related_to(None);
+            }
+
+            self.emit_message_sent(timeline, result.is_ok());
         }
 
         /// Update the displayed related event for the given replied-to event.

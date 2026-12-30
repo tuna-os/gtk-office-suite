@@ -6,14 +6,25 @@
 //!
 //! [`MessageToolbar`]: super::MessageToolbar
 
+use mandelbrot_bridges::image_pack::sticker_relation;
 use matrix_sdk::{
     attachment::{AttachmentInfo, Thumbnail},
-    room::edit::EditedContent,
+    room::{
+        edit::EditedContent,
+        reply::{EnforceThread, Reply},
+    },
 };
 use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource};
-use ruma::events::{
-    Mentions,
-    room::message::{RoomMessageEventContentWithoutRelation, TextMessageEventContent},
+use ruma::{
+    OwnedEventId,
+    events::{
+        Mentions,
+        room::message::{
+            AddMentions, ReplyWithinThread, RoomMessageEventContentWithoutRelation,
+            TextMessageEventContent,
+        },
+        sticker::StickerEventContent,
+    },
 };
 use tracing::error;
 
@@ -89,6 +100,59 @@ pub(super) async fn send_message(
             })
         }
     }
+}
+
+/// Send the given sticker to the given timeline, as a reply if `reply_to` is
+/// set.
+///
+/// The timeline adds the thread relation of a sticker that is not a reply.
+pub(super) async fn send_sticker(
+    timeline: &Timeline,
+    mut content: StickerEventContent,
+    reply_to: Option<OwnedEventId>,
+) -> Result<(), ()> {
+    let matrix_timeline = timeline.matrix_timeline();
+    let matrix_room = timeline.room().matrix_room().clone();
+    let enforce_thread = if timeline.is_thread() {
+        EnforceThread::Threaded(ReplyWithinThread::Yes)
+    } else {
+        EnforceThread::MaybeThreaded
+    };
+
+    let handle = spawn_tokio!(async move {
+        let mut mentions = Mentions::new();
+        if let Some(event_id) = reply_to {
+            // The SDK only builds replies for messages, so take the relation
+            // and the mentions of an empty one.
+            let reply = matrix_room
+                .make_reply_event(
+                    RoomMessageEventContentWithoutRelation::text_plain(""),
+                    Reply {
+                        event_id,
+                        enforce_thread,
+                        add_mentions: AddMentions::Yes,
+                    },
+                )
+                .await?;
+            content.relates_to = sticker_relation(reply.relates_to);
+            mentions = reply.mentions.unwrap_or_default();
+        }
+
+        // The sticker type has no field for the mentions.
+        let extra = serde_json::Map::from_iter([(
+            "m.mentions".to_owned(),
+            serde_json::to_value(mentions)?,
+        )]);
+        matrix_timeline
+            .send_with_extra_content(content.into(), Some(extra))
+            .await?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    });
+
+    handle
+        .await
+        .expect("task was not aborted")
+        .map_err(|error| error!("Could not send sticker: {error}"))
 }
 
 /// Send the attachment with the given data to the given timeline.
