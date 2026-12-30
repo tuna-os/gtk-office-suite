@@ -96,6 +96,9 @@ mod imp {
         // mapping, focusability, and the AT-SPI tree from real allocations.
         fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
             if let Some(ps) = self.print_scroll.borrow().as_ref() {
+                if let Some(view) = self.page_view.borrow().as_ref() {
+                    view.rest_on_text(&ps.hadjustment(), width.max(1));
+                }
                 ps.size_allocate(&gtk4::Allocation::new(0, 0, width.max(1), height.max(1)), -1);
             }
         }
@@ -135,6 +138,13 @@ impl PageContainer {
         let view = crate::page_view::PageView::new();
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_child(Some(&view));
+        // The view scrolls to its caret itself. The viewport's own answer to
+        // a focused child, scrolling to its top left corner, lost the place
+        // each time the keyboard came back to the document.
+        if let Some(viewport) = view.parent().and_downcast::<gtk::Viewport>() {
+            viewport.set_scroll_to_focus(false);
+        }
+        view.redraw_for(&scroll.vadjustment());
         scroll.set_parent(self);
         self.imp().print_scroll.replace(Some(scroll));
         self.imp().page_view.replace(Some(view.clone()));

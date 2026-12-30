@@ -2833,3 +2833,14 @@ fn a_row_height_from_the_file_is_bounded() {
     d.table_rows.insert(0, vec![Some(RowHeight { pt: 3.0 * page, exact: false })]);
     assert_eq!(lay(&d).pages.len(), 3);
 }
+
+#[test]
+fn a_page_wider_than_its_view_rests_on_its_text() {
+    // An A4 page (794 px, 96 px margins) in narrowing views.
+    let at = |view| resting_scroll(794.0, view, 96.0);
+    assert_eq!(at(1000.0), 0.0, "the page fits");
+    assert_eq!(at(794.0), 0.0);
+    assert_eq!(at(700.0), 47.0, "both margins are cut evenly, the text is whole");
+    assert_eq!(at(400.0), 84.0, "the lines still show from their start");
+    assert_eq!(resting_scroll(794.0, 400.0, 0.0), 0.0, "no margin to cut");
+}

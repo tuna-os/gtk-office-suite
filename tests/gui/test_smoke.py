@@ -9637,6 +9637,10 @@ class LettersStylesAndOutlineSmoke(BaseGUITestCase):
 
         self.wait_for_node(name="New Document", roleName="push button").do_action(0)
         self.wait_for_node(name="Print Layout", roleName="text")
+        # Opened on a document without headings, the outline says so.
+        self.gapplication_action("org.tunaos.letters", "toggle-outline")
+        self.wait_for_node(name="No Headings")
+        self.gapplication_action("org.tunaos.letters", "toggle-outline")
         rawinput.typeText("Intro")
         rawinput.keyCombo("Return")
         rawinput.typeText("body")
@@ -9712,26 +9716,25 @@ class LettersDistractionFreeSmoke(BaseGUITestCase):
 
     app_name = "letters"
 
-    def _toolbar_hidden(self):
-        """Whether the grey around the pages shows where the toolbar was.
+    def _toolbar_strip(self):
+        """The screen where the toolbar is while the bars are shown.
         AdwToolbarView slides its bars away without unmapping them, so
         AT-SPI still reports them showing; the screen is the evidence."""
         from PIL import Image
 
         path = self.take_screenshot("distraction-free", crop=False)
-        # x=16 is in the grey gutter left of the page at every width in
-        # the stress campaign's display matrix (the gutter is 24px at
-        # 400px); x=30 was on the white page below about 1000px, so the
-        # bars hid but this never saw it. y=72 is in the toolbar while the
-        # bars are shown.
-        # The gutter's own colour is read lower down, where it always
-        # is: it is light grey in light style and dark grey in dark, so a
-        # fixed grey never matched in the display matrix's dark configs.
         shot = Image.open(path).convert("RGB")
-        pixel, gutter = shot.getpixel((16, 72)), shot.getpixel((16, 300))
-        # Hidden, the two match exactly; shown, the toolbar is 54 brighter
-        # in light style but only 15 in dark (48 against 33).
-        return all(abs(a - b) < 6 for a, b in zip(pixel, gutter))
+        return shot.crop((0, 64, min(400, shot.width), 80))
+
+    def _toolbar_hidden(self):
+        """Whether the pages show where the toolbar was: the strip no longer
+        looks as it did with the bars shown. Compared with itself rather than
+        with the grey beside the page, which a narrow window has none of."""
+        from PIL import ImageChops
+
+        diff = ImageChops.difference(self._toolbar_strip(), self._shown).convert("L")
+        changed = sum(diff.histogram()[6:])
+        return changed > 0.1 * diff.width * diff.height
 
     def test_bars_hide_while_typing_and_return_on_pointer_motion(self):
         from dogtail import rawinput
@@ -9739,6 +9742,8 @@ class LettersDistractionFreeSmoke(BaseGUITestCase):
         self.wait_for_node(name="New Document", roleName="push button").do_action(0)
         self.wait_for_node(name="Print Layout", roleName="text")
         rawinput.absoluteMotion(600, 500)
+        time.sleep(1)  # settling: the toolbar as it looks at rest, to compare with
+        self._shown = self._toolbar_strip()
         # Off by default: typing leaves the bars alone.
         rawinput.typeText("calm")
         time.sleep(1.5)  # settling: gives a wrong outcome its chance before the check that it didn't happen

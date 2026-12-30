@@ -358,6 +358,16 @@ pub struct RenderTree {
     pub pages: Vec<Page>,
 }
 
+/// How far to scroll sideways so a page wider than its view shows its text:
+/// centred, its margins cut evenly, unless that would cut the start of the
+/// lines, which begin at `text_left`. All in pixels; the content is `width`
+/// wide in a view `view` wide.
+pub fn resting_scroll(width: f64, view: f64, text_left: f64) -> f64 {
+    const BEFORE_TEXT: f64 = 12.0;
+    let hidden = (width - view).max(0.0);
+    (hidden / 2.0).min(text_left - BEFORE_TEXT).max(0.0).floor()
+}
+
 /// Where each page sits when the pages are stacked top to bottom with a
 /// gap before each and after the last (the Print Layout view), at a scale
 /// in pixels per point (#1282).
@@ -401,6 +411,11 @@ impl PageStack {
     /// Width and height of page `index`, or zero past the last.
     pub fn size(&self, index: usize) -> (f64, f64) {
         self.sizes.get(index).copied().unwrap_or((0.0, 0.0))
+    }
+
+    /// The widest page.
+    pub fn width(&self) -> f64 {
+        self.sizes.iter().map(|s| s.0).fold(0.0, f64::max)
     }
 
     /// The whole stack's height, gaps included.
