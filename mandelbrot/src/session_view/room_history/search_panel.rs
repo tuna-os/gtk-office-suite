@@ -1,0 +1,490 @@
+use adw::{prelude::*, subclass::prelude::*};
+use gettextrs::gettext;
+use gtk::{glib, glib::clone, pango};
+use tracing::error;
+
+use super::RoomHistory;
+use crate::{
+    prelude::*,
+    session::{
+        MessageSearch, Room, SearchHit, SearchStatus, SearchView, format_local_time,
+        is_search_query,
+    },
+    spawn, spawn_tokio,
+};
+
+mod imp {
+    use std::cell::{Cell, RefCell};
+
+    use glib::subclass::InitializingObject;
+
+    use super::*;
+
+    #[derive(Default, gtk::CompositeTemplate, glib::Properties)]
+    #[template(resource = "/org/tunaos/mandelbrot/ui/session_view/room_history/search_panel.ui")]
+    #[properties(wrapper_type = super::SearchPanel)]
+    pub struct SearchPanel {
+        #[template_child]
+        pub(super) entry: TemplateChild<gtk::SearchEntry>,
+        #[template_child]
+        pub(super) stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        pub(super) list: TemplateChild<gtk::ListBox>,
+        #[template_child]
+        more_button: TemplateChild<gtk::Button>,
+        /// The ancestor room history of this panel.
+        #[property(get, set = Self::set_room_history, nullable)]
+        room_history: glib::WeakRef<RoomHistory>,
+        /// The room that is searched, `None` while the panel is closed.
+        pub(super) room: RefCell<Option<Room>>,
+        /// The messages of the rows of the list.
+        pub(super) hits: RefCell<Vec<SearchHit>>,
+        /// The current search, `None` while a page of it is loading.
+        search: RefCell<Option<MessageSearch>>,
+        /// The number of the current search, to ignore late replies to the
+        /// previous ones.
+        generation: Cell<u64>,
+        status: Cell<SearchStatus>,
+    }
+
+    impl std::fmt::Debug for SearchPanel {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("SearchPanel").finish_non_exhaustive()
+        }
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for SearchPanel {
+        const NAME: &'static str = "RoomHistorySearchPanel";
+        type Type = super::SearchPanel;
+        type ParentType = adw::Bin;
+
+        fn class_init(klass: &mut Self::Class) {
+            Self::bind_template(klass);
+            Self::bind_template_callbacks(klass);
+
+            klass.set_accessible_role(gtk::AccessibleRole::Group);
+        }
+
+        fn instance_init(obj: &InitializingObject<Self>) {
+            obj.init_template();
+        }
+    }
+
+    #[glib::derived_properties]
+    impl ObjectImpl for SearchPanel {}
+
+    impl WidgetImpl for SearchPanel {}
+    impl BinImpl for SearchPanel {}
+
+    #[gtk::template_callbacks]
+    impl SearchPanel {
+        /// Set the ancestor room history of this panel.
+        fn set_room_history(&self, room_history: Option<&RoomHistory>) {
+            self.room_history.set(room_history);
+        }
+
+        /// Set the room that is searched. Changing it clears the search.
+        pub(super) fn set_room(&self, room: Option<Room>) {
+            if *self.room.borrow() == room {
+                return;
+            }
+
+            self.room.replace(room);
+            self.entry.set_text("");
+            self.search();
+        }
+
+        #[template_callback]
+        fn search_changed(&self) {
+            self.search();
+        }
+
+        /// Start to search the text of the entry.
+        pub(super) fn search(&self) {
+            self.generation.set(self.generation.get() + 1);
+            self.status.set(SearchStatus::Done);
+            self.hits.borrow_mut().clear();
+            self.list.remove_all();
+
+            let search = self.room.borrow().as_ref().and_then(|room| {
+                MessageSearch::new(room.matrix_room().clone(), &self.entry.text())
+            });
+            self.search.replace(search);
+
+            self.load_more();
+        }
+
+        /// Load the next results of the current search.
+        #[template_callback]
+        pub(super) fn load_more(&self) {
+            let Some(mut search) = self.search.take() else {
+                self.update_view();
+                return;
+            };
+            if !search.has_more() {
+                self.search.replace(Some(search));
+                return;
+            }
+
+            self.status.set(SearchStatus::Searching);
+            self.update_view();
+
+            let generation = self.generation.get();
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    let (search, page) = spawn_tokio!(async move {
+                        let page = search.next_page().await;
+                        (search, page)
+                    })
+                    .await
+                    .expect("task was not aborted");
+
+                    // Another query or room was chosen in the meantime.
+                    if imp.generation.get() != generation {
+                        return;
+                    }
+
+                    match page {
+                        Ok(hits) => {
+                            imp.status.set(SearchStatus::Done);
+                            imp.add_hits(hits);
+                        }
+                        Err(error) => {
+                            error!("Could not search messages: {error}");
+                            imp.status.set(SearchStatus::Failed);
+                        }
+                    }
+                    imp.search.replace(Some(search));
+                    imp.update_view();
+                }
+            ));
+        }
+
+        /// Add rows for the given messages.
+        fn add_hits(&self, hits: Vec<SearchHit>) {
+            let Some(room) = self.room.borrow().clone() else {
+                return;
+            };
+            let members = room.get_or_create_members();
+
+            for hit in hits {
+                let sender = members.get_or_create(hit.sender.clone());
+                self.list.append(&result_row(&sender.display_name(), &hit));
+                self.hits.borrow_mut().push(hit);
+            }
+        }
+
+        /// Update the visible page for the current state.
+        fn update_view(&self) {
+            let view = SearchView::new(
+                self.room.borrow().is_some() && is_search_query(&self.entry.text()),
+                self.status.get(),
+                !self.hits.borrow().is_empty(),
+            );
+            self.stack.set_visible_child_name(view.page_name());
+            self.more_button.set_visible(
+                self.search
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(MessageSearch::has_more),
+            );
+        }
+
+        #[template_callback]
+        fn edge_reached(&self, position: gtk::PositionType) {
+            if position == gtk::PositionType::Bottom {
+                self.load_more();
+            }
+        }
+
+        /// Show the message of the given row in the history of the room.
+        #[template_callback]
+        pub(super) fn show_result(&self, row: &gtk::ListBoxRow) {
+            let hit = usize::try_from(row.index())
+                .ok()
+                .and_then(|index| self.hits.borrow().get(index).cloned());
+
+            if let Some(hit) = hit
+                && let Some(room_history) = self.room_history.upgrade()
+            {
+                room_history.imp().show_search_result(&hit);
+            }
+        }
+
+        #[template_callback]
+        fn close(&self) {
+            if self
+                .obj()
+                .activate_action("room-history.close-search", None)
+                .is_err()
+            {
+                error!("Could not activate `room-history.close-search` action");
+            }
+        }
+    }
+
+    /// The row presenting a message that was found.
+    fn result_row(sender_name: &str, hit: &SearchHit) -> gtk::ListBoxRow {
+        let sender = gtk::Label::builder()
+            .label(sender_name)
+            .ellipsize(pango::EllipsizeMode::End)
+            .hexpand(true)
+            .xalign(0.0)
+            .css_classes(["heading"])
+            .build();
+        let time = gtk::Label::builder()
+            .label(format_time(hit))
+            .css_classes(["caption", "dim-label"])
+            .build();
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        header.append(&sender);
+        header.append(&time);
+
+        let snippet = hit
+            .snippet
+            .clone()
+            // Translators: This replaces the text of a message that has a
+            // spoiler.
+            .unwrap_or_else(|| gettext("Spoiler"));
+        let snippet = gtk::Label::builder()
+            .label(snippet)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .lines(3)
+            .ellipsize(pango::EllipsizeMode::End)
+            .xalign(0.0)
+            .build();
+
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        content.append(&header);
+        content.append(&snippet);
+
+        gtk::ListBoxRow::builder().child(&content).build()
+    }
+
+    /// The date and time of the given message.
+    fn format_time(hit: &SearchHit) -> String {
+        let Some(time) = hit.timestamp.to_system_time() else {
+            return String::new();
+        };
+        let date = glib::DateTime::from_unix_local(hit.timestamp.as_secs().into())
+            .and_then(|datetime| datetime.format("%x"))
+            .map(String::from)
+            .unwrap_or_default();
+
+        format!("{date} {}", format_local_time(time))
+    }
+}
+
+glib::wrapper! {
+    /// A panel to search the messages of a room.
+    pub struct SearchPanel(ObjectSubclass<imp::SearchPanel>)
+        @extends gtk::Widget, adw::Bin,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl SearchPanel {
+    /// The room that is searched, `None` while the panel is closed.
+    pub(super) fn room(&self) -> Option<Room> {
+        self.imp().room.borrow().clone()
+    }
+
+    /// Set the room that is searched.
+    pub(super) fn set_room(&self, room: Option<Room>) {
+        self.imp().set_room(room);
+    }
+
+    /// Focus the search field.
+    pub(super) fn focus_entry(&self) {
+        self.imp().entry.grab_focus();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gtk::gio;
+    use matrix_sdk_ui::timeline::TimelineEventItemId;
+    use ruma::{EventId, event_id, room_id};
+    use serde_json::json;
+
+    use super::*;
+    use crate::{
+        config::tests::BUILD_DIR,
+        session::{
+            Session, Timeline,
+            pinned_events_tests::{Server, session_and_room, sync, wait_until},
+        },
+    };
+
+    /// A room history showing a room that received messages, and another room
+    /// that received one.
+    async fn history_with_messages() -> (Server, Session, RoomHistory) {
+        adw::init().unwrap();
+        for resources in [
+            "data/resources/resources.gresource",
+            "src/ui-resources.gresource",
+        ] {
+            let resources = gio::Resource::load(format!("{BUILD_DIR}/{resources}"))
+                .expect("resources should be built");
+            gio::resources_register(&resources);
+        }
+
+        let server = Server::default();
+        let (session, room) = session_and_room(&server).await;
+        let client = session.client();
+
+        let text = |body: &str| json!({ "msgtype": "m.text", "body": body });
+        server.receive_event("$noon", &text("the xylophonist arrives at noon"));
+        server.receive_event("$unrelated", &text("something else"));
+        server.receive_event("$first-draft", &text("a tuba"));
+        server.receive_event(
+            "$edit",
+            &json!({
+                "msgtype": "m.text",
+                "body": "* an oboe",
+                "m.new_content": text("an oboe"),
+                "m.relates_to": { "rel_type": "m.replace", "event_id": "$first-draft" },
+            }),
+        );
+        server.receive_event(
+            "$thread-reply",
+            &json!({
+                "msgtype": "m.text",
+                "body": "a bassoon in a thread",
+                "m.relates_to": { "rel_type": "m.thread", "event_id": "$thread-root" },
+            }),
+        );
+        let updates = sync(&client).await;
+        session.room_list().handle_room_updates(updates);
+
+        server.set_room_id(room_id!("!other:matrix.example"));
+        server.receive_event("$elsewhere", &text("another xylophonist"));
+        let updates = sync(&client).await;
+        session.room_list().handle_room_updates(updates);
+
+        let history = glib::Object::new::<RoomHistory>();
+        history.set_timeline(Some(room.live_timeline()));
+
+        (server, session, history)
+    }
+
+    /// The IDs of the messages that are listed.
+    fn listed(panel: &SearchPanel) -> Vec<String> {
+        let hits = panel.imp().hits.borrow();
+        hits.iter().map(|hit| hit.event_id.to_string()).collect()
+    }
+
+    fn view(panel: &SearchPanel) -> String {
+        let stack = &panel.imp().stack;
+        stack.visible_child_name().unwrap_or_default().into()
+    }
+
+    /// Open the search of the room history, and search the given text until the
+    /// expected message is listed. Messages are indexed in the background.
+    async fn search_for(history: &RoomHistory, text: &str, expected: &EventId) -> SearchPanel {
+        let panel = history.imp().search_panel.get();
+        if panel.room().is_none() {
+            history
+                .activate_action("room-history.toggle-search", None)
+                .unwrap();
+        }
+        panel.imp().entry.set_text(text);
+
+        for _ in 0..250 {
+            panel.imp().search();
+            wait_until("the search is done", || view(&panel) != "searching").await;
+            if listed(&panel) == [expected.as_str()] {
+                return panel;
+            }
+            glib::timeout_future(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("{text} found {:?}", listed(&panel));
+    }
+
+    fn activate_first_result(panel: &SearchPanel) {
+        let row = panel.imp().list.row_at_index(0).unwrap();
+        panel.imp().show_result(&row);
+    }
+
+    fn contains(timeline: Option<Timeline>, event_id: &EventId) -> bool {
+        let key = TimelineEventItemId::EventId(event_id.to_owned());
+        timeline.is_some_and(|timeline| timeline.find_event_position(&key).is_some())
+    }
+
+    #[gtk::test]
+    async fn finds_the_messages_of_the_open_room_and_shows_them() {
+        let (_server, session, history) = history_with_messages().await;
+
+        // The other room also has the word.
+        let noon = event_id!("$noon");
+        let panel = search_for(&history, "Xylophonist!", noon).await;
+        assert_eq!(view(&panel), "results");
+
+        activate_first_result(&panel);
+        wait_until("the message is in the history", || {
+            contains(history.timeline(), noon)
+        })
+        .await;
+
+        // An edited message is listed as the message that the history shows.
+        let draft = event_id!("$first-draft");
+        search_for(&history, "oboe", draft).await;
+        activate_first_result(&panel);
+        assert!(contains(history.timeline(), draft));
+
+        panel.imp().entry.set_text("trombone");
+        panel.imp().search();
+        wait_until("nothing is found", || view(&panel) == "empty").await;
+        panel.imp().entry.set_text("");
+        panel.imp().search();
+        assert_eq!(view(&panel), "no-query");
+
+        drop(session);
+    }
+
+    #[gtk::test]
+    async fn a_reply_in_a_thread_is_shown_in_its_thread() {
+        let (_server, _session, history) = history_with_messages().await;
+
+        let reply = event_id!("$thread-reply");
+        let panel = search_for(&history, "bassoon", reply).await;
+        activate_first_result(&panel);
+
+        let thread_panel = history.imp().thread_panel.get();
+        wait_until("the thread has the message", || {
+            contains(thread_panel.timeline(), reply)
+        })
+        .await;
+        // The panels share the same place.
+        assert_eq!(panel.room(), None);
+    }
+
+    #[gtk::test]
+    async fn late_results_are_dropped() {
+        let (_server, session, history) = history_with_messages().await;
+        let panel = search_for(&history, "xylophonist", event_id!("$noon")).await;
+
+        // The first query is still running when the second one starts.
+        panel.imp().search();
+        panel.imp().entry.set_text("else");
+        panel.imp().search();
+        wait_until("the second query is done", || view(&panel) == "results").await;
+        glib::timeout_future(std::time::Duration::from_millis(500)).await;
+        assert_eq!(listed(&panel), ["$unrelated"]);
+
+        // Another room is opened while a query is running.
+        panel.imp().search();
+        let other = session
+            .room_list()
+            .get(room_id!("!other:matrix.example"))
+            .unwrap();
+        history.set_timeline(Some(other.live_timeline()));
+        glib::timeout_future(std::time::Duration::from_millis(500)).await;
+        assert_eq!(panel.room(), None);
+        assert_eq!(listed(&panel), Vec::<String>::new());
+        assert_eq!(panel.imp().entry.text(), "");
+    }
+}

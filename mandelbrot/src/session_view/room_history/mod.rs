@@ -22,6 +22,7 @@ mod message_row;
 mod message_toolbar;
 mod pinned_panel;
 mod read_receipts_list;
+mod search_panel;
 mod state;
 mod thread_panel;
 mod title;
@@ -40,6 +41,7 @@ use self::{
     message_toolbar::MessageToolbar,
     pinned_panel::PinnedPanel,
     read_receipts_list::ReadReceiptsList,
+    search_panel::SearchPanel,
     state::{StateGroupRow, StateRow},
     thread_panel::ThreadPanel,
     title::RoomHistoryTitle,
@@ -58,8 +60,8 @@ use crate::{
     prelude::*,
     session::{
         CallManager, Event, LiveLocationManager, Member, MemberList, Membership,
-        MembershipListKind, ReceiptPosition, Room, TargetRoomCategory, Timeline, VirtualItem,
-        VirtualItemKind, format_local_time,
+        MembershipListKind, ReceiptPosition, Room, SearchHit, TargetRoomCategory, Timeline,
+        VirtualItem, VirtualItemKind, format_local_time,
     },
     session_view::CallState,
     spawn, toast,
@@ -158,9 +160,11 @@ mod imp {
         #[template_child]
         side_stack: TemplateChild<gtk::Stack>,
         #[template_child]
-        thread_panel: TemplateChild<ThreadPanel>,
+        pub(super) thread_panel: TemplateChild<ThreadPanel>,
         #[template_child]
         pub(super) pinned_panel: TemplateChild<PinnedPanel>,
+        #[template_child]
+        pub(super) search_panel: TemplateChild<SearchPanel>,
         /// The event to scroll to when the timeline that contains it is
         /// loaded.
         pub(super) event_to_show: RefCell<Option<(Timeline, OwnedEventId)>>,
@@ -391,6 +395,18 @@ mod imp {
                 obj.imp().close_pinned();
             });
 
+            klass.install_action("room-history.toggle-search", None, |obj, _, _| {
+                obj.imp().toggle_search();
+            });
+            klass.install_action("room-history.close-search", None, |obj, _, _| {
+                obj.imp().close_search();
+            });
+            klass.add_binding_action(
+                gdk::Key::f,
+                gdk::ModifierType::CONTROL_MASK,
+                "room-history.toggle-search",
+            );
+
             klass.install_action(
                 "room-history.show-event",
                 Some(&String::static_variant_type()),
@@ -423,6 +439,7 @@ mod imp {
 
             self.thread_panel.set_room_history(Some(&*self.obj()));
             self.pinned_panel.set_room_history(Some(&*self.obj()));
+            self.search_panel.set_room_history(Some(&*self.obj()));
 
             self.message_toolbar.connect_message_sent(clone!(
                 #[weak(rename_to = imp)]
@@ -662,6 +679,13 @@ mod imp {
                 .is_some_and(|pinned| timeline.as_ref().map(Timeline::room) != Some(pinned.room()))
             {
                 self.close_pinned();
+            }
+            if self
+                .search_panel
+                .room()
+                .is_some_and(|searched| timeline.as_ref().map(Timeline::room) != Some(searched))
+            {
+                self.close_search();
             }
 
             self.disconnect_all();
@@ -1801,6 +1825,7 @@ mod imp {
             }
 
             self.close_pinned();
+            self.close_search();
             self.side_stack.set_visible_child_name("thread");
             self.thread_split_view.set_show_sidebar(true);
 
@@ -1858,6 +1883,7 @@ mod imp {
             }
 
             self.close_thread();
+            self.close_search();
             self.pinned_panel
                 .set_timeline(Some(Timeline::pinned_events(&room)));
             self.side_stack.set_visible_child_name("pinned");
@@ -1872,6 +1898,49 @@ mod imp {
 
             self.thread_split_view.set_show_sidebar(false);
             self.pinned_panel.set_timeline(None::<Timeline>);
+        }
+
+        /// Show the search in the messages of the current room, or hide it if
+        /// it is visible.
+        fn toggle_search(&self) {
+            let Some(room) = self.room() else {
+                return;
+            };
+
+            let is_open = self.search_panel.room().is_some();
+            if is_open && self.thread_split_view.shows_sidebar() {
+                self.close_search();
+                return;
+            }
+
+            self.close_thread();
+            self.close_pinned();
+            // A search that was only hidden to show a result is kept.
+            self.search_panel.set_room(Some(room));
+            self.side_stack.set_visible_child_name("search");
+            self.thread_split_view.set_show_sidebar(true);
+            self.search_panel.focus_entry();
+        }
+
+        /// Close the search panel, and forget the search.
+        pub(super) fn close_search(&self) {
+            if self.search_panel.room().is_none() {
+                return;
+            }
+
+            self.thread_split_view.set_show_sidebar(false);
+            self.search_panel.set_room(None);
+        }
+
+        /// Show the message that was found, in its thread if the history of the
+        /// room does not show it.
+        pub(super) fn show_search_result(&self, hit: &SearchHit) {
+            if let Some(root_event_id) = &hit.thread_root_id {
+                self.show_thread(root_event_id, false);
+                self.thread_panel.show_event(hit.event_id.clone());
+            } else {
+                self.show_event(hit.event_id.clone());
+            }
         }
 
         /// Opens the room details with the given initial view.

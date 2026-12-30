@@ -1,0 +1,157 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $RoomHistorySearchPanel: Adw.Bin {
+  styles [
+    "view",
+  ]
+
+  Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-start-title-buttons: false;
+      show-end-title-buttons: false;
+
+      [title]
+      Gtk.Label {
+        label: _("Search Messages");
+
+        styles [
+          "title",
+        ]
+      }
+
+      [end]
+      Gtk.Button {
+        icon-name: "close-symbolic";
+        tooltip-text: _("Close Search");
+        action-name: "room-history.close-search";
+      }
+    }
+
+    content: Gtk.Box {
+      orientation: vertical;
+
+      Gtk.SearchEntry entry {
+        margin-start: 12;
+        margin-end: 12;
+        margin-top: 6;
+        placeholder-text: _("Search in this room");
+        search-changed => $search_changed() swapped;
+        stop-search => $close() swapped;
+
+        accessibility {
+          label: _("Search in this room");
+        }
+      }
+
+      Gtk.Label {
+        label: _("Only messages received on this device since Mandelbrot was started are searched, so older ones may be missing.");
+        wrap: true;
+        xalign: 0;
+        margin-start: 12;
+        margin-end: 12;
+        margin-top: 6;
+        margin-bottom: 6;
+
+        styles [
+          "caption",
+          "dim-label",
+        ]
+      }
+
+      Gtk.Stack stack {
+        vexpand: true;
+
+        Gtk.StackPage {
+          name: "no-query";
+          title: _("Search Messages");
+
+          child: Adw.StatusPage {
+            icon-name: "system-search-symbolic";
+            title: _("Search Messages");
+
+            styles [
+              "compact",
+            ]
+          };
+        }
+
+        Gtk.StackPage {
+          name: "searching";
+          title: _("Searching");
+
+          child: Adw.Spinner {};
+        }
+
+        Gtk.StackPage {
+          name: "empty";
+          title: _("No Messages Found");
+
+          child: Adw.StatusPage {
+            icon-name: "system-search-symbolic";
+            title: _("No Messages Found");
+
+            styles [
+              "compact",
+            ]
+          };
+        }
+
+        Gtk.StackPage {
+          name: "error";
+          title: _("Could Not Search Messages");
+
+          child: Adw.StatusPage {
+            icon-name: "error-symbolic";
+            title: _("Could Not Search Messages");
+
+            styles [
+              "compact",
+            ]
+          };
+        }
+
+        Gtk.StackPage {
+          name: "results";
+          title: _("Results");
+
+          child: Gtk.ScrolledWindow {
+            hscrollbar-policy: never;
+            edge-reached => $edge_reached() swapped;
+
+            child: Gtk.Box {
+              orientation: vertical;
+
+              Gtk.ListBox list {
+                selection-mode: none;
+                row-activated => $show_result() swapped;
+
+                styles [
+                  "navigation-sidebar",
+                ]
+
+                accessibility {
+                  label: _("Results");
+                }
+              }
+
+              Gtk.Button more_button {
+                label: _("Load More");
+                halign: center;
+                margin-top: 6;
+                margin-bottom: 12;
+                visible: false;
+                clicked => $load_more() swapped;
+
+                styles [
+                  "pill",
+                ]
+              }
+            };
+          };
+        }
+      }
+    };
+  }
+}

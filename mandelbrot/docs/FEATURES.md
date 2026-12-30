@@ -140,6 +140,15 @@ matrix-authentication-service):
   Element and other clients render them as voice messages. Playback of
   received voice messages was already supported.
 
+## Message search
+
+Search the messages of the open room with the search button in its header, or
+with <kbd>Ctrl</kbd>+<kbd>F</kbd>. Results are listed newest first; activating
+one opens it in context, or in its thread. It works in encrypted rooms too.
+
+Only messages received on this device since Mandelbrot was started are
+searched, so older ones may be missing. The server's search is not used.
+
 ## Spaces
 
 * **Space switcher**: once you have joined a space, a rail on the left of the

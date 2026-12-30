@@ -1,8 +1,8 @@
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
-use gtk::{glib, glib::clone};
+use gtk::{gio, glib, glib::clone};
 use matrix_sdk_ui::timeline::TimelineEventItemId;
-use ruma::{EventId, events::room::message::MessageType};
+use ruma::{EventId, OwnedEventId, events::room::message::MessageType};
 use tracing::{error, warn};
 
 use super::{
@@ -16,7 +16,10 @@ use crate::{
 };
 
 mod imp {
-    use std::{cell::Cell, ops::ControlFlow};
+    use std::{
+        cell::{Cell, RefCell},
+        ops::ControlFlow,
+    };
 
     use glib::subclass::InitializingObject;
 
@@ -48,6 +51,9 @@ mod imp {
         is_sticky: Cell<bool>,
         /// Whether the current scrolling is automatic.
         is_auto_scrolling: Cell<bool>,
+        /// The event to scroll to when it is loaded.
+        event_to_show: RefCell<Option<OwnedEventId>>,
+        items_handler: RefCell<Option<(gio::ListModel, glib::SignalHandlerId)>>,
     }
 
     #[glib::object_subclass]
@@ -232,6 +238,10 @@ mod imp {
             }
 
             self.timeline.disconnect_signals();
+            if let Some((items, handler)) = self.items_handler.take() {
+                items.disconnect(handler);
+            }
+            self.event_to_show.take();
 
             if let Some(timeline) = timeline {
                 let empty_handler = timeline.connect_is_empty_notify(clone!(
@@ -249,12 +259,24 @@ mod imp {
 
                         if timeline.state() == LoadingState::Ready {
                             imp.load_more_events_if_needed();
+                            imp.show_pending_event();
                         }
                     }
                 ));
 
                 self.timeline
                     .set(timeline.clone(), vec![empty_handler, state_handler]);
+
+                // The items can arrive after the end of the pagination.
+                let items = timeline.items().upcast::<gio::ListModel>();
+                let items_handler = items.connect_items_changed(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, _, _, _| {
+                        imp.show_pending_event();
+                    }
+                ));
+                self.items_handler.replace(Some((items, items_handler)));
 
                 let selection_model = gtk::NoSelection::new(Some(timeline.items()));
                 self.listview.set_model(Some(&selection_model));
@@ -393,6 +415,53 @@ mod imp {
                 self.listview
                     .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
             }
+        }
+
+        /// Show the event with the given ID of this thread.
+        pub(super) fn show_event(&self, event_id: OwnedEventId) {
+            self.event_to_show.replace(Some(event_id));
+            self.show_pending_event();
+        }
+
+        /// Scroll to the event that must be shown, loading the history of the
+        /// thread until it is there.
+        fn show_pending_event(&self) {
+            let Some(timeline) = self.timeline.obj() else {
+                return;
+            };
+            let Some(event_id) = self.event_to_show.borrow().clone() else {
+                return;
+            };
+            let key = TimelineEventItemId::EventId(event_id);
+
+            if timeline.find_event_position(&key).is_some() {
+                self.event_to_show.take();
+                self.is_auto_scrolling.set(false);
+                self.is_sticky.set(false);
+
+                // Wait until the next tick, to make sure that the GtkListView
+                // has created the item before focusing it.
+                glib::idle_add_local_once(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move || {
+                        imp.scroll_to_event(&key);
+                    }
+                ));
+                return;
+            }
+
+            spawn!(async move {
+                timeline
+                    .paginate_backwards(|| {
+                        if timeline.find_event_position(&key).is_some() {
+                            ControlFlow::Break(())
+                        } else {
+                            ControlFlow::Continue(())
+                        }
+                    })
+                    .await;
+            });
         }
 
         /// Get the event of the current timeline matching the given action
@@ -603,6 +672,11 @@ glib::wrapper! {
 }
 
 impl ThreadPanel {
+    /// Show the event with the given ID of the thread.
+    pub(super) fn show_event(&self, event_id: OwnedEventId) {
+        self.imp().show_event(event_id);
+    }
+
     pub fn new() -> Self {
         glib::Object::new()
     }
