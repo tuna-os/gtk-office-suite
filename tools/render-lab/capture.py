@@ -367,6 +367,10 @@ def app_argv(app, doc):
 # insolvency also stay on the single image. schedule-of-musts needs print
 # titles and LibreOffice's fit-to-width behaviour first (#2922, comment
 # 7643028708).
+# The real documents listed under "On trial" below are being measured paged
+# (#2922). Each stays only if its render-real verdicts are no worse than in
+# baseline-real.json and the run shows Tables dumping as many pages as
+# LibreOffice prints (N/N).
 PAGED_DUMP = {
     "tables/paginated",
     "tables/paginated-columns",
@@ -378,6 +382,31 @@ PAGED_DUMP = {
     "tables/paginated-ods-optimal-height",
     "tables/paginated-ods-optimal-height-long",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
+    # On trial (see above).
+    "tables/real-2020-deep-sea-stock",
+    "tables/real-air-safety-course-application-form-dhasc-fsc-fla",
+    "tables/real-all-reservoir-panel-engineers-contact-list",
+    "tables/real-available-data-and-their-modes-of-access",
+    "tables/real-avian-influenza-in-wild-birds-2026",
+    "tables/real-bics-sectoral-consumption-estimates",
+    "tables/real-competition-in-uk-electricity-markets-2025-data",
+    "tables/real-dpas-return-2025-to-2026-data-template-for-refer",
+    "tables/real-draft-schedule-4-complaint-log",
+    "tables/real-ewco-claim-form",
+    "tables/real-exceptional-learning-support-final-cost-form-for",
+    "tables/real-fruit-and-vegetable-aid-scheme-annual-stats-2025",
+    "tables/real-july-2026-fiscal-risks-and-sustainability-charts",
+    "tables/real-june-2026-forecast-evaluation-report-economic-mo",
+    "tables/real-menb-young-adults-coverage-data-by-icb-commissio",
+    "tables/real-mining-remediation-authority-annual-report-and-a",
+    "tables/real-nbs-chis-kpi-submission-template",
+    "tables/real-otsi-annual-review-2025-2026-tables",
+    "tables/real-planning-inspectorate-management-information-app",
+    "tables/real-record-of-non-lethal-actions-template",
+    "tables/real-safeguarding-children-affected-by-a-parent-s-alc",
+    "tables/real-service-reservoir-panel-engineers-contact-list",
+    "tables/real-sfi26-window-two-applications",
+    "tables/real-supervising-panel-engineers-contact-list",
 }
 
 
