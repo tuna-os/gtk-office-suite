@@ -75,7 +75,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2.9.3  # zizmor: ignore[cache-poisoning] save-if writes the cache only on main; schedule and dispatch both run there
         with:
-          shared-key: rust-stable
+          shared-key: rust-stable-capture
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build app binaries

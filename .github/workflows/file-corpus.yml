@@ -28,6 +28,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The same as gui-tests.yml: rust-cache hashes these into its key, and this
+# workflow shares an entry with that one's vlm-audit.
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: 0
+
 jobs:
   corpus:
     runs-on: ubuntu-24.04
@@ -52,9 +59,11 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: rust-stable
+          shared-key: rust-stable-app-bins
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo build --locked --bin ${{ matrix.app }}
+      # All three apps in every leg: the legs and vlm-audit share one cache
+      # entry, and whichever saves first must save the whole set.
+      - run: cargo build --locked --bin letters --bin tables --bin decks
       - name: Generate and validate actual documents
         run: |
           python3 -m unittest discover -s tests -p 'test_open_corpus.py'
