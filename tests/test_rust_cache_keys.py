@@ -82,6 +82,20 @@ def cargo_commands(job):
     return sorted({" ".join(c.replace("--locked", "").split()) for c in found})
 
 
+def target_set(job):
+    """The packages, features and profile of each of a job's cargo commands.
+
+    Per command, not per job: cargo resolves features for the packages one
+    command selects, so `-p a` and `-p b` can build a dependency two ways.
+    """
+    return {
+        (tuple(sorted(set(re.findall(r" (?:-p|--package) ([\w-]+)", c)))),
+         tuple(sorted(set(re.findall(r" --features ([\w,-]+)", c)))),
+         " --release" in c)
+        for c in cargo_commands(job)
+    }
+
+
 class RustCacheKeys(unittest.TestCase):
     def test_every_cache_has_a_shared_key(self):
         bad = [f"{name}: {job}" for name, job, args in rust_cache_steps()
@@ -113,6 +127,16 @@ class RustCacheKeys(unittest.TestCase):
                                      cargo_commands(first[3]),
                                      f"differs from {first[0]}: {first[1]}")
 
+    def test_jobs_sharing_any_other_key_compile_the_same_target_set(self):
+        for key, entries in shared_keys().items():
+            if str(key).startswith("rust-"):
+                continue
+            first, *others = entries
+            for other in others:
+                with self.subTest(key=key, job=f"{other[0]}: {other[1]}"):
+                    self.assertEqual(target_set(other[3]), target_set(first[3]),
+                                     f"differs from {first[0]}: {first[1]}")
+
     def test_a_shared_key_is_never_filled_by_one_matrix_leg_alone(self):
         for name, job_id, _, job, step in rust_cache_jobs():
             apps = (job.get("strategy", {}).get("matrix") or {})
@@ -125,16 +149,11 @@ class RustCacheKeys(unittest.TestCase):
     def test_spike_jobs_with_one_target_set_share_a_key(self):
         keys = {}
         for name, job_id, workflow, job, step in rust_cache_jobs():
-            commands = cargo_commands(job)
-            if name != "collab-spike.yml" or not commands:
+            targets = target_set(job)
+            if name != "collab-spike.yml" or not targets:
                 continue
-            words = " ".join(commands)
-            target = (
-                str(cache_environment(workflow, job, step)),
-                tuple(sorted(set(re.findall(r" -p ([\w-]+)", words)))),
-                tuple(sorted(set(re.findall(r" --features ([\w,-]+)", words)))),
-                "--release" in words,
-            )
+            target = (str(cache_environment(workflow, job, step)),
+                      tuple(sorted(targets)))
             keys.setdefault(target, set()).add(step["with"]["shared-key"])
         split = sorted(sorted(v) for v in keys.values() if len(v) > 1)
         self.assertEqual(split, [], "one target set under several keys")

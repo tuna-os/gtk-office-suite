@@ -513,7 +513,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: tools/collab-spike
-          shared-key: collab-spike-interop
+          shared-key: collab-spike-collabora
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Output directory
         run: mkdir -p "$GITHUB_WORKSPACE/out"
