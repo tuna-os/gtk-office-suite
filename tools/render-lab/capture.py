@@ -347,8 +347,8 @@ def app_argv(app, doc):
 
 
 # Fixtures whose Tier A dump is split into one image per printed page
-# (GTK_OFFICE_RENDER_PAGES). Multi-sheet and scaled workbooks still keep the
-# single-image dump while Tables dumps only the first printed sheet.
+# (GTK_OFFICE_RENDER_PAGES). Multi-sheet workbooks keep the single-image dump:
+# Tables pages only the active sheet.
 # An ODS row marked use-optimal-row-height stores the height Calc last fitted
 # (hampshire: 15.76 pt, 21 px), not the one it prints with. The loader fits
 # its one-line rows to Calc's rule (SheetModel::fit_unwrapped_rows, called
@@ -367,6 +367,18 @@ def app_argv(app, doc):
 # insolvency also stay on the single image. schedule-of-musts needs print
 # titles and LibreOffice's fit-to-width behaviour first (#2922, comment
 # 7643028708).
+# Single-sheet real documents tried paged and left on the single image
+# (#2922). Page count matches LibreOffice's, but the Tier A verdict falls
+# from green to amber (green needs SSIM 0.75 and scale 1.0 +/- 0.10) because
+# some pages score badly once aligned. Local run, LibreOffice 26.2.7, no
+# render-real run id:
+# - all-reservoir: 5/5 pages, SSIM 0.639
+# - avian-influenza: 78/78, SSIM 0.742
+# - bics: 6/6, scale 1.276
+# - service-reservoir: 6/6, SSIM 0.580, scale 1.245
+# Page count differs: fruit-and-vegetable (16 pages against 12) and
+# supervising (2 against 42). Both are already amber in baseline-real.json,
+# so the ratchet would not report the mismatch.
 PAGED_DUMP = {
     "tables/paginated",
     "tables/paginated-columns",
