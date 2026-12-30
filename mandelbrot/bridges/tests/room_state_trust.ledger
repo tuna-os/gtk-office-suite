@@ -60,10 +60,13 @@ own-send  session_view/room_history/message_toolbar/mod.rs  bridge_file_rejectio
 own-send  session_view/room_history/message_toolbar/mod.rs  caption_limit  bridge_features()  # whether the caption field of a file of ours is shown, and its longest text
 own-send  session_view/room_history/message_toolbar/mod.rs  send_attachment_to  bridge_features()  # notice about dropped formatting of our caption
 own-send  session_view/room_history/message_toolbar/mod.rs  send_location  bridge_features()  # whether our own live location share is offered
+own-send  session_view/room_history/message_toolbar/mod.rs  update_sticker_button  bridge_features()  # whether the sticker button is offered
+own-send  session_view/room_history/message_toolbar/mod.rs  bridge_sticker_rejection  bridge_features()  # refuses a sticker of ours the network would not take
 own-send  session_view/room_details/general_page.rs  change_disappearing_timer  bridge_features()  # the kind of timer in the state event we send to this room
 own-send  session_view/room_details/general_page.rs  send_bridge_command  .bridge()  # the prefix of a relay command we send as text into this room
 own-send  session/notifications/reply.rs  send  bridge_features()  # refuses our reply from a notification over the length limit; whether it is sent as a reply or as a plain message
 own-send  session/notifications/reply_tests.rs  reply_follows_the_limits_of_the_bridge  bridge_features()  # the test waits for the features that limit our own reply before it sends one
+own-send  session_view/room_history/message_toolbar/send_target_tests.rs  a_sticker_the_network_does_not_take_is_not_sent  bridge_features()  # the test waits for the features that refuse our own sticker before it sends one
 own-send  session/notifications/notifications_settings.rs  sync_bridge_mute  .is_bridged()  # writes the mute to our own account data of this room
 
 # --- Display only. ---
@@ -77,6 +80,7 @@ shows  session_view/room_history/message_toolbar/mod.rs  set_edit  .bridge()  # 
 shows  session_view/room_history/message_toolbar/mod.rs  send_text_message  .bridge()  # the network's name in a toast
 shows  session_view/room_history/message_toolbar/mod.rs  toast_dropped_formatting  .bridge()  # the network's name in a toast
 shows  session_view/room_history/message_toolbar/mod.rs  bridge_file_rejection  .bridge()  # the network's name in the refusal text
+shows  session_view/room_history/message_toolbar/mod.rs  bridge_sticker_rejection  .bridge()  # the network's name in the refusal text
 shows  session_view/room_details/general_page.rs  update_bridge_actions  bridge_features()  # which network rows show: delete chat, block, accept, relay; each sends an event into this room when clicked
 shows  session_view/room_details/general_page.rs  update_disappearing_row  bridge_features()  # the timers offered in the disappearing messages row
 shows  session_view/room_details/general_page.rs  delete_bridged_chat  .bridge()  # the network's name in the confirmation

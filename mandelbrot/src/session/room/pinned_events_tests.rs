@@ -114,7 +114,7 @@ impl Server {
             // There is no such state in a room until something is pinned.
             return (!state.pinned.is_empty()).then(|| json!({ "pinned": state.pinned }));
         }
-        if path.contains("/send/m.room.message/") {
+        if path.contains("/send/m.room.message/") || path.contains("/send/m.sticker/") {
             let mut state = self.0.lock().unwrap();
             state.sent.push(serde_json::from_slice(body).unwrap());
             return Some(json!({ "event_id": format!("$sent-{}", state.sent.len()) }));

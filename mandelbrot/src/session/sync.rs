@@ -8,9 +8,12 @@ use gtk::{
     prelude::{ListModelExt, ListModelExtManual},
     subclass::prelude::*,
 };
-use mandelbrot_bridges::room::{
-    BRIDGE_EVENT_TYPE, DISAPPEARING_TIMER_EVENT_TYPE, HALF_SHOT_BRIDGE_EVENT_TYPE,
-    ROOM_FEATURES_EVENT_TYPE,
+use mandelbrot_bridges::{
+    image_pack::ROOM_PACK_TYPES,
+    room::{
+        BRIDGE_EVENT_TYPE, DISAPPEARING_TIMER_EVENT_TYPE, HALF_SHOT_BRIDGE_EVENT_TYPE,
+        ROOM_FEATURES_EVENT_TYPE,
+    },
 };
 use matrix_sdk::{config::SyncSettings, sync::SyncResponse};
 use matrix_sdk_ui::{
@@ -785,7 +788,8 @@ async fn bridge_state_sync(
 
 /// The state that the bridge state connections ask for, as event types and
 /// state keys: what the app reads that the SDK's room list doesn't request.
-/// Besides the bridge state, that is the rooms' widgets and pinned events.
+/// Besides the bridge state, that is the rooms' widgets, sticker packs and
+/// pinned events.
 fn extra_required_state() -> Vec<(StateEventType, String)> {
     [
         BRIDGE_EVENT_TYPE,
@@ -795,6 +799,7 @@ fn extra_required_state() -> Vec<(StateEventType, String)> {
         WIDGET_EVENT_TYPE,
     ]
     .into_iter()
+    .chain(ROOM_PACK_TYPES)
     .map(|event_type| (StateEventType::from(event_type), "*".to_owned()))
     .chain([(StateEventType::RoomPinnedEvents, String::new())])
     .collect()
@@ -861,8 +866,10 @@ mod tests {
             [
                 ("com.beeper.disappearing_timer", "*"),
                 ("com.beeper.room_features", "*"),
+                ("im.ponies.room_emotes", "*"),
                 ("im.vector.modular.widgets", "*"),
                 ("m.bridge", "*"),
+                ("m.room.image_pack", "*"),
                 ("m.room.pinned_events", ""),
                 ("uk.half-shot.bridge", "*"),
             ]

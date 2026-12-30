@@ -112,6 +112,17 @@ template $MessageToolbar: Adw.Bin {
             clicked => $open_emoji() swapped;
           }
 
+          Gtk.MenuButton sticker_button {
+            valign: end;
+            direction: up;
+            icon-name: "sticker-symbolic";
+            tooltip-text: _("Send a Sticker");
+
+            accessibility {
+              label: _("Send a Sticker");
+            }
+          }
+
           $CustomEntry {
             Gtk.ScrolledWindow {
               vexpand: true;

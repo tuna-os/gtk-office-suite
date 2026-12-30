@@ -231,6 +231,7 @@ src/session_view/room_history/message_toolbar/create_poll_dialog.blp
 src/session_view/room_history/message_toolbar/create_poll_dialog.rs
 src/session_view/room_history/message_toolbar/mod.blp
 src/session_view/room_history/message_toolbar/mod.rs
+src/session_view/room_history/message_toolbar/sticker_picker.rs
 src/session_view/room_history/mod.blp
 src/session_view/room_history/mod.rs
 src/session_view/room_history/pinned_panel.blp
