@@ -10,6 +10,7 @@
 // Grouped by what they are for — turning this window's state into bytes on
 // disk — not to reach a line count.
 
+use tables_core::row_fit::fit_rows_to_content;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -27,11 +28,14 @@ use crate::window::AppState;
 /// so every opener gets them, not only the window.
 pub(crate) fn attach_xlsx_sidecars(path: &str, sheets: &[Rc<RefCell<SheetModel>>]) {
     let text = tables_core::io::is_delimited_text(path);
+    let measure = crate::grid_render::PangoMeasure::new();
     for sheet in sheets {
         if text {
             crate::grid_render::fit_columns_to_content(&mut sheet.borrow_mut());
         }
-        crate::grid_render::fit_rows_to_content(&mut sheet.borrow_mut());
+        if let Some(measure) = &measure {
+            fit_rows_to_content(&mut sheet.borrow_mut(), measure);
+        }
     }
 }
 

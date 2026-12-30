@@ -213,7 +213,8 @@ Path-filtered workflows (`file-corpus.yml`, `gui-container.yml`,
 change. `release-gate.yml` triggers on the module-ceiling files as well, but
 runs its release builds (two reproducible builds, the source archive, the
 offline Flatpaks, the aarch64 tests) only when a release input changed; it
-runs everything nightly on `main`.
+runs everything nightly on `main`, except on a commit whose scheduled run
+already passed, where only the release contract runs.
 
 The capability ledger is checked in each lane against that lane's own
 collected tests and recorded outcomes, at the lane's revision: structure and
