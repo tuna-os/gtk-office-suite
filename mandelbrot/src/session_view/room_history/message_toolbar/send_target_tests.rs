@@ -10,7 +10,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib, subclass::prelude::*};
-use mandelbrot_bridges::image_pack::{PackImage, StickerPack};
+use mandelbrot_bridges::image_pack::{OfferedPack, PackImage};
 use matrix_sdk::{
     Client, SessionMeta, SessionTokens, authentication::matrix::MatrixSession,
     config::SyncSettings, store::RoomLoadSettings,
@@ -849,7 +849,7 @@ async fn a_sticker_reply_keeps_the_text_and_clears_the_reply() {
     let composer_state = imp.current_composer_state();
     composer_state.buffer().set_text("Not done yet");
     assert!(composer_state.has_relation());
-    assert!(imp.sticker_button.is_sensitive());
+    assert!(imp.can_offer_stickers());
 
     imp.send_sticker(&timeline, &sticker("image/png")).await;
 
@@ -876,8 +876,7 @@ async fn a_sticker_the_network_does_not_take_is_not_sent() {
     fixture.show_bridged_room();
     let imp = fixture.toolbar.imp();
     wait_until("stickers can be chosen", || {
-        fixture.bridged_timeline.room().bridge_features().is_some()
-            && imp.sticker_button.is_sensitive()
+        fixture.bridged_timeline.room().bridge_features().is_some() && imp.can_offer_stickers()
     })
     .await;
 
@@ -897,7 +896,9 @@ async fn no_sticker_is_sent_without_the_permission() {
         .set_timeline(Some(&fixture.no_stickers_timeline));
     let imp = fixture.toolbar.imp();
     assert!(imp.can_compose_message());
-    assert!(!imp.sticker_button.is_sensitive());
+    assert!(!imp.can_offer_stickers());
+    // Custom emoji can still be chosen.
+    assert!(imp.sticker_button.is_sensitive());
 
     imp.send_sticker(&fixture.no_stickers_timeline, &sticker("image/png"))
         .await;
@@ -905,9 +906,9 @@ async fn no_sticker_is_sent_without_the_permission() {
     wait_for_toast(&fixture, "You do not have the permission").await;
     assert!(fixture.sent_to.lock().unwrap().is_empty());
 
-    // The button follows the room that is shown.
+    // What is offered follows the room that is shown.
     fixture.show_second_room();
-    assert!(imp.sticker_button.is_sensitive());
+    assert!(imp.can_offer_stickers());
     fixture.window.close();
 }
 
@@ -919,6 +920,7 @@ async fn packs_of_left_rooms_are_not_offered() {
     let packs = sticker_picker::load_packs(&room).await;
 
     let names = packs
+        .stickers
         .iter()
         .filter_map(|pack| pack.name.as_deref())
         .collect::<Vec<_>>();
@@ -930,16 +932,31 @@ async fn packs_of_left_rooms_are_not_offered() {
 async fn the_sticker_picker_fits_a_narrow_window() {
     let fixture = Fixture::new().await;
     let room = fixture.toolbar.timeline().unwrap().room();
-    let packs = Rc::new(vec![StickerPack {
+    let packs = vec![OfferedPack {
         room_id: None,
         name: None,
         images: vec![sticker("image/png"); 8],
-    }]);
+    }];
     let on_chosen: sticker_picker::OnChosen = Rc::new(|_| {});
     let popover = gtk::Popover::new();
 
-    for show_previews in [true, false] {
-        sticker_picker::show_packs(&popover, &room, &packs, show_previews, &on_chosen);
+    // Without stickers, the emoji are shown.
+    for (can_send_stickers, show_previews) in
+        [(true, true), (true, false), (false, true), (false, false)]
+    {
+        let packs = sticker_picker::RoomPacks {
+            stickers: packs.clone(),
+            emoji: packs.clone(),
+        };
+        sticker_picker::show_picker(
+            &popover,
+            &room,
+            packs,
+            can_send_stickers,
+            show_previews,
+            on_chosen.clone(),
+            on_chosen.clone(),
+        );
         let (min_width, ..) = popover
             .child()
             .unwrap()
@@ -947,8 +964,31 @@ async fn the_sticker_picker_fits_a_narrow_window() {
         // The window can be 360 pixels wide, and the popover adds its padding.
         assert!(
             min_width <= 320,
-            "{min_width} with previews: {show_previews}"
+            "{min_width} with stickers: {can_send_stickers}, previews: {show_previews}"
         );
     }
+    fixture.window.close();
+}
+
+#[gtk::test]
+async fn a_custom_emoji_is_sent_with_a_text_fallback() {
+    let fixture = Fixture::new().await;
+    let imp = fixture.toolbar.imp();
+    let buffer = fixture.toolbar.current_composer_state().buffer();
+    buffer.set_text("Hi ");
+    let mut image = sticker("image/png");
+    image.shortcode = "a".to_owned();
+
+    imp.insert_custom_emoji(&image);
+    imp.send_text_message().await;
+
+    fixture.assert_sent_to_the_first_room().await;
+    let content = fixture.sent_to.lock().unwrap()[0].1.clone();
+    assert_eq!(content["body"], "Hi :a:");
+    assert_eq!(
+        content["formatted_body"],
+        "Hi <img data-mx-emoticon src=\"mxc://matrix.example/a\" alt=\":a:\" \
+         title=\":a:\" height=\"32\">"
+    );
     fixture.window.close();
 }

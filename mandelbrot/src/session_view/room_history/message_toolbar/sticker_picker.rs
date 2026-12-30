@@ -1,22 +1,23 @@
-//! The popover to choose a sticker from the packs of the user and the room.
+//! The popover to choose a sticker or a custom emoji from the packs of the
+//! user and the room.
 //!
 //! Which packs are offered, and in which order, is decided by
-//! [`sticker_packs`].
+//! [`offered_packs`].
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use adw::prelude::*;
 use gettextrs::gettext;
 use gtk::{gdk, glib, glib::clone};
 use mandelbrot_bridges::image_pack::{
-    ENABLED_PACKS_TYPES, PackImage, ROOM_PACK_TYPES, RoomPackEvent, StickerPack, USER_PACK_TYPE,
-    enabled_room_packs, sticker_packs,
+    ENABLED_PACKS_TYPES, OfferedPack, PackImage, ROOM_PACK_TYPES, RoomPackEvent, USER_PACK_TYPE,
+    enabled_room_packs, offered_packs,
 };
 use matrix_sdk::{RoomState, deserialized_responses::RawAnySyncOrStrippedState};
 use ruma::{
     OwnedRoomId,
     api::client::media::get_content_thumbnail::v3::Method,
-    events::{GlobalAccountDataEventType, StateEventType},
+    events::{GlobalAccountDataEventType, StateEventType, room::image_pack::PackUsage},
 };
 use serde_json::Value;
 use tracing::warn;
@@ -31,14 +32,42 @@ use crate::{
     },
 };
 
-/// The size of the thumbnail of a sticker, in logical pixels.
-const THUMBNAIL_SIZE: i32 = 72;
+/// What the images of a pack are chosen as.
+#[derive(Debug, Clone, Copy)]
+enum Kind {
+    Sticker,
+    Emoji,
+}
+
+impl Kind {
+    /// The size of the thumbnail of an image, in logical pixels.
+    fn thumbnail_size(self) -> i32 {
+        match self {
+            Self::Sticker => 72,
+            Self::Emoji => 32,
+        }
+    }
+
+    /// The name of the given image.
+    fn image_name(self, image: &PackImage) -> String {
+        match self {
+            Self::Sticker => image.body.clone(),
+            Self::Emoji => format!(":{}:", image.shortcode),
+        }
+    }
+}
 
 /// What to do with the chosen image.
 pub(super) type OnChosen = Rc<dyn Fn(PackImage)>;
 
-/// Read the sticker packs to offer in the given room from the store.
-pub(super) async fn load_packs(room: &Room) -> Vec<StickerPack> {
+/// The packs to offer in a room.
+pub(super) struct RoomPacks {
+    pub(super) stickers: Vec<OfferedPack>,
+    pub(super) emoji: Vec<OfferedPack>,
+}
+
+/// Read the packs to offer in the given room from the store.
+pub(super) async fn load_packs(room: &Room) -> RoomPacks {
     let matrix_room = room.matrix_room().clone();
     let handle = spawn_tokio!(async move {
         let client = matrix_room.client();
@@ -105,7 +134,15 @@ pub(super) async fn load_packs(room: &Room) -> Vec<StickerPack> {
             }
         }
 
-        sticker_packs(user.as_ref(), current, enabled)
+        RoomPacks {
+            stickers: offered_packs(
+                &PackUsage::Sticker,
+                user.as_ref(),
+                current.clone(),
+                enabled.clone(),
+            ),
+            emoji: offered_packs(&PackUsage::Emoticon, user.as_ref(), current, enabled),
+        }
     });
 
     handle.await.expect("task was not aborted")
@@ -142,27 +179,101 @@ pub(super) fn show_loading(popover: &gtk::Popover) {
     popover.set_child(Some(&spinner));
 }
 
-/// Show the given packs.
+/// Show the given packs, with a switch between stickers and custom emoji.
 ///
-/// Without `show_previews` the images are only named, until the user asks to
-/// see them.
-pub(super) fn show_packs(
+/// Without `can_send_stickers`, only the emoji can be chosen. Without
+/// `show_previews` the images are only named, until the user asks to see them.
+pub(super) fn show_picker(
     popover: &gtk::Popover,
     room: &Room,
-    packs: &Rc<Vec<StickerPack>>,
+    packs: RoomPacks,
+    can_send_stickers: bool,
     show_previews: bool,
+    on_sticker: OnChosen,
+    on_emoji: OnChosen,
+) {
+    let page = adw::Bin::new();
+    let show_previews = Rc::new(Cell::new(show_previews));
+    let stickers_button = gtk::ToggleButton::builder()
+        .label(gettext("Stickers"))
+        .sensitive(can_send_stickers)
+        .build();
+    let emoji_button = gtk::ToggleButton::builder()
+        .label(gettext("Emoji"))
+        .group(&stickers_button)
+        .build();
+
+    let switcher = gtk::Box::builder()
+        .halign(gtk::Align::Center)
+        .homogeneous(true)
+        .build();
+    switcher.add_css_class("linked");
+
+    for (button, kind, packs, on_chosen) in [
+        (&stickers_button, Kind::Sticker, packs.stickers, on_sticker),
+        (&emoji_button, Kind::Emoji, packs.emoji, on_emoji),
+    ] {
+        let packs = Rc::new(packs);
+        button.connect_toggled(clone!(
+            #[weak]
+            page,
+            #[weak]
+            room,
+            #[strong]
+            show_previews,
+            move |button| {
+                if button.is_active() {
+                    show_packs(&page, &room, kind, &packs, &show_previews, &on_chosen);
+                }
+            }
+        ));
+        switcher.append(button);
+    }
+
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .build();
+    content.append(&switcher);
+    content.append(&page);
+    popover.set_child(Some(&content));
+
+    if can_send_stickers {
+        stickers_button.set_active(true);
+        stickers_button.grab_focus();
+    } else {
+        emoji_button.set_active(true);
+        emoji_button.grab_focus();
+    }
+}
+
+/// Show the given packs in `page`.
+fn show_packs(
+    page: &adw::Bin,
+    room: &Room,
+    kind: Kind,
+    packs: &Rc<Vec<OfferedPack>>,
+    show_previews: &Rc<Cell<bool>>,
     on_chosen: &OnChosen,
 ) {
     if packs.is_empty() {
+        let (title, description) = match kind {
+            Kind::Sticker => (
+                gettext("No Stickers"),
+                gettext("There are no sticker packs for you or for this room"),
+            ),
+            Kind::Emoji => (
+                gettext("No Custom Emoji"),
+                gettext("There are no emoji packs for you or for this room"),
+            ),
+        };
         let status = adw::StatusPage::builder()
-            .title(gettext("No Stickers"))
-            .description(gettext(
-                "There are no sticker packs for you or for this room",
-            ))
+            .title(title)
+            .description(description)
             .width_request(300)
             .build();
         status.add_css_class("compact");
-        popover.set_child(Some(&status));
+        page.set_child(Some(&status));
         return;
     }
 
@@ -171,19 +282,23 @@ pub(super) fn show_packs(
         .spacing(6)
         .build();
 
-    if !show_previews {
+    let previews = show_previews.get();
+    if !previews {
         let button = gtk::Button::with_label(&gettext("Show Previews"));
         button.connect_clicked(clone!(
             #[weak]
-            popover,
+            page,
             #[weak]
             room,
             #[strong]
             packs,
             #[strong]
+            show_previews,
+            #[strong]
             on_chosen,
             move |_| {
-                show_packs(&popover, &room, &packs, true, &on_chosen);
+                show_previews.set(true);
+                show_packs(&page, &room, kind, &packs, &show_previews, &on_chosen);
             }
         ));
         content.append(&button);
@@ -191,22 +306,27 @@ pub(super) fn show_packs(
 
     for pack in packs.iter() {
         let title = gtk::Label::builder()
-            .label(pack_title(room, pack))
+            .label(pack_title(room, kind, pack))
             .xalign(0.0)
             .wrap(true)
             .build();
         title.add_css_class("heading");
         content.append(&title);
 
+        // Few enough to fit the narrowest window.
+        let (min, max) = match (kind, previews) {
+            (_, false) => (2, 2),
+            (Kind::Sticker, true) => (2, 4),
+            (Kind::Emoji, true) => (4, 8),
+        };
         let grid = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
-            // Few enough to fit the narrowest window.
-            .min_children_per_line(2)
-            .max_children_per_line(if show_previews { 4 } else { 2 })
+            .min_children_per_line(min)
+            .max_children_per_line(max)
             .homogeneous(true)
             .build();
         for image in &pack.images {
-            let button = image_button(room, image, show_previews);
+            let button = image_button(room, kind, image, previews);
             button.connect_clicked(clone!(
                 #[strong]
                 on_chosen,
@@ -232,19 +352,25 @@ pub(super) fn show_packs(
         .max_content_height(360)
         .child(&content)
         .build();
-    popover.set_child(Some(&scrolled_window));
+    page.set_child(Some(&scrolled_window));
 }
 
 /// The title of the given pack, shown in the given room.
-fn pack_title(room: &Room, pack: &StickerPack) -> String {
+fn pack_title(room: &Room, kind: Kind, pack: &OfferedPack) -> String {
     if let Some(name) = &pack.name {
         return name.clone();
     }
 
     let Some(room_id) = &pack.room_id else {
-        return gettext("Your Stickers");
+        return match kind {
+            Kind::Sticker => gettext("Your Stickers"),
+            Kind::Emoji => gettext("Your Emoji"),
+        };
     };
-    pack_room_name(room, room_id).unwrap_or_else(|| gettext("Stickers"))
+    pack_room_name(room, room_id).unwrap_or_else(|| match kind {
+        Kind::Sticker => gettext("Stickers"),
+        Kind::Emoji => gettext("Emoji"),
+    })
 }
 
 /// The name of the room of an unnamed pack.
@@ -258,14 +384,15 @@ fn pack_room_name(room: &Room, room_id: &OwnedRoomId) -> Option<String> {
 }
 
 /// The button to choose the given image.
-fn image_button(room: &Room, image: &PackImage, show_preview: bool) -> gtk::Button {
-    let button = gtk::Button::builder().tooltip_text(&image.body).build();
+fn image_button(room: &Room, kind: Kind, image: &PackImage, show_preview: bool) -> gtk::Button {
+    let name = kind.image_name(image);
+    let button = gtk::Button::builder().tooltip_text(&name).build();
     button.add_css_class("flat");
-    button.update_property(&[gtk::accessible::Property::Label(&image.body)]);
+    button.update_property(&[gtk::accessible::Property::Label(&name)]);
 
     if !show_preview {
         let label = gtk::Label::builder()
-            .label(&image.body)
+            .label(&name)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .max_width_chars(12)
             .build();
@@ -275,22 +402,22 @@ fn image_button(room: &Room, image: &PackImage, show_preview: bool) -> gtk::Butt
 
     let thumbnail = gtk::Image::builder()
         .icon_name("image-x-generic-symbolic")
-        .pixel_size(THUMBNAIL_SIZE)
+        .pixel_size(kind.thumbnail_size())
         .build();
     button.set_child(Some(&thumbnail));
-    load_thumbnail(room, image.clone(), &thumbnail);
+    load_thumbnail(room, kind, image.clone(), &thumbnail);
 
     button
 }
 
 /// Load the thumbnail of the given image into the widget.
-fn load_thumbnail(room: &Room, image: PackImage, thumbnail: &gtk::Image) {
+fn load_thumbnail(room: &Room, kind: Kind, image: PackImage, thumbnail: &gtk::Image) {
     let Some(session) = room.session() else {
         return;
     };
     let client = session.client();
 
-    let size = THUMBNAIL_SIZE.unsigned_abs();
+    let size = kind.thumbnail_size().unsigned_abs();
     let scale = thumbnail.scale_factor().unsigned_abs().max(1);
 
     spawn!(clone!(
@@ -320,7 +447,7 @@ fn load_thumbnail(room: &Room, image: PackImage, thumbnail: &gtk::Image) {
                 .await
             {
                 Ok(image) => thumbnail.set_paintable(Some(&gdk::Paintable::from(image))),
-                Err(error) => warn!("Could not load sticker thumbnail: {error}"),
+                Err(error) => warn!("Could not load pack image thumbnail: {error}"),
             }
         }
     ));
