@@ -55,6 +55,7 @@ jobs:
     # Without a tag (`tag` is skipped) it records main. Never past a refused one.
     if: ${{ !cancelled() && (needs.tag.result == 'success' || needs.tag.result == 'skipped') }}
     runs-on: ubuntu-24.04
+    # Kept: p95 24.0 min, 3 measured jobs, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7.0.1

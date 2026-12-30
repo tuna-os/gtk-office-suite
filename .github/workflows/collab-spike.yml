@@ -116,6 +116,7 @@ jobs:
   check:
     name: cargo check --all-targets --locked (both workspaces)
     runs-on: ubuntu-24.04
+    # Kept: p95 4.2 min, 2 measured jobs, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7.0.1
@@ -198,6 +199,7 @@ jobs:
   matrix:
     name: dcp-matrix against Synapse (relaxed + default rate limits)
     runs-on: ubuntu-24.04
+    # Kept: p95 10.2 min, 3 measured jobs, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 150
     defaults:
       run:
@@ -332,7 +334,7 @@ jobs:
   interop:
     name: interop ${{ matrix.tag }} / ${{ matrix.suite }}
     runs-on: ubuntu-24.04
-    # p95 5.8 min over 339 runs (30 days); a cold build took 48, so 1.5x that (#3199).
+    # Kept: a cold build took 48 min (1.5x = 72); p95 6.1 min, 3 measured jobs (slowest leg), 2026-12-01..30, run 52734082845 (#3199).
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -498,6 +500,7 @@ jobs:
     needs: changes
     if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || needs.changes.outputs.collabora == 'true' || contains(github.event.head_commit.message, '[collabora]') }}
     runs-on: ubuntu-24.04
+    # Kept: p95 20.8 min, 1 measured job, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 150
     defaults:
       run:
@@ -646,6 +649,7 @@ jobs:
   streams:
     name: dcp-streams against Durable Streams servers (Node 0.3.9, Go, basic_auth)
     runs-on: ubuntu-24.04
+    # Kept: p95 2.9 min, 3 measured jobs, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 150
     env:
       # The one test that needs a server with access control has its own step below.
@@ -754,6 +758,7 @@ jobs:
     name: streams measurements (release build, Node and Go servers)
     if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.measure) || contains(github.event.head_commit.message, '[measure]') }}
     runs-on: ubuntu-24.04
+    # Kept: p95 6.7 min, 1 measured job, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 150
     env:
       # The `measure::` filter also matches tls_measure::, which needs a TLS server: streams-tls-measure runs those.
@@ -864,6 +869,7 @@ jobs:
   p2p:
     name: p2p - dcp-p2p journeys and p2p-specific tests (debug build)
     runs-on: ubuntu-24.04
+    # Kept: p95 7.1 min, 3 measured jobs, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 120
     defaults:
       run:
@@ -922,6 +928,7 @@ jobs:
     name: p2p measurements (release build)
     if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.measure) || contains(github.event.head_commit.message, '[measure]') }}
     runs-on: ubuntu-24.04
+    # Kept: p95 6.8 min, 1 measured job, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 120
     defaults:
       run:
@@ -963,6 +970,7 @@ jobs:
   p2p-relay:
     name: p2p - sync through an in-process iroh relay (loopback, read with iroh's path API)
     runs-on: ubuntu-24.04
+    # Kept: p95 2.6 min, 2 measured jobs, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 90
     defaults:
       run:
@@ -1000,6 +1008,7 @@ jobs:
     name: p2p - the same nodes inside a Flatpak build sandbox, with and without network
     needs: p2p
     runs-on: ubuntu-24.04
+    # Kept: p95 3.0 min, 2 measured jobs, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 90
     continue-on-error: true
     defaults:
@@ -1110,6 +1119,7 @@ jobs:
   webdav:
     name: dcp-webdav against Nextcloud ${{ matrix.version }}
     runs-on: ubuntu-24.04
+    # Kept: p95 11.2 min, 3 measured jobs (slowest leg), 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -1264,6 +1274,7 @@ jobs:
   streams-tls:
     name: dcp-streams over TLS - ${{ matrix.kind }} server, HTTP/${{ matrix.http }}
     runs-on: ubuntu-24.04
+    # Kept: p95 2.2 min, 3 measured jobs (slowest leg), 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -1512,6 +1523,7 @@ jobs:
     name: TLS measurements (release) - ${{ matrix.kind }} server, HTTP/${{ matrix.http }}
     if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.measure) || contains(github.event.head_commit.message, '[measure]') }}
     runs-on: ubuntu-24.04
+    # Kept: p95 9.6 min, 1 measured job (slowest leg), 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -1663,6 +1675,7 @@ jobs:
   q15:
     name: Q15 power level at the event - ${{ matrix.tag }}
     runs-on: ubuntu-24.04
+    # Kept: p95 12.0 min, 3 measured jobs (slowest leg), 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -1886,6 +1899,7 @@ jobs:
     needs: [check, wan-plan]
     if: ${{ needs.wan-plan.outputs.wan == 'true' || needs.wan-plan.outputs.footprint == 'true' }}
     runs-on: ubuntu-24.04
+    # Kept: p95 7.3 min, 1 measured job, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 120
     defaults:
       run:
@@ -1935,6 +1949,7 @@ jobs:
     needs: [wan-plan, wan-build]
     if: ${{ needs.wan-plan.outputs.wan == 'true' }}
     runs-on: ubuntu-24.04
+    # Kept: p95 19.2 min, 1 measured job (slowest leg), 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 240
     strategy:
       fail-fast: false

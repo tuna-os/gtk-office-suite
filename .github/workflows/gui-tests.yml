@@ -40,7 +40,8 @@ jobs:
       contents: read
       actions: read   # schedule-gate lists this workflow's runs
     runs-on: ubuntu-24.04
-    timeout-minutes: 90  # 30 runs: median 13 min, p90 36, max 61 (full journeys on main and the schedule)
+    # Kept: max 61 min over 30 runs (full journeys), 1.5x rounds up to 95; p95 34.1 min, 37 measured jobs, 2026-12-01..30, run 52734082845 (#3199).
+    timeout-minutes: 90
     # The GUI test image release-soak and gui-stress already run in. Its GTK
     # carries the icon-cache race fix (#2226, #2237); the runner's stock
     # libgtk-4-1 4.14.5 does not, and that race crashed Decks and Letters in

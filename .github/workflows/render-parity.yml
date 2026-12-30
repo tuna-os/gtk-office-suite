@@ -117,6 +117,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.apps != '[]'
     runs-on: ubuntu-24.04
+    # Kept: p95 12.4 min, 2 measured jobs (slowest shard), 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -529,7 +530,8 @@ jobs:
     needs: scope
     if: needs.scope.outputs.apps != '[]'
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    # At least 30, not 1.5x p95: a cache miss rebuilds the image (#3199).
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -871,6 +873,7 @@ jobs:
     # unreported (and failing), not the rest of Tier C unrun.
     if: ${{ !cancelled() && needs.flatpak.result == 'success' }}
     runs-on: ubuntu-24.04
+    # Kept: p95 29.8 min, 1 measured job, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 120
     # Non-gating until Tier C has a fresh week of green nightly runs on main
     # (#1199). Workflow success alone is insufficient: inspect this job
@@ -988,6 +991,7 @@ jobs:
     needs: flatpak
     if: ${{ !cancelled() && needs.flatpak.result == 'success' }}
     runs-on: ubuntu-24.04
+    # Kept: p95 3.3 min, 1 measured job, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 150
     # Non-gating, like `vm`, until its verdicts are in baseline-real.json
     # and hold for a week of nightly runs. Read the Compare step, not the

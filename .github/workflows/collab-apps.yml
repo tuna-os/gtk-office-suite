@@ -86,7 +86,7 @@ jobs:
     name: suite-collab and the default build graph
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -118,7 +118,7 @@ jobs:
     name: collab/ workspace (check, tests, advisories)
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -207,7 +207,8 @@ jobs:
     name: letters-core with the collab feature (clippy, nextest)
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # 1.5x the longest of 35 runs, 8.1 min (2026-12-26..30), rounded up to 5 (#3199).
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -274,7 +275,7 @@ jobs:
     name: letters with the collab feature (clippy, buffer tests under a display)
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -323,7 +324,7 @@ jobs:
     name: two Letters replicas and two collabd processes through a real server
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 10
     env:
       COLLABD_BIN: ${{ github.workspace }}/collab/target/debug/collabd
     steps:
@@ -393,7 +394,7 @@ jobs:
     name: two collabd processes and two Replicas through a real server
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 10
     env:
       COLLABD_BIN: ${{ github.workspace }}/collab/target/debug/collabd
       # The TLS and access-control tests of the copied dcp-streams suite need other servers;
