@@ -5,7 +5,7 @@
 //! docs/DESIGN-UI.md, "Templates that look finished" (Keynote's theme
 //! chooser): an AdwDialog with a grid of themes, one chosen at a time,
 //! and Cancel / Create in its header bar. Each tile is the theme's title
-//! slide drawn by `canvas::draw_slide` (through `sidebar::render_thumbnail`)
+//! slide drawn by `canvas::draw_slide_in` (through `sidebar::render_thumbnail`)
 //! from the deck `decks_core::templates::deck` builds, so what the tile
 //! shows is what Create opens. The tiles are a group of toggle buttons: a
 //! choice among a few, reachable by keyboard and by assistive technology.
@@ -24,7 +24,7 @@ const PREVIEW_H: i32 = 126;
 fn tile(index: usize, name: &str, description: &str) -> gtk::ToggleButton {
     let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
     if let Some((slides, masters)) = deck(index) {
-        if let Some(preview) = crate::sidebar::render_thumbnail(&slides, &masters, 0, PREVIEW_W, PREVIEW_H, Some(crate::canvas::Chrome::Preview)) {
+        if let Some(preview) = crate::sidebar::render_thumbnail(&slides, &masters, 0, PREVIEW_W, PREVIEW_H, crate::canvas::Chrome::Preview) {
             preview.add_css_class("card");
             preview.set_can_shrink(false);
             preview.set_alternative_text(Some(name));

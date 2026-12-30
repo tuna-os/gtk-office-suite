@@ -698,15 +698,6 @@ fn hex_rgb16(hex: &str) -> Option<(u16, u16, u16)> {
     Some((c(0)?, c(2)?, c(4)?))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn draw_slide(
-    cr: &cairo::Context, width: f64, height: f64,
-    slides: &[Slide], slide: usize, selected: Option<usize>,
-    masters: &[MasterSlide], accent: (f64, f64, f64),
-) {
-    draw_slide_multi(cr, width, height, slides, slide, &selected.into_iter().collect::<std::collections::HashSet<_>>(), None, masters, accent, None);
-}
-
 /// What surrounds a slide: the editor's (grey, a shadow and a border, a
 /// margin) or a show's (black, the slide as large as fits).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -828,12 +819,15 @@ pub fn draw_slide_base(
         cr.set_source_rgb(0.0, 0.0, 0.0);
         cr.paint().unwrap();
     } else if chrome == Chrome::Editor {
-        cr.set_source_rgb(0.86, 0.86, 0.86);
+        let (r, g, b) = suite_common::canvas_backdrop();
+        cr.set_source_rgb(r, g, b);
         cr.paint().unwrap();
-        // Shadow
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.15);
-        cr.rectangle(ox + 3.0, oy + 3.0, slide_w, slide_h);
-        cr.fill().unwrap();
+        // A soft shadow, a little below: rings that add up towards the edge.
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.018);
+        for spread in [1.0, 2.0, 3.0, 4.0, 5.0] {
+            cr.rectangle(ox - spread, oy - spread + 1.5, slide_w + spread * 2.0, slide_h + spread * 2.0);
+            cr.fill().unwrap();
+        }
     }
 
     // Slide background: the slide's own when it states one, else its
@@ -869,8 +863,8 @@ pub fn draw_slide_base(
     }
 
     if chrome == Chrome::Editor || chrome == Chrome::Preview {
-        // Border
-        cr.set_source_rgb(0.7, 0.7, 0.7);
+        // A hairline that reads on a white slide and a coloured one alike.
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.15);
         cr.set_line_width(1.0);
         cr.rectangle(ox, oy, slide_w, slide_h);
         cr.stroke().unwrap();

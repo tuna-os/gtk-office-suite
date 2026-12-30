@@ -90,6 +90,7 @@ pub fn build(
     header: &adw::HeaderBar,
     app: &adw::Application,
     breakpoints: &[&adw::Breakpoint],
+    documents: &gtk::Stack,
 ) -> adw::OverlaySplitView {
     let list = gtk::ListBox::new();
     list.add_css_class("navigation-sidebar");
@@ -144,6 +145,7 @@ pub fn build(
     show.update_property(&[gtk::accessible::Property::Label(&suite_common::i18n("Outline and Pages"))]);
     show.bind_property("active", &split, "show-sidebar").bidirectional().sync_create().build();
     header.pack_start(&show);
+    suite_common::show_with_document(documents, &show);
     // Each action opens the sidebar on its view, or closes it if that
     // view is already showing.
     for (action, view, accel, label) in [
@@ -299,7 +301,7 @@ mod tests {
         pc.set_buffer(&buf);
         pc.attach_page_view();
         let tv = adw::TabView::new();
-        let split = build(&tv, &tv, &adw::HeaderBar::new(), &adw::Application::builder().build(), &[]);
+        let split = build(&tv, &tv, &adw::HeaderBar::new(), &adw::Application::builder().build(), &[], &gtk::Stack::new());
         tv.append(&pc);
         let win = gtk::Window::builder().child(&split).default_width(900).default_height(400).build();
         win.present();

@@ -172,7 +172,7 @@ impl TablesWindow {
         toolbar_actions::register(&core, &grid, &shared.win_ref);
         let chrome::Chrome { suite_win, autosave_notices } =
             chrome::assemble(&core, &grid, &fx, &sheets, &shared);
-        chrome::responsive_breakpoints(&fx, &sheets, &suite_win);
+        chrome::responsive_breakpoints(&fx, &suite_win);
         close_guard::connect(&core, &suite_win);
 
         file_actions::register(&core, &grid, &fx, &sheets, &shared.stack, &suite_win);
@@ -300,7 +300,6 @@ impl TablesWindow {
             self.sheet_model.append(&name);
         }
         self.sheet_switcher.set_selected(opening as u32);
-        self.fx_entry.set_text("");
         self.stack.set_visible_child_name("editor");
         let name = std::path::Path::new(path)
             .file_name()
@@ -314,6 +313,8 @@ impl TablesWindow {
         let settings = gtk4::gio::Settings::new("org.tunaos.tables");
         suite_common::push_recent_file(&settings, path);
         (self.refresh_sel)();
+        // The cell the file opens on: the bar sat empty beside a full A1.
+        crate::protection_ui::show_active_input(&self.fx_entry, &self.state);
         self.drawing_area.queue_draw();
         Ok(())
     }

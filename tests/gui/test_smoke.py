@@ -531,8 +531,8 @@ class LettersFormattingSmoke(BaseGUITestCase):
 
         self.new_letters_document()
         rawinput.typeText("plain ")
-        # Toolbar buttons are action-bound push buttons named by tooltip.
-        bold = self.app.child(name="Bold (Ctrl+B)", roleName="push button")
+        # Toolbar buttons are action-bound and named by tooltip.
+        bold = self.app.child(name="Bold (Ctrl+B)", roleName="toggle button")
         bold.do_action(0)
         time.sleep(0.3)  # pacing: no state to wait on before the next input
         # Formatting fidelity is proven by the model tests; here we assert
@@ -1726,7 +1726,7 @@ class LettersPreferenceBindingSmoke(BaseGUITestCase):
         subprocess.run(["gsettings", *args], env=env, check=True)
 
     def _toolbar_visible(self):
-        return len(self.app.findChildren(lambda c: c.name == "Bold (Ctrl+B)" and c.roleName == "push button")) > 0
+        return len(self.app.findChildren(lambda c: c.name == "Bold (Ctrl+B)" and c.roleName == "toggle button")) > 0
 
     def test_show_toolbar_applies_live_and_persists_across_relaunch(self):
         import subprocess
@@ -9221,7 +9221,7 @@ class LettersPendingFormatSmoke(BaseGUITestCase):
         self.wait_for_node(name="New Document", roleName="push button").do_action(0)
         self.wait_for_node(roleName="text")
         rawinput.typeText("plain ")
-        self.app.child(name="Bold (Ctrl+B)", roleName="push button").do_action(0)
+        self.app.child(name="Bold (Ctrl+B)", roleName="toggle button").do_action(0)
         time.sleep(0.3)  # pacing: no state to wait on before the next input
         rawinput.typeText("bold")
         self.wait_for_condition(
@@ -10098,7 +10098,7 @@ class LettersPrintLayoutEditingSmoke(BaseGUITestCase):
 
         # One editing surface (#1202): the Draft toggle is gone, and the
         # page view is the only text a screen reader finds.
-        buttons = [b.name for b in self.app.findChildren(lambda n: n.roleName == "push button")]
+        buttons = [b.name for b in self.app.findChildren(lambda n: n.roleName in ("push button", "toggle button"))]
         self.assertIn("Bold (Ctrl+B)", buttons, f"toolbar not found: {buttons!r}")
         self.assertFalse([b for b in buttons if b.startswith("Print layout")],
                          f"the Draft toggle is still on the toolbar: {buttons!r}")
@@ -10378,7 +10378,7 @@ class LettersLossWarningCancelSmoke(BaseGUITestCase):
         rawinput.keyCombo("<Control>End")
         rawinput.typeText("more")
         rawinput.keyCombo("<Control>a")
-        self.app.child(name="Bold (Ctrl+B)", roleName="push button").do_action(0)
+        self.app.child(name="Bold (Ctrl+B)", roleName="toggle button").do_action(0)
         time.sleep(0.5)  # pacing: no state to wait on before the next input
 
         self.gapplication_action("org.tunaos.letters", "save-file")
@@ -10408,7 +10408,7 @@ class LettersLossWarningCancelSmoke(BaseGUITestCase):
         rawinput.keyCombo("<Control>End")
         rawinput.typeText("more")
         rawinput.keyCombo("<Control>a")
-        self.app.child(name="Bold (Ctrl+B)", roleName="push button").do_action(0)
+        self.app.child(name="Bold (Ctrl+B)", roleName="toggle button").do_action(0)
         time.sleep(0.5)  # pacing: no state to wait on before the next input
 
         target = os.path.join(self._dir, "copy.txt")

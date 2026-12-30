@@ -224,7 +224,10 @@ pub fn draw_transition(cr: &cairo::Context, state: &TransitionState, canvas_w: f
     // The slides go exactly where the canvas (or show) puts a slide.
     let (ox, oy, slide_w, _slide_h) = crate::canvas::slide_frame(canvas_w, canvas_h, state.chrome);
     match state.chrome {
-        crate::canvas::Chrome::Editor => cr.set_source_rgb(0.86, 0.86, 0.86),
+        crate::canvas::Chrome::Editor => {
+            let (r, g, b) = suite_common::canvas_backdrop();
+            cr.set_source_rgb(r, g, b);
+        }
         crate::canvas::Chrome::Show | crate::canvas::Chrome::Preview | crate::canvas::Chrome::Export => cr.set_source_rgb(0.0, 0.0, 0.0),
     }
     let _ = cr.paint();

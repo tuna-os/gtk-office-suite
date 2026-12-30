@@ -10,7 +10,6 @@
 
 use gtk4::{self as gtk, gio, glib, prelude::*};
 use gtk4::subclass::prelude::*;
-use libadwaita as adw;
 use std::cell::Cell;
 
 pub const A4_WIDTH_PT: f64 = 595.0;
@@ -77,10 +76,9 @@ mod imp {
             let h = self.obj().height() as f64;
             if w <= 0.0 || h <= 0.0 { return; }
             // The page view draws its own pages on this backdrop.
-            let is_dark = adw::StyleManager::default().is_dark();
-            let bg = if is_dark { 0.13 } else { 0.753 };
+            let (r, g, b) = suite_common::canvas_backdrop();
             snapshot.append_color(
-                &gtk4::gdk::RGBA::new(bg, bg, bg, 1.0),
+                &gtk4::gdk::RGBA::new(r as f32, g as f32, b as f32, 1.0),
                 &gtk4::graphene::Rect::new(0.0, 0.0, w as f32, h as f32),
             );
             self.parent_snapshot(snapshot);

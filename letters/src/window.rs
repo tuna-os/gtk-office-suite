@@ -41,9 +41,9 @@ impl LettersWindow {
         stack.set_transition_duration(200);
         let empty_page = suite_common::make_empty_state(
             "Letters",
-            "Create a new document (Ctrl+N), or open an existing one (Ctrl+O)",
+            "Create a document or open an existing one",
             "accessories-text-editor-symbolic",
-            "Open File\u{2026}",
+            &suite_common::i18n("_New Document"),
         );
         stack.add_titled(&empty_page, Some("empty"), "Empty");
         stack.set_visible_child_name("empty");
@@ -66,9 +66,20 @@ impl LettersWindow {
         let zoom_slider = gtk4::Scale::new(gtk4::Orientation::Horizontal, Some(&zoom_adj));
         zoom_slider.set_width_request(120);
         zoom_slider.set_draw_value(false);
+        zoom_slider.set_tooltip_text(Some(&suite_common::i18n("Zoom")));
+        zoom_slider.update_property(&[gtk4::accessible::Property::Label(&suite_common::i18n("Zoom"))]);
+        // The view's controls at the end, apart from the document's figures
+        // at the start. "Normal" and "100%" side by side read as one phrase.
+        zoom_slider.set_halign(gtk4::Align::End);
+        zoom_slider.set_hexpand(true);
         let zoom_label = gtk4::Label::new(Some(&crate::page_container::zoom_text(stored_zoom)));
-        status_bar.append(&zoom_label);
+        zoom_label.add_css_class("caption");
+        zoom_label.add_css_class("numeric");
+        // Wide enough for "200%", so the slider stays put as it moves.
+        zoom_label.set_width_chars(5);
+        zoom_label.set_margin_end(6);
         status_bar.append(&zoom_slider);
+        status_bar.append(&zoom_label);
         // Wire zoom slider to update all PageContainers
         {
             let tv = tab_view.clone();
@@ -155,24 +166,29 @@ impl LettersWindow {
             ("app.autosave-now", &suite_common::i18n("Save Crash-Recovery Snapshot Now")),
         ]);
 
-        let primary_toolbar: Vec<suite_common::ToolbarItem> = vec![
-            ("format-text-bold-symbolic", "Bold (Ctrl+B)", "app.bold"),
-            ("format-text-italic-symbolic", "Italic (Ctrl+I)", "app.italic"),
-            ("format-text-underline-symbolic", "Underline (Ctrl+U)", "app.underline"),
+        use suite_common::ToolbarItem::{Button, Separator, Toggle};
+        let primary_toolbar = vec![
+            Toggle("format-text-bold-symbolic", "Bold (Ctrl+B)", "app.bold"),
+            Toggle("format-text-italic-symbolic", "Italic (Ctrl+I)", "app.italic"),
+            Toggle("format-text-underline-symbolic", "Underline (Ctrl+U)", "app.underline"),
         ];
 
-        let extended_toolbar: Vec<suite_common::ToolbarItem> = vec![
-            ("format-text-strikethrough-symbolic", "Strikethrough", "app.strikethrough"),
-            ("office-highlight-symbolic", "Highlight", "app.highlight"),
-            ("view-list-bullet-symbolic", "Bullet List (Ctrl+Shift+8)", "app.bullet-list"),
-            ("view-list-ordered-symbolic", "Numbered List (Ctrl+Shift+7)", "app.numbered-list"),
-            ("format-justify-left-symbolic", "Align Left (Ctrl+L)", "app.align-left"),
-            ("format-justify-center-symbolic", "Align Center (Ctrl+E)", "app.align-center"),
-            ("format-justify-right-symbolic", "Align Right (Ctrl+R)", "app.align-right"),
-            ("format-justify-fill-symbolic", "Justify (Ctrl+J)", "app.align-justify"),
-            ("insert-link-symbolic", "Insert Link (Ctrl+Shift+K)", "app.insertlink"),
-            ("office-line-spacing-symbolic", "Line Spacing", "app.cycle-line-spacing"),
-            ("office-columns-symbolic", "Column Layout", "app.cycle-columns"),
+        let extended_toolbar = vec![
+            Toggle("format-text-strikethrough-symbolic", "Strikethrough", "app.strikethrough"),
+            Toggle("office-highlight-symbolic", "Highlight", "app.highlight"),
+            Separator,
+            Toggle("view-list-bullet-symbolic", "Bullet List (Ctrl+Shift+8)", "app.bullet-list"),
+            Toggle("view-list-ordered-symbolic", "Numbered List (Ctrl+Shift+7)", "app.numbered-list"),
+            Separator,
+            Toggle("format-justify-left-symbolic", "Align Left (Ctrl+L)", "app.align-left"),
+            Toggle("format-justify-center-symbolic", "Align Center (Ctrl+E)", "app.align-center"),
+            Toggle("format-justify-right-symbolic", "Align Right (Ctrl+R)", "app.align-right"),
+            Toggle("format-justify-fill-symbolic", "Justify (Ctrl+J)", "app.align-justify"),
+            Separator,
+            Button("office-line-spacing-symbolic", "Line Spacing", "app.cycle-line-spacing"),
+            Button("office-columns-symbolic", "Column Layout", "app.cycle-columns"),
+            Separator,
+            Button("insert-link-symbolic", "Insert Link (Ctrl+Shift+K)", "app.insertlink"),
         ];
 
         let suite_win = suite_common::SuiteWindow::new(app, "Letters", primary_toolbar, extended_toolbar);
@@ -189,13 +205,14 @@ impl LettersWindow {
         // is open (GNOME Text Editor's layout). It used to be the header
         // bar's title widget, and a tab bar with one tab hides itself, so
         // a lone document's name was shown nowhere.
+        // The editing bars show only while a document does.
         suite_win.toolbar_view.remove(&suite_win.toolbar.container);
         suite_win.add_top_bar(&tab_bar);
-        suite_win.add_top_bar(&suite_win.toolbar.container);
+        suite_win.add_document_top_bar(&stack, &suite_win.toolbar.container);
         // Content is set below, after wrapping toast_overlay in the find/replace
         // gtk::Overlay — setting it here would give toast_overlay a parent and
         // make the later Overlay::set_child fail, orphaning the whole editor UI.
-        suite_win.add_bottom_bar(&status_bar);
+        suite_win.add_document_bottom_bar(&stack, &status_bar);
 
         // ── Ruler ──────────────────────────────────────────────────
         let ruler_widget = crate::ruler::Ruler::new();
@@ -224,7 +241,7 @@ impl LettersWindow {
                 }
             });
         }
-        suite_win.add_top_bar(&ruler_widget);
+        suite_win.add_document_top_bar(&stack, &ruler_widget);
         // Rulers are opt-in (DESIGN-UI): hidden by default, toggled via
         // the palette / Ctrl+Shift+R.
         ruler_widget.set_visible(false);
@@ -273,7 +290,7 @@ impl LettersWindow {
         // the toolbar's extended section folds into More it fits a 360px
         // window beside the rest.
         let breakpoints = [&suite_win.medium_breakpoint, &suite_win.narrow_breakpoint];
-        let outline = crate::outline::build(&tab_view, &tab_view, &suite_win.header_bar, app, &breakpoints);
+        let outline = crate::outline::build(&tab_view, &tab_view, &suite_win.header_bar, app, &breakpoints, &stack);
         stack.add_titled(&outline, Some("editor"), "Editor");
 
         let win = suite_win.window.clone();
@@ -1186,6 +1203,33 @@ fn update_style_readout(buf: &gtk::TextBuffer, label: &gtk4::Label) {
 }
 
 fn connect_style_readout(buf: &gtk::TextBuffer, label: &gtk4::Label) {
+    // The toolbar's toggles say the same as the readout. Idle, as the word
+    // count is: these signals fire while the live model is borrowed.
+    let idle = std::rc::Rc::new(crate::idle::IdleOnce::default());
+    let toggles = move |b: &gtk::TextBuffer| {
+        let b = b.clone();
+        idle.schedule(move || crate::actions::sync_toggles(&b));
+    };
+    {
+        let toggles = toggles.clone();
+        buf.connect_notify_local(Some("cursor-position"), move |b, _| toggles(b));
+    }
+    {
+        // The selection's other end, which moves without the cursor.
+        let toggles = toggles.clone();
+        buf.connect_notify_local(Some("has-selection"), move |b, _| toggles(b));
+    }
+    {
+        let toggles = toggles.clone();
+        buf.connect_apply_tag(move |b, _, _, _| toggles(b));
+    }
+    {
+        let toggles = toggles.clone();
+        buf.connect_remove_tag(move |b, _, _, _| toggles(b));
+    }
+    toggles(buf);
+    buf.connect_changed(move |b| toggles(b));
+
     let l = label.clone();
     buf.connect_notify_local(Some("cursor-position"), move |b, _| {
         update_style_readout(b, &l);

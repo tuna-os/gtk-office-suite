@@ -30,9 +30,10 @@ pub(super) fn build(core: &Core, grid: &Grid) -> FxBar {
     name_box.update_property(&[gtk4::accessible::Property::Label("Cell reference")]);
     let name_box_view = crate::name_box::NameBox::new(&name_box);
 
-    let fx_label = gtk4::Label::new(Some(" fx"));
+    let fx_label = gtk4::Label::new(Some("fx"));
     fx_label.add_css_class("dim-label");
-    fx_label.set_width_chars(5);
+    fx_label.set_margin_start(6);
+    fx_label.set_margin_end(6);
     let fx_entry = gtk4::Entry::new();
     fx_entry.set_hexpand(true);
     fx_entry.set_placeholder_text(Some("Formula or value\u{2026}"));
@@ -85,6 +86,7 @@ pub(super) fn selection_refresher(
     inspector_sync: &crate::format_inspector::SyncSlot,
 ) -> Rc<dyn Fn()> {
     let inspector_sync = inspector_sync.clone();
+    let (app, ctl) = (core.app.clone(), core.controller.clone());
     let state = core.state.clone();
     let grid_area = grid.grid_area.clone();
     let h_adj = grid.h_adj.clone();
@@ -113,6 +115,7 @@ pub(super) fn selection_refresher(
             ));
             stats.set_text(&sh.selection_status());
         }
+        crate::sheet_actions::sync_toggles(&app, &ctl);
         if let Some(sync) = isync.borrow().as_ref() {
             sync();
         }
