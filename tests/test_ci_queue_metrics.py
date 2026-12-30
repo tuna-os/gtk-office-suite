@@ -491,5 +491,77 @@ class ArtifactReport(unittest.TestCase):
         self.assertIn("request cap", err.getvalue())
 
 
+def cache_entry(key, ref, size, accessed="2026-12-18T10:00:00Z", entry_id=None):
+    return {"id": entry_id or f"{ref} {key}", "key": key, "ref": ref, "size_in_bytes": size,
+            "created_at": "2026-12-18T10:00:00.123456Z", "last_accessed_at": accessed}
+
+
+GIB = 1024 ** 3
+
+
+class CacheReport(unittest.TestCase):
+    def test_ref_kinds(self):
+        for ref, kind in (("refs/heads/main", "main"), ("refs/pull/7/merge", "pull request"),
+                          ("refs/tags/v1.0", "tag"), ("refs/heads/collab/x", "other"),
+                          ("refs/heads/gh-readonly-queue/main/pr-1", "other")):
+            with self.subTest(ref=ref):
+                self.assertEqual(m.ref_kind(ref), kind)
+
+    def test_key_family_strips_hashes_and_shas(self):
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        for key, family in (
+            (f"flatpak-letters-{sha}", "flatpak-letters-*"),
+            ("v0-rust-lifafa-Linux-x64-1a2b3c4d-9e8f7a6b", "v0-rust-lifafa-Linux-x64-*-*"),
+            (f"buildkit-blob-1-sha256:{sha}{sha[:24]}", "buildkit-blob-1-*"),
+            (f"flatpak-builder-{sha}-x86_64", "flatpak-builder-*-x86_64"),
+            ("iroh-relay-0.35.0-server-Linux", "iroh-relay-0.35.0-server-Linux"),
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(m.key_family(key), family)
+
+    def test_report_totals_groups_and_unused_entries(self):
+        caches = [
+            cache_entry("rust-aaaaaaa1", "refs/heads/main", 2 * GIB, accessed="2026-12-19T10:00:00Z"),
+            cache_entry("rust-bbbbbbb2", "refs/pull/7/merge", GIB),
+            cache_entry("flatpak-x", "refs/tags/v1", GIB // 2),
+        ]
+        usage = {"active_caches_size_in_bytes": 7 * GIB // 2, "active_caches_count": 3}
+        out = m.render_cache_report(usage, caches, datetime(2026, 12, 30, tzinfo=timezone.utc))
+        self.assertIn("Total: **3.50 GB** in **3** caches", out)
+        self.assertIn("| main | 2.00 | 1 |", out)
+        self.assertIn("| pull request | 1.00 | 1 |", out)
+        self.assertIn("| tag | 0.50 | 1 |", out)
+        self.assertIn("| other | 0.00 | 0 |", out)
+        self.assertIn("| `rust-*` | 3.00 | 2 |", out)
+        self.assertIn("Not accessed since created: **2** of 3 listed", out)
+        self.assertIn("`since` and `until` are ignored", out)
+
+    def test_cli_pages_through_the_list_with_two_endpoints(self):
+        first = [cache_entry(f"k{i}", "refs/heads/main", 1, entry_id=i) for i in range(100)]
+        # An entry that moved between pages is listed twice and counted once.
+        second = [first[0], cache_entry("last", "refs/heads/main", 1, entry_id=100)]
+        urls = []
+
+        def urlopen(req, timeout):
+            urls.append(req.full_url)
+            self.assertEqual(req.get_method(), "GET")
+            if "/cache/usage" in req.full_url:
+                body = {"active_caches_size_in_bytes": 101, "active_caches_count": 101}
+            else:
+                page = first if req.full_url.endswith("&page=1") else second
+                body = {"total_count": 101, "actions_caches": page}
+            return io.BytesIO(json.dumps(body).encode())
+
+        out = io.StringIO()
+        with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "x"}), \
+                mock.patch.object(m.urllib.request, "urlopen", urlopen), redirect_stdout(out):
+            code = m.main(["--repo", "o/r", "--since", "2026-12-18", "--until", "2026-12-18",
+                           "--cache-report"])
+        self.assertEqual(code, 0)
+        self.assertIn("of 101 listed", out.getvalue())
+        self.assertEqual([u.split("?")[0].removeprefix(m.API) for u in urls],
+                         ["/repos/o/r/actions/cache/usage"] + ["/repos/o/r/actions/caches"] * 2)
+
+
 if __name__ == "__main__":
     unittest.main()

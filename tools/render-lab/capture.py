@@ -347,8 +347,9 @@ def app_argv(app, doc):
 
 
 # Fixtures whose Tier A dump is split into one image per printed page
-# (GTK_OFFICE_RENDER_PAGES). Multi-sheet workbooks keep the single-image dump:
-# Tables pages only the active sheet.
+# (GTK_OFFICE_RENDER_PAGES). Tables pages every visible sheet, in workbook
+# order, as LibreOffice prints them (tables/paginated-sheets). The multi-sheet
+# real documents are not yet tried paged (#2922).
 # An ODS row marked use-optimal-row-height stores the height Calc last fitted
 # (hampshire: 15.76 pt, 21 px), not the one it prints with. The loader fits
 # its one-line rows to Calc's rule (SheetModel::fit_unwrapped_rows, called
@@ -386,6 +387,7 @@ PAGED_DUMP = {
     "tables/paginated-letter",
     "tables/paginated-default-col-width",
     "tables/paginated-manual-breaks",
+    "tables/paginated-sheets",
     "tables/paginated-ods-header-margin",
     "tables/paginated-ods-optimal-height",
     "tables/paginated-ods-optimal-height-long",

@@ -2802,6 +2802,12 @@ pub fn first_printed_sheet(path: &str) -> usize {
     sheet_visibility(path).map_or(0, |(_, hidden)| pick_opening(None, &hidden))
 }
 
+/// Whether each of the workbook's sheets is hidden, in sheet order. Empty
+/// when the file says nothing about it (delimited text) or cannot be read.
+pub fn hidden_sheets(path: &str) -> Vec<bool> {
+    sheet_visibility(path).map_or_else(Vec::new, |(_, hidden)| hidden)
+}
+
 /// The sheet a workbook was left on and whether each sheet is hidden.
 fn sheet_visibility(path: &str) -> Option<(Option<usize>, Vec<bool>)> {
     let f = std::fs::File::open(path).ok()?;
