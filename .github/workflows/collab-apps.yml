@@ -63,7 +63,7 @@ on:
   # repository, so the `advisories` job runs on a schedule. The other jobs do
   # not: nothing they read changes overnight.
   schedule:
-    - cron: '57 5 * * *'
+    - cron: '57 12 * * *'
   workflow_dispatch:
 
 # A newer push to the same pull request supersedes the queued or running one. Main,

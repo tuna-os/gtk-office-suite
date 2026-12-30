@@ -15,7 +15,7 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: '45 5 * * *'
+    - cron: '45 11 * * *'
   workflow_dispatch:
 
 # A newer push to main supersedes the older one: every push runs the whole
