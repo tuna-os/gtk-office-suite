@@ -78,8 +78,7 @@ mod tests {
     #[test]
     fn the_palette_has_a_name_for_present_in_call() {
         suite_common::gtk_test::run(|| {
-            let app = adw::Application::builder().flags(gio::ApplicationFlags::NON_UNIQUE).build();
-            app.register(gio::Cancellable::NONE).expect("register");
+            let app = suite_common::gtk_test::registered_application();
             let window = suite_common::SuiteWindow::new(&app, "Decks", Vec::new(), Vec::new()).window;
             register(&app, &window, &adw::HeaderBar::new());
             assert_eq!(
