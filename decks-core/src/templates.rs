@@ -160,8 +160,9 @@ fn bullet() -> ParaStyle {
 fn slide(title: &str, objects: Vec<SlideObject>) -> Slide {
     Slide { hidden: false, fields: Default::default(),
         title: title.into(),
-        // White is "unset": the slide shows its master's background.
-        background: "#ffffff".into(),
+        // Empty is "unset": the slide shows its master's background. White
+        // here would be an explicit white, drawn over the theme (DCK-006).
+        background: String::new(),
         background_picture: None,
         objects,
         notes: String::new(),
@@ -172,6 +173,26 @@ fn slide(title: &str, objects: Vec<SlideObject>) -> Slide {
         ids: Default::default(),
         layout_id: None,
     }
+}
+
+/// A new slide with nothing on it, showing its master's background.
+pub fn blank_slide(title: &str) -> Slide {
+    slide(title, Vec::new())
+}
+
+/// A blank new deck: one empty slide on a plain white master.
+pub fn blank_deck() -> (Vec<Slide>, Vec<MasterSlide>) {
+    let master = MasterSlide {
+        id: 0,
+        name: "Default".into(),
+        background: crate::layouts::FALLBACK_BACKGROUND.into(),
+        default_font: MasterSlide::DEFAULT_FONT.into(),
+        shapes: Vec::new(),
+        theme_id: None,
+        color_map: Default::default(),
+        layouts: Vec::new(),
+    };
+    (vec![blank_slide("Slide 1")], vec![master])
 }
 
 /// Template `index` as a new deck: its slides and its master. `None` past
@@ -241,6 +262,33 @@ mod tests {
             }
         }
         assert!(deck(names.len()).is_none());
+    }
+
+    /// Each slide of a themed deck, and one added to it, resolves to the
+    /// theme's background, before saving and after reopening. The slides
+    /// used to state an explicit white, so Basic Black was white on white.
+    #[test]
+    fn every_slide_shows_its_themes_background() {
+        use crate::engine::resolver::PrecedenceResolver;
+        for (i, theme) in themes().iter().enumerate() {
+            let (mut slides, mut masters) = deck(i).unwrap();
+            slides.push(blank_slide("Added"));
+            crate::ops::ensure_all_ids(&mut slides, &mut masters);
+            let d = crate::engine::Deck { slides, masters, page_size: None, themes: Vec::new(), skipped_slides: Vec::new() };
+            let dir = tempfile::tempdir().unwrap();
+            let (pptx, odp) = (dir.path().join("t.pptx"), dir.path().join("t.odp"));
+            crate::engine::write_pptx(pptx.to_str().unwrap(), &d).unwrap();
+            crate::odp::write(&d, odp.to_str().unwrap()).unwrap();
+            let from_pptx = crate::engine::read_pptx(pptx.to_str().unwrap()).unwrap();
+            let from_odp = crate::odp::read(odp.to_str().unwrap()).unwrap();
+            for (how, d) in [("new", &d), ("pptx", &from_pptx), ("odp", &from_odp)] {
+                assert_eq!(d.slides.len(), 3);
+                let r = PrecedenceResolver::new(d);
+                for s in &d.slides {
+                    assert_eq!(r.background(s).to_lowercase(), theme.background, "{} ({how}), slide {:?}", theme.template.name, s.title);
+                }
+            }
+        }
     }
 
     #[test]

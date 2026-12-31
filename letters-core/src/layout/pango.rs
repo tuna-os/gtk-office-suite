@@ -1563,18 +1563,7 @@ impl Typeset {
                 Item::Line { source: Source::Header | Source::Footer, text, x_pt, box_width_pt, top_pt, story_line, .. } => {
                     let style = story_line.as_ref().map(|l| l.look.clone()).unwrap_or_default();
                     let runs = [crate::model::Run { text: text.clone(), style }];
-                    let req = ShapeRequest {
-                        runs: &runs,
-                        heading: None,
-                        code: false,
-                        look: Look::Body,
-                        alignment: Alignment::Left,
-                        width_pt: *box_width_pt,
-                        first_line_indent_pt: 0.0,
-                        tab_stops: story_line.as_ref().map(|l| l.tab_stops.clone()).unwrap_or_default(),
-                        right_tab: false,
-                        defaults: &self.opts,
-                    };
+                    let req = header_footer_request(&runs, story_line.as_deref(), *box_width_pt, &self.opts);
                     let layout = self.shaper.layout(&req);
                     cr.move_to(*x_pt, *top_pt);
                     show_layout(cr, &layout);
@@ -1790,10 +1779,65 @@ impl Typeset {
     }
 }
 
+/// The request that draws a header's or footer's line again: its text laid
+/// out left, in its line's look and with its tab stops.
+fn header_footer_request<'a>(runs: &'a [crate::model::Run], line: Option<&crate::model::HfLine>, box_width_pt: f64, opts: &'a LayoutOptions) -> ShapeRequest<'a> {
+    ShapeRequest {
+        runs,
+        heading: None,
+        code: false,
+        look: Look::Body,
+        alignment: Alignment::Left,
+        width_pt: box_width_pt,
+        first_line_indent_pt: 0.0,
+        tab_stops: super::header_footer_tabs(line, box_width_pt),
+        right_tab: false,
+        defaults: opts,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+
+    /// A header's line is drawn with the tab stops it was measured with
+    /// (#2999), also one set in a cell narrower than the header, or in a
+    /// floating box.
+    #[test]
+    fn a_header_line_is_drawn_with_the_tab_stops_it_was_measured_with() {
+        use crate::model::{HfCell, HfFloat, HfLine, TabStop};
+        struct Stops(Vec<Vec<TabStop>>);
+        impl Shaper for Stops {
+            fn shape(&mut self, req: &ShapeRequest<'_>) -> Vec<LineBox> {
+                if req.runs.iter().any(|r| r.text.contains('\t')) {
+                    self.0.push(req.tab_stops.clone());
+                }
+                crate::layout::MonoShaper.shape(req)
+            }
+        }
+        // A gap of 0.2pt: over the floor of a 100pt line, under that of a
+        // page-wide one.
+        let tab_stops = vec![TabStop::left(-1.0), TabStop::left(20.0), TabStop::left(20.2)];
+        let cell = HfLine { tab_stops: tab_stops.clone(), cell: Some(HfCell { left_pt: 0.0, width_pt: 100.0 }), ..Default::default() };
+        let boxed = HfLine { tab_stops: tab_stops.clone(), float: Some(HfFloat::Top(20.0)), float_width_pt: Some(100.0), ..Default::default() };
+        let plain = HfLine { tab_stops, ..Default::default() };
+        for line in [cell, boxed, plain] {
+            let opts = LayoutOptions::default();
+            let mut d = doc(1, "x");
+            d.header = Some("\tOFSI".into());
+            d.header_lines = vec![line];
+            let mut measured = Stops(Vec::new());
+            let tree = layout(&d, &opts, &mut measured);
+            let drawn = tree.pages[0].items.iter().find_map(|item| match item {
+                Item::Line { source: Source::Header, box_width_pt, story_line, .. } => {
+                    Some(header_footer_request(&[], story_line.as_deref(), *box_width_pt, &opts).tab_stops)
+                }
+                _ => None,
+            });
+            assert_eq!(drawn.as_ref(), measured.0.first(), "{:?}", d.header_lines[0]);
+        }
+    }
 
     /// A fixed-pitch East Asian face falls back to the monospace face, as
     /// Writer substitutes it: the opt-out form's 20pt MS Gothic boxes. A

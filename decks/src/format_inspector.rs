@@ -295,7 +295,9 @@ pub fn build(ctl: &Rc<DecksController>, changed: Rc<dyn Fn()>) -> FormatInspecto
     let chart_tab = stack.add_titled_with_icon(&chart.page, Some("chart"), "Chart", "office-chart-symbolic");
     stack.add_titled_with_icon(&arrange_page, Some("arrange"), "Arrange", "object-select-symbolic");
     stack.add_titled_with_icon(&animate_page, Some("animate"), "Animate", "media-playback-start-symbolic");
-    let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).build();
+    // Narrow puts each name under its icon: side by side, the sidebar's
+    // 280 px cut them to "Arran…" and "Anim…".
+    let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Narrow).build();
     switcher.set_margin_top(6);
     switcher.set_margin_bottom(6);
     switcher.set_margin_start(6);
@@ -324,7 +326,8 @@ pub fn build(ctl: &Rc<DecksController>, changed: Rc<dyn Fn()>) -> FormatInspecto
     let layout = crate::layout_picker::build(ctl, changed.clone());
     slide_group.add(&layout.row);
     slide_group.add(&crate::master_view::inspector_row());
-    let empty = page(&[&slide_group]);
+    let page_fields = crate::page_fields_inspector::build(ctl, changed.clone());
+    let empty = page(&[&slide_group, &page_fields.group]);
     let outer = gtk::Stack::new();
     outer.add_named(&empty, Some("empty"));
     outer.add_named(&view, Some("inspector"));
@@ -345,7 +348,7 @@ pub fn build(ctl: &Rc<DecksController>, changed: Rc<dyn Fn()>) -> FormatInspecto
             (underline.clone(), strike.clone(), space_before.clone(), space_after.clone(), inset.clone());
         let aligns = [a_left.clone(), a_center.clone(), a_right.clone(), a_just.clone()];
         let (list, anchor, transition) = (list.clone(), anchor.clone(), transition.clone());
-        let layout_sync = layout.sync.clone();
+        let (layout_sync, page_fields_sync) = (layout.sync.clone(), page_fields.sync.clone());
         let (x, y, w, h, rotation) = (x.clone(), y.clone(), w.clone(), h.clone(), rotation.clone());
         let (build_in, build_out, build_order) = (build_in.clone(), build_out.clone(), build_order.clone());
         let picture_group = picture_group.clone();
@@ -355,6 +358,7 @@ pub fn build(ctl: &Rc<DecksController>, changed: Rc<dyn Fn()>) -> FormatInspecto
             let Some(f) = f else {
                 outer.set_visible_child_name("empty");
                 layout_sync();
+                page_fields_sync();
                 let current = sel.slide_id.and_then(|sid| ctl.slide_index(sid)).and_then(|idx| ctl.slides.borrow().get(idx).map(|s| s.transition)).unwrap_or_default();
                 syncing.set(true);
                 if let Some(i) = Transition::ALL.iter().position(|t| *t == current) {

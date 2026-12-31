@@ -536,13 +536,14 @@ fn write_text_box<W: std::io::Write>(
     ph_idx: Option<u32>,
     links: &LinkRels,
 ) -> Result<(), quick_xml::Error> {
+    let held = crate::page_fields::field_of(body);
     writer.write_event(Event::Start(BytesStart::new("p:sp")))?;
 
     // nvSpPr
     writer.write_event(Event::Start(BytesStart::new("p:nvSpPr")))?;
     let mut c_nv_pr = BytesStart::new("p:cNvPr");
     c_nv_pr.push_attribute(("id", id.to_string().as_str()));
-    let name = match body.placeholder {
+    let name = match body.placeholder.or(held) {
         Some(role) => format!("{role:?} {name_idx}"),
         None => format!("TextBox {name_idx}"),
     };
@@ -558,6 +559,11 @@ fn write_text_box<W: std::io::Write>(
                 None => (role.to_pptx(), ph_idx),
             };
             write_placeholder_nv(writer, ty, idx)?
+        }
+        // A slide's own number, footer or date keeps saying which it is.
+        None if held.is_some() => {
+            let key = body.placeholder_key.as_ref();
+            write_placeholder_nv(writer, held.map_or("", |f| f.to_pptx()), key.and_then(|k| k.idx))?
         }
         None => {
             let mut c_nv_sp_pr = BytesStart::new("p:cNvSpPr");
@@ -1980,10 +1986,9 @@ pub fn write_pptx_bytes(deck: &Deck) -> Result<Vec<u8>, String> {
             let master = deck.master_of(slide).filter(|_| layout.is_none_or(|l| l.show_master_shapes));
             let frames = master.into_iter().flat_map(|m| &m.shapes).chain(layout.into_iter().flat_map(|l| &l.shapes));
             let fields = frames
-                .filter(|o| matches!(o, SlideObject::TextBox { body, .. } if body.placeholder.is_some()))
-                .filter_map(|o| crate::page_fields::on_slide(o, &slide.fields, at));
+                .filter_map(|o| crate::page_fields::held_on_slide(o, &slide.fields, at));
             for (k, field) in fields.enumerate() {
-                if let SlideObject::TextBox { text, x, y, w, h, runs, rotation, body } = &*field {
+                if let SlideObject::TextBox { text, x, y, w, h, runs, rotation, body } = &field {
                     let n = slide.objects.len() + k;
                     write_text_box(&mut writer, 2 + n, n + 1, Placement { x: *x, y: *y, w: *w, h: *h, rotation: *rotation }, text, runs, body, None, &links).map_err(|e| e.to_string())?;
                 }

@@ -140,7 +140,7 @@ impl TransitionState {
 
 /// The slide alone, edge to edge, with its master: what the surface
 /// transitions slide and fade. (It used to be the editor's rendering,
-/// grey margin and slide-number badge included, without the master.)
+/// grey margin included, without the master.)
 fn render_slide_to_surface(slide: &Slide, at: SlidePosition, masters: &[MasterSlide]) -> cairo::ImageSurface {
     let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 960, 540).unwrap();
     let cr = cairo::Context::new(&surface).unwrap();

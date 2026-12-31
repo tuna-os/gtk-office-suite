@@ -1,0 +1,3 @@
+- Decks' Format sidebar shows its tab names in full. "Arrange" and "Animate" were cut to "Arran…" and "Anim…"; each name now sits under its icon.
+- Decks' Present button is visible on the toolbar again. It was a white icon with no fill behind it.
+- Slide thumbnails in Decks no longer have white lobes on either side.

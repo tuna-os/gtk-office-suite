@@ -1424,12 +1424,6 @@ class DarkModeKeptMixin:
         self.isolate_gsettings(prefix=f"dark-{self.app_name}-")
         super().setUp()
 
-    def configure_deterministic_environment(self):
-        # libadwaita ignores every colour scheme, the app's own ForceDark
-        # included, while GTK_THEME is set (framework/base.py sets it).
-        super().configure_deterministic_environment()
-        self.launch_env.pop("GTK_THEME", None)
-
     def _header_brightness(self):
         import mss
         with mss.mss() as sct:
@@ -6942,6 +6936,58 @@ class DecksTemplateChooserSmoke(BaseGUITestCase):
         self.assertTrue(b > r + 40 and b < 200, f"the slide's top corner is {(r, g, b)}, not Ocean's blue")
         self.assertIsNone(self.process.poll(), "decks crashed creating from a template")
 
+    def _create(self, theme):
+        """A new deck in `theme`, through the chooser."""
+        aid = "org.tunaos.decks"
+        self.gapplication_action(aid, "new-from-template")
+        tile = self.wait_until(lambda: self.app.findChildren(
+                                   lambda n: n.roleName == "toggle button" and n.name == theme and n.showing),
+                               bool, interval=0.25, description=f"{theme} in the chooser")[0]
+        tile.do_action(0)
+        self.wait_until(lambda: self._chosen(theme), bool, interval=0.25,
+                        description=f"{theme} to be the chosen theme")
+        self.app.child(name="Create", roleName="push button").do_action(0)
+        self._wait_for_slides(2)
+
+    def _wait_for_slides(self, count):
+        self.wait_until(lambda: self.trigger_snapshot("org.tunaos.decks"),
+                        lambda s: s and s.get("slide_count") == count,
+                        interval=0.5, description=f"a deck of {count} slides")
+
+    def _corners(self, count):
+        """The colour near the top left corner of each slide as rendered."""
+        import subprocess
+        from PIL import Image
+        subprocess.run(["gapplication", "action", "org.tunaos.decks", "test-render-dump"], check=True, timeout=5)
+        corners = []
+        for n in range(1, count + 1):
+            path = os.path.join(self._dump, f"A-{n}.png")
+            self.wait_until(lambda: os.path.exists(path) and os.path.getsize(path) > 0, bool, interval=0.25,
+                            description=f"slide {n} rendered")
+            img = Image.open(path).convert("RGB")
+            w, h = img.size
+            corners.append(img.getpixel((w // 20, h // 20)))
+        return corners
+
+    def test_a_dark_theme_is_dark_on_every_slide(self):
+        """Basic Black has no decoration over its background, so its slides
+        showed white under white text while each stated a white of its own.
+        A slide added to the deck shows the theme too."""
+        self._create("Basic Black")
+        self.app.child(name="Add Slide", roleName="push button").do_action(0)
+        self._wait_for_slides(3)
+        corners = self._corners(3)
+        self.assertTrue(all(max(c) < 60 for c in corners), f"the slides' corners are {corners}, not Basic Black's")
+        self.assertIsNone(self.process.poll(), "decks crashed adding a slide to a themed deck")
+
+    def test_new_after_a_theme_is_a_plain_white_deck(self):
+        """New used to keep the last theme's master under its blank slide."""
+        self._create("Ocean")
+        self.gapplication_action("org.tunaos.decks", "new-document")
+        self._wait_for_slides(1)
+        self.assertEqual(self._corners(1), [(255, 255, 255)], "a blank deck is white")
+        self.assertIsNone(self.process.poll(), "decks crashed starting a new deck")
+
 
 class DecksSpeakerNotesSmoke(BaseGUITestCase):
     """The speaker notes pane under the slide (Keynote's presenter notes,
@@ -7175,6 +7221,61 @@ class DecksLayoutsSmoke(BaseGUITestCase):
         self.gapplication_action(aid, "redo")
         self.wait_until(snap, lambda s: s["slides"][1]["layout"]["name"] == "Two Content", interval=0.5, description="redo")
         self.assertIsNone(self.process.poll(), "decks crashed applying a layout")
+
+
+class DecksPageFieldsSmoke(BaseGUITestCase):
+    """The inspector's Slide Number and Footer group: a switch puts the
+    slide number on the current slide and adds its frame to a master that
+    had none, typing the footer reaches the slide, Apply to All gives every
+    slide the same, and each is undone in one step."""
+
+    app_name = "decks"
+
+    def setUp(self):
+        self.isolate_snapshot("decks-page-fields-snapshot-")
+        super().setUp()
+
+    def test_number_footer_and_date_switch_on_and_reach_every_slide(self):
+        aid = "org.tunaos.decks"
+        snap = lambda: self.trigger_snapshot(aid)
+        self.gapplication_action(aid, "new-from-template")
+        self.wait_until(lambda: self.app.child(name="Paper", roleName="toggle button"), lambda b: b is not None and b.showing,
+                        description="the chooser").do_action(0)
+        self.app.child(name="Create", roleName="push button").do_action(0)
+        before = self.wait_until(snap, lambda s: s and s["slide_count"] == 2, interval=0.5, description="the theme's slides")
+        shapes = before["masters"][0]["shapes"]
+        self.app.child(name="Format", roleName="toggle button").do_action(0)
+
+        def row(name):
+            return self.wait_until(
+                lambda: self.app.findChild(lambda n: n.name == name and n.roleName == "check box" and n.showing, retry=False, requireResult=False),
+                lambda n: n is not None, description=f"the {name} switch")
+
+        row("Slide Number").do_action(0)
+        on = self.wait_until(snap, lambda s: s["slides"][0]["fields"]["show_number"], interval=0.5, description="the number switched on")
+        self.assertEqual(on["masters"][0]["shapes"], shapes + 1, "its frame is on the master")
+        self.assertFalse(on["slides"][1]["fields"]["show_number"], "only the current slide")
+
+        row("Footer").do_action(0)
+        self.wait_until(snap, lambda s: s["slides"][0]["fields"]["show_footer"], interval=0.5, description="the footer switched on")
+        entry = self.wait_until(
+            lambda: self.app.findChild(lambda n: n.roleName == "text" and n.name == "Footer Text" and n.showing, retry=False, requireResult=False),
+            lambda n: n is not None, description="the Footer Text entry")
+        entry.text = "Board review"
+        self.wait_until(snap, lambda s: s["slides"][0]["fields"]["footer"] == "Board review", interval=0.5, description="the footer's text")
+
+        row("Date").do_action(0)
+        dated = self.wait_until(snap, lambda s: s["slides"][0]["fields"]["show_date"], interval=0.5, description="the date switched on")
+        self.assertIn("Today", dated["slides"][0]["fields"]["date"], "a new date follows the calendar")
+
+        self.app.child(name="Apply to All", roleName="push button").do_action(0)
+        after = self.wait_until(snap, lambda s: s["slides"][1]["fields"] == s["slides"][0]["fields"], interval=0.5,
+                                description="the second slide to match")
+        self.assertEqual(after["masters"][0]["shapes"], shapes + 3, "one frame for each field")
+        self.gapplication_action(aid, "undo")
+        self.wait_until(snap, lambda s: s["slides"][1]["fields"] == before["slides"][1]["fields"], interval=0.5,
+                        description="one undo to take it back from the second slide")
+        self.assertIsNone(self.process.poll(), "decks crashed switching the page fields")
 
 
 def rich_odp_parts(png):

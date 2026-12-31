@@ -1092,8 +1092,8 @@ pub fn draw_slide_multi(
         cr.set_dash(&[], 0.0);
     }
 
-    // Empty slide indicator
-    if slide < slides.len() && slides[slide].objects.is_empty() {
+    // Empty slide indicator, where the slide's footer isn't.
+    if slides.get(slide).is_some_and(|s| s.objects.is_empty() && !s.fields.show_footer) {
         cr.set_source_rgba(0.5, 0.5, 0.5, 0.5);
         cr.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
         cr.set_font_size(14.0);
@@ -1101,16 +1101,6 @@ pub fn draw_slide_multi(
         let extents = cr.text_extents(&text).unwrap();
         cr.move_to(ox + (slide_w - extents.width()) / 2.0, oy + slide_h - 20.0);
         cr.show_text(&text).unwrap();
-    }
-
-    // Slide number badge
-    if slide < slides.len() {
-        let badge = format!("{}", slide + 1);
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.4);
-        cr.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
-        cr.set_font_size(11.0);
-        cr.move_to(ox + slide_w - 30.0, oy + 20.0);
-        cr.show_text(&badge).unwrap();
     }
 }
 
@@ -2035,11 +2025,11 @@ fn capture_size(deck: &decks_core::engine::Deck) -> (i32, i32) {
 /// `draw_object` the editor canvas and a show use, without the editor's own
 /// marks, on the deck's own page (`capture_size`). Used by the render lab's
 /// Tier A capture (`test-render-dump`): what we compare against LibreOffice
-/// is the slide the user sees, not the badge and border the editor puts
+/// is the slide the user sees, not the border the editor puts
 /// around it.
 pub fn render_slide_png(deck: &decks_core::engine::Deck, index: usize, path: &std::path::Path) -> Result<(), String> {
     let (width, height) = capture_size(deck);
-    // The slide alone, as an export draws it: no editor badge (the slide's
+    // The slide alone, as an export draws it: no editor chrome (the slide's
     // number, drawn top right in every capture), border or placeholder
     // prompt, none of which is in the document or in LibreOffice's page.
     let out = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).map_err(|e| e.to_string())?;
@@ -2056,7 +2046,7 @@ pub fn render_slide_png(deck: &decks_core::engine::Deck, index: usize, path: &st
 /// not the Typst path in `export.rs`, which reflows text into plain
 /// paragraphs and replaces shapes with generic rects. Goes through
 /// `draw_slide_in` with `Chrome::Show`, the same chrome-free path presenting
-/// uses (no selection, slide-number badge or editor surround), so the PDF is
+/// uses (no selection or editor surround), so the PDF is
 /// what the audience sees. Used by the headless `--export-pdf` hook.
 pub fn render_slides_pdf(
     slides: &[Slide], masters: &[MasterSlide], path: &std::path::Path,
@@ -2536,7 +2526,7 @@ mod font_tests {
         let (fx, fy, fw, fh) = slide_frame(f64::from(w), f64::from(h), chrome);
         let stride = surface.stride() as usize;
         let data = surface.data().unwrap();
-        // Clear of the frame's own edge, and of the editor's badge.
+        // Clear of the frame's own edge.
         let half = |from: f64, to: f64| {
             let xs = (fx + from * fw) as usize..(fx + to * fw) as usize;
             let (mut lines, mut top) = (Vec::new(), None);

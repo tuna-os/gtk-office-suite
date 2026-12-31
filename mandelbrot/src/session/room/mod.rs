@@ -3026,7 +3026,8 @@ struct DirectMemberBotInfo {
     /// account's bridges speaks as, or they are on the session user's own
     /// homeserver.
     is_profile_trusted: bool,
-    /// The member's profile has the `com.beeper.bridge.is_bridge_bot` field.
+    /// The member's profile marks it as a bot (`is_bridge_bot` or
+    /// `is_network_bot`).
     has_bot_profile_flag: bool,
 }
 
