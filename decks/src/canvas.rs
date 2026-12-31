@@ -946,7 +946,7 @@ pub fn draw_slide_base(
     // Draw master slide shapes (background pattern, logos, headers)
     if let Some(master) = master_for(slides, slide, masters) {
         let master: &MasterSlide = &master;
-        for obj in &master.shapes {
+        for obj in master.shapes.iter().filter(|o| decks_core::layouts::shows_on_slides(o)) {
             cr.save().unwrap();
             // Render master shapes with reduced opacity
             match obj {

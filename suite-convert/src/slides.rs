@@ -648,9 +648,7 @@ pub fn render(deck: &Deck) -> Result<Rendered, String> {
             .into_iter()
             .flatten()
             .chain(layout.map(|l| l.shapes.iter()).into_iter().flatten())
-            .filter(
-                |o| !matches!(o, SlideObject::TextBox { body, .. } if body.placeholder.is_some()),
-            );
+            .filter(|o| decks_core::layouts::shows_on_slides(o));
         for o in under.chain(slide.objects.iter()) {
             if let Some(typst) = object(o, &page, &mut files, &mut left_out, &mut approximated) {
                 src.push_str(&typst);

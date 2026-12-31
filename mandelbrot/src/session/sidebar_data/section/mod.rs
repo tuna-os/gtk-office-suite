@@ -14,11 +14,14 @@ use crate::{
 
 mod imp {
     use std::{
-        cell::{Cell, OnceCell},
+        cell::{Cell, OnceCell, RefCell},
         marker::PhantomData,
     };
 
-    use super::*;
+    use super::{
+        super::space_graph::{UnreadSummary, UnreadTally},
+        *,
+    };
 
     #[derive(Debug, Default, glib::Properties)]
     #[properties(wrapper_type = super::SidebarSection)]
@@ -58,6 +61,8 @@ mod imp {
         /// The highlight state of the section.
         #[property(get)]
         highlight: Cell<HighlightFlags>,
+        /// The running total of the unread state of the rooms in this section.
+        unread_tally: RefCell<UnreadTally>,
     }
 
     #[glib::object_subclass]
@@ -135,16 +140,20 @@ mod imp {
                 // Watch for notification count and highlight changes in the filtered room list.
                 let room_notification_count = Room::this_expression("notification-count");
                 let room_highlight = Room::this_expression("highlight");
+                let room_is_read = Room::this_expression("is-read");
                 let notification_and_highlight_expr_model = ExpressionListModel::new();
                 notification_and_highlight_expr_model.set_expressions(vec![
                     room_notification_count.upcast(),
                     room_highlight.upcast(),
+                    room_is_read.upcast(),
                 ]);
                 notification_and_highlight_expr_model.connect_items_changed(clone!(
                     #[weak(rename_to = imp)]
                     self,
-                    move |model, _, _, _| {
-                        imp.update_notification_count_and_highlight(model);
+                    move |model, position, removed, added| {
+                        imp.update_notification_count_and_highlight(
+                            model, position, removed, added,
+                        );
                     }
                 ));
                 notification_and_highlight_expr_model.set_model(Some(filter_model));
@@ -170,24 +179,39 @@ mod imp {
         }
 
         /// Update each of the properties if needed and emit corresponding
-        /// signals.
-        fn update_notification_count_and_highlight(&self, model: &ExpressionListModel) {
+        /// signals, after the given change of the model.
+        fn update_notification_count_and_highlight(
+            &self,
+            model: &ExpressionListModel,
+            position: u32,
+            removed: u32,
+            added: u32,
+        ) {
             // Aggregate properties over rooms in the section.
+            let contribution = |position| {
+                model.item(position).and_downcast::<Room>().map_or_else(
+                    UnreadSummary::default,
+                    |room| UnreadSummary {
+                        notification_count: room.notification_count(),
+                        highlight: room.highlight(),
+                        is_read: room.is_read(),
+                    },
+                )
+            };
 
-            // property:notification-count
-            let mut notification_count = 0;
-            // property:is-read
-            let mut is_read = true;
-            // property:highlight
-            let mut highlight = HighlightFlags::empty();
-
-            for room in model.iter::<glib::Object>() {
-                if let Some(room) = room.ok().and_downcast::<Room>() {
-                    notification_count += room.notification_count();
-                    is_read &= room.is_read();
-                    highlight |= room.highlight();
-                }
-            }
+            let UnreadSummary {
+                notification_count,
+                highlight,
+                is_read,
+            } = {
+                let mut tally = self.unread_tally.borrow_mut();
+                tally.splice(
+                    position as usize,
+                    removed as usize,
+                    (position..position + added).map(contribution),
+                );
+                tally.summary()
+            };
 
             // property:has-notification
             let has_notifications = notification_count > 0;

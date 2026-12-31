@@ -565,10 +565,7 @@ impl Session {
             "First sliding sync completed"
         );
 
-        if self.state.get() < SessionState::Ready {
-            self.set_state(SessionState::Ready);
-            self.init_notifications();
-        }
+        self.handle_synced();
 
         self.set_offline(false);
         self.missed_sync_count.set(0);
@@ -665,7 +662,7 @@ impl Session {
     ///
     /// Returns the delay to wait for before making the next sync, if
     /// necessary.
-    fn handle_sync_response(
+    pub(super) fn handle_sync_response(
         &self,
         response: Result<SyncResponse, matrix_sdk::Error>,
     ) -> Option<Duration> {
@@ -677,10 +674,7 @@ impl Session {
             Ok(response) => {
                 self.room_list().handle_room_updates(response.rooms);
 
-                if self.state.get() < SessionState::Ready {
-                    self.set_state(SessionState::Ready);
-                    self.init_notifications();
-                }
+                self.handle_synced();
 
                 self.set_offline(false);
                 self.missed_sync_count.set(0);

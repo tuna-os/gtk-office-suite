@@ -1451,3 +1451,75 @@ def decks(img):
     # CT_TextCharacterProperties order: the fill, the highlight, the fonts.
     rpr.find(qn("a:latin")).addprevious(mark)
     save(p, "text-run-highlight", "A pale-blue band behind 'a highlighted phrase' only; all the text is black and the runs beside it have no background")
+
+    # Impress keeps prompt text in its masters ("Click to edit Master title
+    # style") and page-number frames that slides switch on for themselves.
+    # Neither shows here; the master's own text and bar do.
+    import zipfile
+
+    ns = " ".join(
+        f'xmlns:{prefix}="urn:oasis:names:tc:opendocument:xmlns:{name}:1.0"'
+        for prefix, name in (
+            ("office", "office"), ("style", "style"), ("text", "text"), ("draw", "drawing"),
+            ("fo", "xsl-fo-compatible"), ("svg", "svg-compatible"), ("presentation", "presentation"),
+        )
+    )
+
+    def frame(cls, y, text):
+        kind = f'presentation:style-name="pr1" presentation:class="{cls}"' if cls else 'draw:style-name="gr1"'
+        return (
+            f'<draw:frame {kind} draw:layer="layout" svg:x="2cm" svg:y="{y}cm" svg:width="21cm" svg:height="2cm">'
+            f'<draw:text-box><text:p text:style-name="P1"><text:span text:style-name="T1">{text}</text:span></text:p></draw:text-box></draw:frame>'
+        )
+
+    plain = '<style:graphic-properties draw:stroke="none" draw:fill="none" draw:auto-grow-height="false" '
+    plain += 'fo:padding-left="0.25cm" fo:padding-right="0.25cm" fo:padding-top="0.125cm" fo:padding-bottom="0.125cm"/>'
+    looks = (
+        f'<style:style style:name="pr1" style:family="presentation">{plain}</style:style>'
+        f'<style:style style:name="gr1" style:family="graphic">{plain}</style:style>'
+        '<style:style style:name="gr2" style:family="graphic"><style:graphic-properties draw:stroke="none" '
+        'draw:fill="solid" draw:fill-color="#26a269"/></style:style>'
+        '<style:style style:name="P1" style:family="paragraph"><style:paragraph-properties fo:text-align="start"/></style:style>'
+        '<style:style style:name="T1" style:family="text"><style:text-properties fo:font-family="\'Liberation Sans\'" '
+        'fo:font-size="28pt" fo:color="#000000"/></style:style>'
+        '<style:style style:name="dp1" style:family="drawing-page"><style:drawing-page-properties draw:fill="none" '
+        'presentation:background-visible="true" presentation:background-objects-visible="true" '
+        'presentation:display-footer="false" presentation:display-page-number="false" '
+        'presentation:display-date-time="false"/></style:style>'
+    )
+    master = (
+        '<draw:rect draw:style-name="gr2" draw:layer="backgroundobjects" svg:x="0cm" svg:y="13.288cm" svg:width="25.4cm" svg:height="1cm"/>'
+        + frame("title", 1, "Click to edit Master title style")
+        + frame("outline", 5, "Click to edit Master text styles")
+        + frame("page-number", 9, "<text:page-number>&lt;number&gt;</text:page-number>")
+        + frame("", 11, "Text on the master")
+    )
+    path = os.path.join(d, "odp-master-prompts.odp")
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("mimetype", "application/vnd.oasis.opendocument.presentation", compress_type=zipfile.ZIP_STORED)
+        z.writestr(
+            "META-INF/manifest.xml",
+            '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">'
+            '<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.presentation"/>'
+            '<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>'
+            '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>',
+        )
+        z.writestr(
+            "styles.xml",
+            # Without <office:styles>, LibreOffice skips the masters too.
+            f'<office:document-styles {ns} office:version="1.3"><office:styles/><office:automatic-styles>'
+            '<style:page-layout style:name="PM1"><style:page-layout-properties fo:page-width="25.4cm" fo:page-height="14.288cm" '
+            'fo:margin-top="0cm" fo:margin-bottom="0cm" fo:margin-left="0cm" fo:margin-right="0cm"/></style:page-layout>'
+            f'{looks}</office:automatic-styles><office:master-styles>'
+            f'<style:master-page style:name="Default" style:page-layout-name="PM1" draw:style-name="dp1">{master}</style:master-page>'
+            '</office:master-styles></office:document-styles>',
+        )
+        z.writestr(
+            "content.xml",
+            f'<office:document-content {ns} office:version="1.3"><office:automatic-styles>{looks}</office:automatic-styles>'
+            '<office:body><office:presentation><draw:page draw:name="One" draw:style-name="dp1" draw:master-page-name="Default">'
+            + frame("title", 1, "The slide's own title")
+            + "</draw:page></office:presentation></office:body></office:document-content>",
+        )
+    core.add("decks", "odp-master-prompts", path,
+             "The slide's title, the text on the master and a green bar; no 'Click to edit' prompt and no <number>")

@@ -597,6 +597,15 @@ fn frame_attrs(body: &crate::engine::TextBody, text: &str, frame_style: Option<S
     }
 }
 
+/// A page-field frame's paragraphs, with the mark standing for the field
+/// saved as the field's element.
+fn with_page_field(body: &crate::engine::TextBody, paras: String) -> String {
+    match body.placeholder.and_then(crate::layouts::Placeholder::odf_field) {
+        Some((mark, xml)) => paras.replace(&esc(mark), xml),
+        None => paras,
+    }
+}
+
 /// The presentation style every placeholder frame names: no fill, no
 /// outline, as a text box of ours has.
 const PRESENTATION_STYLE: &str = "prDecks";
@@ -648,7 +657,7 @@ fn shapes_xml(
                             .map(|p| p.iter().map(|r| run_span(r, style_of(&r.style), prefix)).collect())
                             .collect()
                     };
-                    let paras = graphics.text.paragraphs(body, &inner);
+                    let paras = with_page_field(body, graphics.text.paragraphs(body, &inner));
                     let style = graphics.text.frame_name(body);
                     pages.push_str(&format!(
                         "<draw:frame {}{}><draw:text-box>{paras}</draw:text-box></draw:frame>",
@@ -664,6 +673,7 @@ fn shapes_xml(
                     } else {
                         styled_paragraphs(runs, style_of, prefix)
                     };
+                    let inner = with_page_field(body, inner);
                     pages.push_str(&format!(
                         "<draw:frame {}{}>\
                          <draw:text-box>{inner}</draw:text-box></draw:frame>",
@@ -1567,6 +1577,24 @@ fn open_paragraph(textbox: &mut Option<(Vec<String>, Vec<Run>)>, paras: &mut Vec
     }
 }
 
+/// Append `txt` to the paragraph being read.
+fn push_text(textbox: &mut Option<(Vec<String>, Vec<Run>)>, txt: &str, style: RunStyle) {
+    if let Some((lines, runs)) = textbox.as_mut() {
+        if let Some(last) = lines.last_mut() {
+            last.push_str(txt);
+        }
+        runs.push(Run { text: txt.to_string(), style });
+    }
+}
+
+/// The mark a page-field element is read as inside a master's frame of that
+/// class, for [`with_page_field`] to save as the element again.
+fn page_field_mark(element: &str, field: Option<crate::layouts::Placeholder>) -> Option<&'static str> {
+    let (mark, xml) = field?.odf_field()?;
+    let name = xml.trim_start_matches('<').split(['>', '/']).next()?;
+    (name == element).then_some(mark)
+}
+
 /// Walk a part's pages, collecting frames, shapes and notes.
 ///
 /// `page_tag` is `draw:page` for `content.xml` and `style:master-page` for
@@ -1659,6 +1687,10 @@ fn parse_pages(
     let mut layout_of: Option<(String, usize)> = None;
     // The frame's `presentation:class`: which placeholder its box fills.
     let mut frame_class: Option<String> = None;
+    // On a master, the page field the frame holds, and whether the text
+    // inside its element (a sample, in Impress's language) is being skipped.
+    let mut page_field: Option<crate::layouts::Placeholder> = None;
+    let mut in_field = false;
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
     let mut slide: Option<Slide> = None;
@@ -1794,6 +1826,10 @@ fn parse_pages(
                     // A placeholder frame's style is its presentation style.
                     frame_style = attr(e, "draw:style-name").or_else(|| attr(e, "presentation:style-name"));
                     frame_class = attr(e, "presentation:class");
+                    page_field = frame_class
+                        .as_deref()
+                        .filter(|_| page_tag == "style:master-page")
+                        .and_then(crate::layouts::Placeholder::page_field);
                 }
                 "text:list" => lists.push(attr(e, "text:style-name")),
                 // A picture takes its geometry from the frame around it,
@@ -1864,6 +1900,10 @@ fn parse_pages(
                         .and_then(|n| text_styles.get(&n).cloned());
                 }
                 "text:a" => link = attr(e, "xlink:href").filter(|h| external_href(h)),
+                name if in_text && page_field_mark(name, page_field).is_some() => {
+                    push_text(&mut textbox, page_field_mark(name, page_field).unwrap_or_default(), run_style(&span_style, &link));
+                    in_field = true;
+                }
                 "draw:rect" => {
                     if let Some(s) = slide.as_mut() {
                         if !in_notes {
@@ -1889,6 +1929,9 @@ fn parse_pages(
             Ok(Event::Empty(ref e)) => match e.name().as_ref() {
                 // A line break inside the paragraph: a run of its own, in
                 // the span's look, so text and runs stay one string.
+                name if in_text && page_field_mark(name, page_field).is_some() => {
+                    push_text(&mut textbox, page_field_mark(name, page_field).unwrap_or_default(), run_style(&span_style, &link));
+                }
                 "text:line-break" if in_text => {
                     if let Some((lines, runs)) = textbox.as_mut() {
                         if let Some(last) = lines.last_mut() {
@@ -1956,7 +1999,7 @@ fn parse_pages(
                 _ => {}
             },
             Ok(Event::Text(ref t)) => {
-                if in_text {
+                if in_text && !in_field {
                     let txt = crate::engine::unescape_text(t);
                     if let Some((lines, runs)) = textbox.as_mut() {
                         if let Some(last) = lines.last_mut() {
@@ -1972,7 +2015,7 @@ fn parse_pages(
                 }
             }
             Ok(Event::GeneralRef(ref r)) => {
-                if in_text {
+                if in_text && !in_field {
                     let txt = crate::engine::resolve_general_ref(r);
                     if let Some((lines, runs)) = textbox.as_mut() {
                         if let Some(last) = lines.last_mut() {
@@ -1988,6 +2031,7 @@ fn parse_pages(
                 }
             }
             Ok(Event::End(ref e)) => match e.name().as_ref() {
+                name if in_field && page_field_mark(name, page_field).is_some() => in_field = false,
                 "text:p" => in_text = false,
                 "text:list" => {
                     lists.pop();
@@ -2010,7 +2054,7 @@ fn parse_pages(
                                 // box's styling, one by discarding it and
                                 // the other by never reading it.
                                 let mut body = body_of(&frame_style, &mut paras);
-                                body.placeholder = frame_class.as_deref().and_then(crate::layouts::Placeholder::from_odf);
+                                body.placeholder = page_field.or_else(|| frame_class.as_deref().and_then(crate::layouts::Placeholder::from_odf));
                                 s.objects.push(SlideObject::TextBox { text, x, y, w, h, rotation, runs, body });
                             }
                         }
@@ -2019,6 +2063,7 @@ fn parse_pages(
                 "draw:frame" => {
                     frame = None;
                     frame_class = None;
+                    page_field = None;
                 }
                 "draw:custom-shape" => {
                     if let (Some((lines, runs)), Some((x, y, w, h, rotation))) =

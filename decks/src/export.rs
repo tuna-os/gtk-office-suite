@@ -374,6 +374,35 @@ mod tests {
         assert!(info.contains("(A4)") && info.contains("Pages:           1"), "{info}");
     }
 
+    /// A master's placeholder holds prompt text for whoever edits the
+    /// master; Impress decks keep theirs there. No slide shows it.
+    #[test]
+    fn a_masters_prompt_text_is_not_drawn_on_slides() {
+        let draw = |d: &Deck| {
+            let s = cairo::ImageSurface::create(cairo::Format::ARgb32, 960, 540).unwrap();
+            let cr = cairo::Context::new(&s).unwrap();
+            draw_slide_in(&cr, 960.0, 540.0, &d.slides, 0, &d.masters, Chrome::Export);
+            drop(cr);
+            s.take_data().unwrap().to_vec()
+        };
+        let mut d = deck(1);
+        let bare = draw(&d);
+        let text_box = |placeholder| SlideObject::TextBox {
+            text: "Click to edit Master title style".into(),
+            x: 100.0,
+            y: 300.0,
+            w: 700.0,
+            h: 100.0,
+            rotation: 0.0,
+            runs: vec![],
+            body: decks_core::engine::TextBody { placeholder, ..Default::default() },
+        };
+        d.masters[0].shapes = vec![text_box(Some(decks_core::layouts::Placeholder::Title))];
+        assert!(draw(&d) == bare, "the prompt was drawn on the slide");
+        d.masters[0].shapes = vec![text_box(None)];
+        assert!(draw(&d) != bare, "the master's own text is still drawn");
+    }
+
     /// The master's decorations are on every exported page, behind each
     /// slide's own content, as the editor draws them: a green band the
     /// slides themselves don't have, counted on each page poppler draws.
