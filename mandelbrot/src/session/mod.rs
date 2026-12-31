@@ -22,6 +22,8 @@ mod ignored_users;
 mod lifecycle;
 mod live_location;
 mod notifications;
+#[cfg(test)]
+mod offline_start_tests;
 mod presence;
 #[cfg(test)]
 pub(crate) mod presence_sharing_tests;
@@ -177,6 +179,11 @@ mod imp {
         /// Whether this session is synchronized with the homeserver.
         #[property(get)]
         pub(super) is_offline: Cell<bool>,
+        /// Whether rooms were restored from the store when this session was
+        /// prepared.
+        pub(super) has_cached_rooms: Cell<bool>,
+        /// Whether a sync succeeded since this session was prepared.
+        pub(super) has_synced: Cell<bool>,
         /// The current settings for this session.
         #[property(get, construct_only)]
         pub(super) settings: OnceCell<SessionSettings>,
