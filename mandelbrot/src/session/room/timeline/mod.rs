@@ -298,7 +298,10 @@ mod imp {
                     .with_focus(focus)
                     .event_filter(filter)
                     .with_unable_to_decrypt_hook(utd_hook)
-                    .add_failed_to_parse(false)
+                    // Kept so that media the SDK can't read, but Mandelbrot can,
+                    // is shown. The others are hidden
+                    // (`Event::is_hidden_in_timeline`).
+                    .add_failed_to_parse(true)
                     .build()
                     .await
             });
