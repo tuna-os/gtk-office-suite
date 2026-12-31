@@ -1741,13 +1741,16 @@ mod tests {
                 for (i, want) in [(2, 134.0), (4, 160.0)] {
                     assert!((at(i) - want).abs() < 1.0, "indent {indent}: {} != {want}", at(i));
                 }
-                // With no stop of its own, the default ones: B at 80 px, not
-                // 80 px on from the margin at 60.
+                // With no stop of its own, the default ones: B at 120 px, not
+                // 120 px on from the margin at 60. Far enough out that the
+                // marker, which pushes the text along at indent 0, cannot
+                // reach it in any font.
                 let mut body = body.clone();
                 body.paras[0].tab_stops.clear();
+                body.paras[0].tab_size = Some(60.0);
                 let placed = place(&ctx(), text, &runs(text), &body, (0.0, 0.0, 600.0, 100.0), 2.0, &desc());
                 let b = placed[0].x + placed[0].layout.index_to_pos(2).x() as f64 / pango::SCALE as f64;
-                assert!((b - 80.0).abs() < 1.0, "indent {indent}: {b} != 80");
+                assert!((b - 120.0).abs() < 1.0, "indent {indent}: {b} != 120");
             }
         }
     }
