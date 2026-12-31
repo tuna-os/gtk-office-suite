@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use decks_core::engine::{BackgroundPicture, Slide, SlideObject, MasterSlide};
 use decks_core::engine::Run;
 use decks_core::engine::VertAlign;
+use decks_core::page_fields::SlidePosition;
 
 // ── Image loading with cache ─────────────────────────────────────────
 
@@ -806,12 +807,6 @@ pub fn slide_frame(width: f64, height: f64, chrome: Chrome) -> (f64, f64, f64, f
     }
 }
 
-/// A whole slide as a show presents it: black around it, no editor
-/// marks. Used by the audience and presenter windows.
-pub fn draw_slide_show(cr: &cairo::Context, width: f64, height: f64, slides: &[Slide], index: usize, masters: &[MasterSlide]) {
-    draw_slide_in(cr, width, height, slides, index, masters, Chrome::Show);
-}
-
 /// A whole slide with `chrome` around it, without editor marks.
 pub fn draw_slide_in(cr: &cairo::Context, width: f64, height: f64, slides: &[Slide], index: usize, masters: &[MasterSlide], chrome: Chrome) {
     let objects: Vec<decks_core::magic_move::FrameObject> = slides
@@ -836,7 +831,29 @@ pub fn draw_slide_objects(
     chrome: Chrome,
     objects: &[decks_core::magic_move::FrameObject],
 ) {
-    let (frame, bg) = draw_slide_base(cr, width, height, slides, index, masters, chrome);
+    draw_slide_objects_at(cr, width, height, slides, index, masters, chrome, objects, SlidePosition::of(index, slides));
+}
+
+/// `slide` as a show presents it, taken out of its deck, where it stood
+/// `at`: what a transition slides and fades.
+pub fn draw_slide_alone(cr: &cairo::Context, width: f64, height: f64, slide: &Slide, at: SlidePosition, masters: &[MasterSlide]) {
+    let objects: Vec<_> = slide.objects.iter().map(|o| decks_core::magic_move::FrameObject { object: o.clone(), opacity: 1.0 }).collect();
+    draw_slide_objects_at(cr, width, height, std::slice::from_ref(slide), 0, masters, Chrome::Show, &objects, at);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_slide_objects_at(
+    cr: &cairo::Context,
+    width: f64,
+    height: f64,
+    slides: &[Slide],
+    index: usize,
+    masters: &[MasterSlide],
+    chrome: Chrome,
+    objects: &[decks_core::magic_move::FrameObject],
+    at: SlidePosition,
+) {
+    let (frame, bg) = draw_slide_base_at(cr, width, height, slides, index, masters, chrome, at);
     let master = master_for(slides, index, masters);
     let master = master.as_deref();
     let _ = cr.save();
@@ -858,25 +875,6 @@ pub fn draw_slide_objects(
     let _ = cr.restore();
 }
 
-/// The slide-number field PowerPoint caches in a master's or layout's
-/// text (`a:fld type="slidenum"`).
-const SLIDE_NUMBER_FIELD: &str = "\u{2039}#\u{203a}";
-
-/// `obj` with every slide-number field in its text replaced by `number`.
-fn with_slide_number(obj: &SlideObject, number: usize) -> SlideObject {
-    let mut out = obj.clone();
-    if let SlideObject::TextBox { text, runs, .. } = &mut out {
-        if text.contains(SLIDE_NUMBER_FIELD) {
-            let n = number.to_string();
-            *text = text.replace(SLIDE_NUMBER_FIELD, &n);
-            for r in runs.iter_mut() {
-                r.text = r.text.replace(SLIDE_NUMBER_FIELD, &n);
-            }
-        }
-    }
-    out
-}
-
 /// A slide's frame on the canvas `(x, y, w, h)` and the background colour
 /// (Cairo channels) text contrasts with.
 pub type SlideFrame = ((f64, f64, f64, f64), (f64, f64, f64));
@@ -888,6 +886,16 @@ pub type SlideFrame = ((f64, f64, f64, f64), (f64, f64, f64));
 pub fn draw_slide_base(
     cr: &cairo::Context, width: f64, height: f64,
     slides: &[Slide], slide: usize, masters: &[MasterSlide], chrome: Chrome,
+) -> SlideFrame {
+    draw_slide_base_at(cr, width, height, slides, slide, masters, chrome, SlidePosition::of(slide, slides))
+}
+
+/// `draw_slide_base` for a slide taken out of its deck, as a transition
+/// draws one: `at` is where it stood, which its slide number says.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_slide_base_at(
+    cr: &cairo::Context, width: f64, height: f64,
+    slides: &[Slide], slide: usize, masters: &[MasterSlide], chrome: Chrome, at: SlidePosition,
 ) -> SlideFrame {
     suite_common::use_ui_font_rendering(cr);
     let (ox, oy, slide_w, slide_h) = slide_frame(width, height, chrome);
@@ -946,7 +954,9 @@ pub fn draw_slide_base(
     // Draw master slide shapes (background pattern, logos, headers)
     if let Some(master) = master_for(slides, slide, masters) {
         let master: &MasterSlide = &master;
-        for obj in master.shapes.iter().filter(|o| decks_core::layouts::shows_on_slides(o)) {
+        let fields = slides.get(slide).map(|s| s.fields.clone()).unwrap_or_default();
+        for obj in master.shapes.iter().filter_map(|o| decks_core::page_fields::on_slide(o, &fields, at)) {
+            let obj = &*obj;
             cr.save().unwrap();
             // Render master shapes with reduced opacity
             match obj {
@@ -961,12 +971,11 @@ pub fn draw_slide_base(
                 }
                 // Text on the master (a footer, a slide number) is drawn as
                 // a slide's text box is, in its own look and the master's
-                // font, its slide-number field (`‹#›`, as PowerPoint caches
-                // it) reading this slide's number. It used to be drawn grey
-                // at 40% and nudged 4 px, whatever the file said.
+                // font, with this slide's number and texts already in it
+                // (`page_fields::on_slide`). It used to be drawn grey at 40%
+                // and nudged 4 px, whatever the file said.
                 SlideObject::TextBox { .. } => {
-                    let numbered = with_slide_number(obj, slide + 1);
-                    draw_object(cr, &numbered, (ox, oy, slide_w, slide_h), slide_bg_rgb, Some(master));
+                    draw_object(cr, obj, (ox, oy, slide_w, slide_h), slide_bg_rgb, Some(master));
                 }
                 // A styled shape (an odp master's, a theme's decoration)
                 // carries its own paint, and a picture (a logo, a band of
@@ -2340,7 +2349,7 @@ mod font_tests {
             rotation: 0.0,
             style: ShapeStyle { glow: None, shadow: None, fill_alpha: None, fill: Some(c), gradient: None, stroke: None, fill_src: None, stroke_src: None },
         };
-        let slide = Slide { hidden: false,
+        let slide = Slide { hidden: false, fields: Default::default(),
             title: String::new(),
             background: "#ffffff".into(),
             background_picture: None,
@@ -2455,7 +2464,7 @@ mod font_tests {
     }
 
     fn slide(master_id: Option<u64>) -> Slide {
-        Slide { hidden: false,
+        Slide { hidden: false, fields: Default::default(),
             title: "S".into(),
             background: "#ffffff".into(),
             background_picture: None,
@@ -3052,25 +3061,6 @@ mod font_tests {
             vec![("Plain ".len() as u32, "Plain Bold".len() as u32)],
             "bold did not cover exactly the emphasised run"
         );
-    }
-
-    #[test]
-    fn a_master_slide_number_field_reads_the_slide_it_is_drawn_on() {
-        let field = SLIDE_NUMBER_FIELD;
-        let obj = SlideObject::TextBox {
-            text: format!("Page {field}"),
-            x: 0.0,
-            y: 0.0,
-            w: 100.0,
-            h: 20.0,
-            rotation: 0.0,
-            runs: vec![run("Page ", RunStyle::default()), run(field, RunStyle { bold: true, ..RunStyle::default() })],
-            body: Default::default(),
-        };
-        let SlideObject::TextBox { text, runs, .. } = with_slide_number(&obj, 6) else { unreachable!() };
-        assert_eq!(text, "Page 6");
-        assert_eq!(runs.iter().map(|r| r.text.as_str()).collect::<String>(), "Page 6", "the runs say it too");
-        assert!(runs[1].style.bold, "in the field's own look");
     }
 }
 

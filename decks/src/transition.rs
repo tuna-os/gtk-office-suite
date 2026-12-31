@@ -6,6 +6,7 @@ use gtk4::{prelude::*, glib};
 use std::cell::RefCell;
 use std::rc::Rc;
 use decks_core::engine::{MasterSlide, Slide, Transition};
+use decks_core::page_fields::SlidePosition;
 
 // Fade/CoverLeft/SplitHorizontal are drawn (see draw_transition below) but
 // not yet selectable from any UI — only None/PushLeft/WipeLeft are wired
@@ -49,6 +50,8 @@ impl TransitionType {
 pub struct MagicMove {
     pub from: Slide,
     pub to: Slide,
+    /// Where the two stand in the deck, for their slide numbers.
+    pub at: [SlidePosition; 2],
     pub masters: Vec<MasterSlide>,
     pub pairs: Vec<(usize, usize)>,
 }
@@ -86,6 +89,7 @@ impl TransitionState {
         kind: TransitionType,
         from_slide: &Slide,
         to_slide: &Slide,
+        at: [SlidePosition; 2],
         masters: &[MasterSlide],
         area: &gtk4::DrawingArea,
     ) {
@@ -102,11 +106,12 @@ impl TransitionState {
                     pairs: decks_core::magic_move::match_objects(&from_slide.objects, &to_slide.objects),
                     from: from_slide.clone(),
                     to: to_slide.clone(),
+                    at,
                     masters: masters.to_vec(),
                 });
             } else if s.active {
-                s.from_surface = Some(render_slide_to_surface(from_slide, masters));
-                s.to_surface = Some(render_slide_to_surface(to_slide, masters));
+                s.from_surface = Some(render_slide_to_surface(from_slide, at[0], masters));
+                s.to_surface = Some(render_slide_to_surface(to_slide, at[1], masters));
             }
         }
         area.queue_draw();
@@ -136,10 +141,10 @@ impl TransitionState {
 /// The slide alone, edge to edge, with its master: what the surface
 /// transitions slide and fade. (It used to be the editor's rendering,
 /// grey margin and slide-number badge included, without the master.)
-fn render_slide_to_surface(slide: &Slide, masters: &[MasterSlide]) -> cairo::ImageSurface {
+fn render_slide_to_surface(slide: &Slide, at: SlidePosition, masters: &[MasterSlide]) -> cairo::ImageSurface {
     let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 960, 540).unwrap();
     let cr = cairo::Context::new(&surface).unwrap();
-    crate::canvas::draw_slide_show(&cr, 960.0, 540.0, std::slice::from_ref(slide), 0, masters);
+    crate::canvas::draw_slide_alone(&cr, 960.0, 540.0, slide, at, masters);
     surface.flush();
     surface
 }
@@ -149,12 +154,12 @@ fn render_slide_to_surface(slide: &Slide, masters: &[MasterSlide]) -> cairo::Ima
 /// at its place and opacity. Nothing of the editor is drawn: no selection,
 /// no slide number, no "empty slide" caption.
 fn draw_magic_move(cr: &cairo::Context, m: &MagicMove, t: f64, canvas_w: f64, canvas_h: f64, chrome: crate::canvas::Chrome) {
-    use crate::canvas::{draw_object, draw_slide_base, master_for};
+    use crate::canvas::{draw_object, draw_slide_base_at, master_for};
     let e = decks_core::magic_move::ease(t);
     let to = std::slice::from_ref(&m.to);
-    let (frame, bg) = draw_slide_base(cr, canvas_w, canvas_h, to, 0, &m.masters, chrome);
+    let (frame, bg) = draw_slide_base_at(cr, canvas_w, canvas_h, to, 0, &m.masters, chrome, m.at[1]);
     cr.push_group();
-    draw_slide_base(cr, canvas_w, canvas_h, std::slice::from_ref(&m.from), 0, &m.masters, chrome);
+    draw_slide_base_at(cr, canvas_w, canvas_h, std::slice::from_ref(&m.from), 0, &m.masters, chrome, m.at[0]);
     let _ = cr.pop_group_to_source();
     let _ = cr.paint_with_alpha(1.0 - e);
     let master = master_for(to, 0, &m.masters);
@@ -338,6 +343,36 @@ pub fn draw_transition(cr: &cairo::Context, state: &TransitionState, canvas_w: f
 mod tests {
     use super::*;
 
+    /// A transition draws a slide out of its deck: the second slide's number
+    /// is still 2 while it slides in, as when it has arrived.
+    #[test]
+    fn a_slide_keeps_its_number_while_it_arrives() {
+        use decks_core::engine::{SlideObject, TextBody};
+        let mut deck = decks_core::Deck::new();
+        deck.masters[0].shapes = vec![SlideObject::TextBox {
+            text: "<number>".into(),
+            x: 300.0,
+            y: 200.0,
+            w: 300.0,
+            h: 100.0,
+            rotation: 0.0,
+            runs: vec![],
+            body: TextBody { placeholder: Some(decks_core::layouts::Placeholder::PageNumber), ..Default::default() },
+        }];
+        deck.slides[0].fields.show_number = true;
+        deck.slides.push(deck.slides[0].clone());
+        let arrived = |index: usize| {
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 960, 540).unwrap();
+            let cr = cairo::Context::new(&surface).unwrap();
+            crate::canvas::draw_slide_in(&cr, 960.0, 540.0, &deck.slides, index, &deck.masters, crate::canvas::Chrome::Show);
+            drop(cr);
+            surface.take_data().unwrap().to_vec()
+        };
+        let moving = render_slide_to_surface(&deck.slides[1], SlidePosition::of(1, &deck.slides), &deck.masters).take_data().unwrap().to_vec();
+        assert!(moving == arrived(1), "the number changed as the slide arrived");
+        assert!(moving != arrived(0), "the two slides' numbers differ");
+    }
+
     /// The real Magic Move drawing path (draw_transition → frame →
     /// draw_object) at its midpoint: a red square that moves right and a
     /// blue one that only exists on the second slide. Half way, the red
@@ -357,7 +392,7 @@ mod tests {
             style: ShapeStyle { glow: None, shadow: None, fill_alpha: None, fill: Some(c), gradient: None, stroke: None, fill_src: None, stroke_src: None },
         };
         let (red, blue) = (Color(220, 0, 0), Color(0, 0, 220));
-        let slide = |objects| Slide { hidden: false,
+        let slide = |objects| Slide { hidden: false, fields: Default::default(),
             title: String::new(),
             background: "#ffffff".into(),
             background_picture: None,
@@ -386,6 +421,7 @@ mod tests {
                 pairs: decks_core::magic_move::match_objects(&from.objects, &to.objects),
                 from,
                 to,
+                at: [1, 2].map(|number| SlidePosition { number, count: 2 }),
                 masters: vec![],
             }),
         };

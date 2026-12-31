@@ -48,7 +48,7 @@ fn rect(x: f64) -> SlideObject {
 }
 
 fn slide(title: &str, xs: &[f64]) -> Slide {
-    Slide { hidden: false,
+    Slide { hidden: false, fields: Default::default(),
         title: title.into(),
         background: "#ffffff".into(),
         background_picture: None,

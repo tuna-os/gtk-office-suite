@@ -125,6 +125,11 @@ pub struct Slide {
     /// edited. Older recovery payloads without it read as shown.
     #[serde(default)]
     pub hidden: bool,
+    /// Which of its master's slide number, footer and date it shows, and
+    /// what they read ([`crate::page_fields`]). Read from and saved to ODP;
+    /// a pptx slide holds its own as text boxes.
+    #[serde(default)]
+    pub fields: crate::page_fields::PageFields,
 }
 
 impl Slide {
@@ -446,7 +451,7 @@ impl Deck {
             layouts: Vec::new(),
         };
         Self {
-            slides: vec![Slide { hidden: false,
+            slides: vec![Slide { hidden: false, fields: Default::default(),
                 title: "Slide 1".into(),
                 background: "#ffffff".into(),
                 background_picture: None,

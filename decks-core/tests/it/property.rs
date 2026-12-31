@@ -46,7 +46,7 @@ fn deck_strategy() -> impl Strategy<Value = Vec<Vec<String>>> {
 fn build_deck(slides: &[Vec<String>]) -> Deck {
     let slides = slides
         .iter()
-        .map(|texts| Slide { hidden: false,
+        .map(|texts| Slide { hidden: false, fields: Default::default(),
             title: "Slide".into(),
             background: "#ffffff".into(),
             background_picture: None,

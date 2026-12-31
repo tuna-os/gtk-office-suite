@@ -52,7 +52,7 @@ impl DecksWindow {
     #[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
     pub fn new(app: &adw::Application) -> Self {
         let controller = Rc::new(DecksController::new(
-            vec![Slide { hidden: false,
+            vec![Slide { hidden: false, fields: Default::default(),
                 title: "Slide 1".into(),
                 background: "#ffffff".into(),
                 background_picture: None,
@@ -794,7 +794,10 @@ impl DecksWindow {
             let masters = masters.clone();
             add_btn.connect_clicked(move |_| {
                 let idx = ss.borrow().len();
-                let new_slide = Slide { hidden: false,
+                // Its slide number, footer and date follow the slide before
+                // it, as in Impress.
+                let fields = ss.borrow().last().map(|s| s.fields.clone()).unwrap_or_default();
+                let new_slide = Slide { hidden: false, fields,
                     title: format!("Slide {}", idx + 1),
                     background: "#ffffff".into(),
                     background_picture: None,
@@ -1086,7 +1089,8 @@ impl DecksWindow {
                 let blank = Slide { objects: vec![], ..to.clone() };
                 let from = idx.checked_sub(1).and_then(|i| slides.get(i)).unwrap_or(&blank);
                 let kind = TransitionType::of(to.transition);
-                TransitionState::start(&ts, kind, from, to, &m.borrow(), &cs);
+                let at = [idx.saturating_sub(1), idx].map(|i| decks_core::page_fields::SlidePosition::of(i, &slides));
+                TransitionState::start(&ts, kind, from, to, at, &m.borrow(), &cs);
                 crate::transition::dump_midpoint(&ts.borrow(), &cs);
             });
             app.add_action(&act);
@@ -1140,7 +1144,7 @@ impl DecksWindow {
                 cs.set_visible_child_name("editor");
                 {
                     let mut slides = ss.borrow_mut();
-                    *slides = vec![Slide { hidden: false,
+                    *slides = vec![Slide { hidden: false, fields: Default::default(),
                         title: "Slide 1".into(),
                         background: "#ffffff".into(),
                         background_picture: None,

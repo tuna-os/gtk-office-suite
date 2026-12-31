@@ -635,12 +635,13 @@ pub fn render(deck: &Deck) -> Result<Rendered, String> {
         let mut approximated = None;
         // The master's and layout's decorations sit under the slide's own
         // objects. Their text placeholders hold prompt text ("Click to edit …"),
-        // which is never shown on a slide.
+        // which is never shown on a slide, or a page field the slide may show.
         let layout = master.and_then(|m| {
             let id = slide.layout_id?;
             m.layouts.iter().find(|l| l.id == id)
         });
         // A layout with `showMasterSp="0"` hides the master's decorations.
+        let at = decks_core::page_fields::SlidePosition::of(index, &deck.slides);
         let show_master = layout.is_none_or(|l| l.show_master_shapes);
         let under = master
             .filter(|_| show_master)
@@ -648,9 +649,9 @@ pub fn render(deck: &Deck) -> Result<Rendered, String> {
             .into_iter()
             .flatten()
             .chain(layout.map(|l| l.shapes.iter()).into_iter().flatten())
-            .filter(|o| decks_core::layouts::shows_on_slides(o));
-        for o in under.chain(slide.objects.iter()) {
-            if let Some(typst) = object(o, &page, &mut files, &mut left_out, &mut approximated) {
+            .filter_map(|o| decks_core::page_fields::on_slide(o, &slide.fields, at));
+        for o in under.chain(slide.objects.iter().map(std::borrow::Cow::Borrowed)) {
+            if let Some(typst) = object(&o, &page, &mut files, &mut left_out, &mut approximated) {
                 src.push_str(&typst);
             }
         }

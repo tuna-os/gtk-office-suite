@@ -89,7 +89,7 @@ fn impress_survives_multi_slide_deck() {
     if !require_or_skip() { return; }
     let mut deck = sample_deck();
     for i in 2..=5 {
-        deck.slides.push(decks_core::engine::Slide { hidden: false,
+        deck.slides.push(decks_core::engine::Slide { hidden: false, fields: Default::default(),
             title: format!("Slide {}", i),
             background: "#ffffff".into(),
             background_picture: None,
@@ -142,7 +142,7 @@ fn through_impress(deck: &Deck, stem: &str) -> Option<Deck> {
 }
 
 fn text_slide(title: &str, text: &str, notes: &str) -> Slide {
-    Slide { hidden: false,
+    Slide { hidden: false, fields: Default::default(),
         title: title.into(),
         background: "#ffffff".into(),
         background_picture: None,
@@ -249,7 +249,7 @@ fn is_ellipse(o: &SlideObject) -> bool {
 #[test]
 fn shape_kinds_survive_impress_rewrite() {
     let mut deck = Deck::new();
-    deck.slides = vec![Slide { hidden: false,
+    deck.slides = vec![Slide { hidden: false, fields: Default::default(),
         title: "shapes".into(),
         background: "#ffffff".into(),
         background_picture: None,
@@ -274,7 +274,7 @@ fn shape_kinds_survive_impress_rewrite() {
 #[test]
 fn positions_approx_survive_impress_rewrite() {
     let mut deck = Deck::new();
-    deck.slides = vec![Slide { hidden: false,
+    deck.slides = vec![Slide { hidden: false, fields: Default::default(),
         title: "pos".into(),
         background: "#ffffff".into(),
         background_picture: None,
@@ -319,7 +319,7 @@ fn empty_slide_survives_impress_rewrite() {
     let mut deck = Deck::new();
     deck.slides = vec![
         text_slide("one", "content", ""),
-        Slide { hidden: false,
+        Slide { hidden: false, fields: Default::default(),
             title: "empty".into(),
             background: "#ffffff".into(),
             background_picture: None,
@@ -341,7 +341,7 @@ fn empty_slide_survives_impress_rewrite() {
 fn bold_run_survives_impress_rewrite() {
     use suite_common_core::document::{Run, RunStyle};
     let mut deck = Deck::new();
-    deck.slides = vec![Slide { hidden: false,
+    deck.slides = vec![Slide { hidden: false, fields: Default::default(),
         title: "styled".into(),
         background: "#ffffff".into(),
         background_picture: None,
@@ -428,7 +428,7 @@ use suite_common_core::document::{Run, RunStyle};
 
 fn styled_run_slide(runs: Vec<Run>) -> Slide {
     let text = runs.iter().map(|r| r.text.as_str()).collect::<String>();
-    Slide { hidden: false,
+    Slide { hidden: false, fields: Default::default(),
         title: "styled".into(),
         background: "#ffffff".into(),
         background_picture: None,
@@ -529,7 +529,7 @@ fn image_object_survives_impress_rewrite() {
     std::fs::write(&png_path, png).unwrap();
 
     let mut deck = Deck::new();
-    deck.slides = vec![Slide { hidden: false,
+    deck.slides = vec![Slide { hidden: false, fields: Default::default(),
         title: "img".into(),
         background: "#ffffff".into(),
         background_picture: None,
@@ -625,7 +625,7 @@ fn odp_notes_survive_impress_rewrite() {
 #[test]
 fn odp_geometry_survives_impress_rewrite() {
     let mut deck = Deck::new();
-    deck.slides = vec![Slide { hidden: false,
+    deck.slides = vec![Slide { hidden: false, fields: Default::default(),
         title: "g".into(),
         background: "#ffffff".into(),
         background_picture: None,
@@ -682,7 +682,7 @@ fn odp_slide_order_survives_impress_rewrite() {
 fn odp_bold_run_survives_impress_rewrite() {
     use suite_common_core::document::{Run as LRun, RunStyle as LRunStyle};
     let mut deck = Deck::new();
-    deck.slides = vec![Slide { hidden: false,
+    deck.slides = vec![Slide { hidden: false, fields: Default::default(),
         title: "styled".into(),
         background: "#ffffff".into(),
         background_picture: None,
@@ -1084,7 +1084,7 @@ fn impress_keeps_the_font_we_write_into_an_odp() {
 #[test]
 fn impress_runs_in_one_paragraph_come_back_as_one_line() {
     let mut deck = Deck::new();
-    deck.slides = vec![Slide { hidden: false,
+    deck.slides = vec![Slide { hidden: false, fields: Default::default(),
         title: "T".into(),
         background: String::new(),
         background_picture: None,
@@ -1143,7 +1143,7 @@ fn a_styled_multiline_box_keeps_its_break_and_its_styling_through_impress() {
         return;
     }
     let mut deck = Deck::new();
-    deck.slides = vec![Slide { hidden: false,
+    deck.slides = vec![Slide { hidden: false, fields: Default::default(),
         title: "T".into(),
         background: String::new(),
         background_picture: None,
@@ -1279,7 +1279,7 @@ fn geometry_survives_a_conversion_between_the_two_formats() {
         return;
     }
     let mut deck = Deck::new();
-    deck.slides = vec![Slide { hidden: false,
+    deck.slides = vec![Slide { hidden: false, fields: Default::default(),
         title: "T".into(),
         background: String::new(),
         background_picture: None,
@@ -2120,4 +2120,52 @@ fn a_freeform_survives_impress_in_both_formats() {
             "{ext}: {kinds:?}"
         );
     }
+}
+
+/// The slide number, footer and date of an .odp we wrote are Impress's own:
+/// it keeps every switch and text through a rewrite, and the date's format,
+/// which it knows only by its exact parts.
+#[test]
+fn page_fields_survive_an_impress_rewrite() {
+    use decks_core::layouts::Placeholder;
+    use decks_core::page_fields::{DateFormat, PageFields, SlideDate};
+    if !require_or_skip() { return; }
+    let mut deck = Deck::new();
+    let mark = |role: Placeholder| role.odf_field().unwrap().0;
+    deck.masters[0].shapes = [Placeholder::DateTime, Placeholder::Footer, Placeholder::PageNumber]
+        .into_iter()
+        .enumerate()
+        .map(|(i, role)| SlideObject::TextBox {
+            text: mark(role).into(),
+            x: 40.0 + 300.0 * i as f64,
+            y: 480.0,
+            w: 280.0,
+            h: 40.0,
+            rotation: 0.0,
+            runs: vec![],
+            body: decks_core::engine::TextBody { placeholder: Some(role), ..Default::default() },
+        })
+        .collect();
+    let today = |format| SlideDate::Today { format, language: "en-GB".into() };
+    let off = PageFields { footer: "Kept".into(), ..Default::default() };
+    let on = |date| PageFields { show_number: true, show_footer: true, footer: "R&D".into(), show_date: true, date };
+    let fields = [
+        off,
+        on(SlideDate::Fixed("4 May".into())),
+        on(today(DateFormat::Short)),
+        on(today(DateFormat::Numeric)),
+        on(today(DateFormat::Abbreviated)),
+        on(today(DateFormat::Long)),
+        on(today(DateFormat::WeekdayLong)),
+        on(today(DateFormat::FullWeekdayLong)),
+    ];
+    let proto = deck.slides[0].clone();
+    deck.slides = fields.iter().map(|f| Slide { fields: f.clone(), ..proto.clone() }).collect();
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fields.odp");
+    decks_core::odp::write(&deck, path.to_str().unwrap()).unwrap();
+    let back = decks_core::odp::read(convert(&path, "odp").unwrap().to_str().unwrap()).unwrap();
+    let got: Vec<PageFields> = back.slides.iter().map(|s| s.fields.clone()).collect();
+    assert_eq!(got, fields);
 }
