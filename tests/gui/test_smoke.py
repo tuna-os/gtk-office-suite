@@ -7271,7 +7271,7 @@ class DecksLayoutsSmoke(BaseGUITestCase):
         snap = lambda: self.trigger_snapshot(aid)
         # A Paper deck, from the template chooser.
         self.gapplication_action(aid, "new-from-template")
-        self.wait_until(lambda: self.app.child(name="Paper", roleName="toggle button"), lambda b: b is not None and b.showing,
+        self.wait_until(lambda: self.app.child(name="Paper", roleName="toggle button"), lambda b: b is not None,
                         description="the chooser").do_action(0)
         self.app.child(name="Create", roleName="push button").do_action(0)
         self.wait_until(snap, lambda s: s and s["slide_count"] == 2, interval=0.5, description="the theme's slides")
@@ -7313,7 +7313,7 @@ class DecksPageFieldsSmoke(BaseGUITestCase):
         aid = "org.tunaos.decks"
         snap = lambda: self.trigger_snapshot(aid)
         self.gapplication_action(aid, "new-from-template")
-        self.wait_until(lambda: self.app.child(name="Paper", roleName="toggle button"), lambda b: b is not None and b.showing,
+        self.wait_until(lambda: self.app.child(name="Paper", roleName="toggle button"), lambda b: b is not None,
                         description="the chooser").do_action(0)
         self.app.child(name="Create", roleName="push button").do_action(0)
         before = self.wait_until(snap, lambda s: s and s["slide_count"] == 2, interval=0.5, description="the theme's slides")

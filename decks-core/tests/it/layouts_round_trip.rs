@@ -10,7 +10,7 @@ use decks_core::DecksController;
 
 /// A Paper-theme deck whose second slide has been put on Two Content.
 pub fn deck() -> Deck {
-    let (slides, masters) = decks_core::templates::deck(3).unwrap();
+    let (slides, masters) = decks_core::templates::deck(decks_core::templates::templates().iter().position(|t| t.name == "Paper").unwrap()).unwrap();
     let c = DecksController::new(slides, masters);
     let s = c.slide_id_at(1).unwrap();
     let two = c.masters.borrow()[0].layouts[3].id;
