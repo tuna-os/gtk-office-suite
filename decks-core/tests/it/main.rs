@@ -27,6 +27,7 @@ mod master_rules;
 mod master_view;
 mod neutral_runs;
 mod odp_master_prompts;
+mod odp_text_size;
 mod notes_round_trip;
 mod ops_property;
 mod package_consistency;

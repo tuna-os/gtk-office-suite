@@ -338,6 +338,13 @@ fn declare_run_styles(styles: &[RunStyle], prefix: &str) -> String {
     out
 }
 
+/// A text size on the model's slide, in points on the page being written:
+/// the inverse of `SlideScale::text_factor`, which the reader applies. The
+/// model's slide is 720pt across for its 960 units.
+fn file_pt(pt: f64) -> f64 {
+    (page_x(pt) * 960.0 / 720.0 * 100.0).round() / 100.0
+}
+
 fn text_style(st: &RunStyle) -> String {
     let mut props = String::new();
     if st.bold {
@@ -352,8 +359,8 @@ fn text_style(st: &RunStyle) -> String {
     if st.strikethrough {
         props.push_str(" style:text-line-through-style=\"solid\"");
     }
-    if let Some(hp) = st.font_size_hp {
-        props.push_str(&format!(" fo:font-size=\"{}pt\"", hp as f32 / 2.0));
+    if let Some(pt) = st.size_pt() {
+        props.push_str(&format!(" fo:font-size=\"{}pt\"", file_pt(pt)));
     }
     if let Some(c) = &st.color {
         props.push_str(&format!(" fo:color=\"#{c}\""));
@@ -1097,8 +1104,9 @@ fn styles_xml(deck: &Deck, media: &mut Vec<Media>) -> Result<String, String> {
     let fill_images = background_fill_images(deck, media)?;
     let default_style = format!(
         "<style:default-style style:family=\"graphic\">\
-         <style:text-properties style:font-name=\"{}\"/></style:default-style>",
-        esc(font)
+         <style:text-properties style:font-name=\"{}\" fo:font-size=\"{}pt\"/></style:default-style>",
+        esc(font),
+        file_pt(18.0)
     );
     Ok(format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
@@ -1114,7 +1122,7 @@ fn styles_xml(deck: &Deck, media: &mut Vec<Media>) -> Result<String, String> {
          xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" \
          xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" \
          xmlns:xlink=\"http://www.w3.org/1999/xlink\" \
-         office:version=\"1.2\">\
+         office:version=\"1.2\" {PAGE_SIZED_TEXT}>\
          {font_decls}\
          <office:styles>{default_style}{gradients}{fill_images}{page_layouts}</office:styles>\
          <office:automatic-styles>{auto}</office:automatic-styles>\
@@ -1284,6 +1292,36 @@ fn parse_default_graphic_font(xml: &str) -> Option<String> {
 /// Decks' own attributes, for what ODF has no word for (Magic Move).
 /// Foreign attributes are allowed and ignored by other readers.
 const DECKS_NS: &str = "https://tuna-os.org/ns/decks/1.0";
+
+/// On `styles.xml`'s root: text sizes are in points on this page. Decks
+/// used to write the model's sizes whatever the page, so its own older
+/// files are read as written ([`text_scale`]).
+const PAGE_SIZED_TEXT: &str = "decks:text-size=\"page\"";
+
+/// How text sizes in a file with this `styles.xml` map onto the model's
+/// slide, or `None` to take them as written: a file Decks saved before
+/// [`PAGE_SIZED_TEXT`], on its own page. Only this writer spells that page
+/// in points; Impress saving the same deck writes centimetres.
+fn text_scale(styles: &str, page_pt: (f64, f64)) -> Option<crate::engine::SlideScale> {
+    let old_decks = styles.contains("fo:page-width=\"960pt\"") && !styles.contains(PAGE_SIZED_TEXT);
+    (!old_decks).then(|| crate::engine::SlideScale::from_emu(page_pt.0 * 12700.0, page_pt.1 * 12700.0))
+}
+
+/// Map the text of every box on `pages` onto the model's slide. In a file
+/// of ours a run with no size is the model's default, whatever the page.
+fn scale_page_text(pages: &mut [Page], scale: Option<crate::engine::SlideScale>, ours: bool) {
+    let Some(scale) = scale else { return };
+    for obj in pages.iter_mut().flat_map(|p| p.slide.objects.iter_mut()) {
+        let SlideObject::TextBox { runs, body, .. } = obj else { continue };
+        let scaled = scale.text_runs(runs);
+        for (run, scaled) in runs.iter_mut().zip(scaled) {
+            if !(ours && run.style.size_pt().is_none()) {
+                *run = scaled;
+            }
+        }
+        *body = scale.text_body(std::mem::take(body));
+    }
+}
 
 /// A slide transition as ODF's SMIL transition attributes (ODF 1.2
 /// 19.524, on style:drawing-page-properties). Magic Move has none: it is
@@ -1499,8 +1537,10 @@ fn parse_styles(
                                     st.strikethrough = true;
                                 }
                                 if let Some(sz) = attr(&e, "fo:font-size") {
-                                    if let Ok(pt) = sz.trim_end_matches("pt").parse::<f32>() {
+                                    if let Ok(pt) = sz.trim_end_matches("pt").parse::<f64>() {
                                         st.font_size_hp = Some((pt * 2.0).round() as u16);
+                                        let cpt = (pt * 100.0).round() as u32;
+                                        st.font_size_cpt = (!cpt.is_multiple_of(50)).then_some(cpt);
                                     }
                                 }
                                 if let Some(c) = attr(&e, "fo:color") {
@@ -1718,7 +1758,7 @@ fn parse_pages(
     let mut paras: Vec<crate::engine::ParaStyle> = Vec::new();
     let body_of = |frame_style: &Option<String>, paras: &mut Vec<crate::engine::ParaStyle>| {
         let (anchor, insets) = text_defs.frame(frame_style.as_deref(), scale);
-        crate::engine::TextBody { paras: std::mem::take(paras), anchor, insets, autofit: None, placeholder: None, placeholder_key: None, frame: None, columns: None, text_factor: Default::default(), no_wrap: false }
+        crate::engine::TextBody { paras: std::mem::take(paras), anchor, insets, autofit: None, placeholder: None, placeholder_key: None, frame: None, columns: None, text_factor: Default::default(), no_wrap: text_defs.no_wrap(frame_style.as_deref()) }
     };
 
     // `svg:x`/`svg:y` place an unrotated shape; a rotated one carries
@@ -2250,10 +2290,13 @@ pub fn read(path: &str) -> Result<Deck, String> {
     let mut fresh = 1u64;
     let mut masters: Vec<MasterSlide> = Vec::new();
     let mut master_idx_by_name: std::collections::HashMap<String, usize> = Default::default();
-    let master_pages = {
+    let text = text_scale(&styles, page_pt);
+    let ours = styles.contains(PAGE_SIZED_TEXT);
+    let mut master_pages = {
         let mut resolve = |href: &str| extract_picture(href, &mut zip, &mut budget);
         parse_pages(&styles, "style:master-page", &page_bg, &text_styles, &text_defs, &graphic_defs, scale, &mut resolve, &charts, &mut fresh)?
     };
+    scale_page_text(&mut master_pages, text, ours);
     // Layouts (odp_layouts): the page layouts, each master's own (or, in a
     // file we didn't write, every one), and the master pages that are a
     // layout's look.
@@ -2331,10 +2374,11 @@ pub fn read(path: &str) -> Result<Deck, String> {
     }
 
     let mut deck = Deck { slides: Vec::new(), masters, page_size, themes: Vec::new(), skipped_slides: Vec::new() };
-    let slide_pages = {
+    let mut slide_pages = {
         let mut resolve = |href: &str| extract_picture(href, &mut zip, &mut budget);
         parse_pages(&content, "draw:page", &page_bg, &text_styles, &text_defs, &graphic_defs, scale, &mut resolve, &charts, &mut fresh)?
     };
+    scale_page_text(&mut slide_pages, text, ours);
     // Background pictures: a page style filled with a bitmap names a fill
     // image, which names the picture.
     let (mut page_image, mut images) = (Default::default(), Default::default());
@@ -3051,7 +3095,7 @@ mod tests {
             ..Default::default()
         };
         let out = text_style(&st);
-        assert!(out.contains("fo:font-size=\"12pt\""), "got {out}");
+        assert!(out.contains("fo:font-size=\"16pt\""), "12pt on ten inches is 16pt on the default 960pt page: got {out}");
         assert!(out.contains("fo:color=\"#ff0000\""), "got {out}");
     }
 
