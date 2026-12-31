@@ -902,7 +902,7 @@ pub fn draw_slide_base(
 /// `draw_slide_base` for a [`SlideView`].
 pub fn draw_slide_view_base(cr: &cairo::Context, (width, height): (f64, f64), view: &SlideView, chrome: Chrome) -> SlideFrame {
     let SlideView { slides, index: slide, masters, at } = *view;
-    suite_common::use_ui_font_rendering(cr);
+    use_slide_font_rendering(cr);
     let (ox, oy, slide_w, slide_h) = slide_frame(width, height, chrome);
     if chrome == Chrome::Show {
         cr.set_source_rgb(0.0, 0.0, 0.0);
@@ -1051,7 +1051,7 @@ pub fn draw_slide_multi(
     masters: &[MasterSlide], accent: (f64, f64, f64),
     preview: Option<&TextPreview>,
 ) {
-    suite_common::use_ui_font_rendering(cr);
+    use_slide_font_rendering(cr);
     let (ar, ag, ab) = accent;
     let ((ox, oy, slide_w, slide_h), slide_bg_rgb) = draw_slide_base(cr, width, height, slides, slide, masters, Chrome::Editor);
 
@@ -1362,7 +1362,7 @@ pub fn text_offset_at(obj: &SlideObject, frame: (f64, f64, f64, f64), master: Op
     let point = (mx + dx * cos - dy * sin, my + dx * sin + dy * cos);
     let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).ok()?;
     let cr = cairo::Context::new(&surface).ok()?;
-    suite_common::use_ui_font_rendering(&cr);
+    use_slide_font_rendering(&cr);
     let scale = frame.2 / 960.0;
     let desc = document_font_description(master, 18.0 * scale);
     Some(crate::text_render::offset_at(&cr, text, runs, body, rect, scale, &desc, point))
@@ -1792,6 +1792,18 @@ fn trace_freeform(cr: &cairo::Context, path: &decks_core::engine::freeform::Free
 
 /// Whether lines along the axes can be put on whole pixels: not in a PDF,
 /// which has none, nor under a rotation.
+/// Render a slide's text as the widgets' (`use_ui_font_rendering`), but
+/// unhinted. A slide's lines rest anywhere between two pixels, and Cairo cuts
+/// a hinted glyph moved there to its unmoved box: small capitals lost their
+/// tops ("Uverpayment") at about one window size in four.
+fn use_slide_font_rendering(cr: &cairo::Context) {
+    suite_common::use_ui_font_rendering(cr);
+    if let Ok(mut options) = cr.font_options() {
+        options.set_hint_style(cairo::HintStyle::None);
+        cr.set_font_options(&options);
+    }
+}
+
 fn has_pixel_rows(cr: &cairo::Context) -> bool {
     let m = cr.matrix();
     cr.target().type_() != cairo::SurfaceType::Pdf && m.xy().abs() < 1e-9 && m.yx().abs() < 1e-9
@@ -3003,6 +3015,42 @@ mod font_tests {
 
     fn run(text: &str, style: RunStyle) -> Run {
         Run { text: text.to_string(), style }
+    }
+
+    /// Small text keeps its whole letters wherever its lines fall between
+    /// pixels: at some canvas heights an "O" lost its top row.
+    #[test]
+    fn small_letters_are_whole_at_every_canvas_size() {
+        // All the ink of the letters, for a slide of one size.
+        let ink = |half_points: u16, h: i32| {
+            let mut slide = slide(None);
+            slide.objects = vec![SlideObject::TextBox {
+                text: "OOOO".into(), x: 100.0, y: 100.0, w: 300.0, h: 40.0, rotation: 0.0,
+                runs: vec![run("OOOO", RunStyle { font_size_hp: Some(half_points), ..RunStyle::default() })],
+                body: Default::default(),
+            }];
+            let mut surface = cairo::ImageSurface::create(cairo::Format::Rgb24, 1560, h).unwrap();
+            let cr = cairo::Context::new(&surface).unwrap();
+            draw_slide_in(&cr, 1560.0, f64::from(h), std::slice::from_ref(&slide), 0, &[], Chrome::Editor);
+            drop(cr);
+            let (ox, oy, w, sh) = slide_frame(1560.0, f64::from(h), Chrome::Editor);
+            let k = w / 960.0;
+            let stride = surface.stride() as usize;
+            let data = surface.data().unwrap();
+            let mut sum = 0.0;
+            for y in (oy + 0.1 * sh) as usize..(oy + 0.35 * sh) as usize {
+                for x in (ox + 80.0 * k) as usize..(ox + 420.0 * k) as usize {
+                    sum += 255.0 - f64::from(data[y * stride + x * 4]);
+                }
+            }
+            sum / (k * k)
+        };
+        for half_points in [11, 12, 13, 14, 15, 16] {
+            let inks: Vec<f64> = (850..880).map(|h| ink(half_points, h)).collect();
+            let (least, most) = inks.iter().fold((f64::MAX, 0.0_f64), |(a, b), &v| (a.min(v), b.max(v)));
+            assert!(least > 0.0, "the text is drawn");
+            assert!(least > 0.95 * most, "letters lose ink at some sizes: {inks:.0?}");
+        }
     }
 
     /// A box with no runs is plain text, not a styled box that happens to
