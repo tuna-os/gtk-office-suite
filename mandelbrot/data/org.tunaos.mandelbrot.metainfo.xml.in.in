@@ -78,6 +78,26 @@
   </content_rating>
 
   <releases>@development-release@
+    <release version="14.4.0" type="stable" date="2026-12-31">
+      <description>
+        <p>
+          Search, stickers, captions and live location, with faster handling of large accounts.
+        </p>
+        <ul>
+          <li>Search the messages of the open room. The index is kept in memory only.</li>
+          <li>Send stickers and custom emoji from your own and the room’s packs.</li>
+          <li>Send attachments with a caption, and mention people and rooms in it.</li>
+          <li>Share your live location, and see the live locations others share.</li>
+          <li>Schedule a meeting from a room, and add calendar invitations from chats to your calendar.</li>
+          <li>Send a text message by mail with Lifafa, and message a Lifafa contact who has a Matrix ID.</li>
+          <li>Your rooms show when you start Mandelbrot offline.</li>
+          <li>The sidebar and bridged direct chats do less work, which helps accounts with many rooms.</li>
+          <li>Chats with network bots are grouped under Bridges.</li>
+          <li>Unread counts appear on servers that do not send them.</li>
+          <li>Built with Matrix Rust SDK 0.21.</li>
+        </ul>
+      </description>
+    </release>
     <release version="14.3.0" type="stable" date="2026-12-22">
       <description>
         <p>
