@@ -7,7 +7,7 @@ msgstr ""
 "Project-Id-Version: hylki\n"
 "Report-Msgid-Bugs-To: https://github.com/hyprlab/hylki/issues\n"
 "POT-Creation-Date: \n"
-"PO-Revision-Date: 2026-12-09 18:00+0100\n"
+"PO-Revision-Date: 2026-12-11 15:59+0100\n"
 "Last-Translator: Samuel Edlmeier <samuel.edlmeier@gmx.net>\n"
 "Language-Team: German\n"
 "Language: de\n"
@@ -1362,6 +1362,9 @@ msgstr "Alle Tags entfernen"
 msgid "Show the plain text or the formatted text"
 msgstr "Zwischen Reintext und formatiertem Text wechseln"
 
+msgid "Load remote content"
+msgstr "Externe Inhalte anzeigen"
+
 msgid "Print the message you are reading"
 msgstr "Geöffnete Nachricht drucken"
 
@@ -1781,9 +1784,8 @@ msgid "The new language applies after app restarts."
 msgstr ""
 "Die Auswahl der Sprache wird nach einem Neustart der Anwendung übernommen."
 
-#, fuzzy
 msgid "Quote Selection"
-msgstr "Auswahl aufheben"
+msgstr "Auswahl zitieren"
 
 msgid "Edit this message"
 msgstr "Diese Nachricht bearbeiten"
@@ -4317,6 +4319,16 @@ msgid ""
 msgstr ""
 "Nur diesen Termin, diesen und alle folgenden oder alle Termine der Serie "
 "löschen."
+
+msgid "Answer a Repeating Event?"
+msgstr "Auf Serientermin antworten?"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+"Nur für diesen Termin, für diesen und alle folgenden Termine oder für jeden "
+"Termin der Serie antworten."
 
 msgid "Only This Event"
 msgstr "Nur diesen Termin"
@@ -6931,6 +6943,9 @@ msgstr "Letzte 14 Tage"
 msgid "Older"
 msgstr "Älter"
 
+msgid "Double-click to open in a new window"
+msgstr "Doppelklicken, um in einem neuen Fenster zu öffnen"
+
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
 msgstr[0] "{n} Unterhaltung ausgewählt"
@@ -7015,9 +7030,6 @@ msgstr "Zitierten Text nicht anzeigen"
 
 msgid "Copy Address"
 msgstr "Adresse kopieren"
-
-msgid "Double-click to open in a new window"
-msgstr "Doppelklicken, um in einem neuen Fenster zu öffnen"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -7874,6 +7886,12 @@ msgstr ""
 msgid "Add a word"
 msgstr "Wort hinzufügen"
 
+msgid "Top of the sidebar"
+msgstr "Oben in der Seitenleiste"
+
+msgid "Bottom of the sidebar"
+msgstr "Unten in der Seitenleiste"
+
 msgid "All Inboxes"
 msgstr "Alle Posteingänge"
 
@@ -8199,6 +8217,12 @@ msgstr ""
 
 msgid "Attachments on each message"
 msgstr "Anhänge jeder Nachricht"
+
+msgid "Show attached messages in full"
+msgstr "Angehängte Nachrichten vollständig anzeigen"
+
+msgid "Below the message they came with."
+msgstr "Unterhalb der empfangenen Nachricht."
 
 msgid "Attachment drawer"
 msgstr "Anhangbereich"
@@ -8529,6 +8553,9 @@ msgstr ""
 
 msgid "Show New Message button"
 msgstr "Schaltfläche »Neue Nachricht« anzeigen"
+
+msgid "Refresh button position"
+msgstr "Position der Schaltfläche »Aktualisieren«"
 
 msgid "Open at startup"
 msgstr "Beim Start öffnen"
@@ -11653,9 +11680,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Archive this message"
 #~ msgstr "Nachricht archivieren"
-
-#~ msgid "Show remote content"
-#~ msgstr "Externe Inhalte anzeigen"
 
 #~ msgid "Block remote content"
 #~ msgstr "Externe Inhalte blockieren"

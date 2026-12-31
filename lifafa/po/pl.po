@@ -1475,6 +1475,10 @@ msgstr "Usuń wszystkie etykiety"
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Wyświetl zdalne treści"
+
 msgid "Print the message you are reading"
 msgstr "Drukuj czytaną wiadomość"
 
@@ -4615,6 +4619,15 @@ msgid ""
 "series."
 msgstr ""
 
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Czy trwale usunąć tę wiadomość?"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+
 msgid "Only This Event"
 msgstr ""
 
@@ -7440,6 +7453,9 @@ msgstr ""
 msgid "Older"
 msgstr "Katalog"
 
+msgid "Double-click to open in a new window"
+msgstr "Kliknij dwukrotnie, aby otworzyć w nowym oknie"
+
 #, fuzzy
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
@@ -7534,9 +7550,6 @@ msgstr "Ukrywanie podglądu treści"
 #, fuzzy
 msgid "Copy Address"
 msgstr "Adres e-mail"
-
-msgid "Double-click to open in a new window"
-msgstr "Kliknij dwukrotnie, aby otworzyć w nowym oknie"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -8458,6 +8471,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Dodaj słowo"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Przełącz panel boczny"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Pisanie w oknie głównym"
+
 msgid "All Inboxes"
 msgstr "Wszystkie skrzynki odbiorcze"
 
@@ -8804,6 +8825,14 @@ msgstr "Usuń rozmowę"
 msgid "Attachments on each message"
 msgstr "Załączniki przy każdej wiadomości"
 
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "Wyświetl wiadomość tak, jak zostanie wysłana"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Wyślij pisaną wiadomość"
+
 msgid "Attachment drawer"
 msgstr "Szuflada załączników"
 
@@ -9135,6 +9164,10 @@ msgstr ""
 #, fuzzy
 msgid "Show New Message button"
 msgstr "Wyświetl w wiadomości"
+
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Edytor odpowiedzi"
 
 msgid "Open at startup"
 msgstr "Widok po uruchomieniu"
@@ -12209,9 +12242,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Archive this message"
 #~ msgstr "Archiwizuj tę wiadomość"
-
-#~ msgid "Show remote content"
-#~ msgstr "Wyświetl zdalne treści"
 
 #~ msgid "Block remote content"
 #~ msgstr "Blokuj zdalne treści"

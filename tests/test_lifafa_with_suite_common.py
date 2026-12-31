@@ -7,6 +7,7 @@ recognise rather than half-rewriting it.
 """
 
 import configparser
+import os
 import re
 import shutil
 import subprocess
@@ -150,6 +151,25 @@ class WithSuiteCommonTest(unittest.TestCase):
     def test_refuses_a_tree_outside_the_suite(self):
         (self.dir / "Cargo.toml").unlink()
         self.assertNotEqual(self.run_script().returncode, 0)
+
+
+class RebrandInstallPathsTest(unittest.TestCase):
+    """fork/rebrand.sh moves the Rust modules' cargo target directory, so
+    every binary it builds has to be installed from there."""
+
+    def test_no_binary_is_installed_from_the_default_target_directory(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        tree = tmp / "lifafa"
+        shutil.copytree(ROOT / "lifafa", tree, ignore=shutil.ignore_patterns("target", "native"))
+        result = subprocess.run(
+            ["bash", str(tree / "fork" / "rebrand.sh"), str(tree)],
+            capture_output=True, text=True, env={**os.environ, "HYLKI_REBRAND_IN_PLACE": "1"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = (tree / "fork" / "org.tunaos.lifafa.yml").read_text()
+        self.assertIn('"$CARGO_TARGET_DIR"/release/hylki-flatpak-spawn /app/bin/flatpak-spawn', manifest)
+        self.assertNotRegex(manifest, r"(?m)^ *- install .* target/release/")
 
 
 if __name__ == "__main__":

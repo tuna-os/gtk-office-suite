@@ -160,7 +160,8 @@ impl AppModel {
             | AppMsg::PopoutCopyTo { .. }
             | AppMsg::PopoutShortcut { .. }
             | AppMsg::ViewSource
-            | AppMsg::TogglePlainText) => self.on_popout(msg, sender),
+            | AppMsg::TogglePlainText
+            | AppMsg::LoadRemoteContent) => self.on_popout(msg, sender),
             msg @ (AppMsg::SetReadingPane(..)
             | AppMsg::SetListFold { .. }
             | AppMsg::PopoutSeen { .. }) => self.on_reading_pane(msg),
@@ -492,6 +493,7 @@ impl AppModel {
             | PrefOutput::SetTrashJunkUnread(..)
             | PrefOutput::SetComposeButton(..)
             | PrefOutput::SetRailDots(..)
+            | PrefOutput::SetRefreshBottom(..)
             | PrefOutput::SetRailFold(..)
             | PrefOutput::SetShowUnified(..)
             | PrefOutput::SetUnifiedEnabled(..)
@@ -574,6 +576,7 @@ impl AppModel {
             | PrefOutput::SetAlwaysShowRecipients(..)
             | PrefOutput::SetFitWideMail(..)
             | PrefOutput::SetCardAttachments(..)
+            | PrefOutput::SetAttachedMessages(..)
             | PrefOutput::SetAttachmentDrawer(..)
             | PrefOutput::SetPreviewerPictures(..)
             | PrefOutput::SetReaderDefault(..)
