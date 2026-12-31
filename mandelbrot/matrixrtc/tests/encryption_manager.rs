@@ -12,8 +12,8 @@ use std::sync::{
 use common::{advance, session_membership_template, settle};
 use mandelbrot_matrixrtc::{
     CallMembership, CallMembershipIdentity, ClientError, EncryptionConfig, KeyTransport,
-    MAX_KEYS_WITHOUT_MATCHING_RTC_MEMBERSHIP, MemberStateEvent, ParticipantDeviceInfo,
-    RtcEncryptionManager, decode_base64, encryption_key_map_key,
+    MAX_KEYS_PER_PARTICIPANT_DEVICE, MAX_KEYS_WITHOUT_MATCHING_RTC_MEMBERSHIP, MemberStateEvent,
+    ParticipantDeviceInfo, RtcEncryptionManager, decode_base64, encryption_key_map_key,
 };
 use serde_json::json;
 
@@ -1257,4 +1257,85 @@ async fn should_not_record_timestamps_for_senders_without_a_membership() {
             .iter()
             .any(|(_, _, membership, _)| membership.user_id == "@bob:example.org")
     );
+}
+
+/// A harness whose only remote member is Bob.
+fn joined_with_bob() -> Harness {
+    let harness = Harness::new();
+    harness.set_members(vec![a_state_base_membership(
+        "@bob:example.org",
+        "BOBDEVICE",
+        1000,
+    )]);
+    harness.manager.join(EncryptionConfig::default());
+    harness
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_bound_the_key_ring_of_a_participant() {
+    let harness = joined_with_bob();
+    let bob = identity("@bob:example.org", "BOBDEVICE");
+
+    let total = u32::try_from(MAX_KEYS_PER_PARTICIPANT_DEVICE).unwrap() + 50;
+    for index in 0..total {
+        harness
+            .manager
+            .on_new_key_received(bob.clone(), "AAAAAAAAAAA", index, 1000);
+    }
+
+    let keys = harness.manager.get_encryption_keys();
+    let indexes: Vec<u32> = keys[&encryption_key_map_key(&bob)]
+        .iter()
+        .map(|entry| entry.key_index)
+        .collect();
+    // The oldest keys are the ones dropped.
+    assert_eq!(indexes, (50..total).collect::<Vec<_>>());
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_replace_the_key_of_a_reused_index() {
+    let harness = joined_with_bob();
+    let bob = identity("@bob:example.org", "BOBDEVICE");
+
+    for (key, index) in [("BBBBBBBBBBB", 0), ("CCCCCCCCCCC", 1), ("DDDDDDDDDDD", 0)] {
+        harness
+            .manager
+            .on_new_key_received(bob.clone(), key, index, 1000);
+    }
+
+    let keys = harness.manager.get_encryption_keys();
+    let ring: Vec<(u32, Vec<u8>)> = keys[&encryption_key_map_key(&bob)]
+        .iter()
+        .map(|entry| (entry.key_index, entry.key.clone()))
+        .collect();
+    assert_eq!(
+        ring,
+        vec![
+            (1, decode_base64("CCCCCCCCCCC").unwrap()),
+            (0, decode_base64("DDDDDDDDDDD").unwrap()),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_bound_keys_of_a_device_claiming_many_member_ids() {
+    let harness = joined_with_bob();
+
+    let total = MAX_KEYS_PER_PARTICIPANT_DEVICE + 50;
+    let claimed = |i: usize| CallMembershipIdentity {
+        member_id: format!("member{i}"),
+        ..identity("@bob:example.org", "BOBDEVICE")
+    };
+    for i in 0..total {
+        harness
+            .manager
+            .on_new_key_received(claimed(i), "AAAAAAAAAAA", 0, 1000);
+    }
+
+    let keys = harness.manager.get_encryption_keys();
+    assert_eq!(
+        keys.values().map(Vec::len).sum::<usize>(),
+        MAX_KEYS_PER_PARTICIPANT_DEVICE
+    );
+    assert!(keys.contains_key(&encryption_key_map_key(&claimed(total - 1))));
 }

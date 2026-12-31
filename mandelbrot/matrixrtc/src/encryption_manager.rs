@@ -105,6 +105,14 @@ pub struct KeyRingEntry {
 /// the new one.
 pub const MAX_KEYS_WITHOUT_MATCHING_RTC_MEMBERSHIP: usize = 256;
 
+/// Maximum number of keys kept for one participant device.
+///
+/// A key replaces the previous one of the same member ID and index. Both are
+/// chosen by the sender, so the total per user and device is capped as well;
+/// when it is reached, the key received first is dropped. Key indexes wrap at
+/// 256, so this holds a full ring of a well-behaved sender.
+pub const MAX_KEYS_PER_PARTICIPANT_DEVICE: usize = 256;
+
 /// The current per-sender outbound media key of this device.
 #[derive(Clone, Debug)]
 struct OutboundEncryptionSession {
@@ -131,7 +139,9 @@ struct State {
     /// If a new key distribution is requested while one is going on, this is
     /// set so that a new round is started after the current one.
     need_to_ensure_key_again: bool,
-    participant_key_rings: HashMap<String, Vec<KeyRingEntry>>,
+    /// The accepted keys by (user ID, device ID), in the order they were
+    /// received. At most [`MAX_KEYS_PER_PARTICIPANT_DEVICE`] each.
+    participant_keys: HashMap<(String, String), Vec<KeyRingEntry>>,
     keys_without_matching_rtc_membership: Vec<InboundEncryptionSession>,
     key_buffer: OutdatedKeyFilter,
 }
@@ -202,7 +212,7 @@ impl RtcEncryptionManager {
                     outbound_session: None,
                     rollout_in_progress: false,
                     need_to_ensure_key_again: false,
-                    participant_key_rings: HashMap::new(),
+                    participant_keys: HashMap::new(),
                     keys_without_matching_rtc_membership: Vec::new(),
                     key_buffer: OutdatedKeyFilter::new(),
                 }),
@@ -232,7 +242,7 @@ impl RtcEncryptionManager {
     pub fn leave(&self) {
         self.inner.transport.stop();
         let mut state = self.inner.state.lock().unwrap();
-        state.participant_key_rings.clear();
+        state.participant_keys.clear();
         // Do not carry key material of this call over into the next join.
         state.keys_without_matching_rtc_membership.clear();
         state.key_buffer = OutdatedKeyFilter::new();
@@ -242,12 +252,15 @@ impl RtcEncryptionManager {
     /// map key (see
     /// [`encryption_key_map_key`](crate::key_transport::encryption_key_map_key)).
     pub fn get_encryption_keys(&self) -> HashMap<String, Vec<KeyRingEntry>> {
-        self.inner
-            .state
-            .lock()
-            .unwrap()
-            .participant_key_rings
-            .clone()
+        let state = self.inner.state.lock().unwrap();
+        let mut rings: HashMap<String, Vec<KeyRingEntry>> = HashMap::new();
+        for entry in state.participant_keys.values().flatten() {
+            rings
+                .entry(encryption_key_map_key(&entry.membership))
+                .or_default()
+                .push(entry.clone());
+        }
+        rings
     }
 
     /// Call this when the memberships of the session have been updated.
@@ -399,16 +412,26 @@ impl Inner {
     ) {
         {
             let mut state = self.state.lock().unwrap();
-            state
-                .participant_key_rings
-                .entry(encryption_key_map_key(membership))
-                .or_default()
-                .push(KeyRingEntry {
-                    key: key.to_vec(),
-                    key_index,
-                    membership: membership.clone(),
-                    rtc_backend_identity: rtc_backend_identity.to_owned(),
-                });
+            let keys = state
+                .participant_keys
+                .entry((membership.user_id.clone(), membership.device_id.clone()))
+                .or_default();
+            keys.retain(|entry| {
+                entry.key_index != key_index || entry.membership.member_id != membership.member_id
+            });
+            if keys.len() >= MAX_KEYS_PER_PARTICIPANT_DEVICE {
+                debug!(
+                    "Too many keys for {}:{}, dropping the oldest one",
+                    membership.user_id, membership.device_id
+                );
+                keys.remove(0);
+            }
+            keys.push(KeyRingEntry {
+                key: key.to_vec(),
+                key_index,
+                membership: membership.clone(),
+                rtc_backend_identity: rtc_backend_identity.to_owned(),
+            });
         }
         (self.on_encryption_keys_changed)(key, key_index, membership, rtc_backend_identity);
     }

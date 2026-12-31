@@ -41,8 +41,9 @@ pub use client::{
     ToDeviceTarget, UpdateDelayedEventAction,
 };
 pub use encryption_manager::{
-    EncryptionConfig, KeyRingEntry, MAX_KEYS_WITHOUT_MATCHING_RTC_MEMBERSHIP, RtcEncryptionManager,
-    decode_base64, encode_unpadded_base64,
+    EncryptionConfig, KeyRingEntry, MAX_KEYS_PER_PARTICIPANT_DEVICE,
+    MAX_KEYS_WITHOUT_MATCHING_RTC_MEMBERSHIP, RtcEncryptionManager, decode_base64,
+    encode_unpadded_base64,
 };
 pub use focus_url::{FocusUrlError, check_service_url, check_sfu_url};
 pub use key_transport::{
