@@ -1213,6 +1213,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
             .and_then(|id| part_picture(&mut archive, &mut budget, &target_path, &slide_rels_xml, id))
             .map(|path| crate::engine::BackgroundPicture { path, fill: background_fill });
         slides.push(Slide {
+            fields: Default::default(),
             // The name the slide carries, falling back to a positional
             // label. The fallback is why the loss was invisible: the reader
             // synthesised a plausible "Slide 1" and never looked for the
@@ -1410,7 +1411,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
     }
 
     if slides.is_empty() {
-        slides.push(Slide { hidden: false,
+        slides.push(Slide { hidden: false, fields: Default::default(),
             title: "Slide 1".into(),
             background: "#ffffff".into(),
             background_picture: None,

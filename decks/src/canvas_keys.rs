@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use crate::sidebar::rebuild_slide_list;
 use crate::transition::{TransitionState, TransitionType};
+use decks_core::page_fields::SlidePosition;
 use decks_core::engine::{MasterSlide, Slide};
 use decks_core::DecksController;
 
@@ -190,7 +191,7 @@ pub(crate) fn register(h: EditorHandles, editor_host: &gtk::Overlay) {
                                 // Backwards, the slide being left plays
                                 // its own transition in reverse.
                                 TransitionState::start(&ts, TransitionType::of(sls[idx].transition),
-                                    &sls[idx], &sls[idx - 1], &m.borrow(), &cs);
+                                    &sls[idx], &sls[idx - 1], [idx, idx - 1].map(|i| SlidePosition::of(i, &sls)), &m.borrow(), &cs);
                             }
                             // Snapshot + drop before rebuild_slide_list(),
                             // whose select_row() reaches ss.borrow_mut().
@@ -210,7 +211,7 @@ pub(crate) fn register(h: EditorHandles, editor_host: &gtk::Overlay) {
                         let slides = ss.borrow();
                         if idx + 1 < slides.len() {
                             TransitionState::start(&ts, TransitionType::of(slides[idx + 1].transition),
-                                &slides[idx], &slides[idx + 1], &m.borrow(), &cs);
+                                &slides[idx], &slides[idx + 1], [idx, idx + 1].map(|i| SlidePosition::of(i, &slides)), &m.borrow(), &cs);
                             let snap = slides.clone();
                             drop(slides);
                             if let Some(slide_id) = controller.slide_id_at(idx + 1) {

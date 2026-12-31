@@ -168,7 +168,7 @@ mod tests {
 
     fn slide(builds: Vec<Build>) -> Slide {
         // Builds name objects by these stable ids, not z-positions.
-        Slide { hidden: false,
+        Slide { hidden: false, fields: Default::default(),
             title: String::new(),
             background: "#ffffff".into(),
             background_picture: None,

@@ -395,8 +395,18 @@ fn write_end_para<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, wro
 }
 
 /// One `a:r`: `text` in the look `style` gives it.
+///
+/// A run that is a master's slide-number mark is the field again (`a:fld`),
+/// which PowerPoint fills in; as plain text every slide would show the mark.
 fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: &str, links: &LinkRels) -> Result<(), quick_xml::Error> {
-    writer.write_event(Event::Start(BytesStart::new("a:r")))?;
+    let mut run = BytesStart::new("a:r");
+    if text == crate::page_fields::SLIDE_NUMBER_MARK {
+        run = BytesStart::new("a:fld");
+        run.push_attribute(("id", "{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}"));
+        run.push_attribute(("type", "slidenum"));
+    }
+    let end = run.to_end().into_owned();
+    writer.write_event(Event::Start(run))?;
     let mut r_pr = BytesStart::new("a:rPr");
     r_pr.push_attribute(("lang", "en-US"));
     // The exact size where the reader kept one: a 19 pt run on a
@@ -454,10 +464,11 @@ fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: 
         writer.write_event(Event::Empty(r_pr))?;
     }
     writer.write_event(Event::Start(BytesStart::new("a:t")))?;
-    let escaped = quick_xml::escape::escape(text);
-    writer.write_event(Event::Text(BytesText::new(&escaped)))?;
+    // `BytesText::new` escapes: escaping here as well saved "R&D" as
+    // "R&amp;D", once more on every save.
+    writer.write_event(Event::Text(BytesText::new(text)))?;
     writer.write_event(Event::End(BytesEnd::new("a:t")))?;
-    writer.write_event(Event::End(BytesEnd::new("a:r")))?;
+    writer.write_event(Event::End(end))?;
     Ok(())
 }
 
@@ -1960,6 +1971,23 @@ pub fn write_pptx_bytes(deck: &Deck) -> Result<Vec<u8>, String> {
                 }
             }
 
+            // The number, footer and date an ODP slide takes from its
+            // master (page_fields): text boxes of the slide's own, under the
+            // rest, which is how a pptx slide holds them.
+            let at = crate::page_fields::SlidePosition::of(i, &deck.slides);
+            let layout = deck.layout_of(slide);
+            let master = deck.master_of(slide).filter(|_| layout.is_none_or(|l| l.show_master_shapes));
+            let frames = master.into_iter().flat_map(|m| &m.shapes).chain(layout.into_iter().flat_map(|l| &l.shapes));
+            let fields = frames
+                .filter(|o| matches!(o, SlideObject::TextBox { body, .. } if body.placeholder.is_some()))
+                .filter_map(|o| crate::page_fields::on_slide(o, &slide.fields, at));
+            for (k, field) in fields.enumerate() {
+                if let SlideObject::TextBox { text, x, y, w, h, runs, rotation, body } = &*field {
+                    let n = slide.objects.len() + k;
+                    write_text_box(&mut writer, 2 + n, n + 1, Placement { x: *x, y: *y, w: *w, h: *h, rotation: *rotation }, text, runs, body, None, &links).map_err(|e| e.to_string())?;
+                }
+            }
+
             let mut bodies = 0u32;
             for (j, obj) in slide.objects.iter().enumerate() {
                 let id = 2 + j;
@@ -2209,7 +2237,7 @@ mod emu_rounding_tests {
     /// One slide holding a single text box at (`at`, `at`).
     fn deck_with_box(text: &str, at: f64, w: f64, h: f64) -> Deck {
         Deck {
-            slides: vec![Slide { hidden: false,
+            slides: vec![Slide { hidden: false, fields: Default::default(),
                 title: String::new(),
                 background: String::new(),
                 background_picture: None,

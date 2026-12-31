@@ -1519,9 +1519,11 @@ def decks(img):
         + frame("page-number", 9, "<text:page-number>&lt;number&gt;</text:page-number>")
         + frame("", 11, "Text on the master")
     )
-    def save_odp(name, page, expect, master="", named="", auto="", size=(25.4, 14.288)):
-        """One slide holding `page`, with `named` styles in office:styles
-        and `auto` beside `looks` in content.xml."""
+    def save_odp(name, page, expect, master="", named="", auto="", master_auto="", size=(25.4, 14.288), pages=None):
+        """One slide holding `page` (or everything in office:presentation, as
+        `pages`), with `named` styles in office:styles, and beside `looks`
+        `auto` in content.xml and `master_auto` in styles.xml."""
+        pages = pages or f'<draw:page draw:name="One" draw:style-name="dp1" draw:master-page-name="Default">{page}</draw:page>'
         path = os.path.join(d, f"{name}.odp")
         with zipfile.ZipFile(path, "w") as z:
             z.writestr("mimetype", "application/vnd.oasis.opendocument.presentation", compress_type=zipfile.ZIP_STORED)
@@ -1538,21 +1540,69 @@ def decks(img):
                 f'<office:document-styles {ns} office:version="1.3"><office:styles>{named}</office:styles><office:automatic-styles>'
                 f'<style:page-layout style:name="PM1"><style:page-layout-properties fo:page-width="{size[0]}cm" fo:page-height="{size[1]}cm" '
                 'fo:margin-top="0cm" fo:margin-bottom="0cm" fo:margin-left="0cm" fo:margin-right="0cm"/></style:page-layout>'
-                f'{looks}</office:automatic-styles><office:master-styles>'
+                f'{looks}{master_auto}</office:automatic-styles><office:master-styles>'
                 f'<style:master-page style:name="Default" style:page-layout-name="PM1" draw:style-name="dp1">{master}</style:master-page>'
                 '</office:master-styles></office:document-styles>',
             )
             z.writestr(
                 "content.xml",
                 f'<office:document-content {ns} office:version="1.3"><office:automatic-styles>{looks}{auto}</office:automatic-styles>'
-                '<office:body><office:presentation><draw:page draw:name="One" draw:style-name="dp1" draw:master-page-name="Default">'
-                f"{page}</draw:page></office:presentation></office:body></office:document-content>",
+                "<office:body><office:presentation>"
+                f"{pages}</office:presentation></office:body></office:document-content>",
             )
         core.add("decks", name, path, expect)
 
     save_odp("odp-master-prompts", frame("title", 1, "The slide's own title"),
              "The slide's title, the text on the master and a green bar; no 'Click to edit' prompt and no <number>",
              master=master)
+
+    # The same frames as Impress itself writes them: small text sized by the
+    # paragraph, in a row along the bottom. Each slide says which it shows.
+    def field(cls, x, w, para, text):
+        return (
+            f'<draw:frame presentation:style-name="pr1" presentation:class="{cls}" draw:layer="backgroundobjects" '
+            f'svg:x="{x}cm" svg:y="12.5cm" svg:width="{w}cm" svg:height="1.2cm">'
+            f'<draw:text-box><text:p text:style-name="{para}">{text}</text:p></draw:text-box></draw:frame>'
+        )
+
+    small = "".join(
+        f'<style:style style:name="{name}" style:family="paragraph"><style:paragraph-properties fo:text-align="{align}"/>'
+        f'<style:text-properties fo:font-family="\'Liberation Sans\'" fo:font-size="{size}" fo:color="{color}"/></style:style>'
+        for name, align, size, color in (("MP1", "start", "14pt", "#1c71d8"), ("MP2", "center", "14pt", "#000000"), ("MP3", "end", "20pt", "#c01c28"))
+    )
+    number = "<text:page-number>&lt;number&gt;</text:page-number>"
+    fields = (
+        field("date-time", 1.5, 6, "MP1", "<presentation:date-time/>")
+        + field("footer", 8.5, 9, "MP2", "<presentation:footer/>")
+        + field("page-number", 18, 6, "MP3", f"Slide {number}")
+    )
+
+    def shows(name, footer, page, date):
+        return (
+            f'<style:style style:name="{name}" style:family="drawing-page"><style:drawing-page-properties draw:fill="none" '
+            'presentation:background-visible="true" presentation:background-objects-visible="true" '
+            f'presentation:display-footer="{footer}" presentation:display-page-number="{page}" '
+            f'presentation:display-date-time="{date}"/></style:style>'
+        ).replace("True", "true").replace("False", "false")
+
+    def slide(n, style, text, uses=""):
+        return f'<draw:page draw:name="S{n}" draw:style-name="{style}" draw:master-page-name="Default"{uses}>{frame("title", 1, text)}</draw:page>'
+
+    save_odp(
+        "odp-page-fields", "",
+        "Along the bottom, slide 1 has the date '4 May' in blue, the centred footer 'Quarterly review' and 'Slide 1' in larger red; "
+        "slide 2 has only 'Slide 2'; slide 3 only the footer 'Draft & notes'; slide 4 nothing",
+        master=fields,
+        master_auto=small,
+        auto=shows("dp2", True, True, True) + shows("dp3", False, True, False) + shows("dp4", True, False, False),
+        pages='<presentation:footer-decl presentation:name="ftr1">Quarterly review</presentation:footer-decl>'
+        '<presentation:footer-decl presentation:name="ftr2">Draft &amp; notes</presentation:footer-decl>'
+        '<presentation:date-time-decl presentation:name="dtd1" presentation:source="fixed">4 May</presentation:date-time-decl>'
+        + slide(1, "dp2", "All three", ' presentation:use-footer-name="ftr1" presentation:use-date-time-name="dtd1"')
+        + slide(2, "dp3", "Number only", ' presentation:use-footer-name="ftr1"')
+        + slide(3, "dp4", "Footer only", ' presentation:use-footer-name="ftr2"')
+        + slide(4, "dp1", "None of them", ' presentation:use-footer-name="ftr1" presentation:use-date-time-name="dtd1"'),
+    )
 
     # Tables, which Decks skipped in an .odp. The first is Impress's own
     # shape: a template in styles.xml naming a cell style per part, and

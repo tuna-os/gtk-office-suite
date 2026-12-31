@@ -106,8 +106,30 @@ gh workflow run ci-metrics.yml -f report=cache -f since=YYYY-MM-DD -f until=YYYY
 The report is a snapshot: the two dates are required by the workflow form but
 ignored. It gives total size and count, both by ref kind and by key family, and
 the entries not accessed since they were created. That last number is not a hit
-rate. **Hit rate and wall time are still to be measured**, and #3117 stays open
-for them.
+rate.
+
+`-f report=cache-hits` gives the hit rate: exact hits, restore-key hits and
+misses per workflow and cache action, read from the logs of the jobs that ran
+in a sample of runs (at most `--max-log-requests`, 300 by default; the report
+states the sample). It covers `Swatinem/rust-cache`, `actions/cache` and
+`actions/cache/restore`. **Buildx `type=gha` is not measured.** A sample with
+no restore lines reports no data, not 0%.
+
+To compare across the change (merged 2026-12-30), no earlier than 2027-01-08:
+
+```bash
+# Before: hit rate and wall time.
+gh workflow run ci-metrics.yml -f report=cache-hits -f since=2026-12-19 -f until=2026-12-29
+gh workflow run ci-metrics.yml -f report=job-durations -f since=2026-12-19 -f until=2026-12-29
+# After.
+gh workflow run ci-metrics.yml -f report=cache-hits -f since=2026-12-31 -f until=2027-01-07
+gh workflow run ci-metrics.yml -f report=job-durations -f since=2026-12-31 -f until=2027-01-07
+# GB and count after (a snapshot; the dates are ignored).
+gh workflow run ci-metrics.yml -f report=cache -f since=2026-12-31 -f until=2027-01-07
+```
+
+Run one at a time: they share the hourly API request budget. **Hit rate and
+wall time are still to be measured**, and #3117 stays open for them.
 
 ---
 
