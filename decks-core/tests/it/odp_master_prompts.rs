@@ -6,7 +6,7 @@
 use std::io::Write;
 
 use decks_core::engine::SlideObject;
-use decks_core::layouts::shows_on_slides;
+use decks_core::page_fields::{on_slide, SlidePosition};
 use decks_core::Deck;
 
 const NS: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0""#;
@@ -53,7 +53,8 @@ fn texts<'a>(objects: impl Iterator<Item = &'a SlideObject>) -> Vec<&'a str> {
 
 fn check(deck: &Deck) {
     let shapes = &deck.masters[0].shapes;
-    assert_eq!(texts(shapes.iter().filter(|o| shows_on_slides(o))), ["Company name"], "only the master's own text is drawn on slides");
+    let shows = |o: &&SlideObject| on_slide(o, &Default::default(), SlidePosition { number: 1, count: 1 }).is_some();
+    assert_eq!(texts(shapes.iter().filter(shows)), ["Company name"], "only the master's own text is drawn on slides");
     assert_eq!(
         texts(shapes.iter()),
         ["Click to edit Master title style", "Click to edit Master text styles", "<date/time>", "<footer>", "Page <number>", "Company name"],

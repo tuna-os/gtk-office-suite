@@ -24,9 +24,9 @@ pub enum Placeholder {
     Title,
     Subtitle,
     Body,
-    /// The four page fields of an ODF master. A slide shows each only when
-    /// it asks (`presentation:display-page-number` and the like), which is
-    /// not modelled yet: kept in the master, never on a slide.
+    /// The four page fields of an ODF master. A slide shows its number,
+    /// footer and date where it asks to (`crate::page_fields`); a header is
+    /// for notes and handouts, and no slide shows it.
     Header,
     Footer,
     DateTime,
@@ -258,13 +258,6 @@ pub fn effective_master(master: &MasterSlide, layout_id: Option<u64>) -> MasterS
     m
 }
 
-/// Whether a master's or layout's object is drawn on the slides over it. A
-/// placeholder's text there is a prompt ("Click to edit Master title
-/// style") for whoever edits the master, never slide content.
-pub fn shows_on_slides(o: &SlideObject) -> bool {
-    !matches!(o, SlideObject::TextBox { body, .. } if body.placeholder.is_some())
-}
-
 /// The background colour everything falls back to when no level states
 /// one: white. The one documented fallback in the slide → layout →
 /// master → theme precedence (DCK-006). Import never writes this into
@@ -399,7 +392,7 @@ mod tests {
     }
 
     fn slide(objects: Vec<SlideObject>) -> Slide {
-        Slide { hidden: false,
+        Slide { hidden: false, fields: Default::default(),
             title: "s".into(),
             background: "#ffffff".into(),
             background_picture: None,

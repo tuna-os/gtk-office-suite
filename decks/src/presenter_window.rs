@@ -11,6 +11,7 @@
 //! AdwWindow whose layout turns vertical under an AdwBreakpoint.
 
 use adw::prelude::*;
+use decks_core::page_fields::SlidePosition;
 use decks_core::engine::Deck;
 use decks_core::presenter::{format_elapsed, layout_after_monitor_change, show_layout_on, show_position, PresenterState, ShowLayout, DISPLAY_LOST};
 use gtk4::{self as gtk, gdk, gio, glib};
@@ -116,7 +117,7 @@ impl Show {
             let b = self.slide_at(to, self.state.borrow().build_step());
             let kind = TransitionType::of(if to > from { b.transition } else { a.transition });
             self.transition.borrow_mut().chrome = Chrome::Show;
-            TransitionState::start(&self.transition, kind, &a, &b, &self.deck.masters, area);
+            TransitionState::start(&self.transition, kind, &a, &b, [from, to].map(|i| SlidePosition::of(i, &self.deck.slides)), &self.deck.masters, area);
         }
     }
 

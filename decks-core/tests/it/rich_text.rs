@@ -314,3 +314,18 @@ proptest! {
         }
     }
 }
+
+/// Saved with its `&` escaped twice, "R&D" came back as "R&amp;D", and
+/// once more on each save after that.
+#[test]
+fn xml_specials_in_text_survive_a_pptx_save() {
+    let mut deck = decks_core::Deck::new();
+    let text = r#"R&D <draft> "v2""#;
+    deck.slides[0].objects = vec![SlideObject::TextBox { text: text.into(), x: 10.0, y: 10.0, w: 300.0, h: 40.0, rotation: 0.0, runs: vec![], body: Default::default() }];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("specials.pptx");
+    decks_core::engine::write_pptx(path.to_str().unwrap(), &deck).unwrap();
+    let back = decks_core::engine::read_pptx(path.to_str().unwrap()).unwrap();
+    let SlideObject::TextBox { text: got, .. } = &back.slides[0].objects[0] else { panic!("a text box") };
+    assert_eq!(got, text);
+}

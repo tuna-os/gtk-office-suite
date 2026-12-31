@@ -53,6 +53,7 @@ fn layout(id: u64, background: Option<&str>) -> Layout {
 
 fn slide(master_id: u64, layout_id: Option<u64>, background: &str, objects: Vec<SlideObject>) -> Slide {
     Slide {
+        fields: Default::default(),
         hidden: false,
         title: "S".into(),
         background: background.into(),

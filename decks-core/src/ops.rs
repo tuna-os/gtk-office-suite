@@ -430,7 +430,7 @@ mod tests {
     use super::*;
 
     fn slide(title: &str, n: usize) -> Slide {
-        Slide { hidden: false,
+        Slide { hidden: false, fields: Default::default(),
             title: title.into(),
             background: "#ffffff".into(),
             background_picture: None,
