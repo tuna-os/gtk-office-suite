@@ -563,5 +563,109 @@ class CacheReport(unittest.TestCase):
                          ["/repos/o/r/actions/cache/usage"] + ["/repos/o/r/actions/caches"] * 2)
 
 
+def log(*lines):
+    """A job log as the API serves it: a BOM, then a timestamp before every line."""
+    return "\ufeff" + "".join(f"2026-12-20T10:00:00.1234567Z {line}\r\n" for line in lines)
+
+
+def step(action, *inputs):
+    return [f"##[group]Run {action}", "with:", *(f"  {i}" for i in inputs), "env:", "  key: from-env", "##[endgroup]"]
+
+
+RUST = step("Swatinem/rust-cache@v2.9.3", "shared-key: gui")
+CACHE = step("actions/cache@v6.1.0", "path: /tmp/x", "key: lab-abc", "restore-keys: lab-")
+RESTORE = step("actions/cache/restore@v6.1.0", "path: /tmp/x", "key: lab-abc")
+
+
+class CacheHitReport(unittest.TestCase):
+    def test_parses_both_actions(self):
+        text = log(*RUST, 'Restored from cache key "v0-rust-a" full match: true.',
+                   *RUST, 'Restored from cache key "v0-rust-b" full match: false.',
+                   *RUST, "No cache found.",
+                   *CACHE, "Cache restored from key: lab-abc",
+                   *CACHE, "Cache hit for restore-key: lab-old", "Cache restored from key: lab-old",
+                   *RESTORE, "Cache not found for input keys: lab-abc, lab-")
+        self.assertEqual(m.restore_outcomes(text), [
+            ("Swatinem/rust-cache", "exact"), ("Swatinem/rust-cache", "partial"), ("Swatinem/rust-cache", "miss"),
+            ("actions/cache", "exact"), ("actions/cache", "partial"), ("actions/cache/restore", "miss")])
+
+    def test_echoed_script_and_run_step_output_are_not_counted(self):
+        text = log("##[group]Run echo 'No cache found.'",
+                   "\x1b[36;1mecho 'No cache found.'\x1b[0m",
+                   "No cache found.",  # inside the echo group
+                   "##[endgroup]",
+                   "Cache restored from key: printed-by-a-script",
+                   *RUST, "  No cache found.", 'echo "No cache found."')
+        self.assertEqual(m.restore_outcomes(text), [])
+
+    def report(self, logs, *extra, jobs=None):
+        """Run the CLI over one run whose jobs have these logs (bytes, str or an HTTP status)."""
+        jobs = jobs or [{**job(0, 5), "id": i, "name": f"j{i}", "status": "completed",
+                         "created_at": "2026-12-01T00:00:00Z"} for i in logs]
+        requests = []
+
+        def urlopen(req, timeout):
+            requests.append(req)
+            if req.full_url.endswith("/logs"):
+                body = logs[int(req.full_url.split("/")[-2])]
+                if isinstance(body, int):
+                    raise urllib.error.HTTPError(req.full_url, body, "gone", {}, io.BytesIO(b""))
+                return io.BytesIO(body.encode())
+            if "/jobs?" in req.full_url:
+                data = {"total_count": len(jobs), "jobs": jobs}
+            elif "2026-12-01T00" in req.full_url:
+                data = {"total_count": 1, "workflow_runs": [run(1, 0, 10)]}
+            else:
+                data = {"total_count": 0, "workflow_runs": []}
+            return io.BytesIO(json.dumps(data).encode())
+
+        out = io.StringIO()
+        with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "x"}), \
+                mock.patch.object(m.urllib.request, "urlopen", urlopen), redirect_stdout(out):
+            code = m.main(["--repo", "o/r", "--since", "2026-12-01", "--until", "2026-12-01",
+                           "--cache-hit-report", *extra])
+        self.assertEqual(code, 0)
+        return out.getvalue(), [r for r in requests if r.full_url.endswith("/logs")]
+
+    def test_counts_per_workflow_and_action_and_skips_expired_logs(self):
+        out, requests = self.report({
+            1: log(*RUST, 'Restored from cache key "a" full match: true.'),
+            2: log(*RUST, "No cache found."),
+            3: 404, 4: 410})
+        self.assertIn("| `gui-tests` | Swatinem/rust-cache | 1 | 0 | 1 | 50.0% | 50.0% |", out)
+        self.assertIn("1 of 1 runs", out)
+        self.assertIn("2 of 4 jobs", out)
+        self.assertIn("2 missing or expired", out)
+        self.assertIn("type=gha` is not measured", out)
+        self.assertEqual(len(requests), 4)
+
+    def test_the_token_is_not_forwarded_to_the_redirect_target(self):
+        _, (req,) = self.report({1: log("hello")})
+        self.assertEqual(req.get_header("Authorization"), "Bearer x")
+        redirected = m.urllib.request.HTTPRedirectHandler().redirect_request(
+            req, None, 302, "Found", {}, "https://blob.example/log")
+        self.assertIsNone(redirected.get_header("Authorization"))
+
+    def test_log_downloads_stop_at_their_cap(self):
+        out, requests = self.report({i: log(*RUST, "No cache found.") for i in range(1, 6)},
+                                    "--max-log-requests", "2")
+        self.assertEqual(len(requests), 2)
+        self.assertIn("2 of 5 jobs", out)
+
+    def test_jobs_that_never_ran_are_not_read(self):
+        jobs = [{**job(0, 5, "skipped"), "id": 1, "name": "a", "status": "completed"},
+                {**job(0, 5, "cancelled", None), "id": 2, "name": "b", "status": "completed"},
+                {"id": 3, "name": "c", "status": "in_progress", "conclusion": None, "runner_id": 7,
+                 "created_at": "2026-12-01T00:00:00Z"}]
+        _, requests = self.report({}, jobs=jobs)
+        self.assertEqual(requests, [])
+
+    def test_no_restore_lines_is_no_data_and_not_zero_percent(self):
+        out, _ = self.report({1: log("hello")})
+        self.assertIn("No data", out)
+        self.assertNotIn("%", out.split("No data")[1])
+        self.assertNotIn("0.0%", out)
+
+
 if __name__ == "__main__":
     unittest.main()
