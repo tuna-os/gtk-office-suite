@@ -68,6 +68,18 @@ no Tuta or Proton account configured. If it would, it goes upstream.
   data directories, the fork's keyring service and icon), so the rebrand
   never conflicts with upstream and a rename edits only that block.
 
+## The updater offers Flatpak updates only
+
+Upstream's updater (`src/desktop/updates*`, `src/app/updates*`) serves four
+kinds of install. Lifafa ships as a Flatpak alone, and the AppImage, RPM and
+DEB sources in it are Hylki's servers and repositories. Those files stay as
+upstream has them, so that syncs stay small, but `Install::detect` passes its
+answer through the fork-only `src/desktop/updates/lifafa.rs`, which keeps only
+`Install::Flatpak`. For any other install the app never checks, and shows no
+indicator, menu entry or setting. When a sync touches `detect`, keep that
+call; a test in `lifafa.rs` fails without it. If upstream adds a kind of
+install, it stays off until `with_channel` lets it through.
+
 ## Keeping up with upstream
 
 `lifafa/` was imported into the suite as a snapshot, so git has no shared

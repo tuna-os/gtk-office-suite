@@ -977,6 +977,10 @@ pub(crate) enum AppMsg {
     RestartNow,
     /// Quit was chosen from the tray icon's menu.
     QuitFromTray,
+
+    // ---- on_updates (updates.rs) ----
+    /// Updates of Hylki itself.
+    Updates(super::updates::UpdateMsg),
     /// "View all unread" was chosen from the tray icon's menu: go to All
     /// Inboxes, or without it to the first inbox holding unread mail.
     TrayViewUnread,
@@ -1515,6 +1519,16 @@ pub(crate) enum AppMsg {
         y: f64,
         hit: crate::ui::message_view::MenuHit,
         popout: Option<(u32, u32)>,
+    },
+
+    // ---- on_quote_selection (quote_selection.rs) ----
+    /// Quote Selection in a message's menu (#775): an answer to `message`
+    /// that quotes only `html`, the text selected in it.
+    QuoteSelection {
+        quote_in: super::quote_selection::QuoteIn,
+        message: Box<Message>,
+        html: String,
+        window: bool,
     },
 
     // ---- on_prefs_data (prefs_data.rs) ----

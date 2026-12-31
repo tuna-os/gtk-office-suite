@@ -8,6 +8,8 @@
 
 use std::{collections::BTreeSet, time::Duration};
 
+use ruma::events::room::ImageInfo;
+
 use crate::room::RoomFeatures;
 
 /// The result of checking a file against the room's limits.
@@ -54,6 +56,17 @@ pub enum MediaCheck {
         /// The limit in seconds.
         max_duration: u64,
     },
+}
+
+/// Whether a file can have a caption, and how long it can be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptionLimit {
+    /// Any caption, or nothing is known.
+    Unlimited,
+    /// At most this many characters.
+    Max(u32),
+    /// The network would lose the caption.
+    Unsupported,
 }
 
 /// How a message's length compares to the network's limit.
@@ -148,6 +161,11 @@ pub trait FeatureGate {
     fn check_media(&self, msgtype: &str, media: MediaSize) -> MediaCheck;
     /// Whether any file of `msgtype` can be sent; for showing buttons.
     fn can_send_msgtype(&self, msgtype: &str) -> bool;
+    /// Checks the sticker image described by `info` against the network's
+    /// type, size and dimension limits. What isn't known about it passes.
+    fn check_sticker(&self, info: Option<&ImageInfo>) -> (FileCheck, MediaCheck);
+    /// The caption that can go with a file of `msgtype`.
+    fn caption_limit(&self, msgtype: &str) -> CaptionLimit;
     /// The longest text message the network accepts, if limited.
     fn max_text_length(&self) -> Option<u32>;
     /// How a text message of `len` characters fits the network's limit.
@@ -255,6 +273,7 @@ pub fn html_formatting(html: &str) -> BTreeSet<&'static str> {
             "table" => "table",
             "details" => "details_summary",
             "a" => matrix_to_link(attrs),
+            "img" if attrs.contains("data-mx-emoticon") => "custom_emoji",
             "span" if attrs.contains("data-mx-spoiler") => "spoiler",
             _ => continue,
         };
@@ -406,6 +425,46 @@ impl FeatureGate for Option<&RoomFeatures> {
         })
     }
 
+    fn check_sticker(&self, info: Option<&ImageInfo>) -> (FileCheck, MediaCheck) {
+        const STICKER: &str = "m.sticker";
+        if !self.can_send_msgtype(STICKER) {
+            return (FileCheck::Unsupported, MediaCheck::Ok);
+        }
+
+        let size = info.and_then(|info| info.size).map(u64::from);
+        let mime = info
+            .and_then(|info| info.mimetype.as_deref())
+            .filter(|mime| !mime.is_empty());
+        let file = if let Some(mime) = mime {
+            self.check_file(STICKER, mime, size.unwrap_or_default())
+        } else {
+            let max_size = self.and_then(|f| f.file.get(STICKER)?.max_size);
+            match max_size.zip(size) {
+                Some((max_size, size)) if size > max_size => FileCheck::TooLarge { max_size },
+                _ => FileCheck::Ok,
+            }
+        };
+        let media = MediaSize {
+            width: info.and_then(|info| info.width).map(u64::from),
+            height: info.and_then(|info| info.height).map(u64::from),
+            duration: None,
+        };
+
+        (file, self.check_media(STICKER, media))
+    }
+
+    fn caption_limit(&self, msgtype: &str) -> CaptionLimit {
+        match self.and_then(|f| f.file.get(msgtype)) {
+            Some(file) if file.caption.is_lossy() => CaptionLimit::Unsupported,
+            // `0` means no limit, as absent does.
+            Some(file) => file
+                .max_caption_length
+                .filter(|&max| max > 0)
+                .map_or(CaptionLimit::Unlimited, CaptionLimit::Max),
+            None => CaptionLimit::Unlimited,
+        }
+    }
+
     fn max_text_length(&self) -> Option<u32> {
         // mautrix omits zero, meaning no limit.
         self.and_then(|f| f.max_text_length).filter(|max| *max > 0)
@@ -434,6 +493,28 @@ mod tests {
             "max_text_length": 65536
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn caption_limit_follows_the_file_type() {
+        let f: RoomFeatures = serde_json::from_value(json!({ "file": {
+            "m.image": { "caption": 2, "max_caption_length": 100 },
+            "m.video": { "caption": 2, "max_caption_length": 0 },
+            "m.audio": { "caption": -1 },
+            "m.file": { "max_caption_length": 5 },
+        }}))
+        .unwrap();
+        let g = Some(&f);
+        assert_eq!(g.caption_limit("m.image"), CaptionLimit::Max(100));
+        assert_eq!(g.caption_limit("m.video"), CaptionLimit::Unlimited);
+        // The network would lose the caption.
+        assert_eq!(g.caption_limit("m.audio"), CaptionLimit::Unsupported);
+        // Without a support level the bridge may still have a fallback.
+        assert_eq!(g.caption_limit("m.file"), CaptionLimit::Max(5));
+        // Nothing is said about this type, or there is no bridge.
+        assert_eq!(g.caption_limit("m.sticker"), CaptionLimit::Unlimited);
+        let none: Option<&RoomFeatures> = None;
+        assert_eq!(none.caption_limit("m.image"), CaptionLimit::Unlimited);
     }
 
     #[test]
@@ -485,6 +566,60 @@ mod tests {
         assert!(!g.can_send_msgtype("m.sticker"));
         assert!(!g.can_send_msgtype("m.video"));
         assert_eq!(g.max_text_length(), Some(65536));
+    }
+
+    #[test]
+    fn sticker_limits() {
+        fn info(value: serde_json::Value) -> ImageInfo {
+            serde_json::from_value(value).unwrap()
+        }
+        let f: RoomFeatures = serde_json::from_value(json!({ "file": { "m.sticker": {
+            "mime_types": {"image/webp": 2, "image/png": -1},
+            "max_size": 1000, "max_width": 512, "max_height": 256,
+        }}}))
+        .unwrap();
+        let g = Some(&f);
+        let check = |value| g.check_sticker(Some(&info(value)));
+        let ok = (FileCheck::Ok, MediaCheck::Ok);
+
+        assert_eq!(
+            check(json!({"mimetype": "image/webp", "size": 1000, "w": 512, "h": 256})),
+            ok
+        );
+        assert_eq!(
+            check(json!({"mimetype": "image/png"})).0,
+            FileCheck::Unsupported
+        );
+        let too_large = FileCheck::TooLarge { max_size: 1000 };
+        assert_eq!(
+            check(json!({"mimetype": "image/webp", "size": 1001})).0,
+            too_large
+        );
+        // The size counts even if the type isn't given.
+        assert_eq!(check(json!({"size": 1001})).0, too_large);
+        let too_big = MediaCheck::TooBig {
+            max_width: Some(512),
+            max_height: Some(256),
+        };
+        assert_eq!(check(json!({"w": 513})).1, too_big);
+        assert_eq!(check(json!({"h": 257})).1, too_big);
+
+        // What the pack doesn't say passes.
+        assert_eq!(check(json!({})), ok);
+        assert_eq!(check(json!({"mimetype": ""})), ok);
+        assert_eq!(g.check_sticker(None), ok);
+
+        // A network without any usable sticker type takes none.
+        let whatsapp = whatsapp();
+        assert_eq!(
+            Some(&whatsapp).check_sticker(None).0,
+            FileCheck::Unsupported
+        );
+        let none: Option<&RoomFeatures> = None;
+        assert_eq!(
+            none.check_sticker(Some(&info(json!({"size": 1_000_000})))),
+            ok
+        );
     }
 
     #[test]
@@ -708,6 +843,18 @@ mod tests {
         let none: Option<&RoomFeatures> = None;
         assert!(none.can_send_state("m.room.name"));
         assert!(none.can_member_action("kick"));
+    }
+
+    #[test]
+    fn custom_emoji_are_formatting() {
+        let emoji = r#"a <img data-mx-emoticon src="mxc://example.org/a" alt=":a:">"#;
+        assert_eq!(html_formatting(emoji), BTreeSet::from(["custom_emoji"]));
+        // Other images are not.
+        assert!(html_formatting(r#"<img src="mxc://example.org/a">"#).is_empty());
+
+        let f: RoomFeatures =
+            serde_json::from_value(json!({ "formatting": { "bold": 2 } })).unwrap();
+        assert_eq!(Some(&f).unsupported_formatting(emoji), ["custom_emoji"]);
     }
 
     #[test]

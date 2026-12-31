@@ -249,6 +249,46 @@ brings Decks' `table-height-sweep-tall-slide` heights to `342.00`, `365.25`,
 `411.00`, `456.75`, `501.75` and `547.50 pt` (`22.82 pt` a row), within
 `3.4 pt` of CI's LibreOffice `lo-1.png` sums across 24 rows.
 
+The fixture stayed amber on Tier A after that (#3403, SSIM `0.748`). Measured
+in the `render-lab-decks-2` artifact of CI run 52048798982, LibreOffice
+24.2.7.2, `1281 × 960 px` (0.75 pt a pixel); "after" is a local Tier A
+capture compared with the same `lo-1.png` (SSIM `0.920`):
+
+| | LibreOffice | Decks before | Decks after |
+|---|---|---|---|
+| T24 top and bottom rules (px) | 48 and 782.5 | 48.5 and 778.5 | 48.5 and 782.5 |
+| Row pitch | 30.60 px (22.96 pt) | 30.42 px (22.81 pt) | 30.58 px (22.94 pt) |
+| T15 r1 and r15 baselines (px) | 69 and 498 | 70 and 496 | 70 and 498 |
+| T24 r24 baseline (px) | 773 | 770 | 773 |
+| Table left and right rules, T15 (px) | 46.5 and 233.5 | the same | the same |
+
+The cause was the line: Impress sets 14 pt Arial `21 px` (15.75 pt) apart at
+96 DPI where the font's own line is `20.86 px`. `table-cell-line-pitch-arial`
+shows the same 21 px between wrapped lines, and 28 pt Carlito in
+`table-text-panel` stands 46 px apart (font: 45.6). When Decks works out how
+tall a row grows, it now rounds a cell's line up to the next 96 DPI pixel
+if that adds at most half a pixel (`cell_line` in
+`decks/src/text_render.rs`). It does not round down: 18 pt Carlito (29.3 px)
+in `table-numeric-cells` is at least as tall in Impress. This is a fit to
+these measurements, not a rule read from LibreOffice.
+
+Lines are still drawn at the font's own pitch. Drawing them at the rounded
+pitch too moved text about 1 px inside rows that the file already makes tall
+enough, and the render-real verdict for the HR-to-Pay module deck fell from
+green to amber on one line.
+
+One difference remains. Rules between rows are 1 px black in both, but
+LibreOffice draws each table's outer edges light grey (grey level 188) where
+Decks draws them black, as the style states. LibreOffice also draws the 14th
+and 19th rules 2 px thick on the tall slide. Neither is changed.
+
+Tier B is still not captured for the tall slide, for two reasons (#3403).
+The on-screen template is clipped at a fractional canvas origin, so its 1 px
+rules come out two grey rows and the page is not found (mean diff 7.32, limit
+6.0). Starting the clip on a whole pixel finds it, but Tier B is then red:
+the editor canvas always draws a 16:9 frame, which distorts this 960×720 pt
+(4:3) page. The editor's slide frame has to follow the page's aspect first.
+
 After `#3473` kept uniformly grown rows at their natural heights, Decks' own
 Tier A render (`1280 × 720`, 0.75 pt a pixel) of `table-height-sweep` draws
 T13 to T18 at `296.25`, `319.50`, `342.00`, `365.25`, `387.75` and `411.00` pt

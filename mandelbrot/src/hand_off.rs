@@ -24,11 +24,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use gtk::glib;
 use matrix_sdk::RoomState;
+use ruma::{OwnedUserId, UserId};
 use secular::normalized_lower_lay_string;
 use suite_common_core::mail::MailDraft;
 
-use crate::{session::RoomCategory, utils::LoadingState};
+use crate::{
+    session::RoomCategory,
+    utils::{LoadingState, matrix::MatrixIdUri},
+};
 
 /// Lifafa's application id: its bus name on the session bus.
 pub(crate) const LIFAFA: &str = "org.tunaos.lifafa";
@@ -47,6 +52,24 @@ pub(crate) fn draft_from_message(text: &str) -> MailDraft {
         body: text.to_owned(),
         ..MailDraft::default()
     }
+}
+
+/// The `lifafa:new-event` URI that "Schedule Meeting" opens Lifafa's event
+/// editor with: the room's name as the title, its link, and the names of the
+/// members as the description, one per line, if the person asked for them.
+pub(crate) fn new_event_uri(title: &str, link: &str, member_names: &[String]) -> String {
+    // Everything but the unreserved characters of RFC 3986 is encoded.
+    let encode = |value: &str| glib::Uri::escape_string(value, None, false);
+    let mut uri = format!(
+        "lifafa:new-event?title={}&link={}",
+        encode(title),
+        encode(link)
+    );
+    if !member_names.is_empty() {
+        uri.push_str("&description=");
+        uri.push_str(&encode(&member_names.join("\n")));
+    }
+    uri
 }
 
 /// Why a `target` could not be understood.
@@ -128,6 +151,42 @@ impl StartCallView {
             Some((RoomState::Joined, false)) => Self::Call,
             Some(_) => Self::Room,
         }
+    }
+}
+
+/// Where an incoming [`MatrixIdUri`] from an external hand-off (`open-room`)
+/// should go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MatrixIdRoute<R> {
+    /// Select an existing direct chat with the user.
+    SelectRoom(R),
+    /// Show the user's profile dialog, whose direct-chat button lets the
+    /// person confirm creating a chat.
+    ShowProfile(OwnedUserId),
+    /// Show a non-user URI through `show_matrix_uri`.
+    ShowUri(MatrixIdUri),
+}
+
+/// Decide how an incoming [`MatrixIdUri`] from `SessionIntent::ShowMatrixId`
+/// should be handled.
+///
+/// Only `MatrixIdUri::User` consults `direct_chat`; if the account already has
+/// a direct chat with that user, it is selected, otherwise their profile
+/// dialog is shown so nothing is created without a click. Room and event URIs
+/// keep going to `show_matrix_uri` without looking up a direct chat.
+pub(crate) fn route_matrix_id<R>(
+    uri: MatrixIdUri,
+    direct_chat: impl FnOnce(&UserId) -> Option<R>,
+) -> MatrixIdRoute<R> {
+    match uri {
+        MatrixIdUri::User(user_id) => {
+            if let Some(room) = direct_chat(&user_id) {
+                MatrixIdRoute::SelectRoom(room)
+            } else {
+                MatrixIdRoute::ShowProfile(user_id)
+            }
+        }
+        other => MatrixIdRoute::ShowUri(other),
     }
 }
 
@@ -360,6 +419,35 @@ mod tests {
     }
 
     #[test]
+    fn a_new_event_has_the_name_and_link_of_the_room_and_no_members() {
+        assert_eq!(
+            new_event_uri("Suite", "https://matrix.to/#/#suite:example.org", &[]),
+            "lifafa:new-event?title=Suite\
+             &link=https%3A%2F%2Fmatrix.to%2F%23%2F%23suite%3Aexample.org"
+        );
+    }
+
+    #[test]
+    fn a_new_event_names_the_members_given_one_per_line() {
+        let names = ["Ada".to_owned(), "Grace Hopper".to_owned()];
+        assert_eq!(
+            new_event_uri("Suite", "matrix:r/a:b.org", &names),
+            "lifafa:new-event?title=Suite&link=matrix%3Ar%2Fa%3Ab.org\
+             &description=Ada%0AGrace%20Hopper"
+        );
+    }
+
+    #[test]
+    fn a_new_event_cannot_be_changed_by_what_a_name_holds() {
+        let names = ["a&link=x".to_owned()];
+        assert_eq!(
+            new_event_uri("Q&A = ?# +50% Zoë", "l", &names),
+            "lifafa:new-event?title=Q%26A%20%3D%20%3F%23%20%2B50%25%20Zo%C3%AB\
+             &link=l&description=a%26link%3Dx"
+        );
+    }
+
+    #[test]
     fn a_room_id_becomes_a_roomid_uri() {
         assert_eq!(
             target_to_uri("!abc:example.org").as_deref(),
@@ -448,6 +536,72 @@ mod tests {
                 StartCallView::Room,
                 "{state:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_user_uri_with_a_direct_chat_selects_that_room() {
+        for raw in [
+            "matrix:u/ada:example.org",
+            "https://matrix.to/#/@ada:example.org",
+        ] {
+            let uri = MatrixIdUri::parse(raw).unwrap();
+            let mut looked_up = None;
+            let route = route_matrix_id(uri, |user_id| {
+                looked_up = Some(user_id.to_owned());
+                Some("!dm:example.org")
+            });
+            assert_eq!(
+                looked_up.as_deref().map(UserId::as_str),
+                Some("@ada:example.org"),
+                "{raw}"
+            );
+            assert_eq!(route, MatrixIdRoute::SelectRoom("!dm:example.org"), "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_user_uri_without_a_direct_chat_shows_the_profile() {
+        for raw in [
+            "matrix:u/ada:example.org",
+            "https://matrix.to/#/@ada:example.org",
+        ] {
+            let uri = MatrixIdUri::parse(raw).unwrap();
+            let mut looked_up = None;
+            let route = route_matrix_id(uri, |user_id| {
+                looked_up = Some(user_id.to_owned());
+                None::<&str>
+            });
+            assert_eq!(
+                looked_up.as_deref().map(UserId::as_str),
+                Some("@ada:example.org"),
+                "{raw}"
+            );
+            assert_eq!(
+                route,
+                MatrixIdRoute::ShowProfile(UserId::parse("@ada:example.org").unwrap()),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_room_or_event_uri_keeps_using_show_uri_without_looking_up_a_direct_chat() {
+        for raw in [
+            "matrix:r/room:example.org",
+            "matrix:roomid/room:example.org",
+            "matrix:roomid/room:example.org/e/event:example.org",
+            "https://matrix.to/#/!room:example.org/$event:example.org",
+        ] {
+            let uri = MatrixIdUri::parse(raw).unwrap();
+            let expected = uri.clone();
+            let mut looked_up = false;
+            let route = route_matrix_id(uri, |_| {
+                looked_up = true;
+                Some("!dm:example.org")
+            });
+            assert!(!looked_up, "{raw}");
+            assert_eq!(route, MatrixIdRoute::ShowUri(expected), "{raw}");
         }
     }
 

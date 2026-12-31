@@ -347,8 +347,9 @@ def app_argv(app, doc):
 
 
 # Fixtures whose Tier A dump is split into one image per printed page
-# (GTK_OFFICE_RENDER_PAGES). Multi-sheet and scaled workbooks still keep the
-# single-image dump while Tables dumps only the first printed sheet.
+# (GTK_OFFICE_RENDER_PAGES). Tables pages every visible sheet, in workbook
+# order, as LibreOffice prints them (tables/paginated-sheets). The multi-sheet
+# real documents are not yet tried paged (#2922).
 # An ODS row marked use-optimal-row-height stores the height Calc last fitted
 # (hampshire: 15.76 pt, 21 px), not the one it prints with. The loader fits
 # its one-line rows to Calc's rule (SheetModel::fit_unwrapped_rows, called
@@ -356,19 +357,29 @@ def app_argv(app, doc):
 # text and breaks after 50 rows as Calc does, not after 44; the grid fits
 # wrapped rows on open (fit_rows_to_content). Fixture:
 # tables/paginated-ods-optimal-height.
-# ukhsa is paged and in baseline-real.json. The other real Tables documents
-# stay on the single image under #2922. Tried paged, with the loader fitting
-# optimal-height rows, and both regressed their baseline-real.json Tier A
-# verdict from green to amber:
-# - hampshire: Tables writes 5 pages, Calc prints 6 (rows 1-50, 51-100,
-#   101-150, 151-200, 201-244, 245-249); paginate::pages gives 50/50/50/50/49.
-# - norfolk: the 4 pages match Calc's 4, but row heights and column widths
-#   still differ (words 0.725, 16 lost lines).
-# Each goes back once the page model matches Calc's breaks for it and a
+# ukhsa is paged and in baseline-real.json. hampshire stays on the single
+# image: tried paged with Calc's ODS refit limit
+# (tables/paginated-ods-optimal-height-long), its Tier A verdict still fell
+# from green to amber in render-real run 52430465733.
+# norfolk stays on the single image: the 4 pages match Calc's 4, but row
+# heights and column widths still differ (words 0.725, 16 lost lines). It
+# goes back once the page model matches Calc's breaks for it and a
 # render-real run shows no verdict worse than baseline-real.json. hmt and
 # insolvency also stay on the single image. schedule-of-musts needs print
 # titles and LibreOffice's fit-to-width behaviour first (#2922, comment
 # 7643028708).
+# Single-sheet real documents tried paged and left on the single image
+# (#2922). Page count matches LibreOffice's, but the Tier A verdict falls
+# from green to amber (green needs SSIM 0.75 and scale 1.0 +/- 0.10) because
+# some pages score badly once aligned. Local run, LibreOffice 26.2.7, no
+# render-real run id:
+# - all-reservoir: 5/5 pages, SSIM 0.639
+# - avian-influenza: 78/78, SSIM 0.742
+# - bics: 6/6, scale 1.276
+# - service-reservoir: 6/6, SSIM 0.580, scale 1.245
+# Page count differs: fruit-and-vegetable (16 pages against 12) and
+# supervising (2 against 42). Both are already amber in baseline-real.json,
+# so the ratchet would not report the mismatch.
 PAGED_DUMP = {
     "tables/paginated",
     "tables/paginated-columns",
@@ -376,8 +387,10 @@ PAGED_DUMP = {
     "tables/paginated-letter",
     "tables/paginated-default-col-width",
     "tables/paginated-manual-breaks",
+    "tables/paginated-sheets",
     "tables/paginated-ods-header-margin",
     "tables/paginated-ods-optimal-height",
+    "tables/paginated-ods-optimal-height-long",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
 }
 

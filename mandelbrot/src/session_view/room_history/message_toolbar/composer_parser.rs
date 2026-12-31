@@ -1,6 +1,9 @@
 use std::fmt::Write;
 
 use gtk::prelude::*;
+use mandelbrot_bridges::custom_emoji::{
+    escape_html, escape_text, insert_custom_emoji, may_contain_shortcode,
+};
 use matrix_sdk::{ComposerDraft, ComposerDraftType};
 use ruma::{
     OwnedUserId,
@@ -8,7 +11,7 @@ use ruma::{
         Mentions,
         room::message::{
             EmoteMessageEventContent, FormattedBody, MessageType,
-            RoomMessageEventContentWithoutRelation,
+            RoomMessageEventContentWithoutRelation, TextMessageEventContent,
         },
     },
 };
@@ -16,6 +19,8 @@ use ruma::{
 use super::{
     ComposerState, RelationInfo,
     composer_state::{MENTION_END_TAG, MENTION_START_TAG},
+    outgoing_content::Caption,
+    sticker_picker,
 };
 use crate::{
     components::{AtRoom, Pill, PillSource},
@@ -106,18 +111,64 @@ impl<'a> ComposerParser<'a> {
         }
     }
 
-    /// Parse the content of the message composer into the content of a message
-    /// event.
-    pub(super) async fn into_message_event_content(
+    /// The body that the content of this composer would be sent with, without
+    /// the surrounding whitespace.
+    pub(super) fn into_caption_body(mut self) -> String {
+        let mut body = String::with_capacity(self.message_len());
+
+        while let Some(chunk) = self.next_chunk() {
+            match chunk {
+                ComposerChunk::Text(text) => body.push_str(&text),
+                ComposerChunk::Mention(source) => body.push_str(&Mention::name(&source)),
+            }
+        }
+
+        body.trim().to_owned()
+    }
+
+    /// Parse the content of the composer into the caption of an attachment.
+    ///
+    /// Returns `None` if there is nothing but whitespace.
+    pub(super) async fn into_caption(self, markdown_enabled: bool) -> Option<Caption> {
+        let (plain_body, formatted_body, _, mentions) = self.into_parts(markdown_enabled).await;
+        let plain_body = plain_body.trim();
+
+        if plain_body.is_empty() {
+            return None;
+        }
+
+        let mut content = TextMessageEventContent::plain(plain_body);
+        content.formatted = formatted_body.and_then(|body| {
+            let body = body.trim().to_owned();
+            if markdown_enabled {
+                FormattedBody::markdown(body)
+            } else {
+                Some(FormattedBody::html(body))
+            }
+        });
+
+        Some(Caption { content, mentions })
+    }
+
+    /// Parse the content of the composer into its plain body, the source of its
+    /// formatted body, the same text as escaped HTML and its mentions.
+    ///
+    /// The source is Markdown if markdown is enabled. Otherwise it is HTML, and
+    /// is only returned if there are mentions to format.
+    ///
+    /// The escaped HTML is only filled if markdown is disabled, for a formatted
+    /// body with custom emoji.
+    async fn into_parts(
         mut self,
         markdown_enabled: bool,
-    ) -> Option<RoomMessageEventContentWithoutRelation> {
+    ) -> (String, Option<String>, String, Mentions) {
         let message_len = self.message_len();
 
         let mut has_rich_mentions = false;
         let mut plain_body = String::with_capacity(message_len);
         // This is Markdown if markdown is enabled, otherwise it is HTML.
         let mut formatted_body = String::with_capacity(message_len);
+        let mut escaped_body = String::new();
         let mut mentions = Mentions::new();
 
         while let Some(chunk) = self.next_chunk() {
@@ -125,6 +176,9 @@ impl<'a> ComposerParser<'a> {
                 ComposerChunk::Text(text) => {
                     plain_body.push_str(&text);
                     formatted_body.push_str(&text);
+                    if !markdown_enabled {
+                        escaped_body.push_str(&escape_text(&text));
+                    }
                 }
                 ComposerChunk::Mention(source) => match Mention::from_source(&source).await {
                     Mention::Rich { name, uri, user_id } => {
@@ -134,6 +188,12 @@ impl<'a> ComposerParser<'a> {
                             let _ = write!(formatted_body, "[{name}]({uri})");
                         } else {
                             let _ = write!(formatted_body, "<a href=\"{uri}\">{name}</a>");
+                            let _ = write!(
+                                escaped_body,
+                                "<a href=\"{}\">{}</a>",
+                                escape_html(&uri),
+                                escape_html(&name)
+                            );
                         }
 
                         if let Some(user_id) = user_id {
@@ -143,6 +203,9 @@ impl<'a> ComposerParser<'a> {
                     Mention::AtRoom => {
                         plain_body.push_str(AT_ROOM);
                         formatted_body.push_str(AT_ROOM);
+                        if !markdown_enabled {
+                            escaped_body.push_str(AT_ROOM);
+                        }
 
                         mentions.room = true;
                     }
@@ -150,11 +213,31 @@ impl<'a> ComposerParser<'a> {
             }
         }
 
+        let formatted_body = (markdown_enabled || has_rich_mentions).then_some(formatted_body);
+
+        (plain_body, formatted_body, escaped_body, mentions)
+    }
+
+    /// Parse the content of the message composer into the content of a message
+    /// event, with the custom emoji of the packs offered in `room`.
+    pub(super) async fn into_message_event_content(
+        self,
+        room: &Room,
+        markdown_enabled: bool,
+    ) -> Option<RoomMessageEventContentWithoutRelation> {
+        let (mut plain_body, mut formatted_body, mut escaped_body, mentions) =
+            self.into_parts(markdown_enabled).await;
+
         // Remove the command of the emote.
         let is_emote = plain_body.starts_with("/me ");
         if is_emote {
             plain_body.replace_range(.."/me ".len(), "");
-            formatted_body.replace_range(.."/me ".len(), "");
+            if let Some(formatted_body) = &mut formatted_body {
+                formatted_body.replace_range(.."/me ".len(), "");
+            }
+            if !markdown_enabled {
+                escaped_body.replace_range(.."/me ".len(), "");
+            }
         }
 
         if plain_body.trim().is_empty() {
@@ -162,14 +245,26 @@ impl<'a> ComposerParser<'a> {
             return None;
         }
 
-        let html_body = if markdown_enabled {
-            FormattedBody::markdown(formatted_body).map(|b| b.body)
-        } else if has_rich_mentions {
-            // Already formatted with HTML.
-            Some(formatted_body)
+        let mut html_body = if markdown_enabled {
+            formatted_body
+                .and_then(FormattedBody::markdown)
+                .map(|b| b.body)
         } else {
-            None
+            // Already formatted with HTML.
+            formatted_body
         };
+
+        if may_contain_shortcode(&plain_body) {
+            let packs = sticker_picker::load_packs(room).await.emoji;
+            let source = if markdown_enabled {
+                html_body.as_deref()
+            } else {
+                Some(escaped_body.as_str())
+            };
+            if let Some(body) = insert_custom_emoji(source, &plain_body, &packs) {
+                html_body = Some(body);
+            }
+        }
 
         let mut content = if is_emote {
             MessageType::Emote(if let Some(html_body) = html_body {
@@ -297,29 +392,37 @@ enum Mention {
 }
 
 impl Mention {
-    /// Construct a `Mention` from the given pill source.
-    async fn from_source(source: &PillSource) -> Self {
+    /// The text that stands for the given pill source in a message.
+    fn name(source: &PillSource) -> String {
         if let Some(user) = source.downcast_ref::<Member>() {
-            let name = if user.has_display_name() {
+            if user.has_display_name() {
                 user.display_name()
             } else {
                 user.user_id().to_string()
-            };
+            }
+        } else if let Some(room) = source.downcast_ref::<Room>() {
+            room.aliases()
+                .alias_string()
+                .unwrap_or_else(|| room.room_id_string())
+        } else if source.is::<AtRoom>() {
+            AT_ROOM.to_owned()
+        } else {
+            unreachable!()
+        }
+    }
 
+    /// Construct a `Mention` from the given pill source.
+    async fn from_source(source: &PillSource) -> Self {
+        if let Some(user) = source.downcast_ref::<Member>() {
             Self::Rich {
-                name,
+                name: Self::name(source),
                 uri: user.matrix_to_uri().to_string(),
                 user_id: Some(user.user_id().clone()),
             }
         } else if let Some(room) = source.downcast_ref::<Room>() {
             let matrix_to_uri = room.matrix_to_uri().await;
-            let name = room
-                .aliases()
-                .alias_string()
-                .unwrap_or_else(|| room.room_id_string());
-
             Self::Rich {
-                name,
+                name: Self::name(source),
                 uri: matrix_to_uri.to_string(),
                 user_id: None,
             }

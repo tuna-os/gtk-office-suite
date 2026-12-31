@@ -99,7 +99,10 @@ pub(crate) fn timeout_schedule_duration(remaining: Duration) -> Duration {
 
 #[cfg(test)]
 pub(super) mod test_helpers {
-    use std::sync::{Arc, Mutex};
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
 
     use matrix_sdk::{
         Client, SessionMeta, SessionTokens, authentication::matrix::MatrixSession,
@@ -119,15 +122,75 @@ pub(super) mod test_helpers {
         room_id!("!room:example.org")
     }
 
+    /// What to do with the requests to send an event.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(in super::super) enum Fault {
+        /// Answer with this error status.
+        Status(u16),
+        /// Close the connection without answering, like a network failure.
+        Disconnect,
+        /// Do not answer until the fault is removed.
+        Hold,
+        /// Accept the event, then close the connection without answering.
+        LoseReply,
+        /// Like [`Fault::LoseReply`], for the next request only.
+        LoseReplyOnce,
+        /// Accept the event, then answer 504, like a reverse proxy that gave up
+        /// waiting for the server.
+        GatewayTimeout,
+    }
+
     #[derive(Clone, Default)]
     pub(in super::super) struct MockHomeserver {
+        /// The fault of the requests whose path contains the string.
+        fault: Arc<Mutex<Option<(&'static str, Fault)>>>,
+        /// The paths of all the requests to send an event, accepted or not.
+        attempts: Arc<Mutex<Vec<String>>>,
         update: Arc<Mutex<JsonValue>>,
+        /// The paths and bodies of the events that were sent.
+        sent: Arc<Mutex<Vec<(String, JsonValue)>>>,
     }
 
     impl MockHomeserver {
-        fn respond(&self, target: &str) -> (u16, JsonValue) {
+        /// The paths and bodies of the events that were sent, in order.
+        pub(in super::super) fn sent(&self) -> Vec<(String, JsonValue)> {
+            self.sent.lock().unwrap().clone()
+        }
+
+        /// Make the requests to send an event, whose path contains `path`,
+        /// fail.
+        pub(in super::super) fn set_fault(&self, path: &'static str, fault: Fault) {
+            *self.fault.lock().unwrap() = Some((path, fault));
+        }
+
+        /// Answer normally again.
+        pub(in super::super) fn remove_fault(&self) {
+            *self.fault.lock().unwrap() = None;
+        }
+
+        /// The number of requests to send an event whose path contains `path`.
+        pub(in super::super) fn attempts(&self, path: &str) -> usize {
+            let attempts = self.attempts.lock().unwrap();
+            attempts.iter().filter(|a| a.contains(path)).count()
+        }
+
+        fn fault_of(&self, target: &str) -> Option<Fault> {
+            let fault = *self.fault.lock().unwrap();
+            fault.and_then(|(path, fault)| target.contains(path).then_some(fault))
+        }
+
+        fn respond(&self, method: &str, target: &str, body: &[u8]) -> (u16, JsonValue) {
             let url = url::Url::parse(&format!("http://localhost{target}")).unwrap();
             let path = url.path();
+
+            if method == "PUT" {
+                let mut sent = self.sent.lock().unwrap();
+                sent.push((
+                    path.to_owned(),
+                    serde_json::from_slice(body).unwrap_or_default(),
+                ));
+                return (200, json!({ "event_id": format!("$sent{}", sent.len()) }));
+            }
 
             if path == "/_matrix/client/versions" {
                 return (200, json!({ "versions": ["v1.11"] }));
@@ -194,6 +257,23 @@ pub(super) mod test_helpers {
             client.sync_once(SyncSettings::default()).await.unwrap();
         }
 
+        /// Sync that our user was removed from the room.
+        pub(in super::super) async fn sync_leave(&self, client: &Client) {
+            *self.update.lock().unwrap() = json!({
+                "rooms": { "leave": { test_room_id().as_str(): {
+                    "timeline": { "events": [{
+                        "event_id": "$kick",
+                        "origin_server_ts": 3,
+                        "sender": ALICE,
+                        "type": "m.room.member",
+                        "state_key": OWN_USER,
+                        "content": { "membership": "leave" }
+                    }]}
+                }}}
+            });
+            client.sync_once(SyncSettings::default()).await.unwrap();
+        }
+
         pub(in super::super) async fn serve(self) -> String {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
@@ -201,10 +281,40 @@ pub(super) mod test_helpers {
                 while let Ok((mut stream, _)) = listener.accept().await {
                     let hs = self.clone();
                     tokio::spawn(async move {
-                        let Some(target) = read_request_target(&mut stream).await else {
+                        let Some((method, target, body)) = read_request(&mut stream).await else {
                             return;
                         };
-                        let (status, body) = hs.respond(&target);
+                        if method == "PUT" {
+                            hs.attempts.lock().unwrap().push(target.clone());
+                        }
+                        while method == "PUT" && hs.fault_of(&target) == Some(Fault::Hold) {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                        let (status, body) = match hs.fault_of(&target) {
+                            Some(Fault::Disconnect) if method == "PUT" => return,
+                            Some(fault @ (Fault::LoseReply | Fault::LoseReplyOnce))
+                                if method == "PUT" =>
+                            {
+                                if fault == Fault::LoseReplyOnce {
+                                    hs.remove_fault();
+                                }
+                                hs.respond(&method, &target, &body);
+                                return;
+                            }
+                            Some(Fault::GatewayTimeout) if method == "PUT" => {
+                                hs.respond(&method, &target, &body);
+                                (504, json!({ "errcode": "M_UNKNOWN", "error": "" }))
+                            }
+                            Some(Fault::Status(status)) if method == "PUT" => {
+                                let errcode = if status == 403 {
+                                    "M_FORBIDDEN"
+                                } else {
+                                    "M_UNKNOWN"
+                                };
+                                (status, json!({ "errcode": errcode, "error": "" }))
+                            }
+                            _ => hs.respond(&method, &target, &body),
+                        };
                         let body = body.to_string();
                         let response = format!(
                             "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\n\
@@ -220,7 +330,8 @@ pub(super) mod test_helpers {
         }
     }
 
-    async fn read_request_target(stream: &mut TcpStream) -> Option<String> {
+    /// Read the method, target and body of a request.
+    async fn read_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
         let mut request = Vec::new();
         loop {
             let mut buf = [0; 4096];
@@ -239,7 +350,10 @@ pub(super) mod test_helpers {
                 .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok())
                 .unwrap_or(0);
             if request.len() >= head_len + 4 + body_len {
-                return head.split_whitespace().nth(1).map(ToOwned::to_owned);
+                let mut words = head.split_whitespace();
+                let method = words.next()?.to_owned();
+                let target = words.next()?.to_owned();
+                return Some((method, target, request.split_off(head_len + 4)));
             }
         }
     }

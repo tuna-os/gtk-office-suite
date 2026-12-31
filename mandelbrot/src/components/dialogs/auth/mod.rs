@@ -175,7 +175,7 @@ mod imp {
                 return Ok(());
             };
 
-            let result = match cross_signing_reset_handle.auth_type().clone() {
+            let completed = match cross_signing_reset_handle.auth_type().clone() {
                 CrossSigningResetAuthType::Uiaa(info) => {
                     let cross_signing_reset_handle = Arc::new(cross_signing_reset_handle);
 
@@ -202,7 +202,7 @@ mod imp {
 
             self.close();
 
-            result
+            cross_signing_reset_outcome(completed?)
         }
 
         /// Await the given tokio task, handling if it is aborted.
@@ -539,6 +539,19 @@ impl AuthDialog {
     }
 }
 
+/// The outcome of a cross-signing reset, given whether our call completed it.
+///
+/// It did not if the reset was cancelled or a concurrent call completed it. No
+/// new identity was uploaded then, so the caller must not go on to reset the
+/// key backup or the recovery.
+fn cross_signing_reset_outcome(completed: bool) -> Result<(), AuthError> {
+    if completed {
+        Ok(())
+    } else {
+        Err(AuthError::UserCancelled)
+    }
+}
+
 /// Data about the current authentication state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AuthState {
@@ -640,5 +653,19 @@ where
             Ok(_) => None,
             Err(error) => error.uiaa_info(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cross_signing_reset_succeeds_only_if_our_call_completed_it() {
+        assert!(cross_signing_reset_outcome(true).is_ok());
+        assert!(matches!(
+            cross_signing_reset_outcome(false),
+            Err(AuthError::UserCancelled)
+        ));
     }
 }

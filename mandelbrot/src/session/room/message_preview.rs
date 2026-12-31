@@ -232,7 +232,7 @@ fn one_line(text: &str) -> String {
 
 /// Whether to remove the quote of another message, for a message with the
 /// given relation.
-fn reply_fallback<C>(relation: Option<&Relation<C>>) -> RemoveReplyFallback {
+pub(super) fn reply_fallback<C>(relation: Option<&Relation<C>>) -> RemoveReplyFallback {
     let is_reply = match relation {
         Some(Relation::Reply(_)) => true,
         // Otherwise the `in_reply_to` of a thread is only there for clients
@@ -249,7 +249,7 @@ fn reply_fallback<C>(relation: Option<&Relation<C>>) -> RemoveReplyFallback {
 }
 
 /// Whether the message hides a part of its text.
-fn has_spoiler(msgtype: &MessageType) -> bool {
+pub(super) fn has_spoiler(msgtype: &MessageType) -> bool {
     let formatted = match msgtype {
         MessageType::Emote(content) => content.formatted.as_ref(),
         MessageType::Notice(content) => content.formatted.as_ref(),
@@ -263,8 +263,9 @@ fn has_spoiler(msgtype: &MessageType) -> bool {
 }
 
 /// Whether the HTML hides a part of its text.
-fn html_has_spoiler(html: &str) -> bool {
-    html.contains("data-mx-spoiler")
+pub(super) fn html_has_spoiler(html: &str) -> bool {
+    // The names of HTML attributes are not case-sensitive.
+    html.to_ascii_lowercase().contains("data-mx-spoiler")
 }
 
 /// The line for a poll with the given question.
@@ -506,7 +507,6 @@ mod tests {
         ));
         let remote_invite = LatestEventValue::RemoteInvite {
             event_id: None,
-            timestamp: MilliSecondsSinceUnixEpoch(1u32.into()),
             inviter: None,
         };
         let content = json!({ "msgtype": "m.text", "body": "hi" });

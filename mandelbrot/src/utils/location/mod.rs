@@ -1,5 +1,7 @@
 //! Location API.
 
+use std::pin::Pin;
+
 use futures_util::Stream;
 use geo_uri::GeoUri;
 
@@ -16,6 +18,12 @@ cfg_if::cfg_if! {
     }
 }
 
+/// A stream of location updates, which owns the resources that it needs.
+///
+/// It must be dropped with a tokio runtime entered, for example by wrapping it
+/// in a `TokioDrop`.
+pub(crate) type LocationStream = Pin<Box<dyn Stream<Item = GeoUri>>>;
+
 /// Trait implemented by location backends.
 pub(crate) trait LocationExt {
     /// Whether the location API is available.
@@ -25,7 +33,7 @@ pub(crate) trait LocationExt {
     async fn init(&self) -> Result<(), LocationError>;
 
     /// Listen to a stream of location updates.
-    async fn updates_stream(&self) -> Result<impl Stream<Item = GeoUri> + '_, LocationError>;
+    async fn into_updates_stream(self) -> Result<LocationStream, LocationError>;
 }
 
 /// The fallback location API, used on platforms where it is unimplemented.
@@ -48,7 +56,7 @@ mod unimplemented {
         }
 
         /// Listen to a stream of location updates.
-        async fn updates_stream(&self) -> Result<impl Stream<Item = GeoUri> + '_, LocationError> {
+        async fn into_updates_stream(self) -> Result<LocationStream, LocationError> {
             unimplemented!()
         }
     }

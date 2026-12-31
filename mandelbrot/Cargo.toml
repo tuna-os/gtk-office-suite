@@ -56,7 +56,7 @@ linkify = "0.11"
 mime = "0.3"
 mime_guess = "2"
 pulldown-cmark = "0.13"
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 quick_cache = "0.7"
 rand = "0.10"
 regex = "1"
@@ -121,13 +121,15 @@ path = "bridges"
 path = "matrixrtc"
 
 [dependencies.matrix-sdk]
-version = "0.20"
+version = "0.21"
 # git = "https://github.com/matrix-org/matrix-rust-sdk.git"
 # rev = "1d7d6c943bda979b4d48e5af3e8af22dbe2434b8"
 default-features = false
 features = [
     "automatic-room-key-forwarding",
     "e2e-encryption",
+    # The message search index, kept in memory (#3262).
+    "experimental-search",
     # Olm-encrypted custom to-device events, used for MatrixRTC media keys.
     "experimental-send-custom-to-device",
     "markdown",
@@ -138,17 +140,17 @@ features = [
 ]
 
 [dependencies.matrix-sdk-base]
-version = "0.20"
+version = "0.21"
 default-features = false
 features = ["e2e-encryption"]
 
 [dependencies.matrix-sdk-store-encryption]
-version = "0.20"
+version = "0.21"
 # git = "https://github.com/matrix-org/matrix-rust-sdk.git"
 # rev = "1d7d6c943bda979b4d48e5af3e8af22dbe2434b8"
 
 [dependencies.matrix-sdk-ui]
-version = "0.20"
+version = "0.21"
 # git = "https://github.com/matrix-org/matrix-rust-sdk.git"
 # rev = "1d7d6c943bda979b4d48e5af3e8af22dbe2434b8"
 default-features = false

@@ -105,6 +105,21 @@ pub fn pages(sheet: &SheetModel) -> Vec<PageTile> {
     out
 }
 
+/// The pages a workbook prints, in order: each visible sheet's [`pages`],
+/// sheet by sheet in workbook order, as `(sheet index, page)`. A sheet
+/// `hidden` marks (by index) prints nothing, and neither does an empty one.
+pub fn workbook_pages<'a>(
+    sheets: impl IntoIterator<Item = &'a SheetModel>,
+    hidden: &[bool],
+) -> Vec<(usize, PageTile)> {
+    sheets
+        .into_iter()
+        .enumerate()
+        .filter(|&(i, _)| hidden.get(i) != Some(&true))
+        .flat_map(|(i, sheet)| pages(sheet).into_iter().map(move |tile| (i, tile)))
+        .collect()
+}
+
 /// The print title rows (`SheetModel::print_title_rows`) a page whose
 /// own rows start at `row_start` repeats above them: the titles, when
 /// they end above that row, as Calc prints them (#2922). A page that
@@ -128,6 +143,38 @@ mod tests {
         }
         s.page_setup = setup;
         s
+    }
+
+    #[test]
+    fn a_workbook_prints_its_sheets_in_order() {
+        let setup = PageSetup::default;
+        let sheets = [sheet(3, 2, setup()), sheet(200, 3, setup()), sheet(4, 2, setup())];
+        let got = workbook_pages(&sheets, &[false; 3]);
+        let order: Vec<usize> = got.iter().map(|&(s, _)| s).collect();
+        let tall = pages(&sheets[1]).len();
+        assert!(tall > 1);
+        let mut want = vec![0];
+        want.extend(std::iter::repeat_n(1, tall));
+        want.push(2);
+        assert_eq!(order, want);
+        let tiles: Vec<_> = got.iter().map(|&(_, t)| t).collect();
+        assert_eq!(tiles, sheets.iter().flat_map(pages).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_hidden_sheet_prints_no_page() {
+        let sheets = [sheet(3, 2, PageSetup::default()), sheet(3, 2, PageSetup::default()), sheet(3, 2, PageSetup::default())];
+        let order: Vec<usize> = workbook_pages(&sheets, &[false, true, false]).iter().map(|&(s, _)| s).collect();
+        assert_eq!(order, [0, 2]);
+        // A file whose visibility could not be read hides nothing.
+        assert_eq!(workbook_pages(&sheets, &[]).len(), 3);
+    }
+
+    #[test]
+    fn an_empty_sheet_prints_no_page() {
+        let sheets = [SheetModel::new("Empty", 5, 4, 0), sheet(3, 2, PageSetup::default())];
+        let order: Vec<usize> = workbook_pages(&sheets, &[false; 2]).iter().map(|&(s, _)| s).collect();
+        assert_eq!(order, [1]);
     }
 
     #[test]
