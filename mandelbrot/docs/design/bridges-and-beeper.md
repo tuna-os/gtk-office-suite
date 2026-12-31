@@ -371,10 +371,10 @@ so the affected field is not confirmed. The suspect is
 `forwarding_curve25519_key_chain: null`. matrix-sdk 0.21 accepts a missing or
 empty chain but rejects `null`, and skips the whole key. The evidence:
 
-- The truncated log, `Json(Error("i…`, is consistent with
+* The truncated log, `Json(Error("i…`, is consistent with
   `invalid type: null, expected a sequence`, though other errors also start
   with "i".
-- According to
+* According to
   [matrix-org/matrix-rust-sdk#7629](https://github.com/matrix-org/matrix-rust-sdk/issues/7629),
   mautrix-go wrote `null` for sessions that were never forwarded until
   2025-05-06, and gomuks has uploaded such keys to backups since 2024-10-27.
