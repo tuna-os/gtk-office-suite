@@ -1495,7 +1495,7 @@ def decks(img):
         + frame("page-number", 9, "<text:page-number>&lt;number&gt;</text:page-number>")
         + frame("", 11, "Text on the master")
     )
-    def save_odp(name, page, expect, master="", named="", auto=""):
+    def save_odp(name, page, expect, master="", named="", auto="", size=(25.4, 14.288)):
         """One slide holding `page`, with `named` styles in office:styles
         and `auto` beside `looks` in content.xml."""
         path = os.path.join(d, f"{name}.odp")
@@ -1512,7 +1512,7 @@ def decks(img):
                 "styles.xml",
                 # Without <office:styles>, LibreOffice skips the masters too.
                 f'<office:document-styles {ns} office:version="1.3"><office:styles>{named}</office:styles><office:automatic-styles>'
-                '<style:page-layout style:name="PM1"><style:page-layout-properties fo:page-width="25.4cm" fo:page-height="14.288cm" '
+                f'<style:page-layout style:name="PM1"><style:page-layout-properties fo:page-width="{size[0]}cm" fo:page-height="{size[1]}cm" '
                 'fo:margin-top="0cm" fo:margin-bottom="0cm" fo:margin-left="0cm" fo:margin-right="0cm"/></style:page-layout>'
                 f'{looks}</office:automatic-styles><office:master-styles>'
                 f'<style:master-page style:name="Default" style:page-layout-name="PM1" draw:style-name="dp1">{master}</style:master-page>'
@@ -1534,6 +1534,8 @@ def decks(img):
     # shape: a template in styles.xml naming a cell style per part, and
     # cells with styles of their own over it. The second has no template:
     # its row names the cells' style, as a table from a .pptx is saved.
+    # Large type, pale rules and light fills: OCR read one word of the
+    # reference with 18pt text in a grey grid, and scored a misread.
     def cell_style(name, fill, border, text="", parent="", more=""):
         parent = f' style:parent-style-name="{parent}"' if parent else ""
         fill = f'<style:graphic-properties {fill} {more}/>' if fill or more else ""
@@ -1546,8 +1548,8 @@ def decks(img):
 
     pad = 'fo:padding-left="0.25cm" fo:padding-right="0.25cm" fo:padding-top="0.13cm" fo:padding-bottom="0.13cm"'
     named = (
-        cell_style("base", solid("ffffff"), 'fo:border="1pt solid #808080"',
-                   'fo:font-family="\'Liberation Sans\'" fo:font-size="18pt" fo:color="#000000"', more=pad)
+        cell_style("base", solid("ffffff"), 'fo:border="1pt solid #c0bfbc"',
+                   'fo:font-family="\'Liberation Sans\'" fo:font-size="24pt" fo:color="#000000"', more=pad)
         + cell_style("head", solid("1a5fb4"), "", 'fo:color="#ffffff" fo:font-weight="bold"', "base")
         + cell_style("band", solid("deddda"), "", "", "base")
         + '<table:table-template table:name="lab"><table:first-row table:style-name="head"/>'
@@ -1555,15 +1557,15 @@ def decks(img):
         '<table:body table:style-name="base"/></table:table-template>'
     )
     auto = (
-        '<style:style style:name="co1" style:family="table-column"><style:table-column-properties style:column-width="9cm"/></style:style>'
-        '<style:style style:name="co2" style:family="table-column"><style:table-column-properties style:column-width="6cm"/></style:style>'
-        '<style:style style:name="ro1" style:family="table-row"><style:table-row-properties style:row-height="1.3cm"/></style:style>'
-        '<style:style style:name="ro2" style:family="table-row"><style:table-row-properties style:row-height="2cm"/></style:style>'
+        '<style:style style:name="co1" style:family="table-column"><style:table-column-properties style:column-width="12cm"/></style:style>'
+        '<style:style style:name="co2" style:family="table-column"><style:table-column-properties style:column-width="8cm"/></style:style>'
+        '<style:style style:name="ro1" style:family="table-row"><style:table-row-properties style:row-height="1.7cm"/></style:style>'
+        '<style:style style:name="ro2" style:family="table-row"><style:table-row-properties style:row-height="2.7cm"/></style:style>'
         '<style:style style:name="Pr" style:family="paragraph"><style:paragraph-properties fo:text-align="end"/></style:style>'
         + cell_style("ce1", 'draw:fill-color="#f9f06b"', "")
-        + cell_style("ce2", "", 'fo:border="1pt solid #808080" fo:border-bottom="3pt solid #c01c28"', more='draw:textarea-vertical-align="middle"')
-        + cell_style("ce3", solid("33d17a"), 'fo:border="none"',
-                     'fo:font-family="\'Liberation Sans\'" fo:font-size="20pt"',
+        + cell_style("ce2", "", 'fo:border="1pt solid #c0bfbc" fo:border-bottom="3pt solid #c01c28"', more='draw:textarea-vertical-align="middle"')
+        + cell_style("ce3", solid("8ff0a4"), 'fo:border="none"',
+                     'fo:font-family="\'Liberation Sans\'" fo:font-size="24pt"',
                      more='fo:padding-left="1cm" fo:padding-right="0.2cm" fo:padding-top="0.2cm" fo:padding-bottom="0.2cm" '
                      'draw:textarea-vertical-align="bottom"')
     )
@@ -1573,13 +1575,13 @@ def decks(img):
 
     def table(y, height, attrs, columns, rows):
         return (
-            f'<draw:frame draw:style-name="gr1" draw:layer="layout" svg:x="2cm" svg:y="{y}cm" svg:width="21cm" svg:height="{height}cm">'
+            f'<draw:frame draw:style-name="gr1" draw:layer="layout" svg:x="2.6cm" svg:y="{y}cm" svg:width="28cm" svg:height="{height}cm">'
             f"<table:table{attrs}>{columns}{rows}</table:table></draw:frame>"
         )
 
     right = ' text:style-name="Pr"'
     templated = table(
-        1, 5.9, ' table:template-name="lab" table:use-first-row-styles="true" table:use-banding-rows-styles="true"',
+        1.3, 7.8, ' table:template-name="lab" table:use-first-row-styles="true" table:use-banding-rows-styles="true"',
         '<table:table-column table:style-name="co1"/><table:table-column table:style-name="co2" table:number-columns-repeated="2"/>',
         '<table:table-row table:style-name="ro1">' + tc("Region") + tc("Planned", para=right) + tc("Actual", para=right) + "</table:table-row>"
         '<table:table-row table:style-name="ro1">' + tc("North") + tc("120", para=right) + tc("135", ' table:style-name="ce1"', right) + "</table:table-row>"
@@ -1588,7 +1590,7 @@ def decks(img):
         + "<table:covered-table-cell/>" + tc("223", ' table:style-name="ce2"', right) + "</table:table-row>",
     )
     plain_table = table(
-        9, 3, "",
+        12, 4, "",
         '<table:table-column table:style-name="co1"/><table:table-column table:style-name="co2"/><table:table-column table:style-name="co2"/>',
         '<table:table-row table:style-name="ro2" table:default-cell-style-name="ce3">' + tc("Low left") + tc("Second") + tc("Third") + "</table:table-row>",
     )
@@ -1596,4 +1598,4 @@ def decks(img):
              "Two tables. The upper has a blue header row in white bold text, a grey and a white band, one yellow cell, "
              "numbers aligned right, and a last row whose first cell spans two columns over a thick red line. "
              "The lower is one green row, its text at the bottom of each cell",
-             named=named, auto=auto)
+             named=named, auto=auto, size=(33.867, 19.05))
