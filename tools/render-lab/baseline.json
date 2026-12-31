@@ -95,6 +95,10 @@
     "B": "green",
     "C": "green"
   },
+  "decks/line-break-punctuation": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/line-spacing": {
     "A": "green",
     "B": "green",

@@ -1284,6 +1284,33 @@ mod tests {
             .collect()
     }
 
+    /// Lines break inside words where Impress breaks them, measured on the
+    /// render-lab fixture `decks/line-break-punctuation`'s text: after a
+    /// hyphen before a digit, never at a slash past the first word, never
+    /// between a full stop and a number. A word too long for its line still
+    /// fills it, the slash that fits included.
+    #[test]
+    fn lines_break_inside_words_where_impress_breaks_them() {
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let mono = |t: &str| vec![Run { text: t.into(), style: RunStyle { font_size_hp: Some(24), font_family: Some("monospace".into()), ..Default::default() } }];
+        let place = |t: &str, w: f64| place(&ctx(), t, &mono(t), &body, (0.0, 0.0, w, 400.0), 1.0, &desc()).remove(0);
+        let em = f64::from(place("0000000000", 4000.0).layout.line_readonly(0).unwrap().extents().1.width()) / f64::from(pango::SCALE) / 10.0;
+        for (text, chars, want) in [
+            ("in 2018-2019", 9.6, vec!["in 2018-", "2019"]),
+            ("zzz COVID-19", 11.6, vec!["zzz COVID-", "19"]),
+            ("zzz abcd/efgh", 10.6, vec!["zzz ", "abcd/efgh"]),
+            ("abcd/efgh zzz", 6.6, vec!["abcd/", "efgh ", "zzz"]),
+            ("zzz abcd /efgh", 11.6, vec!["zzz abcd ", "/efgh"]),
+            ("zzz No.5678", 8.6, vec!["zzz ", "No.5678"]),
+            ("zzz abcd/efgh/ijkl", 10.6, vec!["zzz ", "abcd/efgh/", "ijkl"]),
+            ("zzz abcd/efgh/ijkl", 9.6, vec!["zzz ", "abcd/efgh", "/ijkl"]),
+        ] {
+            let placed = place(text, chars * em);
+            assert_eq!(placed.layout.text().as_str(), text, "the bytes stay where they were");
+            assert_eq!(lines_of(&placed), want, "{text:?} in {chars} characters");
+        }
+    }
+
     /// A linked run breaks nowhere inside, as Impress lays out its link
     /// field: a URL that doesn't fit after "See" starts the next line
     /// whole, rather than breaking at its first hyphen or slash.

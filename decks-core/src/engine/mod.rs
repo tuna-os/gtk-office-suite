@@ -16,6 +16,7 @@
 //! - `placeholders.rs` — layout/master geometry a slide placeholder inherits
 //! - `shape.rs` — preset shapes: geometry kind, fill and outline
 //! - `table.rs` — tables: grid, cells and the default table style
+//! - `line_breaks.rs` — where Impress breaks lines and Pango would not
 //! - `text_body.rs` — paragraph styles, anchor and insets of a text box
 //! - `text_xml.rs` — the pptx text styles a paragraph inherits
 //! - `theme.rs` — deck themes and colour references (DCK-006)
@@ -23,6 +24,7 @@
 //!   precedence resolver (DCK-006)
 
 mod diagram;
+pub mod line_breaks;
 mod model;
 mod notes;
 mod parse;
