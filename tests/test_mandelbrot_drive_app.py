@@ -530,5 +530,63 @@ class LauncherEntryAppLog(unittest.TestCase):
                 self.assertIn("FAIL app-log-clean", output)
 
 
+class RingLifetimeTest(unittest.TestCase):
+    """Case b of the dock icon e2e: a ring that nobody reacts to.
+
+    Two CI runs failed because the runner's wall clock was set back during the
+    ring, although the app rang for the whole 10 s.
+    """
+
+    def ring(self, on, off):
+        """The results for signals at (wall clock, monotonic) ms after the ring."""
+        signals = "".join(
+            json.dumps(
+                {
+                    "seq": seq,
+                    "time": 1_798_700_000_000 + wall,
+                    "monotonic": 50_000 + mono,
+                    "urgent": urgent,
+                }
+            )
+            + "\n"
+            for seq, (wall, mono), urgent in ((6, on, True), (7, off, False))
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory, "launcher-entry.jsonl")
+            path.write_text(signals)
+            script = r'''result() { echo "$1 $2"; }; SIGNALS=$1 MENTION=mention
+                eval "$(sed -n '/^wait_signal() {/,/^# --- what other/p' "$2")"
+                last_signal() { echo 5; }
+                monotonic_ms() { echo 50000; }
+                date() { echo 1798700000000; }
+                send_ring() { :; }
+                eval "$(sed -n '/^# --- b\. /,/^# --- c, d\. /p' "$2")"'''
+            return subprocess.run(
+                ["bash", "-uc", script, "test", path, LAUNCHER_E2E],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.splitlines()
+
+    def test_a_clock_that_is_set_during_the_ring_does_not_matter(self):
+        for name, on, off in (
+            ("steady", (42, 42), (10_001, 10_001)),
+            ("set back 554 ms", (-511, 43), (9_488, 10_042)),
+            ("set forward 500 ms", (540, 40), (10_001, 9_501)),
+        ):
+            with self.subTest(name):
+                self.assertEqual(
+                    self.ring(on, off), ["PASS short-ring-urgent", "PASS timeout-clears-urgent"]
+                )
+
+    def test_a_ring_that_ends_early_still_fails(self):
+        for elapsed in (300, 5_000, 8_900):
+            with self.subTest(elapsed=elapsed):
+                self.assertEqual(
+                    self.ring((42, 42), (elapsed, elapsed)),
+                    ["PASS short-ring-urgent", "FAIL timeout-clears-urgent"],
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
