@@ -29,5 +29,13 @@ features = ["e2e-encryption", "markdown", "sqlite"]
 version = "0.21"
 default-features = false
 
+[features]
+# Tests that need a homeserver: see tests/live.rs.
+live-tests = []
+
+[[test]]
+name = "live"
+required-features = ["live-tests"]
+
 [dev-dependencies]
 tempfile = "3"

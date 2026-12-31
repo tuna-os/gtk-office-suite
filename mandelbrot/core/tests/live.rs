@@ -1,8 +1,8 @@
-//! Against a real, throwaway homeserver. Ignored unless asked for:
+//! Against a real, throwaway homeserver. Only built when asked for:
 //!
 //! ```sh
 //! MB_TEST_HOMESERVER=http://127.0.0.1:8008 MB_TEST_USER=wren MB_TEST_PASSWORD=... \
-//!     cargo test --test live -- --ignored
+//!     cargo test -p mandelbrot-core --features live-tests
 //! ```
 //!
 //! The account needs to be in at least one room.
@@ -40,7 +40,6 @@ fn until<T>(events: &Receiver<Event>, mut want: impl FnMut(Event) -> Option<T>) 
 }
 
 #[test]
-#[ignore = "needs a homeserver"]
 fn login_read_send_restore_logout() {
     let var = |name: &str| env::var(name).unwrap_or_else(|_| panic!("set {name}"));
     let dir = tempfile::tempdir().unwrap();
