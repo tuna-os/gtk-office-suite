@@ -194,7 +194,7 @@ mod imp {
         grouping_model: OnceCell<GroupingListModel>,
         scroll_timeout: RefCell<Option<glib::SourceId>>,
         read_timeout: RefCell<Option<glib::SourceId>>,
-        room_handler: RefCell<Option<glib::SignalHandlerId>>,
+        room_handlers: RefCell<Vec<glib::SignalHandlerId>>,
         /// The signal of the live locations that we share.
         live_location_handlers: RefCell<Option<(LiveLocationManager, [glib::SignalHandlerId; 2])>>,
         permissions_handlers: RefCell<Vec<glib::SignalHandlerId>>,
@@ -631,7 +631,7 @@ mod imp {
             }
 
             if let Some(room) = self.room() {
-                if let Some(handler) = self.room_handler.take() {
+                for handler in self.room_handlers.take() {
                     room.disconnect(handler);
                 }
 
@@ -758,10 +758,30 @@ mod imp {
                     self,
                     move |_| {
                         imp.update_invite_action();
+                        imp.update_call_ui();
+                    }
+                ));
+                // Whether a call would reach anyone follows the room's bridge.
+                let is_bridged_handler = room.connect_is_bridged_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_call_ui();
+                    }
+                ));
+                let direct_member_handler = room.connect_direct_member_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_call_ui();
                     }
                 ));
 
-                self.room_handler.replace(Some(is_direct_handler));
+                self.room_handlers.replace(vec![
+                    is_direct_handler,
+                    is_bridged_handler,
+                    direct_member_handler,
+                ]);
 
                 if let Some(session) = room.session() {
                     let call_manager = session.call_manager();
@@ -941,10 +961,13 @@ mod imp {
 
             let call_manager = session.call_manager();
             // Show the call button whenever there is a call to join, or the user
-            // is allowed to start one — otherwise there is no way to begin a call.
+            // is allowed to start one that someone would hear — otherwise there
+            // is no way to begin a call.
             let can_call = room.is_call()
                 || call_manager.is_call_active(room.room_id())
-                || (room.is_joined() && room.permissions().can_start_call());
+                || (room.is_joined()
+                    && room.permissions().can_start_call()
+                    && room.call_reaches_anyone());
             self.call_button.set_visible(can_call);
             self.call_bar
                 .set_state(call_manager.get_or_create_call_state(room.room_id()));

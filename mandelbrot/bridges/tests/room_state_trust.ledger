@@ -45,6 +45,7 @@ bridge-user  session/room/mod.rs  direct_user_id  .bridge.borrow()  # the named 
 # bridge the user never gave an address for. A wrong one costs the user an
 # action in that room until the state changes; it reaches no other room.
 
+own-send  session/room/mod.rs  call_reaches_anyone  .is_bridged()  # whether a call is offered there; joining an active one is not affected
 own-send  session/room/timeline/event/mod.rs  bridge_allows_edit  bridge_features()  # whether the network still takes an edit of our message
 own-send  session_view/room_history/event_actions/group.rs  add_message_like_actions  bridge_features()  # Remove on our own message; removing others' follows the power levels alone
 own-send  session_view/room_history/event_actions/group.rs  add_message_actions  bridge_features()  # Edit on our own message

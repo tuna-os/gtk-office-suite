@@ -344,6 +344,11 @@ impl BridgesPage {
 
     /// Add the action rows of `bridge` to its expander row.
     fn add_action_rows(&self, row: &adw::ExpanderRow, manager: &BridgeManager, bridge: &Bridge) {
+        // Nothing can be done with a bridge whose bot is not known.
+        if bridge.is_placeholder() {
+            return;
+        }
+
         // Add an account.
         let add_row = adw::ButtonRow::builder()
             .title(gettext("Add Account"))

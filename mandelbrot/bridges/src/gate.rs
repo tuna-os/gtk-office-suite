@@ -12,6 +12,15 @@ use ruma::events::room::ImageInfo;
 
 use crate::room::RoomFeatures;
 
+/// Whether a `MatrixRTC` call in a room would reach anyone. The people a bridge
+/// stands in for never hear one. Only a bridged group on a server other than
+/// Beeper's may have Matrix users besides them.
+///
+/// `direct` is whether the room is a one-to-one chat.
+pub fn call_reaches_anyone(bridged: bool, direct: bool, beeper_account: bool) -> bool {
+    !bridged || !(direct || beeper_account)
+}
+
 /// The result of checking a file against the room's limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileCheck {
@@ -493,6 +502,19 @@ mod tests {
             "max_text_length": 65536
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn calls_reach_nobody_on_a_bridged_network() {
+        // Not bridged: a call reaches whoever is in the room.
+        assert!(call_reaches_anyone(false, true, true));
+        assert!(call_reaches_anyone(false, false, false));
+        // A bridged chat with one person, and every bridged chat of a Beeper
+        // account.
+        assert!(!call_reaches_anyone(true, true, false));
+        assert!(!call_reaches_anyone(true, false, true));
+        // A bridged group elsewhere may have Matrix users.
+        assert!(call_reaches_anyone(true, false, false));
     }
 
     #[test]
