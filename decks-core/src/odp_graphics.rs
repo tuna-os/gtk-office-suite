@@ -43,11 +43,12 @@ pub(crate) fn color(v: &str) -> Option<Color> {
     Some(Color(p(0)?, p(2)?, p(4)?))
 }
 
-/// The deck's gradients in first-use order (slides, then masters): the
+/// The deck's gradients in first-use order (slides, then masters
+/// and their layouts): the
 /// `draw:gradient`s styles.xml declares, named `decksGradient<n>`.
 pub(crate) fn deck_gradients(deck: &Deck) -> Vec<LinearGradient> {
     let mut out: Vec<LinearGradient> = Vec::new();
-    let objects = deck.slides.iter().flat_map(|s| &s.objects).chain(deck.masters.iter().flat_map(|m| &m.shapes));
+    let objects = deck.slides.iter().flat_map(|s| &s.objects).chain(deck.masters.iter().flat_map(|m| m.shapes.iter().chain(m.layouts.iter().flat_map(|l| &l.shapes))));
     for o in objects {
         if let SlideObject::Shape { style: ShapeStyle { gradient: Some(g), .. }, .. } = o {
             if !out.contains(g) {

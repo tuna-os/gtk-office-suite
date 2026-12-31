@@ -80,12 +80,16 @@ it. **Done** returns to the slides.
 
 ## Themes
 
-*New From Template: a theme chooser, each theme previewed.*
+*New From Template: a theme chooser, each theme previewed by its title slide.*
 
 ![The theme chooser](img/decks-templates.png)
 
-**Ctrl+Shift+N** starts a deck from a theme: Basic White, Basic Black,
-Ocean, Paper or Bold.
+**Ctrl+Shift+N** starts a deck from one of thirteen themes. Eight are the
+suite's own, in GNOME's accent colours, with an illustrated cover for title
+and section slides and quieter slides for the content: Adwaita, Midnight,
+Lagoon, Evergreen, Ember, Blossom, Orchid and Sandstone. Letters and Tables
+have the same eight, so a report, its spreadsheet and its slides can match.
+The others are Basic White, Basic Black, Ocean, Paper and Bold.
 
 ## Presenting and rehearsing
 

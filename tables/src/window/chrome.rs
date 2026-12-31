@@ -48,6 +48,7 @@ pub(super) fn assemble(
             "Merge Cells",
             "app.merge-cells",
         ),
+        ("office-theme-symbolic", "Table Style", "app.table-style"),
         (
             "office-filter-symbolic",
             "Filter by Column",

@@ -198,6 +198,7 @@ pub(super) fn register_sheet_commands(core: &Core, grid: &Grid, win_ref: &WinRef
     let controller = core.controller.clone();
     let drawing_area = grid.drawing_area.clone();
 
+    crate::table_style_ui::register_action(app, &controller, &drawing_area);
     {
         let ctl = controller.clone();
         let da = drawing_area.clone();
@@ -338,6 +339,7 @@ pub(super) fn register_labels() {
             "app.refresh-pivot-tables",
             &suite_common::i18n("Refresh Pivot Tables"),
         ),
+        ("app.table-style", &suite_common::i18n("Table Style…")),
         (
             "app.conditional-format",
             &suite_common::i18n("Conditional Formatting…"),

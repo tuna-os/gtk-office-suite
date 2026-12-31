@@ -184,12 +184,16 @@ impl PangoShaper {
         }
         // Title, Subtitle and block quotes (a heading level wins, above).
         if req.heading.is_none() {
-            size *= req.look.scale();
+            let themed = req.defaults.title_style(req.look);
+            size = themed.and_then(|t| t.font_size_hp).map_or(size * req.look.scale(), |hp| f64::from(hp) / 2.0);
+            if let Some(color) = themed.and_then(|t| t.color.as_deref()) {
+                heading_color = parse_hex(color);
+            }
             match req.look {
                 Look::Title => base.set_weight(pango::Weight::Bold),
-                Look::Subtitle => heading_color = Some((0x6666, 0x6666, 0x6666)),
+                Look::Subtitle if themed.is_none() => heading_color = Some((0x6666, 0x6666, 0x6666)),
                 Look::Quote => base.set_style(pango::Style::Italic),
-                Look::Body => {}
+                Look::Body | Look::Subtitle => {}
             }
         }
         if let Some(st) = blank {
@@ -1440,8 +1444,17 @@ impl Typeset {
         top_edge: bool,
         bottom_edge: bool,
     ) {
-        let (x, y, w, h) = rect;
+        let (x, mut y, w, mut h) = rect;
         use crate::model::BorderStyle;
+        // Where the box goes on into the next paragraph's, both end on the
+        // same whole pixel: two half-covered rows showed the paper as a
+        // hairline across the joined box.
+        let whole = |v: f64| {
+            let (_, dy) = cr.user_to_device(0.0, v);
+            cr.device_to_user(0.0, dy.round()).map_or(v, |(_, y)| y)
+        };
+        let (top, bottom) = (if top_edge { y } else { whole(y) }, if bottom_edge { y + h } else { whole(y + h) });
+        (y, h) = (top, bottom - top);
         if let Some((r, g, b)) = fill.and_then(parse_hex) {
             let _ = cr.save();
             cr.set_source_rgb(f64::from(r) / 65535.0, f64::from(g) / 65535.0, f64::from(b) / 65535.0);
@@ -2953,6 +2966,39 @@ mod tests {
         cr.set_source_rgb(1.0, 1.0, 1.0);
         cr.paint().unwrap();
         t.draw_page(&cr, 0);
+    }
+
+    /// Two paragraphs in one box are one unbroken fill at any zoom.
+    #[test]
+    fn joined_paragraph_boxes_leave_no_hairline() {
+        let mut d = Document::from_plain_text("one\ntwo");
+        let side = Some(crate::model::ParaBorder { style: crate::model::BorderStyle::Single, color: "000000".into(), width_pt: 3.0, space_pt: 4.0 });
+        for p in &mut d.paragraphs {
+            p.style.shading = Some("000000".into());
+            p.style.borders.left.clone_from(&side);
+            p.runs[0].text = " ".into();
+        }
+        let t = Typeset::new(d, LayoutOptions::default());
+        let boxes: Vec<(f64, f64, f64)> =
+            t.tree().pages[0].items.iter().filter_map(|i| match i { Item::ParaBox { x_pt, y_pt, height_pt, .. } => Some((*x_pt, *y_pt, *height_pt)), _ => None }).collect();
+        assert_eq!(boxes.len(), 2);
+        for zoom in [0.67, 1.0, 1.1, 1.33, 1.7] {
+            let mut surface = cairo::ImageSurface::create(cairo::Format::Rgb24, 400, 400).unwrap();
+            {
+                let cr = cairo::Context::new(&surface).unwrap();
+                cr.set_source_rgb(1.0, 1.0, 1.0);
+                cr.paint().unwrap();
+                cr.scale(zoom, zoom);
+                t.draw_page(&cr, 0);
+            }
+            let stride = surface.stride() as usize;
+            let data = surface.data().unwrap();
+            let x = ((boxes[0].0 + 20.0) * zoom) as usize;
+            let (from, to) = (boxes[0].1 * zoom, (boxes[1].1 + boxes[1].2) * zoom);
+            for row in from.ceil() as usize + 1..to.floor() as usize - 1 {
+                assert_eq!(data[row * stride + x * 4], 0, "row {row} at zoom {zoom}");
+            }
+        }
     }
 
     /// An underlined word ("mmmm", no descenders) drawn at 8 px per point:

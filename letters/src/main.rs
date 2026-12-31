@@ -27,6 +27,7 @@ mod review_ui;
 mod comments_ui;
 mod link_ui;
 mod toc_ui;
+mod theme_ui;
 // Live collaboration (RFC-0005 P5), feature `collab`, off by default.
 #[cfg(feature = "collab")]
 mod collab_actions;

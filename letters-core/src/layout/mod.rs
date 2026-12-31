@@ -41,6 +41,11 @@ pub struct LayoutOptions {
     /// The document's heading looks (levels 1–6), if it has its own.
     #[serde(default)]
     pub heading_styles: Vec<crate::model::RunStyle>,
+    /// The looks of the document's Title and Subtitle, in that order, if it
+    /// is in one of the suite's themes (`crate::theme`); else empty, for
+    /// the application's own.
+    #[serde(default)]
+    pub title_styles: Vec<crate::model::RunStyle>,
     /// Whether paragraph spacing adds up between paragraphs
     /// (`Document::space_adds`) rather than the larger applying.
     #[serde(default)]
@@ -55,6 +60,15 @@ impl LayoutOptions {
     /// The document's own look for heading `level`, if it has one.
     pub fn heading_style(&self, level: u8) -> Option<&crate::model::RunStyle> {
         self.heading_styles.get(usize::from(level.clamp(1, 6)) - 1)
+    }
+
+    /// The document's theme's look for its Title or Subtitle, if it has one.
+    pub fn title_style(&self, look: Look) -> Option<&crate::model::RunStyle> {
+        match look {
+            Look::Title => self.title_styles.first(),
+            Look::Subtitle => self.title_styles.get(1),
+            Look::Body | Look::Quote => None,
+        }
     }
 
     /// Size in points of heading `level`'s text.
@@ -78,6 +92,7 @@ impl LayoutOptions {
             o.font_size_pt = f64::from(hp) / 2.0;
         }
         o.heading_styles.clone_from(&doc.heading_styles);
+        o.title_styles = crate::theme::of(doc).map(|t| crate::theme::title_styles(t).to_vec()).unwrap_or_default();
         o.space_adds = doc.space_adds;
         o.justify_shrinks = doc.justify_shrinks;
         o
@@ -95,6 +110,7 @@ impl Default for LayoutOptions {
             header_distance_pt: 36.0,
             footer_distance_pt: 36.0,
             heading_styles: Vec::new(),
+            title_styles: Vec::new(),
             space_adds: false,
             justify_shrinks: false,
         }
@@ -202,6 +218,9 @@ pub fn request_key(req: &ShapeRequest<'_>) -> u64 {
     (&req.defaults.font_family, req.defaults.font_size_pt.to_bits(), req.defaults.justify_shrinks).hash(&mut h);
     if let Some(level) = req.heading {
         format!("{:?}", req.defaults.heading_style(level)).hash(&mut h);
+    }
+    if let Some(look) = req.defaults.title_style(req.look) {
+        format!("{look:?}").hash(&mut h);
     }
     h.finish()
 }
