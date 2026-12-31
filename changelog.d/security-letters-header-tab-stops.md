@@ -1,0 +1,1 @@
+- Letters: tab stops a thousandth of a point apart, or thousands of them, in a header or footer line of a file can no longer make each tab of that line take hundreds of thousands of steps to place. Past such stops the default tab grid takes over; ordinary stops are laid out as before (#2999).
