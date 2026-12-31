@@ -7177,6 +7177,61 @@ class DecksLayoutsSmoke(BaseGUITestCase):
         self.assertIsNone(self.process.poll(), "decks crashed applying a layout")
 
 
+class DecksPageFieldsSmoke(BaseGUITestCase):
+    """The inspector's Slide Number and Footer group: a switch puts the
+    slide number on the current slide and adds its frame to a master that
+    had none, typing the footer reaches the slide, Apply to All gives every
+    slide the same, and each is undone in one step."""
+
+    app_name = "decks"
+
+    def setUp(self):
+        self.isolate_snapshot("decks-page-fields-snapshot-")
+        super().setUp()
+
+    def test_number_footer_and_date_switch_on_and_reach_every_slide(self):
+        aid = "org.tunaos.decks"
+        snap = lambda: self.trigger_snapshot(aid)
+        self.gapplication_action(aid, "new-from-template")
+        self.wait_until(lambda: self.app.child(name="Paper", roleName="toggle button"), lambda b: b is not None and b.showing,
+                        description="the chooser").do_action(0)
+        self.app.child(name="Create", roleName="push button").do_action(0)
+        before = self.wait_until(snap, lambda s: s and s["slide_count"] == 2, interval=0.5, description="the theme's slides")
+        shapes = before["masters"][0]["shapes"]
+        self.app.child(name="Format", roleName="toggle button").do_action(0)
+
+        def row(name):
+            return self.wait_until(
+                lambda: self.app.findChild(lambda n: n.name == name and n.roleName == "check box" and n.showing, retry=False, requireResult=False),
+                lambda n: n is not None, description=f"the {name} switch")
+
+        row("Slide Number").do_action(0)
+        on = self.wait_until(snap, lambda s: s["slides"][0]["fields"]["show_number"], interval=0.5, description="the number switched on")
+        self.assertEqual(on["masters"][0]["shapes"], shapes + 1, "its frame is on the master")
+        self.assertFalse(on["slides"][1]["fields"]["show_number"], "only the current slide")
+
+        row("Footer").do_action(0)
+        self.wait_until(snap, lambda s: s["slides"][0]["fields"]["show_footer"], interval=0.5, description="the footer switched on")
+        entry = self.wait_until(
+            lambda: self.app.findChild(lambda n: n.roleName == "text" and n.name == "Footer Text" and n.showing, retry=False, requireResult=False),
+            lambda n: n is not None, description="the Footer Text entry")
+        entry.text = "Board review"
+        self.wait_until(snap, lambda s: s["slides"][0]["fields"]["footer"] == "Board review", interval=0.5, description="the footer's text")
+
+        row("Date").do_action(0)
+        dated = self.wait_until(snap, lambda s: s["slides"][0]["fields"]["show_date"], interval=0.5, description="the date switched on")
+        self.assertIn("Today", dated["slides"][0]["fields"]["date"], "a new date follows the calendar")
+
+        self.app.child(name="Apply to All", roleName="push button").do_action(0)
+        after = self.wait_until(snap, lambda s: s["slides"][1]["fields"] == s["slides"][0]["fields"], interval=0.5,
+                                description="the second slide to match")
+        self.assertEqual(after["masters"][0]["shapes"], shapes + 3, "one frame for each field")
+        self.gapplication_action(aid, "undo")
+        self.wait_until(snap, lambda s: s["slides"][1]["fields"] == before["slides"][1]["fields"], interval=0.5,
+                        description="one undo to take it back from the second slide")
+        self.assertIsNone(self.process.poll(), "decks crashed switching the page fields")
+
+
 def rich_odp_parts(png):
     """A two-slide odp holding what a Decks journey must keep through a save
     (decks-readiness row 11): styled runs, a filled and outlined rotated

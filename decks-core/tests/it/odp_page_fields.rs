@@ -5,7 +5,7 @@
 use std::io::Write;
 
 use decks_core::engine::SlideObject;
-use decks_core::page_fields::{on_slide, DateFormat, SlideDate, SlidePosition};
+use decks_core::page_fields::{on_slide, DateFormat, PageFields, SlideDate, SlidePosition};
 use decks_core::Deck;
 
 const NS: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0""#;
@@ -171,4 +171,35 @@ fn a_deck_without_page_fields_reads_back_with_none() {
     let path = dir.path().join("plain.odp");
     decks_core::odp::write(&Deck::new(), path.to_str().unwrap()).unwrap();
     assert_eq!(read(&path).slides[0].fields, Default::default());
+}
+
+/// Fields switched on in a deck made from a theme, whose master has no
+/// frames, read back as the same switches from either format.
+#[test]
+fn fields_switched_on_in_decks_read_back_switched_on() {
+    let dir = tempfile::tempdir().unwrap();
+    for (n, template) in decks_core::templates::templates().iter().enumerate() {
+        let (slides, masters) = decks_core::templates::deck(n).unwrap();
+        let ctl = decks_core::DecksController::new(slides, masters);
+        let ids: Vec<u64> = (0..ctl.slide_count()).filter_map(|i| ctl.slide_id_at(i)).collect();
+        let want = PageFields { show_number: true, show_footer: true, footer: "R&D".into(), show_date: true, date: SlideDate::Fixed("4 May".into()) };
+        assert!(ctl.set_page_fields(&ids, &want));
+        for ext in ["odp", "pptx"] {
+            let path = dir.path().join(format!("{n}.{ext}"));
+            let path = path.to_str().unwrap();
+            let back = if ext == "odp" {
+                decks_core::odp::write(&ctl.deck(), path).unwrap();
+                decks_core::odp::read(path).unwrap()
+            } else {
+                decks_core::engine::write_pptx(path, &ctl.deck()).unwrap();
+                decks_core::engine::read_pptx(path).unwrap()
+            };
+            for slide in &back.slides {
+                assert_eq!(decks_core::page_fields::of_slide(slide), want, "{} as {ext}", template.name);
+            }
+            if let Ok(keep) = std::env::var("KEEP_DECKS") {
+                std::fs::copy(path, format!("{keep}/{n}.{ext}")).unwrap();
+            }
+        }
+    }
 }
