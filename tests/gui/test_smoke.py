@@ -7509,6 +7509,11 @@ class DecksFormatJourneySmoke(BaseGUITestCase):
 
         pptx = os.path.join(self._dir, "talk.pptx")
         self._save_as(pptx)
+        # The one thing a pptx can't say: that lines are as high as their
+        # font, Impress's default (docs/KNOWN-GAPS.md). They come back at
+        # PowerPoint's height, and the odp saved from it keeps that.
+        for _, _, objs in edited["slides"]:
+            objs[:] = [d.replace("font_line: true", "font_line: false") for d in objs]
         self._reopened(pptx, edited)
 
         odp = os.path.join(self._dir, "again.odp")

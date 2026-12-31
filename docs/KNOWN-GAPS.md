@@ -82,6 +82,7 @@ the cells at their own size.
 | ODP flips and arrowheads | Not read from ODP: a flipped shape is drawn unflipped, a connector without its arrows | Not started |
 | ODP shapes filled with a picture or a see-through gradient, radial gradients | Drawn with one flat colour; a radial gradient is drawn as a straight one | Not started |
 | ODP custom shapes with no preset name | Impress's own shape drawn as its box | Not started |
+| Impress's line height (as high as the font), saved to pptx | A pptx can't say it: the lines come back at PowerPoint's height, up to a few points different | Not started |
 | A master's gradient or picture background, saved to pptx | Only its colour is saved; a tiled picture on a slide is stretched | Not started |
 
 ## Not gaps
