@@ -496,6 +496,7 @@ pub(crate) fn placeholder_idx(role: crate::layouts::Placeholder, nth_body: u32) 
         crate::layouts::Placeholder::Title => None,
         crate::layouts::Placeholder::Subtitle => Some(1),
         crate::layouts::Placeholder::Body => Some(nth_body + 1),
+        _ => None,
     }
 }
 

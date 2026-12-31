@@ -1,0 +1,1 @@
+- Decks: slides of an ODP deck no longer show the master's hidden prompt text ("Click to edit Master title style") or a literal `<number>` over their own content.
