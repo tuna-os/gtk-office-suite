@@ -78,7 +78,11 @@ the cells at their own size.
 | A chart's own labels (`c:userShapes`) | Text the chart's author laid over it not drawn: a doughnut's "5.25%" in its hole and its "Complete / Forecast" key (aiva-progress-dashboard slide 2) | Fixed on main (#2510: read as text boxes over the chart; saved as slide text boxes) |
 | A paragraph that opens on a line break | The break was sized at the default 18pt, not as the text it breaks, and a title with an exact line pitch was measured against that small first line: its lines spaced far too wide, so shrink-to-fit took it to 75% where Impress draws 90% (ccrm-dgpod's cover) | Fixed on main (#2511) |
 | Large text in a variable font with an optical-size axis | Pango set Adwaita Sans's `opsz` (14 to 32) to the size drawn, so a 48pt Segoe UI title took the display cut, about 6% narrower than Impress's text cut, and kept on one line a title Impress wraps (cnsc-collaborative-roundtable, every title) | Fixed on main (#2521) |
-| ODP flip and caps | Not read from ODP | Not started |
+| ODP text looks, shapes and backgrounds from Impress | Fonts, sizes, bullets and alignment set on master or frame styles were ignored, so a deck made in Impress opened with tiny titles; text in shapes, lines, connectors, freeforms, picture crops, highlight, caps, and gradient or picture backgrounds were not drawn; slides that hide the master's objects drew them | Fixed on main |
+| ODP flips and arrowheads | Not read from ODP: a flipped shape is drawn unflipped, a connector without its arrows | Not started |
+| ODP shapes filled with a picture or a see-through gradient, radial gradients | Drawn with one flat colour; a radial gradient is drawn as a straight one | Not started |
+| ODP custom shapes with no preset name | Impress's own shape drawn as its box | Not started |
+| A master's gradient or picture background, saved to pptx | Only its colour is saved; a tiled picture on a slide is stretched | Not started |
 
 ## Not gaps
 

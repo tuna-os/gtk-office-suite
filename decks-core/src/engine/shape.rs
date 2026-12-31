@@ -366,6 +366,13 @@ pub struct ShapeStyle {
     pub fill_alpha: Option<f64>,
 }
 
+impl ShapeStyle {
+    /// Whether it draws anything of the shape itself: a fill or an outline.
+    pub fn is_painted(&self) -> bool {
+        self.fill.is_some() || self.gradient.is_some() || self.stroke.is_some()
+    }
+}
+
 /// An outer shadow: its offset from the shape (dx right, dy down) and blur
 /// radius, in the same units as a stroke's width, its colour and opacity.
 #[derive(Clone, Copy, Debug, PartialEq)]

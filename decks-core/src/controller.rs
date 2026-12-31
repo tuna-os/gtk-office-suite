@@ -206,7 +206,8 @@ fn master_as_slide(m: &MasterSlide) -> Slide {
     Slide { hidden: false, fields: Default::default(),
         title: m.name.clone(),
         background: m.background.clone(),
-        background_picture: None,
+        background_picture: m.background_paint.picture.clone(),
+        background_gradient: m.background_paint.gradient.clone(),
         objects: m.shapes.clone(),
         notes: String::new(),
         // No master: its decorations are the objects being edited, and
@@ -223,7 +224,8 @@ fn master_as_slide(m: &MasterSlide) -> Slide {
 /// and layouts are not editable decorations: they survive untouched, so
 /// the Done transaction only ever replaces background and shapes.
 fn master_from_slide(m: &MasterSlide, s: &Slide) -> MasterSlide {
-    MasterSlide { background: s.background.clone(), shapes: s.objects.clone(), ..m.clone() }
+    let background_paint = crate::engine::BackgroundPaint { gradient: s.background_gradient.clone(), picture: s.background_picture.clone() };
+    MasterSlide { background: s.background.clone(), background_paint, shapes: s.objects.clone(), ..m.clone() }
 }
 
 /// The slide ids and object ids a deck holds, for transaction reporting.
@@ -1725,7 +1727,7 @@ mod tests {
     use crate::engine::Slide;
 
     fn slide(title: &str) -> Slide {
-        Slide { hidden: false, fields: Default::default(), title: title.into(), background: "#fff".into(), background_picture: None, objects: vec![], notes: String::new(), master_id: None, transition: Default::default(), builds: Vec::new(), ids: Default::default(), layout_id: None }
+        Slide { hidden: false, fields: Default::default(), title: title.into(), background: "#fff".into(), background_picture: None, background_gradient: None, objects: vec![], notes: String::new(), master_id: None, transition: Default::default(), builds: Vec::new(), ids: Default::default(), layout_id: None }
     }
 
     fn rect(x: f64, y: f64) -> SlideObject {
@@ -2216,7 +2218,7 @@ mod tests {
             default_font: "Sans".into(),
             shapes: vec![SlideObject::Rect { x: 0.0, y: 0.0, w: 28.0, h: 540.0, rotation: 0.0 }],
             theme_id: None,
-            color_map: Default::default(),
+            color_map: Default::default(), background_paint: Default::default(),
             layouts: Vec::new(),
         }
     }

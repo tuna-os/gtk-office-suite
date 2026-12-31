@@ -94,13 +94,51 @@ fn media_type_for_bytes(b: &[u8]) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// The natural size of the picture at `path`, in points at 96 dpi.
+/// The dots per inch a picture says it has, across and down: a PNG's
+/// `pHYs`, or a JPEG's JFIF header.
+fn density(b: &[u8]) -> Option<(f64, f64)> {
+    let be = |at: usize, n: usize| Some(b.get(at..at + n)?.iter().fold(0u32, |v, x| v << 8 | u32::from(*x)));
+    let said = if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let mut at = 8;
+        loop {
+            let len = be(at, 4)? as usize;
+            match b.get(at + 4..at + 8)? {
+                b"pHYs" => {
+                    // Per metre, or of no unit: only the shape of a dot.
+                    let per_inch = |v: u32| f64::from(v) * 0.0254;
+                    break (*b.get(at + 16)? == 1).then_some((per_inch(be(at + 8, 4)?), per_inch(be(at + 12, 4)?)))?;
+                }
+                b"IDAT" => return None,
+                _ => at = at.checked_add(len)?.checked_add(12)?,
+            }
+        }
+    } else if b.starts_with(&[0xff, 0xd8, 0xff, 0xe0]) && b.get(6..11)? == b"JFIF\0" {
+        let unit = match b.get(13)? {
+            1 => 1.0,
+            2 => 2.54,
+            _ => return None,
+        };
+        (f64::from(be(14, 2)?) * unit, f64::from(be(16, 2)?) * unit)
+    } else {
+        return None;
+    };
+    (said.0 >= 1.0 && said.1 >= 1.0).then_some(said)
+}
+
+/// A picture's natural size in points: its pixels at the density it says
+/// it has, or at 96 dpi.
+pub fn natural_size(b: &[u8]) -> Option<(f64, f64)> {
+    let (w, h) = pixel_size(b)?;
+    let (x, y) = density(b).unwrap_or((96.0, 96.0));
+    Some((f64::from(w) * 72.0 / x, f64::from(h) * 72.0 / y))
+}
+
+/// [`natural_size`] of the picture at `path`.
 pub fn natural_size_pt(path: &str) -> Option<(f64, f64)> {
     let mut head = vec![0u8; 64 * 1024];
     use std::io::Read;
     let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
-    let (w, h) = pixel_size(&head[..n])?;
-    Some((f64::from(w) * 0.75, f64::from(h) * 0.75))
+    natural_size(&head[..n])
 }
 
 #[cfg(test)]

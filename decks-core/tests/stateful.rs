@@ -179,7 +179,7 @@ fn blank_slide() -> Slide {
     Slide { hidden: false, fields: Default::default(),
         title: String::new(),
         background: String::new(),
-        background_picture: None,
+        background_picture: None, background_gradient: None,
         objects: Vec::new(),
         notes: String::new(),
         master_id: None,
