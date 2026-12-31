@@ -1,5 +1,5 @@
 use gtk::{glib, glib::clone, prelude::*, subclass::prelude::*};
-use mandelbrot_bridges::ghost::GhostProfile;
+use mandelbrot_bridges::ghost::{GhostProfile, bot_flag};
 use matrix_sdk::encryption::identities::UserIdentity;
 use ruma::{
     MatrixToUri, OwnedMxcUri, OwnedUserId,
@@ -7,10 +7,7 @@ use ruma::{
 };
 use tracing::{debug, error};
 
-use super::{
-    IdentityVerification, Room, Session,
-    bridge_bot_flags::{BridgeBotFlags, IsBridgeBotProfileField},
-};
+use super::{IdentityVerification, Room, Session, bridge_bot_flags::BridgeBotFlags};
 use crate::{
     components::{AvatarImage, AvatarUriSource, PillSource},
     prelude::*,
@@ -62,8 +59,9 @@ mod imp {
         /// Whether this user is currently ignored.
         #[property(get)]
         is_ignored: Cell<bool>,
-        /// Whether this user's profile marks it as a bridge bot
-        /// (`com.beeper.bridge.is_bridge_bot`).
+        /// Whether this user's profile marks it as a bot of a bridge or of the
+        /// remote network (`com.beeper.bridge.is_bridge_bot` or
+        /// `is_network_bot`).
         #[property(get)]
         is_bridge_bot: Cell<bool>,
         ignored_handler: RefCell<Option<glib::SignalHandlerId>>,
@@ -133,7 +131,7 @@ mod imp {
                 self.bridge_identifiers.replace(identifiers);
                 self.obj().notify_bridge_identifiers();
             }
-            self.set_is_bridge_bot(ghost.is_bridge_bot);
+            self.set_is_bridge_bot(ghost.is_bot());
         }
 
         /// Set the ID of this user.
@@ -185,7 +183,7 @@ mod imp {
             self.obj().notify_has_display_name();
         }
 
-        /// Set whether this user's profile marks it as a bridge bot.
+        /// Set whether this user's profile marks it as a bot.
         pub(super) fn set_is_bridge_bot(&self, is_bridge_bot: bool) {
             if self.is_bridge_bot.get() == is_bridge_bot {
                 return;
@@ -472,7 +470,7 @@ pub trait UserExt: IsA<User> {
                     }
                 }
 
-                if let Ok(Some(is_bridge_bot)) = response.get_static::<IsBridgeBotProfileField>() {
+                if let Some(is_bridge_bot) = bot_flag(|key| response.get(key)) {
                     user.imp().set_is_bridge_bot(is_bridge_bot);
                 }
 
