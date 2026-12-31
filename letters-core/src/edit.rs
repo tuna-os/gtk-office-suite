@@ -184,6 +184,8 @@ pub enum Op {
     /// Set the document's page size, margins and columns (`None`: the
     /// application's default page).
     SetPage { page: Option<crate::model::PageGeometry> },
+    /// Set the document's body font and heading looks (`crate::theme`).
+    SetLook { base_font: crate::model::BaseFont, heading_styles: Vec<RunStyle> },
     /// Replace the document's sections (`crate::sections`, LET-005S): a
     /// section break inserted or taken out, or a section's page set. The
     /// vector must be valid for the paragraphs (`sections::is_valid`);
@@ -415,6 +417,10 @@ fn apply_op(doc: &mut Document, op: &Op) -> Result<Vec<Op>, EditError> {
         }]),
         Op::SetFootnotes { notes } => Ok(vec![Op::SetFootnotes { notes: std::mem::replace(&mut doc.footnotes, notes.clone()) }]),
         Op::SetPage { page } => Ok(vec![Op::SetPage { page: std::mem::replace(&mut doc.page, *page) }]),
+        Op::SetLook { base_font, heading_styles } => Ok(vec![Op::SetLook {
+            base_font: std::mem::replace(&mut doc.base_font, base_font.clone()),
+            heading_styles: std::mem::replace(&mut doc.heading_styles, heading_styles.clone()),
+        }]),
         Op::SetSections { sections } => {
             if !crate::sections::is_valid(doc, sections) {
                 return Err(EditError::Sections);

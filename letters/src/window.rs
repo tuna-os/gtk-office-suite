@@ -173,6 +173,7 @@ impl LettersWindow {
             ("insert-link-symbolic", "Insert Link (Ctrl+Shift+K)", "app.insertlink"),
             ("office-line-spacing-symbolic", "Line Spacing", "app.cycle-line-spacing"),
             ("office-columns-symbolic", "Column Layout", "app.cycle-columns"),
+            ("office-theme-symbolic", "Document Theme", "app.document-theme"),
         ];
 
         let suite_win = suite_common::SuiteWindow::new(app, "Letters", primary_toolbar, extended_toolbar);
@@ -264,6 +265,7 @@ impl LettersWindow {
         crate::review_ui::register_actions(app, &tab_view, &status_bar);
         crate::comments_ui::register_actions(app, &tab_view);
         crate::toc_ui::register_actions(app, &tab_view);
+        crate::theme_ui::register_actions(app, &tab_view, &settings);
 
         // ── Paragraph styles, previewed; the headings outline ─────
         let style_picker = crate::style_picker::build(&tab_view);

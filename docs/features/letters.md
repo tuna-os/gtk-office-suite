@@ -30,6 +30,27 @@ Normal, Title, Subtitle, Heading 1–6, Quote and Code, each drawn with the
 same shaping the page uses. Choosing one restyles the selected paragraphs
 as a single undo step. Every style is also in the command palette.
 
+## Document themes
+
+*Document Theme: eight themes in GNOME's accent colours, each previewed as a page.*
+
+![The document theme chooser](img/letters-themes.png)
+
+**Document Theme** (the palette on the toolbar) sets the body font, heading
+colours, spacing and the title's look together: Adwaita, Midnight, Lagoon,
+Evergreen, Ember, Blossom, Orchid or Sandstone. Each tile is a page drawn by
+the page view itself. **No Theme** goes back to your own font. Applying one
+is a single undo step.
+
+*The same document in the Lagoon theme.*
+
+![A document in the Lagoon theme](img/letters-themed.png)
+
+Paragraphs you add or restyle later follow the theme, and spacing or colours
+you set yourself stay. The theme is saved as ordinary styles, so Word and
+LibreOffice show it, and Letters knows it again on opening. Tables and Decks
+have the same eight.
+
 ## Outline
 
 *The outline sidebar lists the headings; choosing one moves to it.*

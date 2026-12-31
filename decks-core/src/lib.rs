@@ -32,6 +32,7 @@ pub mod recovery;
 pub mod rich_text;
 pub mod snapshot;
 pub mod templates;
+mod theme_art;
 pub mod undo;
 
 pub use controller::{DecksController, SelectionMode, SelectionState, TextRange, TextSessionError, TxnOutcome};

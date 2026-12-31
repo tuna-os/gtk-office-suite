@@ -745,7 +745,7 @@ fn page_sidecar(buf: &gtk::TextBuffer) -> Option<letters_core::model::PageGeomet
     unsafe { buf.data::<Option<letters_core::model::PageGeometry>>(PAGE_KEY).and_then(|p| *p.as_ref()) }
 }
 
-/// Keep `doc`'s header, footer, footnotes and page setup beside `buf`'s
+/// Keep `doc`'s header, footer, footnotes, page setup and look beside `buf`'s
 /// text (the live model's ops change them without a buffer edit).
 pub fn set_page_furniture(buf: &gtk::TextBuffer, doc: &Document) {
     unsafe {
@@ -753,6 +753,8 @@ pub fn set_page_furniture(buf: &gtk::TextBuffer, doc: &Document) {
         buf.set_data(FOOTER_KEY, doc.footer.clone());
         buf.set_data(FOOTNOTES_KEY, doc.footnotes.clone());
         buf.set_data(PAGE_KEY, doc.page);
+        buf.set_data(BASE_FONT_KEY, doc.base_font.clone());
+        buf.set_data(HEADING_STYLES_KEY, doc.heading_styles.clone());
     }
 }
 
