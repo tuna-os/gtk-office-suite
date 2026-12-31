@@ -198,10 +198,9 @@ candidate and environment; agents must not fabricate them from AT-SPI role lists
 
 ## SH-007 — Dependency and importer security floor
 
-**Current blocker:** #1549, Typst 0.15.1 → direct `serde_yaml` → `unsafe-libyaml`,
-RUSTSEC-2024-0449. A Hayagriva-only upgrade does not remove the direct path.
-The advisory is unmaintained-package information, not a demonstrated exploitable
-CVE, but the configured policy rejects it. The gate remains enabled.
+**Resolved blocker:** #1549, Typst 0.15.1 → direct `serde_yaml` → `unsafe-libyaml`,
+RUSTSEC-2024-0449. `serde_yaml` is patched with a stand-in for the maintained
+`yaml_serde` (docs/DEPENDENCIES.md). The gate remains enabled.
 
 **Targets:** workspace/crate `Cargo.toml`, `Cargo.lock`, `deny.toml`, existing
 `BoundedArchive`/`ZipBudget` readers, core `tests/malformed_inputs.rs`, retained
