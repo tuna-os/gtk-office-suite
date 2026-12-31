@@ -37,6 +37,7 @@ pub(super) fn assemble(
         Button("office-number-format-symbolic", "Number Format", "app.cycle-number-format"),
         Button("office-border-symbolic", "Cell Border", "app.cycle-cell-border"),
         Button("office-merge-cells-symbolic", "Merge Cells", "app.merge-cells"),
+        Button("office-theme-symbolic", "Table Style", "app.table-style"),
         Separator,
         Button("office-filter-symbolic", "Filter by Column", "app.filter-by-column"),
         Button("office-chart-symbolic", "Insert Chart", "app.insert-chart"),

@@ -102,12 +102,13 @@ how close is it to LibreOffice?*
 
 ### Fixtures: one feature per file
 
-`fixtures.py` generates about 45 documents with python-docx, openpyxl and
-python-pptx. These are foreign writers, so our readers see input we didn't
-produce. Each file isolates one feature (`letters/bullet-list`,
-`tables/merged`, `decks/shapes` …). Its manifest entry states in one line
-what must be visible. When something regresses, the red row names the
-feature.
+`fixtures.py` generates the documents with python-docx, openpyxl and
+python-pptx (the Letters and Decks ones are written in
+`fixtures_letters.py` and `fixtures_decks.py`). These are foreign writers,
+so our readers see input we didn't produce. Each file isolates one feature
+(`letters/bullet-list`, `tables/merged`, `decks/shapes` …). Its manifest
+entry states in one line what must be visible. When something regresses,
+the red row names the feature.
 
 A second corpus of *real* documents (government forms, open-data
 spreadsheets, published decks) is in `tools/render-lab/real_corpus/`
@@ -366,6 +367,16 @@ Tables artifact, only `tables/paginated` changes verdict; `tables/chart`,
 `wide-unheaded-deep-sea-stock` improves 0.0001, all already green. A
 single-word agreement skips the line read, so the extra pass costs only
 words that are still unmatched.
+
+The magnifier was blind on coloured fills until 2026-12-31 (#2862, #3015).
+Before it reads a crop it paints out the rules crossing it, and it
+measured a rule against white paper: on a fill every row and column was
+"ink", so the crop was painted white on both renderings and no word there
+was ever rescued. Rules are now measured against the crop's commonest
+grey. To check that this excuses nothing, words in our captures of the
+Decks fixtures were erased whole: of 93 on a fill and 286 on white, none
+was rescued. Left in place, 92 of the 93 on a fill are now confirmed, up
+from 51.
 
 A known difference in behaviour, not in the metric, and why it has no
 fixture: **keep with next** (2026-09-25). In LibreOffice's rendering of a
@@ -666,6 +677,18 @@ amber in both tiers and accepted as metric artifacts, each recorded under
 
 The remaining artifacts stay amber rather than having budgets loosened,
 so a real regression on those fixtures still shows.
+
+#### Decks autofit: known differences not being fixed (#3010)
+
+Shrink-to-fit still differs from LibreOffice 24.2 in these ways. They are
+recorded here and are not being fixed under #3010:
+
+- **Per-line height parity.** LibreOffice rounds each line's height to
+  1/100 mm, so a box on the boundary can settle a point apart (pulse-check
+  slide 2, ccrm slide 13).
+- **Line positions around wrapped lines** on inclusion slide 4.
+- **Layout-inherited autofit** shrinks a box that has no `normAutofit` of
+  its own, where LibreOffice draws it at full size.
 
 ### Phase 3: Real documents
 

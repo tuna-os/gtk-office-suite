@@ -2520,6 +2520,8 @@ fn sectioned(doc: &mut Document, starts: &[usize], pages: &[PageGeometry]) {
             footer: None,
             header_lines: Vec::new(),
             footer_lines: Vec::new(),
+            header_pictures: Vec::new(),
+            footer_pictures: Vec::new(),
         })
         .collect();
     doc.page = Some(pages[0]);
@@ -2527,6 +2529,63 @@ fn sectioned(doc: &mut Document, starts: &[usize], pages: &[PageGeometry]) {
 
 fn landscape_two_columns() -> PageGeometry {
     PageGeometry { width_pt: 841.9, height_pt: 595.3, margin_left_pt: 36.0, margin_right_pt: 36.0, columns: 2, column_gap_pt: 24.0, ..PageGeometry::default() }
+}
+
+/// A later section's own header picture is drawn on its pages, not the
+/// document's (#3405).
+#[test]
+fn a_sections_own_header_picture_is_drawn_on_its_pages() {
+    let mut d = doc_of(2, "x");
+    sectioned(&mut d, &[0, 1], &[PageGeometry::default(), PageGeometry::default()]);
+    d.sections[1].header = Some(String::new());
+    d.sections[1].header_pictures = vec![Run {
+        text: "logo".into(),
+        style: crate::model::RunStyle { image: Some("/nonexistent.png".into()), image_extent_emu: Some((914_400, 914_400)), ..Default::default() },
+    }];
+    let t = lay(&d);
+    let images: Vec<usize> = t.pages.iter().map(|p| p.items.iter().filter(|i| matches!(i, Item::Image { .. })).count()).collect();
+    assert_eq!(images, [0, 1]);
+}
+
+/// A later section with a picture and no text of its own has a story of
+/// its own, empty but for the picture: the page view draws no inherited
+/// text on its pages, and so reads the same after a .docx round trip.
+#[test]
+fn a_sections_picture_alone_is_drawn_the_same_after_a_docx_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let img = dir.path().join("logo.png");
+    std::fs::write(&img, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01").unwrap();
+    let logo = Run {
+        text: "logo".into(),
+        style: crate::model::RunStyle { image: Some(img.to_string_lossy().into_owned()), image_extent_emu: Some((914_400, 457_200)), ..Default::default() },
+    };
+    let mut d = doc_of(2, "x");
+    sectioned(&mut d, &[0, 1], &[PageGeometry::default(), PageGeometry::default()]);
+    d.header = Some("Report".into());
+    d.footer = Some("Main".into());
+    d.sections[1].header_pictures = vec![logo.clone()];
+    d.sections[1].footer_pictures = vec![logo];
+    d.next_section_id = 2;
+
+    let drawn = |d: &Document| -> Vec<(Vec<String>, usize)> {
+        lay(d)
+            .pages
+            .iter()
+            .map(|p| {
+                let text = p.items.iter().filter_map(|i| match i {
+                    Item::Line { source: Source::Header | Source::Footer, text, .. } => Some(text.trim().to_string()).filter(|t| !t.is_empty()),
+                    _ => None,
+                });
+                (text.collect(), p.items.iter().filter(|i| matches!(i, Item::Image { .. })).count())
+            })
+            .collect()
+    };
+    let before = drawn(&d);
+    assert_eq!(before, [(vec!["Report".to_string(), "Main".to_string()], 0), (Vec::new(), 2)]);
+    let path = dir.path().join("t.docx");
+    let path = path.to_str().unwrap();
+    crate::docx::write(&d, path).expect("write docx");
+    assert_eq!(drawn(&crate::docx::read(path).expect("read docx")), before);
 }
 
 /// A later section's own footer is drawn by its own lines (#3363): a
@@ -2843,4 +2902,54 @@ fn a_page_wider_than_its_view_rests_on_its_text() {
     assert_eq!(at(700.0), 47.0, "both margins are cut evenly, the text is whole");
     assert_eq!(at(400.0), 84.0, "the lines still show from their start");
     assert_eq!(resting_scroll(794.0, 400.0, 0.0), 0.0, "no margin to cut");
+}
+
+/// A header's or footer's tab stops are the file's to state, and past the
+/// last one Pango repeats the last gap, one step at a time (#2999): stops a
+/// thousandth of a point apart were hundreds of thousands of steps for each
+/// tab of a page-wide line. A line crosses a short list of them.
+#[test]
+fn a_header_line_crosses_a_short_list_of_tab_stops_whatever_the_file_states() {
+    struct Stops(Vec<(Vec<TabStop>, f64)>);
+    impl Shaper for Stops {
+        fn shape(&mut self, req: &ShapeRequest<'_>) -> Vec<LineBox> {
+            if req.runs.iter().any(|r| r.text.contains('\t')) {
+                self.0.push((req.tab_stops.clone(), req.width_pt));
+            }
+            MonoShaper.shape(req)
+        }
+    }
+    let shaped = |positions: &[f64]| {
+        let mut d = doc_of(1, "x");
+        d.header = Some("\tOFSI".into());
+        d.header_lines = vec![HfLine { tab_stops: positions.iter().copied().map(TabStop::left).collect(), ..HfLine::default() }];
+        let mut seen = Stops(Vec::new());
+        layout(&d, &opts(), &mut seen);
+        assert!(!seen.0.is_empty(), "the header's line was shaped");
+        seen.0.remove(0)
+    };
+    // The stops given, then the last gap (a lone stop's distance from the
+    // edge) repeated as far as the line goes.
+    let crossed = |stops: &[TabStop], width: f64| {
+        let (last, gap) = match stops {
+            [] => return 0.0,
+            [only] => (only.pos_pt, only.pos_pt),
+            [.., a, b] => (b.pos_pt, b.pos_pt - a.pos_pt),
+        };
+        stops.len() as f64 + ((width - last) / gap).max(0.0)
+    };
+    // Far more stops than a line has room for, each one a step of its own.
+    let many: Vec<f64> = (1..=5000).map(|i| f64::from(i) * 0.001).collect();
+    // A negative position is not one Pango takes: the slot stays at the
+    // edge, so what it repeats is the gap from there.
+    for positions in [&[0.001][..], &[0.001, 0.002], &[10.0, 10.0], &[10.001, 3.0, 10.0], &[-1.0, 0.001], &[-1.0], &[-2.0, -1.0], &[0.0], &many] {
+        let (stops, width) = shaped(positions);
+        assert!(stops.iter().all(|t| t.pos_pt > 0.0), "{:?}: a stop at or left of the edge reached the shaper", &positions[..positions.len().min(4)]);
+        assert!(crossed(&stops, width) <= 1100.0, "{:?}: {} stops", &positions[..positions.len().min(4)], stops.len());
+    }
+    // Ordinary stops reach Pango as the file states them.
+    for positions in [&[][..], &[100.0], &[225.0, 451.0]] {
+        let (stops, _) = shaped(positions);
+        assert_eq!(stops.iter().map(|t| t.pos_pt).collect::<Vec<_>>(), positions);
+    }
 }

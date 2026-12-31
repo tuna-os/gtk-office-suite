@@ -347,8 +347,8 @@ def app_argv(app, doc):
 
 
 # Fixtures whose Tier A dump is split into one image per printed page
-# (GTK_OFFICE_RENDER_PAGES). Multi-sheet and scaled workbooks still keep the
-# single-image dump while Tables dumps only the first printed sheet.
+# (GTK_OFFICE_RENDER_PAGES). Tables pages every visible sheet, in workbook
+# order, as LibreOffice prints them (tables/paginated-sheets).
 # An ODS row marked use-optimal-row-height stores the height Calc last fitted
 # (hampshire: 15.76 pt, 21 px), not the one it prints with. The loader fits
 # its one-line rows to Calc's rule (SheetModel::fit_unwrapped_rows, called
@@ -364,9 +364,47 @@ def app_argv(app, doc):
 # heights and column widths still differ (words 0.725, 16 lost lines). It
 # goes back once the page model matches Calc's breaks for it and a
 # render-real run shows no verdict worse than baseline-real.json. hmt and
-# insolvency also stay on the single image. schedule-of-musts needs print
-# titles and LibreOffice's fit-to-width behaviour first (#2922, comment
-# 7643028708).
+# insolvency also stay on the single image. So does schedule-of-musts: its
+# print titles are now modelled (paginate::title_rows), but lo_render.py
+# prints the reference without the file's scale or fit to page
+# (unscaled_copy: 28 pages; 9 with them), while paginate::pages keeps them.
+# Single-sheet real documents tried paged and left on the single image
+# (#2922). Page count matches LibreOffice's, but the Tier A verdict falls
+# from green to amber (green needs SSIM 0.75 and scale 1.0 +/- 0.10) because
+# some pages score badly once aligned. Local run, LibreOffice 26.2.7, no
+# render-real run id:
+# - all-reservoir: 5/5 pages, SSIM 0.639
+# - avian-influenza: 78/78, SSIM 0.742
+# - bics: 6/6, scale 1.276
+# - service-reservoir: 6/6, SSIM 0.580, scale 1.245
+# Page count differs: fruit-and-vegetable (16 pages against 12) and
+# supervising (2 against 42). Both are already amber in baseline-real.json,
+# so the ratchet would not report the mismatch.
+# Multi-sheet real documents tried paged and left on the single image
+# (#2922): none passed. Pages are ours/LibreOffice's; scores are paged Tier A
+# verdict, SSIM and scale, then the single-image verdict. Local run,
+# LibreOffice 26.2.7, no render-real run id.
+# Page count matches, verdict worse than baseline-real.json (green):
+# - menb: 19/19, amber .728 1.049; single green
+# - july-2026: 10/10, amber .216 1.369; single red
+# - otsi: 13/13, amber .413 .973; single green
+# - record-of-non-lethal-actions: 11/11, red .283 1.391; single green
+# - safeguarding: 10/10, amber .243 1.193; single green
+# Page count differs:
+# - draft-schedule-4: 7/8, amber .278 2.261; single green
+# - exceptional-learning-support: 3/13, red .147 11.62; single green
+# - planning-inspectorate: 5/8, red .448 3.919; single green
+# - nbs-chis: 6/19, red .265 10.988; single green
+# - june-2026: 4/5, red .132 1.198; single amber
+# - competition: 10/15, red .332 2.433; single amber
+# - sfi26: 13/14, amber .533 1.090; single green
+# - available-data: 14/7, red .352 1.610; single green
+# Paged run not scored (time limit): air-safety 15/20, dpas 16/39,
+# ewco 17/87, 2020-deep-sea 18/37, mining 19/36; single green except
+# dpas (amber).
+# The commonest cause of a different page count: the file sets a print scale
+# or fit to page (all but planning, draft-schedule-4, sfi26 and
+# available-data), which only the reference drops.
 PAGED_DUMP = {
     "tables/paginated",
     "tables/paginated-columns",
@@ -374,6 +412,7 @@ PAGED_DUMP = {
     "tables/paginated-letter",
     "tables/paginated-default-col-width",
     "tables/paginated-manual-breaks",
+    "tables/paginated-sheets",
     "tables/paginated-ods-header-margin",
     "tables/paginated-ods-optimal-height",
     "tables/paginated-ods-optimal-height-long",

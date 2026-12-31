@@ -1,0 +1,1 @@
+- Tables: Table Style gives a table a header, banded rows and a total row in one of eight themes, matching Letters and Decks (#3581).

@@ -683,6 +683,55 @@ def letters(img):
         x.add_paragraph(f"Landscape paragraph {i + 1}. " + LOREM * 2)
     save(x, "mixed-sections", "Page 1 portrait under 'PORTRAIT PART'; page 2 landscape with 0.75in margins, two columns and 'LANDSCAPE APPENDIX' above them")
 
+    # A later section's own header and footer pictures (#3405): page 2 has
+    # another header picture, and a footer that is a picture alone.
+    from PIL import Image
+    other = os.path.join(d, "section-picture.png")
+    Image.open(img).rotate(180).save(other)
+    x = doc()
+    first = x.sections[0]
+    # Tall enough that no header picture moves the body down.
+    first.top_margin = Inches(2)
+    first.header.paragraphs[0].add_run().add_picture(img, width=Inches(1))
+    first.footer.paragraphs[0].text = "MAIN FOOTER"
+    x.add_paragraph("First section.")
+    second = x.add_section(WD_SECTION.NEW_PAGE)
+    for story in (second.header, second.footer):
+        story.is_linked_to_previous = False
+    second.header.paragraphs[0].add_run().add_picture(other, width=Inches(1.5))
+    # The footer's picture floats at a fixed place on the page.
+    second.footer.paragraphs[0].add_run().add_picture(other, width=Inches(0.75))
+    # add_section leaves `first` pointing at the new last section.
+    for story in (x.sections[0].header, second.header, second.footer):
+        inline = story._element.find(".//" + qn("wp:inline"))
+        # python-docx leaves these out, and Writer then keeps 9pt clear.
+        for side in ("distT", "distB", "distL", "distR"):
+            inline.set(side, "0")
+    anchor = OxmlElement("wp:anchor")
+    for name, value in (("distT", "0"), ("distB", "0"), ("distL", "0"), ("distR", "0"), ("simplePos", "0"),
+                        ("relativeHeight", "1"), ("behindDoc", "0"), ("locked", "0"), ("layoutInCell", "1"),
+                        ("allowOverlap", "1")):
+        anchor.set(name, value)
+    at = lambda tag, **attributes: parse_xml(
+        f'<{tag} xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+        + " ".join(f'{k}="{v}"' for k, v in attributes.items()) + "/>")
+    anchor.append(at("wp:simplePos", x="0", y="0"))
+    for tag, offset in (("wp:positionH", Inches(3)), ("wp:positionV", Inches(9.75))):
+        position = OxmlElement(tag)
+        position.set("relativeFrom", "page")
+        value = OxmlElement("wp:posOffset")
+        value.text = str(int(offset))
+        position.append(value)
+        anchor.append(position)
+    inline = second.footer._element.find(".//" + qn("wp:inline"))
+    for child in list(inline):
+        if child.tag == qn("wp:docPr"):
+            anchor.append(at("wp:wrapNone"))
+        anchor.append(child)
+    inline.getparent().replace(inline, anchor)
+    x.add_paragraph("Second section.")
+    save(x, "section-header-pictures", "Page 1: a 1in picture in the header, red at the top left, and 'MAIN FOOTER'; page 2: a 1.5in picture in the header, yellow at the top left, and a 0.75in one alone near the foot, 3in from the left")
+
     x = doc()
     x.add_paragraph("Page one.")
     x.add_paragraph().add_run().add_break(WD_BREAK.PAGE)

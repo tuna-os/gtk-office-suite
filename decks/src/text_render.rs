@@ -9,7 +9,8 @@
 
 use crate::canvas::set_styled_text;
 use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs};
-use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, Run, TextBody};
+use decks_core::engine::text_body::FileTextFactor;
+use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, ParaStyle, Run, TabAlign, TabStop, TextBody};
 use gtk4::{cairo, pango};
 
 /// A layout for slide text on `cr`, its glyphs at their fractional
@@ -25,14 +26,26 @@ fn text_layout(cr: &cairo::Context) -> pango::Layout {
     layout
 }
 
-/// Tab stops every `interval` pixels, as PowerPoint and Impress set them
-/// (`defTabSz`): Pango's own are eight spaces apart.
-fn set_default_tabs(layout: &pango::Layout, interval: f64) {
-    if interval > 0.0 {
-        let mut tabs = pango::TabArray::new(1, false);
-        tabs.set_tab(0, pango::TabAlign::Left, (interval * pango::SCALE as f64) as i32);
-        layout.set_tabs(Some(&tabs));
+/// The paragraph's tab stops, `k` pixels a model unit: its explicit ones
+/// (`a:tabLst`), then one every `defTabSz`, as Impress sets them
+/// (`ParaStyle::tab_stops_to_set`). Pango's own are eight spaces apart.
+fn set_tab_stops(layout: &pango::Layout, st: &ParaStyle, file: FileTextFactor, k: f64) {
+    let mut stops = st.tab_stops_to_set(file);
+    if stops.is_empty() {
+        // One stop: Pango repeats its distance from the line's start.
+        stops.push(TabStop { pos: st.tab_interval_in(file), align: TabAlign::Left });
     }
+    let mut tabs = pango::TabArray::new(stops.len() as i32, false);
+    for (i, stop) in stops.iter().enumerate() {
+        let align = match stop.align {
+            TabAlign::Left => pango::TabAlign::Left,
+            TabAlign::Center => pango::TabAlign::Center,
+            TabAlign::Right => pango::TabAlign::Right,
+            TabAlign::Decimal => pango::TabAlign::Decimal,
+        };
+        tabs.set_tab(i as i32, align, (stop.pos * k * pango::SCALE as f64) as i32);
+    }
+    layout.set_tabs(Some(&tabs));
 }
 
 /// Whether OpenSymbol is installed and draws `c`: Impress's stand-in for
@@ -804,7 +817,7 @@ fn place_inner(
         layout.set_width((g.text_width / ratio * pango::SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
         layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
-        set_default_tabs(&layout, st.tab_interval_in(body.text_factor) * scale.x);
+        set_tab_stops(&layout, st, body.text_factor, scale.x);
         // The paragraph's own line spacing is set below, once the line's
         // own height is known.
         let fraction = match st.line_spacing {
@@ -1284,6 +1297,33 @@ mod tests {
             .collect()
     }
 
+    /// Lines break inside words where Impress breaks them, measured on the
+    /// render-lab fixture `decks/line-break-punctuation`'s text: after a
+    /// hyphen before a digit, never at a slash past the first word, never
+    /// between a full stop and a number. A word too long for its line still
+    /// fills it, the slash that fits included.
+    #[test]
+    fn lines_break_inside_words_where_impress_breaks_them() {
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let mono = |t: &str| vec![Run { text: t.into(), style: RunStyle { font_size_hp: Some(24), font_family: Some("monospace".into()), ..Default::default() } }];
+        let place = |t: &str, w: f64| place(&ctx(), t, &mono(t), &body, (0.0, 0.0, w, 400.0), 1.0, &desc()).remove(0);
+        let em = f64::from(place("0000000000", 4000.0).layout.line_readonly(0).unwrap().extents().1.width()) / f64::from(pango::SCALE) / 10.0;
+        for (text, chars, want) in [
+            ("in 2018-2019", 9.6, vec!["in 2018-", "2019"]),
+            ("zzz COVID-19", 11.6, vec!["zzz COVID-", "19"]),
+            ("zzz abcd/efgh", 10.6, vec!["zzz ", "abcd/efgh"]),
+            ("abcd/efgh zzz", 6.6, vec!["abcd/", "efgh ", "zzz"]),
+            ("zzz abcd /efgh", 11.6, vec!["zzz abcd ", "/efgh"]),
+            ("zzz No.5678", 8.6, vec!["zzz ", "No.5678"]),
+            ("zzz abcd/efgh/ijkl", 10.6, vec!["zzz ", "abcd/efgh/", "ijkl"]),
+            ("zzz abcd/efgh/ijkl", 9.6, vec!["zzz ", "abcd/efgh", "/ijkl"]),
+        ] {
+            let placed = place(text, chars * em);
+            assert_eq!(placed.layout.text().as_str(), text, "the bytes stay where they were");
+            assert_eq!(lines_of(&placed), want, "{text:?} in {chars} characters");
+        }
+    }
+
     /// A linked run breaks nowhere inside, as Impress lays out its link
     /// field: a URL that doesn't fit after "See" starts the next line
     /// whole, rather than breaking at its first hyphen or slash.
@@ -1636,6 +1676,85 @@ mod tests {
         }
     }
 
+    /// A tab goes to the file's stop, measured from the paragraph's margin;
+    /// past the last one, to the next default stop (#2992).
+    #[test]
+    fn tabs_go_to_the_explicit_stops_then_the_default_ones() {
+        // Where each character of the paragraph's line starts and ends.
+        let at = |text: &str, stops: &[(f64, TabAlign)], ignored: bool| {
+            let para = ParaStyle {
+                margin_left: 10.0,
+                tab_size: Some(40.0),
+                tab_stops: stops.iter().map(|&(pos, align)| TabStop { pos, align }).collect(),
+                indent_stated: ignored,
+                ..Default::default()
+            };
+            let zero = Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
+            let body = TextBody { paras: vec![para], insets: Some(zero), ..Default::default() };
+            let placed = place(&ctx(), text, &runs(text), &body, (0.0, 0.0, 600.0, 100.0), 2.0, &desc());
+            move |i: usize| {
+                let p = &placed[0];
+                let r = p.layout.index_to_pos(i as i32);
+                let px = |v: i32| v as f64 / pango::SCALE as f64;
+                (p.x + px(r.x()), p.x + px(r.x() + r.width()))
+            }
+        };
+        let near = |got: f64, want: f64| assert!((got - want).abs() < 1.0, "{got} != {want}");
+        // The margin is at 20 px, so a stop 67 units on is at 154 px; the
+        // defaults are every 80 px from the margin.
+        let left = at("A\tB\tC\tD", &[(67.0, TabAlign::Left)], false);
+        near(left(2).0, 154.0);
+        near(left(4).0, 180.0);
+        near(left(6).0, 260.0);
+        let two = at("A\tB\tC", &[(67.0, TabAlign::Left), (150.0, TabAlign::Left)], false);
+        near(two(4).0, 320.0);
+        near(at("A\tB", &[(100.0, TabAlign::Right)], false)(2).1, 220.0);
+        let centred = at("A\tB", &[(100.0, TabAlign::Center)], false)(2);
+        near((centred.0 + centred.1) / 2.0, 220.0);
+        // Pango centres the decimal point on its stop (Impress starts it
+        // there, half a point's width further right).
+        let dot = at("A\t12.5", &[(100.0, TabAlign::Decimal)], false)(4);
+        near((dot.0 + dot.1) / 2.0, 220.0);
+        near(at("A\tB", &[(67.0, TabAlign::Left)], true)(2).0, 100.0);
+    }
+
+    /// A bulleted paragraph's stops, and the default ones after them, are
+    /// measured from the box's edge, a stated `indent` or not (#2992).
+    #[test]
+    fn a_bulleted_paragraphs_tab_stops_are_from_the_boxs_edge() {
+        for indent in [-10.0, 0.0] {
+            for bullet in [Bullet::Char("•".into()), Bullet::AutoNum { scheme: "arabicPeriod".into(), start: 1 }] {
+                let para = ParaStyle {
+                    margin_left: 30.0,
+                    indent,
+                    indent_stated: true,
+                    bullet,
+                    tab_size: Some(40.0),
+                    tab_stops: [-20.0, 67.0].map(|pos| TabStop { pos, align: TabAlign::Left }).to_vec(),
+                    ..Default::default()
+                };
+                let zero = Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
+                let body = TextBody { paras: vec![para], insets: Some(zero), ..Default::default() };
+                let text = "A\tB\tC";
+                let placed = place(&ctx(), text, &runs(text), &body, (0.0, 0.0, 600.0, 100.0), 2.0, &desc());
+                let at = |i: i32| placed[0].x + placed[0].layout.index_to_pos(i).x() as f64 / pango::SCALE as f64;
+                for (i, want) in [(2, 134.0), (4, 160.0)] {
+                    assert!((at(i) - want).abs() < 1.0, "indent {indent}: {} != {want}", at(i));
+                }
+                // With no stop of its own, the default ones: B at 120 px, not
+                // 120 px on from the margin at 60. Far enough out that the
+                // marker, which pushes the text along at indent 0, cannot
+                // reach it in any font.
+                let mut body = body.clone();
+                body.paras[0].tab_stops.clear();
+                body.paras[0].tab_size = Some(60.0);
+                let placed = place(&ctx(), text, &runs(text), &body, (0.0, 0.0, 600.0, 100.0), 2.0, &desc());
+                let b = placed[0].x + placed[0].layout.index_to_pos(2).x() as f64 / pango::SCALE as f64;
+                assert!((b - 120.0).abs() < 1.0, "indent {indent}: {b} != 120");
+            }
+        }
+    }
+
     #[test]
     fn a_bulleted_paragraph_draws_its_marker_in_the_hanging_indent() {
         let body = TextBody {
@@ -1753,6 +1872,37 @@ mod tests {
         // Two 24 px lines whole; at 80% the first line gives up 4.8 px and
         // the empty one none.
         assert!((span(0.0) - span(0.2) - 4.8).abs() < 0.01, "{} {}", span(0.0), span(0.2));
+    }
+
+    /// A body of four 32 pt lines with a blank paragraph between each, whose
+    /// unsized end marks inherit that size, 6 pt before every paragraph, on
+    /// a 13.33 in slide (`decks/autofit-blank-lines`). LibreOffice 24.2
+    /// draws it at 20 pt with lines 10% closer, 56.5, 56.5 and 56 pt apart.
+    /// The blank lines keep their own spacing and round to whole points:
+    /// unrounded, the fit took 19 pt at full spacing (#3010).
+    #[test]
+    fn shrunk_blank_paragraphs_are_as_tall_as_impress_draws_them() {
+        use decks_core::engine::text_body::FileTextFactor;
+        use decks_core::engine::Spacing;
+        use decks_core::layouts::Placeholder;
+        let style = RunStyle { font_size_hp: Some(48), font_family: Some("Liberation Sans".into()), ..Default::default() };
+        let para = ParaStyle { space_before: Spacing::Units(6.0), ..Default::default() };
+        let blank = ParaStyle { end_run: Some(style.clone()), ..para.clone() };
+        let body = TextBody {
+            paras: (0..7).map(|i| if i % 2 == 0 { para.clone() } else { blank.clone() }).collect(),
+            insets: Some(Insets { left: 7.2, top: 3.6, right: 7.2, bottom: 3.6 }),
+            autofit: Some(Autofit { font_scale: 1.0, line_reduction: 0.0 }),
+            placeholder: Some(Placeholder::Body),
+            text_factor: FileTextFactor { type_size: Some(750), stretch: None },
+            ..Default::default()
+        };
+        let text = "Alpha line of text\n\nBravo line of text\n\nCharlie line of text\n\nDelta line of text";
+        let runs = vec![Run { text: text.into(), style }];
+        let placed = place(&ctx(), text, &runs, &body, (0.0, 0.0, 820.0, 200.0), 1.0, &desc());
+        for (pair, impress) in [(0, 56.5), (2, 56.5), (4, 56.0)] {
+            let gap = placed[pair + 2].y - placed[pair].y;
+            assert!((gap - impress).abs() < 0.75, "{gap} where Impress draws {impress}");
+        }
     }
 
     #[test]

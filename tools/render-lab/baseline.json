@@ -4,6 +4,10 @@
     "B": "green",
     "C": "green"
   },
+  "decks/autofit-blank-lines": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/autofit-caps-title": {
     "A": "green",
     "B": "green"
@@ -15,6 +19,10 @@
   "decks/autofit-over-columns": {
     "A": "amber",
     "B": "amber"
+  },
+  "decks/autofit-placeholder-run-size": {
+    "A": "green",
+    "B": "green"
   },
   "decks/autofit-search": {
     "A": "green",
@@ -91,6 +99,10 @@
     "B": "green",
     "C": "green"
   },
+  "decks/line-break-punctuation": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/line-spacing": {
     "A": "green",
     "B": "green",
@@ -100,6 +112,18 @@
     "A": "green",
     "B": "green",
     "C": "green"
+  },
+  "decks/odp-master-prompts": {
+    "A": "green",
+    "B": "green"
+  },
+  "decks/odp-page-fields": {
+    "A": "green",
+    "B": "green"
+  },
+  "decks/odp-tables": {
+    "A": "green",
+    "B": "green"
   },
   "decks/overlong-word-break": {
     "A": "green",
@@ -165,6 +189,10 @@
     "C": "green"
   },
   "decks/small-caption-text": {
+    "A": "green",
+    "B": "green"
+  },
+  "decks/tab-stops": {
     "A": "green",
     "B": "green"
   },
@@ -426,6 +454,10 @@
     "B": "green",
     "C": "green"
   },
+  "letters/section-header-pictures": {
+    "A": "green",
+    "B": "green"
+  },
   "letters/super-subscript": {
     "A": "green",
     "B": "green",
@@ -651,6 +683,10 @@
     "B": "green"
   },
   "tables/paginated-ods-optimal-height-long": {
+    "A": "green",
+    "B": "green"
+  },
+  "tables/paginated-sheets": {
     "A": "green",
     "B": "green"
   },

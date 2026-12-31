@@ -41,6 +41,11 @@ pub struct LayoutOptions {
     /// The document's heading looks (levels 1–6), if it has its own.
     #[serde(default)]
     pub heading_styles: Vec<crate::model::RunStyle>,
+    /// The looks of the document's Title and Subtitle, in that order, if it
+    /// is in one of the suite's themes (`crate::theme`); else empty, for
+    /// the application's own.
+    #[serde(default)]
+    pub title_styles: Vec<crate::model::RunStyle>,
     /// Whether paragraph spacing adds up between paragraphs
     /// (`Document::space_adds`) rather than the larger applying.
     #[serde(default)]
@@ -55,6 +60,15 @@ impl LayoutOptions {
     /// The document's own look for heading `level`, if it has one.
     pub fn heading_style(&self, level: u8) -> Option<&crate::model::RunStyle> {
         self.heading_styles.get(usize::from(level.clamp(1, 6)) - 1)
+    }
+
+    /// The document's theme's look for its Title or Subtitle, if it has one.
+    pub fn title_style(&self, look: Look) -> Option<&crate::model::RunStyle> {
+        match look {
+            Look::Title => self.title_styles.first(),
+            Look::Subtitle => self.title_styles.get(1),
+            Look::Body | Look::Quote => None,
+        }
     }
 
     /// Size in points of heading `level`'s text.
@@ -78,6 +92,7 @@ impl LayoutOptions {
             o.font_size_pt = f64::from(hp) / 2.0;
         }
         o.heading_styles.clone_from(&doc.heading_styles);
+        o.title_styles = crate::theme::of(doc).map(|t| crate::theme::title_styles(t).to_vec()).unwrap_or_default();
         o.space_adds = doc.space_adds;
         o.justify_shrinks = doc.justify_shrinks;
         o
@@ -95,6 +110,7 @@ impl Default for LayoutOptions {
             header_distance_pt: 36.0,
             footer_distance_pt: 36.0,
             heading_styles: Vec::new(),
+            title_styles: Vec::new(),
             space_adds: false,
             justify_shrinks: false,
         }
@@ -202,6 +218,9 @@ pub fn request_key(req: &ShapeRequest<'_>) -> u64 {
     (&req.defaults.font_family, req.defaults.font_size_pt.to_bits(), req.defaults.justify_shrinks).hash(&mut h);
     if let Some(level) = req.heading {
         format!("{:?}", req.defaults.heading_style(level)).hash(&mut h);
+    }
+    if let Some(look) = req.defaults.title_style(req.look) {
+        format!("{look:?}").hash(&mut h);
     }
     h.finish()
 }
@@ -783,19 +802,18 @@ struct PageStory<'d> {
 
 /// The header (`header`) or footer on section `k`'s pages, or on the
 /// document's first page (`first`) when that has its own. A section's
-/// own header or footer has its text and lines; the document's pictures
-/// go with the document's.
+/// own header or footer has its text, lines and pictures.
 fn page_story(doc: &Document, k: usize, first: bool, header: bool) -> PageStory<'_> {
     let own = if header { &doc.first_header } else { &doc.first_footer };
     if let Some(s) = own.as_ref().filter(|_| first && k == 0) {
         return PageStory { text: Some(&s.text), pictures: &s.pictures, alignment: s.alignment, lines: &s.lines };
     }
-    let ((text, doc_own), pictures, alignment) = if header {
-        (crate::sections::header(doc, k), &doc.header_pictures, doc.header_alignment)
+    let ((text, _), alignment) = if header {
+        (crate::sections::header(doc, k), doc.header_alignment)
     } else {
-        (crate::sections::footer(doc, k), &doc.footer_pictures, doc.footer_alignment)
+        (crate::sections::footer(doc, k), doc.footer_alignment)
     };
-    PageStory { text, pictures: if doc_own { pictures } else { &[] }, alignment, lines: crate::sections::lines(doc, k, header) }
+    PageStory { text, pictures: crate::sections::pictures(doc, k, header), alignment, lines: crate::sections::lines(doc, k, header) }
 }
 
 /// The width between a page's side margins.
@@ -3131,6 +3149,45 @@ impl<'o> Flow<'o> {
     }
 }
 
+/// The width a header's or footer's line is set in, where the header's is
+/// `width_pt`: its floating box's, or its table cell's.
+fn header_line_width(line: Option<&HfLine>, width_pt: f64) -> f64 {
+    // A floating line in a box that keeps its width wraps inside it.
+    let boxed = line.filter(|l| l.float.is_some()).and_then(|l| l.float_width_pt).filter(|w| w.is_finite() && *w > 0.0);
+    // A line in a table cell is set in the cell.
+    let cell = line.filter(|l| l.float.is_none()).and_then(|l| l.cell).map(|c| c.width_pt).filter(|w| w.is_finite() && *w > 0.0);
+    boxed.or(cell).unwrap_or(width_pt)
+}
+
+/// The tab stops the shaper gets for `line`, in a header `width_pt` wide:
+/// the file's, bounded in what a tab can cost (#2999). The engine and the
+/// renderer both ask here, so a line is drawn as it was measured.
+///
+/// A tab steps over the stops one at a time, so only the first
+/// `MAX_GRID_STOPS` are kept. Those at or left of the edge are dropped:
+/// Pango refuses a negative position and leaves its slot at the edge. Past
+/// the last stop Pango repeats the last gap (a lone stop's distance from
+/// the edge); where that is shorter than a grid step and the line would
+/// cross more than `MAX_GRID_STOPS` of it, a stop a grid step past the
+/// last makes Pango repeat that step instead.
+fn header_footer_tabs(line: Option<&HfLine>, width_pt: f64) -> Vec<crate::model::TabStop> {
+    let width_pt = header_line_width(line, width_pt);
+    let mut stops: Vec<_> = line.into_iter().flat_map(|l| &l.tab_stops).filter(|t| t.pos_pt > 0.0).copied().collect();
+    // The order Pango reads them in.
+    stops.sort_by(|a, b| a.pos_pt.total_cmp(&b.pos_pt));
+    stops.truncate(MAX_GRID_STOPS as usize);
+    let floor = (width_pt.max(DEFAULT_TAB_PT) / f64::from(MAX_GRID_STOPS)).min(DEFAULT_TAB_PT);
+    let (last, gap) = match stops.as_slice() {
+        [] => return stops,
+        [only] => (only.pos_pt, only.pos_pt),
+        [.., a, b] => (b.pos_pt, b.pos_pt - a.pos_pt),
+    };
+    if gap < floor {
+        stops.push(crate::model::TabStop::left(last + DEFAULT_TAB_PT));
+    }
+    stops
+}
+
 /// A header's or footer's text broken into lines across `width`, aligned
 /// as the document has it. With lines of its own (`story`), each line of
 /// the text is shaped alone in its look, alignment and tab stops, its
@@ -3159,16 +3216,13 @@ fn shape_header_footer(text: &str, alignment: crate::model::Alignment, story: &[
     for (k, piece) in text.split('\n').enumerate() {
         let line = story.get(k);
         let run = Run { text: piece.to_string(), style: line.map(|l| l.look.clone()).unwrap_or_default() };
-        // A floating line in a box that keeps its width wraps inside it.
-        let boxed = line.filter(|l| l.float.is_some()).and_then(|l| l.float_width_pt.map(|w| (w, l.float_text_alignment)));
-        // A line in a table cell is set in the cell.
-        let cell = line.filter(|l| l.float.is_none()).and_then(|l| l.cell).filter(|c| c.width_pt.is_finite() && c.width_pt > 0.0);
-        let (width, aligned) = match (boxed, cell) {
-            (Some((w, a)), _) if w.is_finite() && w > 0.0 => (w, a),
-            (_, Some(c)) => (c.width_pt, line.map_or(alignment, |l| l.alignment)),
-            _ => (width, line.map_or(alignment, |l| l.alignment)),
+        let aligned = match line {
+            Some(l) if l.float.is_some() && l.float_width_pt.is_some_and(|w| w.is_finite() && w > 0.0) => l.float_text_alignment,
+            _ => line.map_or(alignment, |l| l.alignment),
         };
-        let shaped = request(&[run], aligned, line.map(|l| l.tab_stops.clone()).unwrap_or_default(), width);
+        let tab_stops = header_footer_tabs(line, width);
+        let width = header_line_width(line, width);
+        let shaped = request(&[run], aligned, tab_stops, width);
         out.extend(shaped.into_iter().map(|mut lb| {
             lb.start += offset;
             lb.end += offset;

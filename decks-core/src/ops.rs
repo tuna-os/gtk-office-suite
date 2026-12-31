@@ -59,6 +59,8 @@ pub struct SlideProps {
     pub builds: Vec<Build>,
     /// The slide's layout, by stable layout id within its master.
     pub layout_id: Option<u64>,
+    /// Which of its master's slide number, footer and date it shows.
+    pub fields: crate::page_fields::PageFields,
 }
 
 impl SlideProps {
@@ -72,6 +74,7 @@ impl SlideProps {
             transition: s.transition,
             builds: s.builds.clone(),
             layout_id: s.layout_id,
+            fields: s.fields.clone(),
         }
     }
 
@@ -84,6 +87,7 @@ impl SlideProps {
         s.transition = self.transition;
         s.builds = self.builds;
         s.layout_id = self.layout_id;
+        s.fields = self.fields;
     }
 }
 
@@ -430,7 +434,7 @@ mod tests {
     use super::*;
 
     fn slide(title: &str, n: usize) -> Slide {
-        Slide { hidden: false,
+        Slide { hidden: false, fields: Default::default(),
             title: title.into(),
             background: "#ffffff".into(),
             background_picture: None,

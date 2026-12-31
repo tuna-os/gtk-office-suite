@@ -1,14 +1,17 @@
 use std::{
     collections::HashMap,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
 use adw::{prelude::*, subclass::prelude::*};
 use futures_util::{StreamExt, future, lock::Mutex, pin_mut};
+use geo_uri::GeoUri;
 use gettextrs::{gettext, pgettext};
 use gtk::{gdk, gio, glib, glib::clone};
 use mandelbrot_bridges::{
     gate::{CaptionLimit, FeatureGate, TextLength},
+    image_pack::{PackImage, sticker_content},
     room::RoomFeatures,
 };
 use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo, Thumbnail};
@@ -18,7 +21,6 @@ use ruma::events::{
     room::{
         message::{
             FormattedBody, LocationMessageEventContent, MessageType, RoomMessageEventContent,
-            TextMessageEventContent,
         },
         tombstone::RoomTombstoneEventContent,
     },
@@ -35,12 +37,15 @@ mod outgoing_content;
 #[cfg(test)]
 mod send_target_tests;
 mod spell_underline;
+mod sticker_picker;
 
 pub(crate) use self::composer_state::{ComposerState, MessageEventSource, RelationInfo};
 use self::{
-    attachment_dialog::AttachmentDialog, completion::CompletionPopover,
-    composer_parser::ComposerParser, create_poll_dialog::CreatePollDialog,
-    outgoing_content::SendFailure,
+    attachment_dialog::AttachmentDialog,
+    completion::CompletionPopover,
+    composer_parser::ComposerParser,
+    create_poll_dialog::CreatePollDialog,
+    outgoing_content::{Caption, SendFailure},
 };
 use super::message_row::MessageContent;
 use crate::{
@@ -51,7 +56,7 @@ use crate::{
     session::{Event, Member, Room, RoomListRoomInfo, Timeline},
     spawn, spawn_tokio, toast,
     utils::{
-        Location, LocationError, TemplateCallbacks, TokioDrop,
+        Location, LocationError, LocationStream, TemplateCallbacks, TokioDrop,
         media::{
             FileInfo,
             audio_recorder::{AudioRecorder, AudioRecorderError, MAX_RECORDING_DURATION},
@@ -138,6 +143,8 @@ mod imp {
         #[template_child]
         send_button: TemplateChild<gtk::Button>,
         #[template_child]
+        pub(super) sticker_button: TemplateChild<gtk::MenuButton>,
+        #[template_child]
         bridge_commands_button: TemplateChild<gtk::MenuButton>,
         /// Bot chats where `help` was already sent on first open (#2590).
         helped_rooms: std::cell::RefCell<std::collections::HashSet<ruma::OwnedRoomId>>,
@@ -164,7 +171,7 @@ mod imp {
         timeline: glib::WeakRef<Timeline>,
         successor_room_list_info: RoomListRoomInfo,
         room_handlers: RefCell<Vec<glib::SignalHandlerId>>,
-        send_message_permission_handler: RefCell<Option<glib::SignalHandlerId>>,
+        permission_handlers: RefCell<Vec<glib::SignalHandlerId>>,
         /// Whether outgoing messages should be interpreted as markdown.
         #[property(get, set)]
         markdown_enabled: Cell<bool>,
@@ -288,6 +295,8 @@ mod imp {
             spell_underline::add_suggestion_menu(&*self.message_entry);
             self.init_spell_language_menu();
 
+            self.init_sticker_picker();
+
             // Tab auto-completion.
             self.completion.set_parent(&*self.message_entry);
 
@@ -367,6 +376,7 @@ mod imp {
             // Discard any ongoing voice message recording, it belongs to the
             // previous timeline.
             self.discard_voice_recording();
+            self.sticker_button.popdown();
 
             if let Some(timeline) = timeline {
                 let room = timeline.room();
@@ -427,8 +437,8 @@ mod imp {
                             imp.update_visible_page();
                         }
                     ));
-                self.send_message_permission_handler
-                    .replace(Some(send_message_permission_handler));
+                self.permission_handlers
+                    .replace(vec![send_message_permission_handler]);
 
                 if let Some(session) = room.session() {
                     self.successor_room_list_info
@@ -650,7 +660,7 @@ mod imp {
         }
 
         /// The current composer state.
-        fn current_composer_state(&self) -> ComposerState {
+        pub(super) fn current_composer_state(&self) -> ComposerState {
             let timeline = self.timeline.upgrade();
             self.composer_state(timeline)
         }
@@ -705,6 +715,7 @@ mod imp {
             let obj = self.obj();
 
             composer_state.attach_to_view(Some(&self.message_entry));
+            self.completion.set_composer_state(Some(&composer_state));
 
             // Actions on changes in message entry.
             let text_notify_handler = buffer.connect_text_notify(clone!(
@@ -806,6 +817,153 @@ mod imp {
                     self.enable_sending_non_text_messages(true);
                 }
             }
+        }
+
+        /// Whether a sticker can be sent: not while editing, without the
+        /// permission or where the bridged network does not take them.
+        pub(super) fn can_offer_stickers(&self) -> bool {
+            let is_editing = matches!(
+                self.current_composer_state().related_to(),
+                Some(RelationInfo::Edit(_))
+            );
+            let can_send = self.timeline.upgrade().is_some_and(|timeline| {
+                let room = timeline.room();
+                room.permissions().can_send_sticker()
+                    && room
+                        .bridge_features()
+                        .as_ref()
+                        .can_send_msgtype("m.sticker")
+            });
+
+            !is_editing && can_send
+        }
+
+        /// Set up the popover of the sticker button, filled each time it opens.
+        fn init_sticker_picker(&self) {
+            let popover = gtk::Popover::new();
+            popover.connect_show(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |popover| {
+                    let popover = popover.clone();
+                    spawn!(async move { imp.fill_sticker_picker(&popover).await });
+                }
+            ));
+            self.sticker_button.set_popover(Some(&popover));
+        }
+
+        /// Show the packs of the current room in the given popover.
+        async fn fill_sticker_picker(&self, popover: &gtk::Popover) {
+            let Some(timeline) = self.timeline.upgrade() else {
+                return;
+            };
+            let room = timeline.room();
+            let Some(session) = room.session() else {
+                return;
+            };
+
+            sticker_picker::show_loading(popover);
+            let packs = sticker_picker::load_packs(&room).await;
+
+            if self.timeline.upgrade().as_ref() != Some(&timeline) {
+                return;
+            }
+
+            let show_previews = session
+                .global_account_data()
+                .should_room_show_media_previews(&room);
+            let on_sticker: sticker_picker::OnChosen = Rc::new(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                #[weak]
+                timeline,
+                move |image| {
+                    imp.sticker_button.popdown();
+                    spawn!(async move { imp.send_sticker(&timeline, &image).await });
+                }
+            ));
+            let on_emoji: sticker_picker::OnChosen = Rc::new(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                #[weak]
+                timeline,
+                move |image| {
+                    imp.sticker_button.popdown();
+                    if imp.timeline.upgrade().as_ref() == Some(&timeline) {
+                        imp.insert_custom_emoji(&image);
+                    }
+                }
+            ));
+            sticker_picker::show_picker(
+                popover,
+                &room,
+                packs,
+                self.can_offer_stickers(),
+                show_previews,
+                on_sticker,
+                on_emoji,
+            );
+        }
+
+        /// Type the shortcode of the given custom emoji in the message entry.
+        pub(super) fn insert_custom_emoji(&self, image: &PackImage) {
+            if !self.can_compose_message() {
+                return;
+            }
+
+            let buffer = self.message_entry.buffer();
+            buffer.delete_selection(true, true);
+            buffer.insert_at_cursor(&format!(":{}:", image.shortcode));
+            self.message_entry.grab_focus();
+        }
+
+        /// Send the given image as a sticker to the given timeline.
+        pub(super) async fn send_sticker(&self, timeline: &Timeline, image: &PackImage) {
+            let Some(_send_guard) = self.send_guard.try_lock() else {
+                return;
+            };
+            if !self.can_compose_message() || self.timeline.upgrade().as_ref() != Some(timeline) {
+                return;
+            }
+            if !timeline.room().permissions().can_send_sticker() {
+                toast!(
+                    self.obj(),
+                    gettext("You do not have the permission to send stickers in this room")
+                );
+                return;
+            }
+            if let Some(message) = bridge_sticker_rejection(&timeline.room(), image) {
+                toast!(self.obj(), message);
+                return;
+            }
+
+            let composer_state = self.current_composer_state();
+            let reply_to = match composer_state.related_to() {
+                Some(RelationInfo::Reply(message_event)) => Some(message_event.event_id()),
+                Some(RelationInfo::Edit(_)) => return,
+                None => None,
+            };
+
+            let result =
+                outgoing_content::send_sticker(timeline, sticker_content(image), reply_to.clone())
+                    .await;
+            if result.is_err() {
+                toast!(self.obj(), gettext("Could not send sticker"));
+            }
+
+            // Keep the text in the composer, and whatever the user started to
+            // do in the meantime.
+            if reply_to.is_some()
+                && matches!(
+                    composer_state.related_to(),
+                    Some(RelationInfo::Reply(message_event))
+                        if Some(message_event.event_id()) == reply_to
+                )
+            {
+                composer_state.set_related_to(None);
+            }
+
+            self.emit_message_sent(timeline, result.is_ok());
         }
 
         /// Update the displayed related event for the given replied-to event.
@@ -1159,7 +1317,7 @@ mod imp {
 
         /// Send the text message that is currently in the message entry.
         #[template_callback]
-        async fn send_text_message(&self) {
+        pub(super) async fn send_text_message(&self) {
             let Some(_send_guard) = self.send_guard.try_lock() else {
                 return;
             };
@@ -1176,7 +1334,7 @@ mod imp {
             let markdown_enabled = self.markdown_enabled.get();
 
             let Some(content) = ComposerParser::new(&composer_state, None)
-                .into_message_event_content(markdown_enabled)
+                .into_message_event_content(&timeline.room(), markdown_enabled)
                 .await
             else {
                 return;
@@ -1255,7 +1413,7 @@ mod imp {
         /// Shows a preview of the location first and asks the user to confirm
         /// the action.
         async fn send_location(&self) {
-            let Some(_send_guard) = self.send_guard.try_lock() else {
+            let Some(send_guard) = self.send_guard.try_lock() else {
                 return;
             };
             if !self.can_compose_message() {
@@ -1279,16 +1437,27 @@ mod imp {
             // Show the dialog as loading.
             let obj = self.obj();
             let dialog = AttachmentDialog::new(&gettext("Your Location"));
+            // A live location is a state of the room, so it cannot be part of a
+            // thread.
+            let room = timeline.room();
+            if !timeline.is_thread()
+                && room.permissions().can_send_live_location()
+                && room.bridge_features().as_ref().can_send_location()
+            {
+                dialog.enable_live_location();
+            }
             let response_fut = dialog.response_future(&*obj);
             pin_mut!(response_fut);
 
             // Listen whether the user cancels before the location stream is ready.
-            let location_stream_fut = location.updates_stream();
+            let location_stream_fut = location.into_updates_stream();
             pin_mut!(location_stream_fut);
             let (mut location_stream, response_fut) =
                 match future::select(location_stream_fut, response_fut).await {
                     future::Either::Left((stream_res, response_fut)) => match stream_res {
-                        Ok(stream) => (stream, response_fut),
+                        // The linux location stream requires a tokio executor when
+                        // dropped.
+                        Ok(stream) => (TokioDrop::new(stream), response_fut),
                         Err(error) => {
                             dialog.close();
                             self.location_error_toast(error);
@@ -1316,9 +1485,6 @@ mod imp {
                         response_fut_wrapper.replace(response_fut);
                     }
                     future::Either::Right((response, _)) => {
-                        // The linux location stream requires a tokio executor when dropped.
-                        let _ = TokioDrop::new(location_stream);
-
                         if response == gtk::ResponseType::Ok {
                             break;
                         }
@@ -1331,6 +1497,22 @@ mod imp {
             let Some(geo_uri) = geo_uri_wrapper else {
                 return;
             };
+
+            if let Some((duration, description)) = dialog.live_location() {
+                // Starting a share waits for the server, which must not block
+                // the composer. The manager orders the shares of a room itself.
+                drop(send_guard);
+                self.share_live_location(
+                    &timeline,
+                    description,
+                    duration,
+                    geo_uri,
+                    location_stream,
+                )
+                .await;
+                return;
+            }
+            drop(location_stream);
 
             let geo_uri_string = geo_uri.to_string();
             let timestamp =
@@ -1365,6 +1547,37 @@ mod imp {
             }
 
             self.emit_message_sent(&timeline, result.is_ok());
+        }
+
+        /// Start sharing the live location in the room of `timeline`.
+        async fn share_live_location(
+            &self,
+            timeline: &Timeline,
+            description: Option<String>,
+            duration: Duration,
+            location: GeoUri,
+            updates: TokioDrop<LocationStream>,
+        ) {
+            let room = timeline.room();
+            let Some(session) = room.session() else {
+                return;
+            };
+
+            let result = session
+                .live_location()
+                .start(
+                    room.matrix_room().clone(),
+                    description,
+                    duration,
+                    location,
+                    updates,
+                )
+                .await;
+            if result.is_err() {
+                toast!(self.obj(), gettext("Could not share live location"));
+            }
+
+            self.emit_message_sent(timeline, result.is_ok());
         }
 
         /// Create a poll and send it.
@@ -1464,7 +1677,7 @@ mod imp {
             mime: mime::Mime,
             info: AttachmentInfo,
             thumbnail: Option<Thumbnail>,
-            caption: Option<String>,
+            caption: Option<Caption>,
         ) {
             // Check the file against what the bridged network accepts (#2581).
             if let Some(message) = bridge_file_rejection(timeline, &source, &mime, &info) {
@@ -1472,19 +1685,12 @@ mod imp {
                 return;
             }
 
-            let caption = caption.map(|caption| {
-                if self.markdown_enabled.get() {
-                    TextMessageEventContent::markdown(caption)
-                } else {
-                    TextMessageEventContent::plain(caption)
-                }
-            });
             // Say if the network drops formatting of the caption, like for a
             // text message.
             let room = timeline.room();
             let formatted = caption
                 .as_ref()
-                .and_then(|caption| caption.formatted.as_ref());
+                .and_then(|caption| caption.content.formatted.as_ref());
             let drops_formatting = drops_formatting(room.bridge_features().as_ref(), formatted);
 
             let result =
@@ -1654,7 +1860,11 @@ mod imp {
             let obj = self.obj();
             let filename = filename_for_mime(Some(mime::IMAGE_PNG.as_ref()), None);
             let dialog = AttachmentDialog::new(&filename);
-            dialog.enable_caption(caption_limit(timeline, &mime::IMAGE_PNG));
+            dialog.enable_caption(
+                caption_limit(timeline, &mime::IMAGE_PNG),
+                Some(&timeline.room()),
+                self.markdown_enabled.get(),
+            );
             dialog.set_image(&image);
 
             if dialog.response_future(&*obj).await != gtk::ResponseType::Ok {
@@ -1674,7 +1884,7 @@ mod imp {
                 bytes: bytes.to_vec(),
                 filename,
             };
-            let caption = dialog.caption();
+            let caption = dialog.caption().await;
             self.send_attachment_to(timeline, source, mime::IMAGE_PNG, info, thumbnail, caption)
                 .await;
         }
@@ -1784,7 +1994,11 @@ mod imp {
 
             // Show the dialog as loading.
             let dialog = AttachmentDialog::new(&file_info.filename);
-            dialog.enable_caption(caption_limit(timeline, &file_info.mime));
+            dialog.enable_caption(
+                caption_limit(timeline, &file_info.mime),
+                Some(&timeline.room()),
+                self.markdown_enabled.get(),
+            );
             let response_fut = dialog.response_future(&*obj);
             pin_mut!(response_fut);
 
@@ -1823,7 +2037,7 @@ mod imp {
             });
 
             let source = path.into();
-            let caption = dialog.caption();
+            let caption = dialog.caption().await;
             self.send_attachment_to(timeline, source, file_info.mime, info, thumbnail, caption)
                 .await;
         }
@@ -2034,7 +2248,7 @@ mod imp {
                     room.disconnect(handler);
                 }
 
-                if let Some(handler) = self.send_message_permission_handler.take() {
+                for handler in self.permission_handlers.take() {
                     room.permissions().disconnect(handler);
                 }
             }
@@ -2206,7 +2420,7 @@ fn bridge_file_rejection(
     mime: &mime::Mime,
     info: &AttachmentInfo,
 ) -> Option<String> {
-    use mandelbrot_bridges::gate::{FileCheck, MediaSize};
+    use mandelbrot_bridges::gate::MediaSize;
 
     let room = timeline.room();
     let features = room.bridge_features()?;
@@ -2242,22 +2456,47 @@ fn bridge_file_rejection(
         },
         AttachmentInfo::File(_) => MediaSize::default(),
     };
-    match Some(&features).check_file(msgtype, mime.essence_str(), size) {
-        FileCheck::Ok => media_rejection(Some(&features).check_media(msgtype, media), &network),
+    bridge_rejection(
+        Some(&features).check_file(msgtype, mime.essence_str(), size),
+        Some(&features).check_media(msgtype, media),
+        &network,
+    )
+}
+
+/// Why the bridged network of `room` would not accept this sticker, if it would
+/// not.
+fn bridge_sticker_rejection(room: &Room, image: &PackImage) -> Option<String> {
+    let features = room.bridge_features()?;
+    let (file, media) = Some(&features).check_sticker(image.info.as_ref());
+    let network = room
+        .bridge()
+        .map(|bridge| bridge.network_name())
+        .unwrap_or_default();
+
+    bridge_rejection(file, media, &network)
+}
+
+/// The message about a file that failed the checks of the bridged `network`.
+fn bridge_rejection(
+    file: mandelbrot_bridges::gate::FileCheck,
+    media: mandelbrot_bridges::gate::MediaCheck,
+    network: &str,
+) -> Option<String> {
+    use mandelbrot_bridges::gate::FileCheck;
+
+    match file {
+        FileCheck::Ok => media_rejection(media, network),
         FileCheck::Unsupported => Some(crate::gettext_f(
             // Translators: Do NOT translate the content between '{' and '}', this is a
             // variable name.
             "{network} does not accept this kind of file",
-            &[("network", &network)],
+            &[("network", network)],
         )),
         FileCheck::TooLarge { max_size } => Some(crate::gettext_f(
             // Translators: Do NOT translate the content between '{' and '}', these are
             // variable names.
             "This file is too large for {network}, which accepts up to {size}",
-            &[
-                ("network", &network),
-                ("size", &glib::format_size(max_size)),
-            ],
+            &[("network", network), ("size", &glib::format_size(max_size))],
         )),
     }
 }

@@ -71,6 +71,14 @@ template $ContentRoomHistory: Adw.Bin {
       }
 
       [end]
+      Gtk.Button search_button {
+        valign: center;
+        icon-name: "system-search-symbolic";
+        action-name: "room-history.toggle-search";
+        tooltip-text: _("Search Messages");
+      }
+
+      [end]
       Gtk.Button pinned_button {
         valign: center;
         visible: bind template.timeline as <$Timeline>.room as <$Room>.has-pinned-events;
@@ -124,6 +132,13 @@ template $ContentRoomHistory: Adw.Bin {
 
             child: $RoomHistoryPinnedPanel pinned_panel {};
           }
+
+          Gtk.StackPage {
+            name: "search";
+            title: _("Search Messages");
+
+            child: $RoomHistorySearchPanel search_panel {};
+          }
         };
 
         content: Gtk.Box {
@@ -140,6 +155,12 @@ template $ContentRoomHistory: Adw.Bin {
 
       $CallBar call_bar {
         visible: false;
+      }
+
+      Adw.Banner live_location_banner {
+        use-markup: false;
+        button-label: _("Stop");
+        button-clicked => $stop_live_location() swapped;
       }
 
       // Older messages a bridge can still fetch from the network (#2631).

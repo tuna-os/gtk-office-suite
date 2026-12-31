@@ -5,15 +5,23 @@
 //! The content is written by other people, so an unusable entry is skipped
 //! rather than failing the pack around it.
 
+use std::collections::BTreeSet;
+
 use ruma::{
     OwnedMxcUri, OwnedRoomId,
-    events::room::{
-        ImageInfo,
-        image_pack::{ImagePackMeta, PackUsage},
+    events::{
+        room::{
+            ImageInfo,
+            image_pack::{ImagePackMeta, PackUsage},
+            message::{Relation, RoomMessageEventContentWithoutRelation},
+        },
+        sticker::{StickerEventContent, StickerEventContentWithoutRelation},
     },
 };
 use serde::Deserialize;
 use serde_json::{Map, Value};
+
+use crate::custom_emoji::name_emoji;
 
 /// State event types of a room's packs; the state key identifies the pack.
 pub const ROOM_PACK_TYPES: [&str; 2] = ["m.room.image_pack", "im.ponies.room_emotes"];
@@ -35,7 +43,7 @@ pub struct ImagePack {
 }
 
 /// One image of a pack.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct PackImage {
     pub shortcode: String,
     pub url: OwnedMxcUri,
@@ -100,12 +108,113 @@ pub fn enabled_room_packs(content: &Value) -> Vec<(OwnedRoomId, String)> {
         .collect()
 }
 
+/// A pack event read from a room's state.
+#[derive(Clone, Debug)]
+pub struct RoomPackEvent {
+    pub room_id: OwnedRoomId,
+    /// One of [`ROOM_PACK_TYPES`].
+    pub event_type: String,
+    pub state_key: String,
+    pub content: Value,
+}
+
+/// A pack offered for one usage.
+#[derive(Clone, Debug)]
+pub struct OfferedPack {
+    /// The room of the pack, or `None` for the user's own pack.
+    pub room_id: Option<OwnedRoomId>,
+    pub name: Option<String>,
+    pub images: Vec<PackImage>,
+}
+
+/// The packs to offer for `usage`: the user's own, then the current `room`'s,
+/// then those `enabled` everywhere.
+///
+/// A pack is identified by its room and state key, so it is listed once, and
+/// the stable event type wins over the `im.ponies` one, even if it was
+/// emptied or redacted.
+///
+/// Custom emoji get shortcodes that are typable and unique, which may differ
+/// from the names in their packs.
+pub fn offered_packs(
+    usage: &PackUsage,
+    user: Option<&Value>,
+    room: Vec<RoomPackEvent>,
+    enabled: Vec<RoomPackEvent>,
+) -> Vec<OfferedPack> {
+    let user = user.and_then(|content| offered_pack(usage, None, content));
+    let mut packs: Vec<_> = user.into_iter().collect();
+    let mut seen = BTreeSet::new();
+
+    for mut events in [room, enabled] {
+        events.sort_by_cached_key(|event| {
+            (
+                event.room_id.clone(),
+                event.state_key.clone(),
+                event.event_type != ROOM_PACK_TYPES[0],
+            )
+        });
+        for event in events {
+            if seen.insert((event.room_id.clone(), event.state_key)) {
+                packs.extend(offered_pack(usage, Some(event.room_id), &event.content));
+            }
+        }
+    }
+
+    if *usage == PackUsage::Emoticon {
+        name_emoji(&mut packs);
+    }
+
+    packs
+}
+
+fn offered_pack(
+    usage: &PackUsage,
+    room_id: Option<OwnedRoomId>,
+    content: &Value,
+) -> Option<OfferedPack> {
+    parse_pack(content)
+        .filter(|pack| match usage {
+            PackUsage::Emoticon => pack.emoticons,
+            _ => pack.stickers,
+        })
+        .map(|pack| OfferedPack {
+            room_id,
+            name: pack.name,
+            images: pack.images,
+        })
+}
+
+/// The content of the `m.sticker` event that sends `image`.
+pub fn sticker_content(image: &PackImage) -> StickerEventContent {
+    StickerEventContent::new(
+        image.body.clone(),
+        image.info.clone().unwrap_or_default(),
+        image.url.clone(),
+    )
+}
+
+/// The reply or thread relation of a message, for a sticker.
+pub fn sticker_relation(
+    relation: Option<Relation<RoomMessageEventContentWithoutRelation>>,
+) -> Option<Relation<StickerEventContentWithoutRelation>> {
+    match relation? {
+        Relation::Reply(reply) => Some(Relation::Reply(reply)),
+        Relation::Thread(thread) => Some(Relation::Thread(thread)),
+        _ => None,
+    }
+}
+
 fn object<'a>(content: &'a Value, field: &str) -> Option<&'a Map<String, Value>> {
     content.get(field)?.as_object()
 }
 
 #[cfg(test)]
 mod tests {
+    use ruma::events::{
+        relation::{InReplyTo, Reply, Thread},
+        room::message::RoomMessageEventContent,
+    };
     use serde_json::json;
 
     use super::*;
@@ -168,5 +277,138 @@ mod tests {
         assert_eq!(pack.name, None);
         assert_eq!(pack.images.len(), 1);
         assert!(pack.images[0].info.is_none());
+    }
+
+    fn event(room: &str, event_type: &str, state_key: &str, name: &str) -> RoomPackEvent {
+        RoomPackEvent {
+            room_id: OwnedRoomId::try_from(room).unwrap(),
+            event_type: event_type.to_owned(),
+            state_key: state_key.to_owned(),
+            content: json!({
+                "pack": { "display_name": name },
+                "images": { "a": { "url": "mxc://example.org/a" } },
+            }),
+        }
+    }
+
+    fn names(packs: &[OfferedPack]) -> Vec<&str> {
+        packs.iter().filter_map(|p| p.name.as_deref()).collect()
+    }
+
+    const STABLE: &str = ROOM_PACK_TYPES[0];
+    const LEGACY: &str = ROOM_PACK_TYPES[1];
+
+    #[test]
+    fn collects_user_then_room_then_enabled_packs() {
+        let user = json!({
+            "pack": { "display_name": "Mine" },
+            "images": { "a": { "url": "mxc://example.org/a" } },
+        });
+        let room = vec![
+            event("!here:example.org", STABLE, "b", "Room B"),
+            event("!here:example.org", STABLE, "a", "Room A"),
+        ];
+        let enabled = vec![
+            event("!other:example.org", STABLE, "", "Other"),
+            event("!here:example.org", STABLE, "a", "Room A"),
+        ];
+        let packs = offered_packs(&PackUsage::Sticker, Some(&user), room, enabled);
+        assert_eq!(names(&packs), ["Mine", "Room A", "Room B", "Other"]);
+        assert_eq!(packs[0].room_id, None);
+        assert_eq!(packs[3].room_id.as_deref().unwrap(), "!other:example.org");
+    }
+
+    #[test]
+    fn stable_type_preferred() {
+        let room = vec![
+            event("!here:example.org", LEGACY, "", "Legacy"),
+            event("!here:example.org", STABLE, "", "Stable"),
+            event("!here:example.org", LEGACY, "old", "Only legacy"),
+        ];
+        let packs = offered_packs(&PackUsage::Sticker, None, room, Vec::new());
+        assert_eq!(names(&packs), ["Stable", "Only legacy"]);
+    }
+
+    #[test]
+    fn drops_empty_redacted_and_emoji_only_packs() {
+        let mut redacted = event("!here:example.org", STABLE, "redacted", "");
+        redacted.content = json!({});
+        let mut empty = event("!here:example.org", STABLE, "empty", "");
+        empty.content = json!({ "images": {} });
+        let mut emoji = event("!here:example.org", STABLE, "emoji", "");
+        emoji.content["pack"]["usage"] = json!(["emoticon"]);
+        // A removed stable pack doesn't bring back its old legacy copy.
+        let mut removed = event("!here:example.org", STABLE, "removed", "");
+        removed.content = json!({});
+        let old = event("!here:example.org", LEGACY, "removed", "Old");
+        let user = json!({ "images": {} });
+        let room = vec![redacted, empty, emoji, old, removed];
+        assert!(offered_packs(&PackUsage::Sticker, Some(&user), room, Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn collects_emoji_packs() {
+        let user = json!({
+            "pack": { "display_name": "Mine", "usage": ["emoticon"] },
+            "images": { "a": { "url": "mxc://example.org/a" } },
+        });
+        let mut stickers = event("!here:example.org", STABLE, "s", "Stickers only");
+        stickers.content["pack"]["usage"] = json!(["sticker"]);
+        let room = vec![
+            stickers,
+            event("!here:example.org", LEGACY, "a", "Legacy"),
+            event("!here:example.org", STABLE, "a", "Both"),
+        ];
+        let enabled = vec![
+            event("!here:example.org", STABLE, "a", "Both"),
+            event("!other:example.org", STABLE, "", "Other"),
+        ];
+        let packs = offered_packs(&PackUsage::Emoticon, Some(&user), room, enabled);
+        assert_eq!(names(&packs), ["Mine", "Both", "Other"]);
+    }
+
+    #[test]
+    fn sticker_from_pack_image() {
+        let pack = parse_pack(&json!({ "images": {
+            "cat": { "url": "mxc://example.org/cat", "body": "A cat", "info": { "w": 64 } },
+            "dog": { "url": "mxc://example.org/dog" },
+        }}))
+        .unwrap();
+        let content = serde_json::to_value(sticker_content(&pack.images[0])).unwrap();
+        assert_eq!(
+            content,
+            json!({ "body": "A cat", "url": "mxc://example.org/cat", "info": { "w": 64 } })
+        );
+        let content = serde_json::to_value(sticker_content(&pack.images[1])).unwrap();
+        assert_eq!(
+            content,
+            json!({ "body": "dog", "url": "mxc://example.org/dog", "info": {} })
+        );
+    }
+
+    #[test]
+    fn sticker_keeps_reply_and_thread_relations() {
+        let event_id = ruma::owned_event_id!("$a:example.org");
+        let root = ruma::owned_event_id!("$root:example.org");
+        for relation in [
+            Relation::Reply(Reply::new(InReplyTo::new(event_id.clone()))),
+            Relation::Thread(Thread::plain(root, event_id)),
+        ] {
+            let message = json!({ "msgtype": "m.text", "body": "" });
+            let mut message: RoomMessageEventContent = serde_json::from_value(message).unwrap();
+            message.relates_to = Some(relation);
+            let mut content = sticker_content(
+                &parse_pack(&json!({
+                    "images": { "a": { "url": "mxc://example.org/a" } },
+                }))
+                .unwrap()
+                .images[0],
+            );
+            content.relates_to = sticker_relation(message.relates_to.clone());
+            assert_eq!(
+                serde_json::to_value(content).unwrap()["m.relates_to"],
+                serde_json::to_value(message).unwrap()["m.relates_to"],
+            );
+        }
     }
 }

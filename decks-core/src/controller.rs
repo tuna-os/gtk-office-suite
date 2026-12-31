@@ -203,7 +203,7 @@ struct MasterEdit {
 /// The master as the stand-in slide the master view edits: its
 /// decorations as the slide's objects, its background as the slide's.
 fn master_as_slide(m: &MasterSlide) -> Slide {
-    Slide { hidden: false,
+    Slide { hidden: false, fields: Default::default(),
         title: m.name.clone(),
         background: m.background.clone(),
         background_picture: None,
@@ -1556,6 +1556,40 @@ impl DecksController {
         self.set_slide_props(slide_id, |p| p.transition = transition)
     }
 
+    /// Which of its slide number, footer and date slide `slide_id` shows,
+    /// and what they read.
+    pub fn page_fields(&self, slide_id: u64) -> Option<crate::page_fields::PageFields> {
+        self.slides.borrow().iter().find(|s| s.ids.slide == slide_id).map(crate::page_fields::of_slide)
+    }
+
+    /// Make the slides `slide_ids` show `want`, as one undo step: their
+    /// switches and texts, and a frame on the master for a field it doesn't
+    /// place. Typing a word of the footer or date is one step, as in the
+    /// notes. False for no change, or in the master view.
+    pub fn set_page_fields(&self, slide_ids: &[u64], want: &crate::page_fields::PageFields) -> bool {
+        if self.master_edit.borrow().is_some() {
+            return false;
+        }
+        self.ids_ready();
+        let (ops, typing) = {
+            let slides = self.slides.borrow();
+            let mut masters = self.masters.borrow().clone();
+            let chosen = || slides.iter().filter(|s| slide_ids.contains(&s.ids.slide));
+            let ops: Vec<Op> = chosen().flat_map(|s| crate::page_fields::change_ops(s, &mut masters, want)).collect();
+            let typing = matches!(ops.as_slice(), [Op::SetSlide { .. }]) && chosen().any(|s| crate::page_fields::of_slide(s).one_char_typed(want));
+            (ops, typing)
+        };
+        let merged = typing && self.merge_chain.get();
+        self.history.borrow_mut().set_merge(typing);
+        let changed = self.apply_ops_inner(ops, merged).applied;
+        if !changed {
+            // Nothing recorded, so the mark must not reach the next step.
+            self.history.borrow_mut().set_merge(false);
+        }
+        self.merge_chain.set(changed && typing);
+        changed
+    }
+
     /// What the inspector shows for object `object_id` on slide `slide_id`.
     /// Edit the chart at object `object_id` of slide `slide_id`: one undo
     /// step, or none when the edit changes nothing.
@@ -1676,7 +1710,7 @@ impl DecksController {
 }
 
 /// Whether `new` is `old` with one letter or digit typed into it.
-fn one_word_char_added(old: &str, new: &str) -> bool {
+pub(crate) fn one_word_char_added(old: &str, new: &str) -> bool {
     let (a, b): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
     if b.len() != a.len() + 1 {
         return false;
@@ -1691,7 +1725,7 @@ mod tests {
     use crate::engine::Slide;
 
     fn slide(title: &str) -> Slide {
-        Slide { hidden: false, title: title.into(), background: "#fff".into(), background_picture: None, objects: vec![], notes: String::new(), master_id: None, transition: Default::default(), builds: Vec::new(), ids: Default::default(), layout_id: None }
+        Slide { hidden: false, fields: Default::default(), title: title.into(), background: "#fff".into(), background_picture: None, objects: vec![], notes: String::new(), master_id: None, transition: Default::default(), builds: Vec::new(), ids: Default::default(), layout_id: None }
     }
 
     fn rect(x: f64, y: f64) -> SlideObject {

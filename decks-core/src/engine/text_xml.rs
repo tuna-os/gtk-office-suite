@@ -26,7 +26,7 @@
 
 use super::placeholders::{inherited_indices, PhKey};
 use super::shape_xml::{first_color, parse_tree, Node, Theme};
-use super::text_body::{Anchor, Autofit, Bullet, Insets, MarkerSize, MarkerStyle, ParaAlign, ParaStyle, Spacing, TextBody};
+use super::text_body::{Anchor, Autofit, Bullet, Insets, MarkerSize, MarkerStyle, ParaAlign, ParaStyle, Spacing, TabAlign, TabStop, TextBody};
 use super::SlideScale;
 use suite_common_core::document::{RunStyle, VertAlign};
 
@@ -142,6 +142,8 @@ struct LevelProps {
     bu_clr: Option<Option<String>>,
     /// EMU.
     def_tab: Option<f64>,
+    /// `a:tabLst`, in order of position, `pos` still in EMU.
+    tabs: Option<Vec<TabStop>>,
     run: RunProps,
 }
 
@@ -156,7 +158,7 @@ enum RawBuSize {
 impl LevelProps {
     fn over(&mut self, top: &LevelProps) {
         macro_rules! take { ($($f:ident),*) => { $( if top.$f.is_some() { self.$f = top.$f.clone(); } )* } }
-        take!(algn, mar_l, mar_r, indent, bullet, spc_bef, spc_aft, ln_spc, bu_font, bu_size, bu_clr, def_tab);
+        take!(algn, mar_l, mar_r, indent, bullet, spc_bef, spc_aft, ln_spc, bu_font, bu_size, bu_clr, def_tab, tabs);
         self.run.over(&top.run);
     }
 
@@ -205,8 +207,33 @@ impl LevelProps {
             bu_size,
             bu_clr,
             def_tab: num("defTabSz").filter(|v| *v > 0.0),
+            tabs: ppr.child("a:tabLst").map(tab_list),
             run: ppr.child("a:defRPr").map(|r| RunProps::of(r, theme)).unwrap_or_default(),
         }
+    }
+}
+
+/// The stops of an `a:tabLst`: no more than the schema's 32.
+fn tab_list(list: &Node) -> Vec<TabStop> {
+    let mut stops: Vec<TabStop> = list
+        .children_named("a:tab")
+        .filter_map(|t| {
+            let pos = t.attr("pos").and_then(crate::engine::file_number)?;
+            let align = t.attr("algn").and_then(TabAlign::from_drawingml).unwrap_or_default();
+            Some(TabStop { pos, align })
+        })
+        .take(32)
+        .collect();
+    stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+    stops
+}
+
+impl LevelProps {
+    /// Put the resolved tab stops on `st`, scaled by `k`, and whether an
+    /// `indent` was stated, which decides whether they are drawn.
+    fn tabs_onto(&self, st: &mut ParaStyle, k: f64) {
+        st.tab_stops = self.tabs.iter().flatten().map(|t| TabStop { pos: t.pos * k, ..*t }).collect();
+        st.indent_stated = !st.tab_stops.is_empty() && self.indent.is_some();
     }
 }
 
@@ -464,6 +491,7 @@ pub(crate) fn own_para_style(ppr: Option<&Node>, theme: &Theme, scale: SlideScal
     // tenth closer, where they were drawn at single whatever the cell said.
     st.line_spacing = props.ln_spc.map(|s| spacing(Some(s)));
     st.tab_size = props.def_tab.map(|v| v * scale.x);
+    props.tabs_onto(&mut st, scale.x);
     st
 }
 
@@ -587,7 +615,11 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
                 run.style()
             }),
             tab_size: props.def_tab.map(emu),
+            ..ParaStyle::default()
         });
+        if let Some(st) = out.paras.last_mut() {
+            props.tabs_onto(st, scale.x);
+        }
         for r in p.children.iter().filter(|c| c.name == "a:r" || c.name == "a:fld") {
             let mut run = props.run.clone();
             if let Some(rpr) = r.child("a:rPr") {
@@ -784,6 +816,54 @@ mod tests {
         assert_eq!(got[0].paras[0].tab_size, Some(48.0), "half an inch on the model slide");
         assert_eq!(got[0].paras[1].tab_size, None);
         assert_eq!(got[1].paras[0].tab_size, Some(24.0), "from the box's own list style");
+    }
+
+    /// `a:tabLst` is read in order of position, scaled onto the model
+    /// slide, a paragraph's own over its list level's; a table cell's too.
+    #[test]
+    fn explicit_tab_stops_are_read_and_inherited() {
+        let own = r#"<a:p><a:pPr marL="12700"><a:tabLst><a:tab pos="1828800" algn="r"/><a:tab pos="914400"/><a:tab pos="2743200" algn="dec"/><a:tab pos="457200" algn="ctr"/></a:tabLst></a:pPr><a:r><a:t>a</a:t></a:r></a:p>"#;
+        let listed = r#"<a:lstStyle><a:lvl1pPr><a:tabLst><a:tab pos="914400" algn="l"/></a:tabLst></a:lvl1pPr></a:lstStyle><a:p><a:r><a:t>listed</a:t></a:r></a:p><a:p><a:pPr><a:tabLst/></a:pPr><a:r><a:t>emptied</a:t></a:r></a:p>"#;
+        let got = resolve(&format!("{}{}", sp("", own), sp("", "").replace("<a:lstStyle/>", listed)));
+        let stop = |pos, align| TabStop { pos, align };
+        let p = &got[0].paras[0];
+        assert_eq!(p.tab_stops, [stop(48.0, TabAlign::Center), stop(96.0, TabAlign::Left), stop(192.0, TabAlign::Right), stop(288.0, TabAlign::Decimal)]);
+        assert!(p.draws_tab_stops());
+        assert_eq!(got[1].paras[0].tab_stops, [stop(96.0, TabAlign::Left)]);
+        assert!(got[1].paras[1].tab_stops.is_empty(), "an empty list of its own");
+        let tree = parse_tree(&format!(r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{}"#, &own["<a:p>".len()..]));
+        let cell = if tree.name == "a:p" { &tree } else { tree.child("a:p").expect("a paragraph") };
+        assert_eq!(cell_para_style(cell, &Theme::default(), SlideScale::default()).tab_stops, p.tab_stops);
+    }
+
+    /// Impress draws none of a paragraph's tab stops where any level states
+    /// an `indent`, even 0 (#2992, measured on LibreOffice 24.2 and 26.2).
+    #[test]
+    fn a_stated_indent_leaves_the_tab_stops_undrawn() {
+        let tabs = r#"<a:tabLst><a:tab pos="914400"/></a:tabLst>"#;
+        let own = format!(r#"<a:p><a:pPr indent="0">{tabs}</a:pPr><a:r><a:t>a</a:t></a:r></a:p>"#);
+        let listed = format!(r#"<a:lstStyle><a:lvl1pPr indent="0"/></a:lstStyle><a:p><a:pPr>{tabs}</a:pPr><a:r><a:t>a</a:t></a:r></a:p>"#);
+        let got = resolve(&format!("{}{}", sp("", &own), sp("", "").replace("<a:lstStyle/>", &listed)));
+        for text in &got {
+            let p = &text.paras[0];
+            assert!(!p.draws_tab_stops() && p.tab_stops.len() == 1, "kept to be saved: {p:?}");
+        }
+        let plain = resolve(&sp("", r#"<a:p><a:pPr indent="0"/><a:r><a:t>a</a:t></a:r></a:p>"#));
+        assert!(!plain[0].paras[0].indent_stated, "only tab stops need it");
+    }
+
+    /// With a bullet or number, stated on the paragraph or inherited, the
+    /// stops are drawn whatever the `indent`; `buNone` takes that away.
+    #[test]
+    fn a_marker_keeps_the_tab_stops_drawn() {
+        let tabs = r#"<a:tabLst><a:tab pos="914400"/></a:tabLst>"#;
+        let para = |attrs: &str, bu: &str| format!(r#"<a:p><a:pPr {attrs}>{bu}{tabs}</a:pPr><a:r><a:t>a</a:t></a:r></a:p>"#);
+        let attrs = r#"marL="342900" indent="-342900""#;
+        let own = [para(attrs, r#"<a:buChar char="-"/>"#), para(attrs, "<a:buAutoNum type=\"arabicPeriod\"/>"), para(r#"indent="0""#, r#"<a:buChar char="-"/>"#)].concat();
+        let list = format!(r#"<a:lstStyle><a:lvl1pPr {attrs}><a:buChar char="-"/></a:lvl1pPr></a:lstStyle>{}{}"#, para("", ""), para("", "<a:buNone/>"));
+        let got = resolve(&format!("{}{}", sp("", &own), sp("", "").replace("<a:lstStyle/>", &list)));
+        let drawn: Vec<bool> = got.iter().flat_map(|t| &t.paras).map(ParaStyle::draws_tab_stops).collect();
+        assert_eq!(drawn, [true, true, true, true, false]);
     }
 
     /// A file may state any interval. It is read as written, and the one a

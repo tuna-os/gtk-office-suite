@@ -629,6 +629,76 @@ pub(crate) fn uncovered_networks(graph: &SpaceGraph, rooms: &[RoomNetworkInfo]) 
     result
 }
 
+/// A running total of the unread state of a list of rooms.
+///
+/// It keeps the contribution of each room, in the order of the list, so a
+/// change only costs as much as the number of rooms that changed. Summing all
+/// the rooms on every change is quadratic when many rooms change in a row.
+#[derive(Debug, Default)]
+pub(crate) struct UnreadTally {
+    /// The unread state of each room of the list.
+    rooms: Vec<UnreadSummary>,
+    /// The sum of the notification counts, wide enough to never overflow.
+    notification_count: u128,
+    /// The number of rooms with the highlight flag.
+    highlight: usize,
+    /// The number of rooms with the bold flag.
+    bold: usize,
+    /// The number of unread rooms.
+    unread: usize,
+}
+
+impl UnreadTally {
+    /// Replace `removed` rooms at `position` with the `added` ones, like
+    /// the `items-changed` signal of a list model.
+    pub(crate) fn splice(
+        &mut self,
+        position: usize,
+        removed: usize,
+        added: impl IntoIterator<Item = UnreadSummary>,
+    ) {
+        let start = position.min(self.rooms.len());
+        let end = start.saturating_add(removed).min(self.rooms.len());
+
+        for room in &self.rooms[start..end] {
+            self.notification_count -= u128::from(room.notification_count);
+            self.highlight -= usize::from(room.highlight.contains(HighlightFlags::HIGHLIGHT));
+            self.bold -= usize::from(room.highlight.contains(HighlightFlags::BOLD));
+            self.unread -= usize::from(!room.is_read);
+        }
+
+        let added = added
+            .into_iter()
+            .inspect(|room| {
+                self.notification_count += u128::from(room.notification_count);
+                self.highlight += usize::from(room.highlight.contains(HighlightFlags::HIGHLIGHT));
+                self.bold += usize::from(room.highlight.contains(HighlightFlags::BOLD));
+                self.unread += usize::from(!room.is_read);
+            })
+            .collect::<Vec<_>>();
+        self.rooms.splice(start..end, added);
+    }
+
+    /// The number of rooms in the list.
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.rooms.len()
+    }
+
+    /// The aggregated unread state of the rooms.
+    pub(crate) fn summary(&self) -> UnreadSummary {
+        let mut highlight = HighlightFlags::empty();
+        highlight.set(HighlightFlags::HIGHLIGHT, self.highlight > 0);
+        highlight.set(HighlightFlags::BOLD, self.bold > 0);
+
+        UnreadSummary {
+            notification_count: self.notification_count.try_into().unwrap_or(u64::MAX),
+            highlight,
+            is_read: self.unread == 0,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use ruma::owned_room_id;
@@ -1270,5 +1340,111 @@ mod tests {
             uncovered_networks(&graph, &rooms),
             vec!["WhatsApp".to_owned()]
         );
+    }
+
+    /// The contribution of a room to a space.
+    fn contribution(seed: u64) -> UnreadSummary {
+        let categories = [
+            RoomCategory::Invited,
+            RoomCategory::Favorite,
+            RoomCategory::Normal,
+            RoomCategory::LowPriority,
+            RoomCategory::Left,
+        ];
+        let highlights = [
+            HighlightFlags::empty(),
+            HighlightFlags::BOLD,
+            HighlightFlags::all(),
+        ];
+
+        let mut room = UnreadSummary::default();
+        room.add(
+            categories[(seed % 5) as usize],
+            (seed / 5) % 4,
+            highlights[((seed / 20) % 3) as usize],
+            (seed / 60).is_multiple_of(2),
+        );
+        room
+    }
+
+    /// The expected total, summing all the rooms.
+    fn recount(rooms: &[UnreadSummary]) -> UnreadSummary {
+        let mut total = UnreadSummary::default();
+        for room in rooms {
+            total.notification_count = total
+                .notification_count
+                .saturating_add(room.notification_count);
+            total.highlight |= room.highlight;
+            total.is_read &= room.is_read;
+        }
+        total
+    }
+
+    #[test]
+    fn unread_tally_matches_a_recount_after_any_change() {
+        let mut tally = UnreadTally::default();
+        let mut rooms = Vec::new();
+        let mut seed = 1_u64;
+        let mut next = move |bound: usize| {
+            // A xorshift generator, to have reproducible changes.
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % bound as u64) as usize
+        };
+
+        for _ in 0..5000 {
+            let position = next(rooms.len() + 1);
+            let removed = next((rooms.len() - position).min(3) + 1);
+            let added = (0..next(4))
+                .map(|_| contribution(next(120) as u64))
+                .collect::<Vec<_>>();
+
+            tally.splice(position, removed, added.clone());
+            rooms.splice(position..position + removed, added);
+
+            assert_eq!(tally.len(), rooms.len());
+            assert_eq!(tally.summary(), recount(&rooms));
+        }
+    }
+
+    #[test]
+    fn unread_tally_follows_a_room_changing_state() {
+        let unread = |category, count| {
+            let mut room = UnreadSummary::default();
+            room.add(category, count, HighlightFlags::all(), false);
+            room
+        };
+        let mut tally = UnreadTally::default();
+        tally.splice(0, 0, [unread(RoomCategory::Normal, 3)]);
+        assert_eq!(tally.summary().notification_count, 3);
+        assert!(!tally.summary().is_read);
+
+        // The room is read.
+        tally.splice(0, 1, [UnreadSummary::default()]);
+        assert_eq!(tally.summary(), UnreadSummary::default());
+
+        // It moves to a category that does not count.
+        tally.splice(0, 1, [unread(RoomCategory::LowPriority, 3)]);
+        assert_eq!(tally.summary(), UnreadSummary::default());
+
+        // It is removed.
+        tally.splice(0, 1, []);
+        assert_eq!(tally.len(), 0);
+    }
+
+    #[test]
+    fn unread_tally_saturates_and_recovers() {
+        let room = |notification_count| UnreadSummary {
+            notification_count,
+            ..Default::default()
+        };
+        let mut tally = UnreadTally::default();
+
+        tally.splice(0, 0, [room(u64::MAX), room(2)]);
+        assert_eq!(tally.summary().notification_count, u64::MAX);
+
+        tally.splice(0, 1, []);
+        assert_eq!(tally.summary().notification_count, 2);
     }
 }

@@ -11,6 +11,8 @@ mod file;
 mod info;
 mod live_location;
 #[cfg(test)]
+mod live_location_sharing_tests;
+#[cfg(test)]
 mod live_location_tests;
 mod location;
 mod message_state_stack;

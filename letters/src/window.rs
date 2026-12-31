@@ -187,6 +187,7 @@ impl LettersWindow {
             Separator,
             Button("office-line-spacing-symbolic", "Line Spacing", "app.cycle-line-spacing"),
             Button("office-columns-symbolic", "Column Layout", "app.cycle-columns"),
+            Button("office-theme-symbolic", "Document Theme", "app.document-theme"),
             Separator,
             Button("insert-link-symbolic", "Insert Link (Ctrl+Shift+K)", "app.insertlink"),
         ];
@@ -281,6 +282,7 @@ impl LettersWindow {
         crate::review_ui::register_actions(app, &tab_view, &status_bar);
         crate::comments_ui::register_actions(app, &tab_view);
         crate::toc_ui::register_actions(app, &tab_view);
+        crate::theme_ui::register_actions(app, &tab_view, &settings);
 
         // ── Paragraph styles, previewed; the headings outline ─────
         let style_picker = crate::style_picker::build(&tab_view);

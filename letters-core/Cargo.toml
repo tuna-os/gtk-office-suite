@@ -22,6 +22,8 @@ rdocx = "0.17.0"
 # Style-chain property types (CT_PPr, ST_Jc) that rdocx returns but does
 # not re-export; the version rdocx itself depends on.
 rdocx-oxml = "0.17.0"
+# A header picture's format and MIME type, as rdocx itself decides them.
+oxml-media = "0.15.0"
 zip = { version = "9.0", default-features = false, features = ["deflate"] }
 quick-xml = "0.42"
 suite-common-core = { path = "../suite-common-core", version = "0.1.0" }

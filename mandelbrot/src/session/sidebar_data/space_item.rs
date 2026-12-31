@@ -4,7 +4,7 @@ use gettextrs::gettext;
 use gtk::{gio, glib, glib::clone, prelude::*, subclass::prelude::*};
 use ruma::{OwnedMxcUri, OwnedRoomId};
 
-use super::space_graph::{UnreadSummary, contains_room};
+use super::space_graph::{UnreadSummary, UnreadTally, contains_room};
 use crate::{
     components::{AvatarData, AvatarImage, AvatarUriSource},
     prelude::*,
@@ -59,6 +59,8 @@ mod imp {
         filter: gtk::CustomFilter,
         /// The model watching the unread state of the rooms in this item.
         expr_model: ExpressionListModel,
+        /// The running total of the unread state of the rooms in this item.
+        unread_tally: RefCell<UnreadTally>,
         /// The handler of the display name of the space.
         display_name_handler: RefCell<Option<glib::SignalHandlerId>>,
     }
@@ -79,6 +81,7 @@ mod imp {
                 room_ids: Default::default(),
                 filter: Default::default(),
                 expr_model: Default::default(),
+                unread_tally: Default::default(),
                 display_name_handler: Default::default(),
             }
         }
@@ -142,8 +145,8 @@ mod imp {
             self.expr_model.connect_items_changed(clone!(
                 #[weak(rename_to = imp)]
                 self,
-                move |model, _, _, _| {
-                    imp.update_unread_state(model);
+                move |model, position, removed, added| {
+                    imp.update_unread_state(model, position, removed, added);
                 }
             ));
         }
@@ -239,12 +242,18 @@ mod imp {
             self.filter.changed(gtk::FilterChange::Different);
         }
 
-        /// Update the aggregated unread state of the rooms of this item.
-        fn update_unread_state(&self, model: &ExpressionListModel) {
-            let mut summary = UnreadSummary::default();
-
-            for room in model.iter::<glib::Object>() {
-                if let Some(room) = room.ok().and_downcast::<Room>() {
+        /// Update the aggregated unread state of the rooms of this item, after
+        /// the given change of the model.
+        fn update_unread_state(
+            &self,
+            model: &ExpressionListModel,
+            position: u32,
+            removed: u32,
+            added: u32,
+        ) {
+            let contribution = |position| {
+                let mut summary = UnreadSummary::default();
+                if let Some(room) = model.item(position).and_downcast::<Room>() {
                     summary.add(
                         room.category(),
                         room.notification_count(),
@@ -252,7 +261,18 @@ mod imp {
                         room.is_read(),
                     );
                 }
-            }
+                summary
+            };
+
+            let summary = {
+                let mut tally = self.unread_tally.borrow_mut();
+                tally.splice(
+                    position as usize,
+                    removed as usize,
+                    (position..position + added).map(contribution),
+                );
+                tally.summary()
+            };
 
             let obj = self.obj();
             let _guard = obj.freeze_notify();

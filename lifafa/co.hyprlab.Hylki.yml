@@ -211,11 +211,14 @@ modules:
   # native/proton-unofficial-sdk submodule), installed under the name the
   # app looks for, hylki-proton. The build has no network, so its modules
   # are the ones the SDK commits in vendor/.
+  # It brings its own Go: the golang SDK extension follows Flathub's
+  # schedule, which left net/http advisories unfixed and was older than the
+  # SDK's go.mod asks for (#3027).
   - name: hylki-proton
     buildsystem: simple
     subdir: native/proton-unofficial-sdk
     build-options:
-      append-path: /usr/lib/sdk/golang/bin
+      prepend-path: /run/build/hylki-proton/go-toolchain/bin
       env:
         GOFLAGS: -mod=vendor
         GOPROXY: 'off'
@@ -237,6 +240,16 @@ modules:
       - type: dir
         path: native/proton-unofficial-sdk
         dest: native/proton-unofficial-sdk
+      - type: archive
+        only-arches: [x86_64]
+        url: https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+        sha256: 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+        dest: go-toolchain
+      - type: archive
+        only-arches: [aarch64]
+        url: https://go.dev/dl/go1.27.5.linux-arm64.tar.gz
+        sha256: 6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+        dest: go-toolchain
   - name: hylki
     buildsystem: simple
     # Leave the binary as cargo built it, symbol table included, so a crash
@@ -248,6 +261,10 @@ modules:
       - cargo --offline fetch --manifest-path Cargo.toml --verbose
       - cargo --offline build --release --verbose
       - install -Dm755 target/release/hylki /app/bin/hylki
+      # Found ahead of the runtime's flatpak-spawn, which it runs: WebKit
+      # aborts the app when one of its processes fails to start, so a failed
+      # start is tried again (#774).
+      - install -Dm755 target/release/hylki-flatpak-spawn /app/bin/flatpak-spawn
       # Translations: each po/<lang>.po becomes a message catalogue under
       # /app/share/locale (kept in the app: separate-locales above),
       # and the launcher and metainfo get their translated fields merged in
@@ -275,8 +292,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/hyprlab/hylki.git
-        tag: v2.0.0
-        commit: 75810b741cc8b7c9da3e6d03277936dd8953ea75
+        tag: v2.1.0
+        commit: 8c92405417ff0f961186820774c9669ce847e874
       # Vendored crate sources for the offline Flatpak build. Generate with:
       #   flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json
       - cargo-sources.json

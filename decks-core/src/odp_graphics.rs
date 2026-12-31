@@ -34,7 +34,7 @@ fn hex(c: Color) -> String {
     format!("#{}", c.to_hex().to_lowercase())
 }
 
-fn color(v: &str) -> Option<Color> {
+pub(crate) fn color(v: &str) -> Option<Color> {
     let v = v.trim().trim_start_matches('#');
     if v.len() != 6 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -43,11 +43,12 @@ fn color(v: &str) -> Option<Color> {
     Some(Color(p(0)?, p(2)?, p(4)?))
 }
 
-/// The deck's gradients in first-use order (slides, then masters): the
+/// The deck's gradients in first-use order (slides, then masters
+/// and their layouts): the
 /// `draw:gradient`s styles.xml declares, named `decksGradient<n>`.
 pub(crate) fn deck_gradients(deck: &Deck) -> Vec<LinearGradient> {
     let mut out: Vec<LinearGradient> = Vec::new();
-    let objects = deck.slides.iter().flat_map(|s| &s.objects).chain(deck.masters.iter().flat_map(|m| &m.shapes));
+    let objects = deck.slides.iter().flat_map(|s| &s.objects).chain(deck.masters.iter().flat_map(|m| m.shapes.iter().chain(m.layouts.iter().flat_map(|l| &l.shapes))));
     for o in objects {
         if let SlideObject::Shape { style: ShapeStyle { gradient: Some(g), .. }, .. } = o {
             if !out.contains(g) {
@@ -274,6 +275,11 @@ impl GraphicDefs {
         let [t, r, b, l] = v[..] else { return None };
         let (w, h) = natural;
         (w > 0.0 && h > 0.0).then(|| crate::engine::Crop { left: l / w, top: t / h, right: r / w, bottom: b / h, ..Default::default() })
+    }
+
+    /// Gradient `name`'s average colour, for what can only be filled flat.
+    pub(crate) fn gradient_mean(&self, name: &str) -> Option<Color> {
+        self.gradients.get(name).and_then(LinearGradient::mean)
     }
 
     /// The paint of graphic style `name`, its outline scaled by `k` (model

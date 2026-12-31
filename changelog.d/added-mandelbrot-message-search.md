@@ -1,0 +1,1 @@
+- Mandelbrot: search the messages of the open room (Ctrl+F) and open a result in context. Only messages received since the app was started are searched (#3262).

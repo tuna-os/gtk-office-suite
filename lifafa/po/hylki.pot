@@ -1259,6 +1259,9 @@ msgstr ""
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+msgid "Load remote content"
+msgstr ""
+
 msgid "Print the message you are reading"
 msgstr ""
 
@@ -1652,6 +1655,9 @@ msgid "The new renderer applies after app restarts."
 msgstr ""
 
 msgid "The new language applies after app restarts."
+msgstr ""
+
+msgid "Quote Selection"
 msgstr ""
 
 msgid "Edit this message"
@@ -3957,6 +3963,14 @@ msgid ""
 "series."
 msgstr ""
 
+msgid "Answer a Repeating Event?"
+msgstr ""
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+
 msgid "Only This Event"
 msgstr ""
 
@@ -4257,10 +4271,15 @@ msgstr ""
 msgid "Yesterday"
 msgstr ""
 
-msgid "Nothing Coming Up"
+msgid "No events in the week ahead."
 msgstr ""
 
-msgid "No events in the week ahead."
+msgid "No events in the next {n} day."
+msgid_plural "No events in the next {n} days."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Nothing Coming Up"
 msgstr ""
 
 msgid "More Details…"
@@ -4479,6 +4498,22 @@ msgid "Appearance"
 msgstr ""
 
 msgid "Dim past events"
+msgstr ""
+
+msgid "Show the day's hours"
+msgstr ""
+
+msgid "{n} week"
+msgid_plural "{n} weeks"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Coming Up shows"
 msgstr ""
 
 msgid "First day of the week"
@@ -6316,6 +6351,9 @@ msgstr ""
 msgid "Older"
 msgstr ""
 
+msgid "Double-click to open in a new window"
+msgstr ""
+
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
 msgstr[0] ""
@@ -6393,9 +6431,6 @@ msgid "Hide quoted text"
 msgstr ""
 
 msgid "Copy Address"
-msgstr ""
-
-msgid "Double-click to open in a new window"
 msgstr ""
 
 msgid "{n} recipient"
@@ -7205,6 +7240,12 @@ msgstr ""
 msgid "Add a word"
 msgstr ""
 
+msgid "Top of the sidebar"
+msgstr ""
+
+msgid "Bottom of the sidebar"
+msgstr ""
+
 msgid "All Inboxes"
 msgstr ""
 
@@ -7514,6 +7555,12 @@ msgstr ""
 msgid "Attachments on each message"
 msgstr ""
 
+msgid "Show attached messages in full"
+msgstr ""
+
+msgid "Below the message they came with."
+msgstr ""
+
 msgid "Attachment drawer"
 msgstr ""
 
@@ -7807,6 +7854,9 @@ msgid ""
 msgstr ""
 
 msgid "Show New Message button"
+msgstr ""
+
+msgid "Refresh button position"
 msgstr ""
 
 msgid "Open at startup"

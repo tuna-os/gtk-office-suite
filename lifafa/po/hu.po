@@ -1444,6 +1444,10 @@ msgstr "Minden címke eltávolítása"
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Távoli tartalom megjelenítése"
+
 msgid "Print the message you are reading"
 msgstr "Olvasott üzenet nyomtatása"
 
@@ -1920,6 +1924,10 @@ msgstr "A nyelvi módosítások a Hylki következő indításakor lépnek életb
 #, fuzzy
 msgid "The new language applies after app restarts."
 msgstr "A nyelvi módosítások a Hylki következő indításakor lépnek életbe."
+
+#, fuzzy
+msgid "Quote Selection"
+msgstr "Kijelölés törlése"
 
 msgid "Edit this message"
 msgstr "Üzenet szerkesztése"
@@ -4532,6 +4540,15 @@ msgid ""
 "series."
 msgstr ""
 
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Véglegesen törli ezt az üzenetet?"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+
 msgid "Only This Event"
 msgstr ""
 
@@ -4886,12 +4903,17 @@ msgstr "Nincs semmi exportálható."
 msgid "Yesterday"
 msgstr "tegnap"
 
+msgid "No events in the week ahead."
+msgstr ""
+
+msgid "No events in the next {n} day."
+msgid_plural "No events in the next {n} days."
+msgstr[0] ""
+msgstr[1] ""
+
 #, fuzzy
 msgid "Nothing Coming Up"
 msgstr "Nincs semmi exportálható."
-
-msgid "No events in the week ahead."
-msgstr ""
 
 #, fuzzy
 msgid "More Details…"
@@ -5154,6 +5176,26 @@ msgstr "Megjelenés"
 #, fuzzy
 msgid "Dim past events"
 msgstr "Aláírás importálása"
+
+#, fuzzy
+msgid "Show the day's hours"
+msgstr "Mellékletek megjelenítése"
+
+#, fuzzy
+msgid "{n} week"
+msgid_plural "{n} weeks"
+msgstr[0] "{n} üzenet"
+msgstr[1] "{n} üzenet"
+
+#, fuzzy
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "{n} napja"
+msgstr[1] "{n} napja"
+
+#, fuzzy
+msgid "Coming Up shows"
+msgstr "Nincs semmi exportálható."
 
 msgid "First day of the week"
 msgstr ""
@@ -7292,6 +7334,9 @@ msgstr ""
 msgid "Older"
 msgstr "Mappa"
 
+msgid "Double-click to open in a new window"
+msgstr "Kattintson duplán az új ablakban való megnyitáshoz"
+
 #, fuzzy
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
@@ -7384,9 +7429,6 @@ msgstr "Elrejtés a preview text"
 #, fuzzy
 msgid "Copy Address"
 msgstr "Hivatkozás másolása"
-
-msgid "Double-click to open in a new window"
-msgstr "Kattintson duplán az új ablakban való megnyitáshoz"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -8295,6 +8337,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Szó hozzáadása"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Oldalsáv ki/bekapcsolása"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Levélírás a főablakban"
+
 msgid "All Inboxes"
 msgstr "Összes beérkezett"
 
@@ -8644,6 +8694,14 @@ msgstr "Beszélgetés törlése"
 msgid "Attachments on each message"
 msgstr "Mellékletek az egyes üzenetekhez"
 
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "Az üzenet megjelenítése úgy, ahogyan elküldésre kerül"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Küldd el az éppen írt üzenetet"
+
 msgid "Attachment drawer"
 msgstr "Csatolmány tároló"
 
@@ -8975,6 +9033,10 @@ msgstr ""
 #, fuzzy
 msgid "Show New Message button"
 msgstr "Megjelenítés az üzenetben"
+
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Válasz szerkesztő"
 
 msgid "Open at startup"
 msgstr "Automatikus indítás rendszerindításkor"
@@ -12068,9 +12130,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Archive this message"
 #~ msgstr "Üzenet archiválása"
-
-#~ msgid "Show remote content"
-#~ msgstr "Távoli tartalom megjelenítése"
 
 #~ msgid "Block remote content"
 #~ msgstr "Távoli tartalom letiltása"

@@ -248,17 +248,23 @@ fn para_style_props(st: &ParaStyle) -> String {
         };
         format!("{:.2}pt {style} #{}", e.width_pt, e.color)
     };
+    // The gap between a rule and the text.
+    let padding = |side: &str, e: &ParaBorder| if e.space_pt > 0.0 { format!(" fo:padding-{side}=\"{}pt\"", e.space_pt) } else { String::new() };
     if let Some(e) = &st.borders.top {
         props.push_str(&format!(" fo:border-top=\"{}\"", border(e)));
+        props.push_str(&padding("top", e));
     }
     if let Some(e) = &st.borders.left {
         props.push_str(&format!(" fo:border-left=\"{}\"", border(e)));
+        props.push_str(&padding("left", e));
     }
     if let Some(e) = &st.borders.bottom {
         props.push_str(&format!(" fo:border-bottom=\"{}\"", border(e)));
+        props.push_str(&padding("bottom", e));
     }
     if let Some(e) = &st.borders.right {
         props.push_str(&format!(" fo:border-right=\"{}\"", border(e)));
+        props.push_str(&padding("right", e));
     }
     // ODF spells paragraph spacing `fo:margin-top`/`fo:margin-bottom`,
     // the same XSL-FO properties the page geometry below already uses.
@@ -506,7 +512,7 @@ fn content_xml(doc: &Document) -> String {
         ));
     }
     // Paragraph automatic styles: one per used (alignment, break) combo.
-    let mut para_autos: Vec<(String, String, Option<u8>)> = Vec::new();
+    let mut para_autos: Vec<(String, String, Option<String>)> = Vec::new();
     let mut para_style_idx: Vec<Option<usize>> = Vec::new();
     for p in &doc.paragraphs {
         let props = para_style_props(&p.style);
@@ -518,7 +524,13 @@ fn content_xml(doc: &Document) -> String {
         // Keyed on the whole element: two paragraphs share a style only
         // when their attributes *and* their tab stops match. A heading's
         // inherits its level's look (#1297).
-        let parent = p.style.heading.filter(|_| p.style.named_style.is_none() && p.style.toc.is_none());
+        // A Title's, Subtitle's or quote's inherits that style.
+        let parent = match (&p.style.named_style, p.style.heading) {
+            _ if p.style.toc.is_some() => None,
+            (Some(name), _) => Some(esc(name)),
+            (None, Some(n)) => Some(format!("Heading_20_{n}")),
+            (None, None) => p.style.block_quote.then(|| "Quotations".to_string()),
+        };
         let elem = (props, kids, parent);
         let pos = para_autos.iter().position(|x| *x == elem).unwrap_or_else(|| {
             para_autos.push(elem.clone());
@@ -528,13 +540,13 @@ fn content_xml(doc: &Document) -> String {
     }
     // A paragraph automatic style: its properties and tab stops, its
     // heading level's style as parent, and `extra` attributes.
-    let para_auto = |(props, kids, parent): &(String, String, Option<u8>), name: &str, extra: &str| -> String {
+    let para_auto = |(props, kids, parent): &(String, String, Option<String>), name: &str, extra: &str| -> String {
         let body = if kids.is_empty() {
             format!("<style:paragraph-properties{props}/>")
         } else {
             format!("<style:paragraph-properties{props}>{kids}</style:paragraph-properties>")
         };
-        let parent = parent.map(|n| format!(" style:parent-style-name=\"Heading_20_{n}\"")).unwrap_or_default();
+        let parent = parent.as_ref().map(|n| format!(" style:parent-style-name=\"{n}\"")).unwrap_or_default();
         format!("<style:style style:name=\"{name}\" style:family=\"paragraph\"{parent}{extra}>{body}</style:style>")
     };
     for (i, elem) in para_autos.iter().enumerate() {
@@ -824,6 +836,10 @@ fn content_xml(doc: &Document) -> String {
         // names (Title, Subtitle, Quotations) are ODF/LO conventions.
         let (style_name, own_auto) = if let Some(level) = p.style.toc {
             (Some(format!("Contents_20_{}", level.clamp(1, 10))), None)
+        } else if let Some(i) = para_style_idx[pi].filter(|_| p.style.named_style.is_some() || p.style.block_quote) {
+            // With properties of its own (a centred Title, a theme's
+            // band): an automatic style inheriting the named one.
+            (Some(format!("P{}", i + 1)), Some(i))
         } else if let Some(name) = &p.style.named_style {
             (Some(esc(name)), None)
         } else if p.style.block_quote {
@@ -1205,9 +1221,9 @@ fn styles_xml(doc: &Document) -> String {
     };
     // Whether a master has a header (or footer): the document's own when
     // it has text, even empty, or pictures; a section's own text unless
-    // it is "" (no header).
+    // it is "" (no header), or its pictures.
     let shows = |story: (Option<&str>, bool), pictures: &[Run]| {
-        if story.1 { story.0.is_some() || !pictures.is_empty() } else { story.0.is_some_and(|t| !t.is_empty()) }
+        if story.1 { story.0.is_some() || !pictures.is_empty() } else { story.0.is_some_and(|t| !t.is_empty()) || !pictures.is_empty() }
     };
     // A section's header and footer sit in its margins as Writer lays a
     // page out: the page margin runs to the header, whose minimum height
@@ -1218,10 +1234,11 @@ fn styles_xml(doc: &Document) -> String {
     let defaults = crate::layout::LayoutOptions::default();
     let layouts: String = masters
         .iter()
-        .map(|m| {
+        .enumerate()
+        .map(|(k, m)| {
             let room = |shown: bool, margin: f64, distance: f64| (!doc.sections.is_empty() && shown && margin > distance).then_some((margin - distance, distance));
-            let header = m.page.and_then(|p| room(shows(m.header, &doc.header_pictures), p.margin_top_pt, p.header_pt.unwrap_or(defaults.header_distance_pt)));
-            let footer = m.page.and_then(|p| room(shows(m.footer, &doc.footer_pictures), p.margin_bottom_pt, p.footer_pt.unwrap_or(defaults.footer_distance_pt)));
+            let header = m.page.and_then(|p| room(shows(m.header, crate::sections::pictures(doc, k, true)), p.margin_top_pt, p.header_pt.unwrap_or(defaults.header_distance_pt)));
+            let footer = m.page.and_then(|p| room(shows(m.footer, crate::sections::pictures(doc, k, false)), p.margin_bottom_pt, p.footer_pt.unwrap_or(defaults.footer_distance_pt)));
             let page = m.page.map(|mut p| {
                 if let Some((_, distance)) = header {
                     p.margin_top_pt = distance;
@@ -1371,30 +1388,32 @@ fn styles_xml(doc: &Document) -> String {
     }
     hf.push_str("<office:master-styles>");
     for (k, m) in masters.iter().enumerate() {
-        let header = shows(m.header, &doc.header_pictures);
-        let footer = shows(m.footer, &doc.footer_pictures);
+        let header_pictures = crate::sections::pictures(doc, k, true);
+        let footer_pictures = crate::sections::pictures(doc, k, false);
+        let header = shows(m.header, header_pictures);
+        let footer = shows(m.footer, footer_pictures);
         let [first_header, first_footer] = if k == 0 { std::mem::take(&mut first_page) } else { Default::default() };
         if !header && !footer && first_header.is_empty() && first_footer.is_empty() {
             hf.push_str(&format!("<style:master-page style:name=\"{}\" style:page-layout-name=\"{}\"/>", m.name, m.layout));
             continue;
         }
         hf.push_str(&format!("<style:master-page style:name=\"{}\" style:page-layout-name=\"{}\">", m.name, m.layout));
-        // The pictures and alignment are the document's own header's and
-        // footer's; a later master repeating them names its frames' styles
-        // apart from the first's.
+        // The alignment is the document's own header's and footer's; a
+        // later master repeating their pictures, or holding a section's
+        // own, names its frames' styles apart from the first's.
         let suffix = if k == 0 { String::new() } else { format!("{k}_") };
         // A section's own header and footer name their lines' styles
         // apart, as wide as its page.
         let section_w = m.page.unwrap_or_default().width_pt;
         if header {
             let own = if m.header.1 { Vec::new() } else { line_styles(&format!("LettersSection{k}HeaderLine"), crate::sections::lines(doc, k, true), section_w, true, &mut para_styles) };
-            let (pics, style, lines) = if m.header.1 { (frames(&doc.header_pictures, &format!("hfr{suffix}")), header_style.as_str(), header_lines.as_slice()) } else { (String::new(), "", own.as_slice()) };
+            let (pics, style, lines) = if m.header.1 { (frames(header_pictures, &format!("hfr{suffix}")), header_style.as_str(), header_lines.as_slice()) } else { (frames(header_pictures, &format!("LettersSection{k}hfr")), "", own.as_slice()) };
             hf.push_str(&format!("<style:header>{}</style:header>", hf_paragraphs(m.header.0.unwrap_or(""), style, lines, &pics)));
         }
         hf.push_str(&first_header);
         if footer {
             let own = if m.footer.1 { Vec::new() } else { line_styles(&format!("LettersSection{k}FooterLine"), crate::sections::lines(doc, k, false), section_w, true, &mut para_styles) };
-            let (pics, style, lines) = if m.footer.1 { (frames(&doc.footer_pictures, &format!("ffr{suffix}")), footer_style.as_str(), footer_lines.as_slice()) } else { (String::new(), "", own.as_slice()) };
+            let (pics, style, lines) = if m.footer.1 { (frames(footer_pictures, &format!("ffr{suffix}")), footer_style.as_str(), footer_lines.as_slice()) } else { (frames(footer_pictures, &format!("LettersSection{k}ffr")), "", own.as_slice()) };
             hf.push_str(&format!("<style:footer>{}</style:footer>", hf_paragraphs(m.footer.0.unwrap_or(""), style, lines, &pics)));
         }
         hf.push_str(&first_footer);
@@ -1422,6 +1441,7 @@ fn styles_xml(doc: &Document) -> String {
             + CODE_STYLES
             + if para_styles.contains(GRAPHICS_PARENT) { "<style:style style:name=\"Graphics\" style:family=\"graphic\"/>" } else { "" }
             + &heading_styles(doc)
+            + &title_styles(doc)
             + &if doc.paragraphs.iter().any(|p| p.style.toc.is_some()) { contents_styles(doc) } else { String::new() }
     )
 }
@@ -1444,6 +1464,22 @@ fn heading_styles(doc: &Document) -> String {
                 "<style:style style:name=\"Heading_20_{n}\" style:display-name=\"Heading {n}\" style:family=\"paragraph\" \
                  style:default-outline-level=\"{n}\" style:class=\"text\"><style:paragraph-properties fo:keep-with-next=\"always\"/>\
                  <style:text-properties{}/></style:style>",
+                run_style_props(&look, look.font_size_hp)
+            )
+        })
+        .collect()
+}
+
+/// A theme's Title and Subtitle (`crate::theme`). Any other document leaves
+/// them undefined, so its own reopen in Letters' look.
+fn title_styles(doc: &Document) -> String {
+    let Some(t) = crate::theme::of(doc) else { return String::new() };
+    ["Title", "Subtitle"]
+        .iter()
+        .zip(crate::theme::title_styles(t))
+        .map(|(name, look)| {
+            format!(
+                "<style:style style:name=\"{name}\" style:family=\"paragraph\" style:class=\"chapter\"><style:text-properties{}/></style:style>",
                 run_style_props(&look, look.font_size_hp)
             )
         })
@@ -1503,7 +1539,7 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
     let opt = zip::write::SimpleFileOptions::default();
     // Every readable picture once, in the order the document uses them.
     let mut pictures: Vec<(String, Vec<u8>, &'static str)> = Vec::new();
-    let runs = doc.paragraphs.iter().flat_map(|p| &p.runs).chain(&doc.header_pictures).chain(&doc.footer_pictures).chain([&doc.first_header, &doc.first_footer].into_iter().flatten().flat_map(|s| &s.pictures));
+    let runs = doc.paragraphs.iter().flat_map(|p| &p.runs).chain(&doc.header_pictures).chain(&doc.footer_pictures).chain(doc.sections.iter().flat_map(|s| s.header_pictures.iter().chain(&s.footer_pictures))).chain([&doc.first_header, &doc.first_footer].into_iter().flatten().flat_map(|s| &s.pictures));
     for src in runs.filter_map(|r| r.style.image.as_deref()) {
         if let Some(pic) = picture(src).filter(|pic| !pictures.iter().any(|seen| seen.0 == pic.0)) {
             pictures.push(pic);
@@ -2574,7 +2610,7 @@ fn put_hf(doc: &mut Document, header: bool, (text, pictures, alignment, lines): 
 
 /// A master page of styles.xml as sections need it: its page layout's
 /// name, its header's and footer's text (`{page}`/`{total}` for the
-/// fields) and lines, and whether each holds a picture.
+/// fields), lines and pictures.
 #[derive(Default)]
 struct MasterReading {
     layout: Option<String>,
@@ -2586,8 +2622,8 @@ struct MasterReading {
     footer: Option<String>,
     header_lines: Vec<HfLine>,
     footer_lines: Vec<HfLine>,
-    header_pictures: bool,
-    footer_pictures: bool,
+    header_pictures: Vec<Run>,
+    footer_pictures: Vec<Run>,
 }
 
 /// The sections a body's master page switches make (LET-005S): `switches`
@@ -2597,11 +2633,9 @@ struct MasterReading {
 /// are the document's; each switch to another declared master starts a
 /// section on that master's page layout. A switch to the master already
 /// in use is a page break (`page_break_before`), not a section. A
-/// section's header or footer is its master's text ("" for none) and
-/// lines where they differ from the section before's, else None
-/// (continued). Lines alone don't differ where both have pictures: only
-/// a continued part keeps the document's. Empty when
-/// the body never changes master.
+/// section's header or footer is its master's text ("" for none), lines
+/// and pictures where they differ from the section before's, else None
+/// and empty (continued). Empty when the body never changes master.
 fn master_sections(
     doc: &mut Document,
     switches: &[(usize, String)],
@@ -2626,22 +2660,22 @@ fn master_sections(
     if starts.len() < 2 {
         return Vec::new();
     }
-    // What a master's pages show in its header (or footer): its text and
-    // lines, and whether it has pictures (which only the first page's
-    // master's keep).
-    let story_of = |name: &str, header: bool| -> (String, Vec<HfLine>, bool) {
+    // What a master's pages show in its header (or footer): its text,
+    // lines and pictures.
+    let story_of = |name: &str, header: bool| -> (String, Vec<HfLine>, Vec<Run>) {
         let Some(m) = masters.get(name) else { return Default::default() };
-        let (text, lines, pictures) = if header { (&m.header, &m.header_lines, m.header_pictures) } else { (&m.footer, &m.footer_lines, m.footer_pictures) };
-        (text.clone().unwrap_or_default(), lines.clone(), pictures)
+        let (text, lines, pictures) = if header { (&m.header, &m.header_lines, &m.header_pictures) } else { (&m.footer, &m.footer_lines, &m.footer_pictures) };
+        (text.clone().unwrap_or_default(), lines.clone(), pictures.clone())
     };
-    let story = |k: usize, header: bool| -> (Option<String>, Vec<HfLine>) {
+    let story = |k: usize, header: bool| -> (Option<String>, Vec<HfLine>, Vec<Run>) {
         if k == 0 {
             return Default::default();
         }
-        let (text, lines, pictures) = story_of(starts[k].1, header);
-        let before = story_of(starts[k - 1].1, header);
-        let own = (&text, pictures) != (&before.0, before.2) || (!pictures && lines != before.1);
-        if own { (Some(text), lines) } else { Default::default() }
+        let now = story_of(starts[k].1, header);
+        if now == story_of(starts[k - 1].1, header) {
+            return Default::default();
+        }
+        (Some(now.0), now.1, now.2)
     };
     let first_page = doc.page.unwrap_or_default();
     let total = doc.paragraphs.len();
@@ -2649,8 +2683,8 @@ fn master_sections(
         .iter()
         .enumerate()
         .map(|(k, &(start, name))| {
-            let (header, header_lines) = story(k, true);
-            let (footer, footer_lines) = story(k, false);
+            let (header, header_lines, header_pictures) = story(k, true);
+            let (footer, footer_lines, footer_pictures) = story(k, false);
             DocSection {
             id: k as u32,
             range: ParagraphRange::new(start, starts.get(k + 1).map_or(total, |s| s.0)),
@@ -2663,6 +2697,8 @@ fn master_sections(
             footer,
             header_lines,
             footer_lines,
+            header_pictures,
+            footer_pictures,
             }
         })
         .collect()
@@ -4423,15 +4459,11 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                     if let Some((_, f)) = hf_frame.as_mut().filter(|(_, f)| f.href.is_none()) {
                         f.href = attr_val(&e, "xlink:href");
                     }
-                    if let Some(m) = cur_master.as_ref().and_then(|n| master_pages.get_mut(n)) {
-                        m.header_pictures |= in_header;
-                        m.footer_pictures |= in_footer;
-                    }
                 }
                 Ok(Event::End(e)) if e.name().as_ref() == "draw:frame" => {
                     // A picture whose bytes are in the package, kept in the
                     // media cache like a body picture's.
-                    if let Some((header, f)) = hf_frame.take().filter(|_| hf_aside.is_none()) {
+                    if let Some((header, f)) = hf_frame.take() {
                         let href = f.href.filter(|h| !h.contains("://"));
                         let path = href.as_deref().and_then(|h| {
                             let bytes = zip.part_to_bytes(h.trim_start_matches("./"), &mut budget).ok()?;
@@ -4589,20 +4621,20 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                         let header = in_header;
                         // The master's own part: the one just read, the
                         // first page's master's staying the document's.
-                        let (text, lines) = match hf_aside.take() {
+                        let (text, lines, pictures) = match hf_aside.take() {
                             Some(first) => {
-                                let (text, _, _, lines) = take_hf(&mut doc, header);
+                                let (text, pictures, _, lines) = take_hf(&mut doc, header);
                                 put_hf(&mut doc, header, first);
-                                (text, lines)
+                                (text, lines, pictures)
                             }
-                            None if header => (doc.header.clone(), doc.header_lines.clone()),
-                            None => (doc.footer.clone(), doc.footer_lines.clone()),
+                            None if header => (doc.header.clone(), doc.header_lines.clone(), doc.header_pictures.clone()),
+                            None => (doc.footer.clone(), doc.footer_lines.clone(), doc.footer_pictures.clone()),
                         };
                         if let Some(m) = cur_master.as_ref().and_then(|n| master_pages.get_mut(n)) {
                             if header {
-                                (m.header, m.header_lines) = (text, lines);
+                                (m.header, m.header_lines, m.header_pictures) = (text, lines, pictures);
                             } else {
-                                (m.footer, m.footer_lines) = (text, lines);
+                                (m.footer, m.footer_lines, m.footer_pictures) = (text, lines, pictures);
                             }
                         }
                         (in_header, in_footer) = (false, false);
@@ -4832,6 +4864,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         }
     }
 
+    crate::theme::recognise(&mut doc);
     Ok((doc, consumed))
 }
 
@@ -4961,6 +4994,53 @@ mod tests {
         assert!(w.abs_diff(1_343_025) < 10 && h.abs_diff(933_450) < 10, "{:?}", (w, h));
         assert_eq!(std::fs::read(logo[0].style.image.as_ref().unwrap()).unwrap(), PNG);
         assert_eq!(rt.footer_pictures.iter().map(|r| r.style.image_anchor).collect::<Vec<_>>(), [Some(seal)]);
+    }
+
+    /// A later section's header and footer pictures come back on it, one
+    /// that repeats them stays continued, and the document's own stay.
+    #[test]
+    fn later_section_header_and_footer_pictures_round_trip() {
+        use crate::model::ParagraphRange;
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("logo.png");
+        std::fs::write(&src, PNG).unwrap();
+        let picture = |alt: &str| Run {
+            text: alt.into(),
+            style: RunStyle { image: Some(src.to_string_lossy().into_owned()), image_extent_emu: Some((1_343_025, 933_450)), ..Default::default() },
+        };
+        let mut d = Document::from_plain_text("one\ntwo\nthree\nfour");
+        d.header = Some("Running".into());
+        d.header_pictures = vec![picture("crest")];
+        let section = |id: u32| DocSection {
+            id,
+            range: ParagraphRange::new(id as usize, id as usize + 1),
+            geometry: PageGeometry::default(),
+            header: None,
+            footer: None,
+            header_lines: Vec::new(),
+            footer_lines: Vec::new(),
+            header_pictures: Vec::new(),
+            footer_pictures: Vec::new(),
+        };
+        d.sections = (0..4).map(section).collect();
+        // Text and pictures of its own; the next continues them; the last
+        // has a picture alone.
+        d.sections[1].header = Some("Annex".into());
+        d.sections[1].header_pictures = vec![picture("annex")];
+        d.sections[1].footer_pictures = vec![picture("seal")];
+        d.sections[3].header_pictures = vec![picture("back")];
+        let out = dir.path().join("sections.odt");
+        write(&d, &out).unwrap();
+        let rt = read(out.to_str().unwrap()).unwrap();
+        let alts = |pictures: &[Run]| pictures.iter().map(|r| r.text.clone()).collect::<Vec<_>>();
+        assert_eq!((alts(&rt.header_pictures), alts(&rt.footer_pictures)), (vec!["crest".to_string()], vec![]));
+        assert_eq!(rt.sections.len(), 4);
+        let shown = |k: usize, header: bool| alts(crate::sections::pictures(&rt, k, header));
+        assert_eq!((0..4).map(|k| shown(k, true)).collect::<Vec<_>>(), [["crest"], ["annex"], ["annex"], ["back"]]);
+        assert_eq!((0..4).map(|k| shown(k, false).len()).collect::<Vec<_>>(), [0, 1, 1, 1]);
+        let own: Vec<_> = rt.sections.iter().map(|s| (s.header.as_deref(), s.header_pictures.len(), s.footer_pictures.len())).collect();
+        assert_eq!(own, [(None, 0, 0), (Some("Annex"), 1, 1), (None, 0, 0), (Some(""), 1, 0)]);
+        assert_eq!(std::fs::read(rt.sections[3].header_pictures[0].style.image.as_ref().unwrap()).unwrap(), PNG);
     }
 
     /// A header's and footer's alignment survive a save and reopen.
@@ -7128,6 +7208,8 @@ mod tests {
             footer: footer.map(str::to_string),
             header_lines: Vec::new(),
             footer_lines: Vec::new(),
+            header_pictures: Vec::new(),
+            footer_pictures: Vec::new(),
         };
         d.sections = vec![
             section(0, 0, 2, portrait, None, None),
@@ -7183,6 +7265,8 @@ mod tests {
             footer: footer.map(str::to_string),
             header_lines,
             footer_lines,
+            header_pictures: Vec::new(),
+            footer_pictures: Vec::new(),
         };
         let kept = Some(HfBoxHeight { height_pt: 90.0, pad_top_pt: 0.0 });
         d.sections = vec![

@@ -45,7 +45,8 @@ pub(crate) struct TextStyles {
     prefix: String,
     paras: Vec<ParaStyle>,
     lists: Vec<Vec<Level>>,
-    frames: Vec<(Anchor, Option<Insets>)>,
+    /// Anchor, insets, and whether lines run past the box (`no_wrap`).
+    frames: Vec<(Anchor, Option<Insets>, bool)>,
 }
 
 fn index_of<T: PartialEq + Clone>(list: &mut Vec<T>, item: &T) -> usize {
@@ -121,13 +122,13 @@ impl TextStyles {
         format!("{}L{}", self.prefix, index_of(&mut self.lists, &levels))
     }
 
-    /// The graphic style for a text frame, when its body states an anchor
-    /// or insets.
+    /// The graphic style for a text frame, when its body states an anchor,
+    /// insets or unwrapped lines.
     pub(crate) fn frame_name(&mut self, body: &TextBody) -> Option<String> {
-        if body.anchor == Anchor::Top && body.insets.is_none() {
+        if body.anchor == Anchor::Top && body.insets.is_none() && !body.no_wrap {
             return None;
         }
-        Some(format!("{}F{}", self.prefix, index_of(&mut self.frames, &(body.anchor, body.insets))))
+        Some(format!("{}F{}", self.prefix, index_of(&mut self.frames, &(body.anchor, body.insets, body.no_wrap))))
     }
 
     /// The `text:p`s (and lists) of a box. `inner[i]` is paragraph `i`'s
@@ -213,10 +214,8 @@ impl TextStyles {
     pub(crate) fn declare(&self) -> String {
         let mut out = String::new();
         for (i, st) in self.paras.iter().enumerate() {
-            let mut props = String::new();
-            if st.align != ParaAlign::Left {
-                props.push_str(&format!(" fo:text-align=\"{}\"", st.align.to_odf()));
-            }
+            // The left is said too: unsaid, Impress centres a title.
+            let mut props = format!(" fo:text-align=\"{}\"", st.align.to_odf());
             if st.margin_left != 0.0 {
                 props.push_str(&format!(" fo:margin-left=\"{}\"", pt(crate::odp::page_x(st.margin_left))));
             }
@@ -284,7 +283,7 @@ impl TextStyles {
             }
             out.push_str("</text:list-style>");
         }
-        for (i, (anchor, insets)) in self.frames.iter().enumerate() {
+        for (i, (anchor, insets, no_wrap)) in self.frames.iter().enumerate() {
             let mut props = String::new();
             let va = match anchor {
                 Anchor::Top => "top",
@@ -292,6 +291,9 @@ impl TextStyles {
                 Anchor::Bottom => "bottom",
             };
             props.push_str(&format!(" draw:textarea-vertical-align=\"{va}\""));
+            if *no_wrap {
+                props.push_str(" draw:auto-grow-width=\"true\" fo:wrap-option=\"no-wrap\"");
+            }
             if let Some(ins) = insets {
                 props.push_str(&format!(
                     " fo:padding-left=\"{}\" fo:padding-top=\"{}\" fo:padding-right=\"{}\" fo:padding-bottom=\"{}\"",
@@ -337,6 +339,8 @@ pub(crate) struct TextDefs {
     lists: HashMap<String, HashMap<u8, Level>>,
     /// Graphic style → anchor and padding (pt).
     frames: HashMap<String, (Option<Anchor>, [Option<f64>; 4])>,
+    /// Graphic styles whose lines are not wrapped at the box's width.
+    no_wrap: std::collections::HashSet<String>,
 }
 
 fn attr(e: &quick_xml::events::BytesStart, name: &str) -> Option<String> {
@@ -396,6 +400,9 @@ impl TextDefs {
                                 len(&e, "fo:padding-right"),
                                 len(&e, "fo:padding-bottom"),
                             ];
+                            if attr(&e, "fo:wrap-option").as_deref() == Some("no-wrap") {
+                                self.no_wrap.insert(name.clone());
+                            }
                             if anchor.is_some() || pad.iter().any(Option::is_some) {
                                 self.frames.insert(name.clone(), (anchor, pad));
                             }
@@ -490,6 +497,11 @@ impl TextDefs {
         st
     }
 
+    /// Whether a paragraph style states an alignment.
+    pub(crate) fn states_align(&self, style: Option<&str>) -> bool {
+        style.and_then(|s| self.paras.get(s)).is_some_and(|d| d.align.is_some())
+    }
+
     /// A frame's anchor and insets, from its graphic style.
     pub(crate) fn frame(&self, style: Option<&str>, k: (f64, f64)) -> (Anchor, Option<Insets>) {
         let Some((anchor, pad)) = style.and_then(|s| self.frames.get(s)) else { return (Anchor::Top, None) };
@@ -506,6 +518,11 @@ impl TextDefs {
             None
         };
         (anchor.unwrap_or_default(), insets)
+    }
+
+    /// Whether a frame's style leaves its lines unwrapped.
+    pub(crate) fn no_wrap(&self, style: Option<&str>) -> bool {
+        style.is_some_and(|s| self.no_wrap.contains(s))
     }
 }
 

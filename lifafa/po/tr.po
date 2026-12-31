@@ -1353,6 +1353,10 @@ msgstr "Tüm etiketleri kaldır"
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Uzak içeriği her zaman yükle"
+
 msgid "Print the message you are reading"
 msgstr "Okuduğun iletiyi yazdır"
 
@@ -1786,6 +1790,10 @@ msgstr "Görüntüleyici ayarı, Hylki bir sonraki başlatıldığında uygulana
 #, fuzzy
 msgid "The new language applies after app restarts."
 msgstr "Değişiklikler yeniden başlatmadan sonra uygulanır."
+
+#, fuzzy
+msgid "Quote Selection"
+msgstr "Seçimi temizle"
 
 msgid "Edit this message"
 msgstr "Bu iletiyi düzenle"
@@ -4352,6 +4360,15 @@ msgid ""
 "series."
 msgstr ""
 
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Kalıcı Olarak Sil"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+
 msgid "Only This Event"
 msgstr ""
 
@@ -4706,12 +4723,17 @@ msgstr "Dışa aktarılacak bir şey yok."
 msgid "Yesterday"
 msgstr "Dün"
 
+msgid "No events in the week ahead."
+msgstr ""
+
+msgid "No events in the next {n} day."
+msgid_plural "No events in the next {n} days."
+msgstr[0] ""
+msgstr[1] ""
+
 #, fuzzy
 msgid "Nothing Coming Up"
 msgstr "Dışa aktarılacak bir şey yok."
-
-msgid "No events in the week ahead."
-msgstr ""
 
 #, fuzzy
 msgid "More Details…"
@@ -4973,6 +4995,26 @@ msgstr "Görünüm"
 #, fuzzy
 msgid "Dim past events"
 msgstr "Şuraya içe aktar"
+
+#, fuzzy
+msgid "Show the day's hours"
+msgstr "Ekleri göster"
+
+#, fuzzy
+msgid "{n} week"
+msgid_plural "{n} weeks"
+msgstr[0] "{n} hafta önce"
+msgstr[1] "{n} hafta önce"
+
+#, fuzzy
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "{n} gün önce"
+msgstr[1] "{n} gün önce"
+
+#, fuzzy
+msgid "Coming Up shows"
+msgstr "Dışa aktarılacak bir şey yok."
 
 msgid "First day of the week"
 msgstr ""
@@ -7037,6 +7079,9 @@ msgstr "Son 14 Gün"
 msgid "Older"
 msgstr "Daha Eski"
 
+msgid "Double-click to open in a new window"
+msgstr "Yeni bir pencerede açmak için çift tıklayın"
+
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
 msgstr[0] "{n} konuşma seçildi"
@@ -7123,9 +7168,6 @@ msgstr "Alıntılanan metni gizle"
 
 msgid "Copy Address"
 msgstr "Adresi Kopyala"
-
-msgid "Double-click to open in a new window"
-msgstr "Yeni bir pencerede açmak için çift tıklayın"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -7991,6 +8033,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Sözcük ekle"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Kenar çubuğunu göster/gizle"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Pencerenin altı"
+
 msgid "All Inboxes"
 msgstr "Tüm Gelen Kutuları"
 
@@ -8323,6 +8373,14 @@ msgstr "Okuma sırasını izlemek onu konuşmanın bittiği yere yerleştirir."
 msgid "Attachments on each message"
 msgstr "Her iletideki ekler"
 
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "İletiyi gönderileceği biçimde göster"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Yazdığın iletiyi gönder"
+
 msgid "Attachment drawer"
 msgstr "Ek çekmecesi"
 
@@ -8642,6 +8700,10 @@ msgstr ""
 #, fuzzy
 msgid "Show New Message button"
 msgstr "İletiyi Göster"
+
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Yanıt düzenleyici konumu"
 
 msgid "Open at startup"
 msgstr "Başlangıçta aç"

@@ -1356,6 +1356,10 @@ msgstr "Remover todas as etiquetas"
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Sempre carregar conteúdo remoto"
+
 msgid "Print the message you are reading"
 msgstr "Imprimir a mensagem que você está lendo"
 
@@ -1791,6 +1795,10 @@ msgstr ""
 #, fuzzy
 msgid "The new language applies after app restarts."
 msgstr "As alterações são aplicadas após reiniciar."
+
+#, fuzzy
+msgid "Quote Selection"
+msgstr "Limpar seleção"
 
 msgid "Edit this message"
 msgstr "Editar esta mensagem"
@@ -4361,6 +4369,17 @@ msgid ""
 msgstr ""
 "Exclua apenas este evento, este e os próximos ou todos os eventos da série."
 
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Alterar evento recorrente?"
+
+#, fuzzy
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+"Altere apenas este evento, este e os próximos ou todos os eventos da série."
+
 msgid "Only This Event"
 msgstr "Apenas este evento"
 
@@ -4714,12 +4733,17 @@ msgstr "Nada para exportar."
 msgid "Yesterday"
 msgstr "Ontem"
 
+msgid "No events in the week ahead."
+msgstr ""
+
+msgid "No events in the next {n} day."
+msgid_plural "No events in the next {n} days."
+msgstr[0] ""
+msgstr[1] ""
+
 #, fuzzy
 msgid "Nothing Coming Up"
 msgstr "Nada para exportar."
-
-msgid "No events in the week ahead."
-msgstr ""
 
 #, fuzzy
 msgid "More Details…"
@@ -4981,6 +5005,26 @@ msgstr "Aparência"
 #, fuzzy
 msgid "Dim past events"
 msgstr "Importar para"
+
+#, fuzzy
+msgid "Show the day's hours"
+msgstr "Mostrar os anexos"
+
+#, fuzzy
+msgid "{n} week"
+msgid_plural "{n} weeks"
+msgstr[0] "{n} semana antes"
+msgstr[1] "{n} semanas antes"
+
+#, fuzzy
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "há {n} dias"
+msgstr[1] "há {n} dias"
+
+#, fuzzy
+msgid "Coming Up shows"
+msgstr "Nada para exportar."
 
 msgid "First day of the week"
 msgstr "Primeiro dia da semana"
@@ -7044,6 +7088,9 @@ msgstr "Últimos 14 dias"
 msgid "Older"
 msgstr "Mais antigas"
 
+msgid "Double-click to open in a new window"
+msgstr "Clique duas vezes para abrir em uma nova janela"
+
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
 msgstr[0] "{n} conversa selecionada"
@@ -7131,9 +7178,6 @@ msgstr "Ocultar texto citado"
 
 msgid "Copy Address"
 msgstr "Copiar endereço"
-
-msgid "Double-click to open in a new window"
-msgstr "Clique duas vezes para abrir em uma nova janela"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -7999,6 +8043,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Adicionar uma palavra"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Alternar barra lateral"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Na parte inferior da janela"
+
 msgid "All Inboxes"
 msgstr "Todas as caixas de entrada"
 
@@ -8332,6 +8384,14 @@ msgstr "Seguir a ordem de leitura o coloca onde a conversa termina."
 msgid "Attachments on each message"
 msgstr "Anexos em cada mensagem"
 
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "Mostrar a mensagem como ela será enviada"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Enviar a mensagem que você está escrevendo"
+
 msgid "Attachment drawer"
 msgstr "Painel de anexos"
 
@@ -8661,6 +8721,10 @@ msgstr ""
 #, fuzzy
 msgid "Show New Message button"
 msgstr "Mostrar mensagem"
+
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Posição do editor de respostas"
 
 msgid "Open at startup"
 msgstr "Abrir ao iniciar"

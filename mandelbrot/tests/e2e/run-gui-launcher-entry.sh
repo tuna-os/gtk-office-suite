@@ -13,7 +13,7 @@
 #   a. a bot rings, and the app's user declines from another session: `urgent`
 #      goes on, then off before the ring could have timed out,
 #   b. a bot rings for a few seconds and nobody reacts: `urgent` goes on, then
-#      off, not before the ring's lifetime is over,
+#      off, not before the ring's lifetime is over (give or take a clock change),
 #   c. a file is sent: `progress-visible` goes on, then off with the file in
 #      the room,
 #   d. a file cannot be sent: `progress-visible` goes on, then off with no
@@ -153,6 +153,26 @@ wait_signal() { # seq filter timeout_s
     done
 }
 
+# The `monotonic` clock of the listener. The wall clock of a CI runner can be set
+# while a call rings, by half a second and more, so don't measure with it.
+monotonic_ms() {
+    python3 -c 'import time; print(time.monotonic_ns() // 1_000_000)'
+}
+
+# How long after `start_ms`, on the monotonic clock, a signal came in.
+ms_after() { # start_ms signal
+    echo $(($(jq .monotonic <<<"$2") - $1))
+}
+
+# By how much a ring may end early. The app works out what is left of the ring
+# with the wall clock, so it ends early when that is set forward.
+RING_TOLERANCE=1000
+
+# Whether a ring that ended after `elapsed_ms` lasted for its lifetime.
+rang_long_enough() { # elapsed_ms lifetime_ms
+    [ "$1" -ge $(($2 - RING_TOLERANCE)) ]
+}
+
 # --- what other clients do ---------------------------------------------------
 
 send_event() { # access_token room_id type content -> event id
@@ -245,19 +265,19 @@ fi
 # The room is not open, and no call is joined.
 LIFETIME=60000
 SEQ=$(last_signal)
-START=$(date +%s%3N)
-RING=$(send_ring "$MENTION" "$START" "$LIFETIME") || die "sending the ring to decline"
+START=$(monotonic_ms)
+RING=$(send_ring "$MENTION" "$(date +%s%3N)" "$LIFETIME") || die "sending the ring to decline"
 if ON=$(wait_signal "$SEQ" '.urgent' 30); then
-    result PASS ring-urgent "urgent $(($(jq .time <<<"$ON") - START)) ms after the ring"
+    result PASS ring-urgent "urgent $(ms_after "$START" "$ON") ms after the ring"
     # The type ruma gives `SyncRtcDeclineEvent` (MSC4310).
     send_event "$GUI_TOKEN" "$RING_ROOM" org.matrix.msc4310.rtc.decline "$(
         jq -cn --arg ring "$RING" \
             '{"m.relates_to": {rel_type: "m.reference", event_id: $ring}}'
     )" >/dev/null || die "declining the ring"
     if OFF=$(wait_signal "$(jq .seq <<<"$ON")" '.urgent | not' 60) &&
-        [ "$(jq .time <<<"$OFF")" -lt $((START + LIFETIME)) ]; then
+        [ "$(ms_after "$START" "$OFF")" -lt "$LIFETIME" ]; then
         result PASS decline-clears-urgent \
-            "not urgent $(($(jq .time <<<"$OFF") - START)) ms after a ring of $LIFETIME ms"
+            "not urgent $(ms_after "$START" "$OFF") ms after a ring of $LIFETIME ms"
     else
         result FAIL decline-clears-urgent \
             "still urgent when the ring timed out; see launcher-entry.jsonl"
@@ -269,14 +289,14 @@ fi
 # --- b. ring, then timeout ---------------------------------------------------
 LIFETIME=10000
 SEQ=$(last_signal)
-START=$(date +%s%3N)
-send_ring "$MENTION" "$START" "$LIFETIME" >/dev/null || die "sending the ring to miss"
+START=$(monotonic_ms)
+send_ring "$MENTION" "$(date +%s%3N)" "$LIFETIME" >/dev/null || die "sending the ring to miss"
 if ON=$(wait_signal "$SEQ" '.urgent' 30); then
-    result PASS short-ring-urgent "urgent $(($(jq .time <<<"$ON") - START)) ms after the ring"
+    result PASS short-ring-urgent "urgent $(ms_after "$START" "$ON") ms after the ring"
     if OFF=$(wait_signal "$(jq .seq <<<"$ON")" '.urgent | not' 30) &&
-        [ "$(jq .time <<<"$OFF")" -ge $((START + LIFETIME)) ]; then
+        rang_long_enough "$(ms_after "$START" "$OFF")" "$LIFETIME"; then
         result PASS timeout-clears-urgent \
-            "not urgent $(($(jq .time <<<"$OFF") - START)) ms after a ring of $LIFETIME ms"
+            "not urgent $(ms_after "$START" "$OFF") ms after a ring of $LIFETIME ms"
     else
         result FAIL timeout-clears-urgent \
             "still urgent long after the ring, or not until its end: ${OFF:-no signal}"
@@ -324,7 +344,7 @@ check_progress() { # case_name file_name
         return 1
     fi
     result PASS "$1-progress-clears" \
-        "gone after $(($(jq .time <<<"$off") - $(jq .time <<<"$on"))) ms"
+        "gone after $(ms_after "$(jq .monotonic <<<"$on")" "$off") ms"
 }
 
 if check_progress upload dock-upload.bin; then

@@ -25,12 +25,24 @@ comparison. Run numbers come from the run list; jobs are fetched for at most
 --max-job-requests requests, and the job-minutes are scaled from that sample.
 .github/workflows/ci-metrics.yml runs it.
 
+--job-durations-report prints how long each job of each workflow runs over the
+window, from the same sample, to set timeout-minutes by (issue #3199).
+
 --artifact-report reports how many artifacts were created per UTC day and
 their size and retention. It fetches at most --max-artifact-requests pages.
 The report is not printed if that request cap or the API rate limit is hit.
 
   scripts/ci_queue_metrics.py --repo tuna-os/gtk-office-suite \\
       --since 2026-12-12 --until 2026-12-18 --artifact-report
+
+--cache-report reports the Actions cache as it is now: total size and count,
+both grouped by ref kind and by key family, and how many entries were never
+accessed again. It reads only the cache usage and cache list endpoints, and
+ignores --since and --until (issue #3117).
+
+--cache-hit-report counts the cache restores (exact hit, restore-key hit, miss)
+per workflow and action in the logs of the jobs of the same sample of runs,
+reading at most --max-log-requests logs (issue #3117).
 
 The API fetching is separate from the pure report functions. Cost metrics work
 on parsed job dicts: each job carries the run's `event` and `workflow_name`
@@ -41,7 +53,9 @@ on parsed job dicts: each job carries the run's `event` and `workflow_name`
 import argparse
 import http.client
 import json
+import math
 import os
+import re
 import statistics
 import sys
 import time as _time
@@ -57,7 +71,12 @@ API = "https://api.github.com"
 RETRY_STATUSES = (500, 502, 503, 504)
 MAX_ATTEMPTS = 4  # in total, the first request included
 BACKOFF_START = 2  # seconds; doubles after each failed attempt
+REF_KINDS = ("main", "pull request", "tag", "other")
+# A run of 7 or more hex digits with at least one decimal digit, so that a word
+# such as "defaced" stays; a "sha256:" prefix goes with it.
+KEY_HASH = re.compile(r"(?<![0-9A-Za-z])(?:sha256:)?(?=[a-f]*[0-9])[0-9a-f]{7,}(?![0-9A-Za-z])")
 SEARCH_LIMIT = 1000  # a run list with a `created` filter returns no more
+PROVISIONAL_BELOW = 10  # measured jobs under which a duration row is provisional
 
 
 class RateLimited(Exception):
@@ -352,6 +371,50 @@ def render_cost_report(runs, jobs_by_run, since, until, now):
     return "\n".join(lines)
 
 
+def suggested_cap(p95_seconds):
+    """1.5 x p95 in minutes, rounded up to 5 minutes, at least 10."""
+    return max(10, 5 * math.ceil(p95_seconds * 1.5 / 300))
+
+
+def render_job_durations_report(runs, jobs_by_run, since, until, now):
+    """One row per (workflow, job name) over the sampled runs' jobs."""
+    seconds, cut_off = {}, {}
+    for r in runs:
+        for job in jobs_by_run.get(r["id"], {}).get("jobs", []):
+            conclusion = job.get("conclusion")
+            if job.get("status") != "completed" or not used_runner(job):
+                continue
+            key = workflow_name(r), job["name"]
+            if conclusion in ("success", "failure") and run_seconds(job) is not None:
+                seconds.setdefault(key, []).append(run_seconds(job))
+            elif conclusion in ("cancelled", "timed_out"):
+                cut_off[key] = cut_off.get(key, 0) + 1
+
+    header = ("Workflow", "Job", "Measured jobs", "Median (min)", "p95 (min)", "Max (min)",
+              "1.5x p95 cap (min)", "Cancelled / timed out", "Note")
+    lines = [f"## CI job durations, {since} to {until} (UTC, both included)", "",
+             f"These figures come from a sample: jobs were fetched for {len(jobs_by_run)} of {len(runs)} runs.", "",
+             "| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
+    for key in sorted(seconds.keys() | cut_off.keys()):
+        workflow, name = key
+        values = seconds.get(key, [])
+        p95 = percentile(values, 95)
+        cells = (f"`{workflow}`", name.replace("|", r"\|"), len(values),
+                 _fmt_min(statistics.median(values) if values else None), _fmt_min(p95),
+                 _fmt_min(max(values, default=None)), "n/a" if p95 is None else suggested_cap(p95),
+                 cut_off.get(key, 0), "provisional" if len(values) < PROVISIONAL_BELOW else "")
+        lines.append("| " + " | ".join(str(c) for c in cells) + " |")
+
+    lines += ["", "- Measured: completed jobs that concluded success or failure. Cancelled and timed_out jobs that "
+                  "held a runner are only counted; some may have been stopped by their cap.",
+              f"- Provisional: fewer than {PROVISIONAL_BELOW} measured jobs."]
+    if any(len(item["jobs"]) < item["total"] for item in jobs_by_run.values()):
+        lines.append("- Some runs' job lists were cut off by the request budget.")
+    if until >= now.date():
+        lines.append("- **The window ends on a day that is not over.**")
+    return "\n".join(lines)
+
+
 def render_artifact_report(artifacts, total_count, since, until, now):
     """Render artifact counts and bytes for each UTC day in an inclusive window."""
     days = {since + timedelta(days=n): {"count": 0, "bytes": 0, "expired": 0}
@@ -396,6 +459,145 @@ def render_artifact_report(artifacts, total_count, since, until, now):
         lines.append(f"| {name} | {artifact['size_in_bytes']} |")
     if until >= now.date():
         lines.append("\n- **The window ends on a day that is not over**, so the per-day numbers are incomplete.")
+    return "\n".join(lines)
+
+
+# ---- Cache report (issue #3117) -------------------------------------------
+
+def ref_kind(ref):
+    if ref == "refs/heads/main":
+        return "main"
+    if ref.startswith("refs/pull/"):
+        return "pull request"
+    return "tag" if ref.startswith("refs/tags/") else "other"
+
+
+def key_family(key):
+    """The cache key with its hashes and SHAs replaced by `*`."""
+    return KEY_HASH.sub("*", key)
+
+
+def never_accessed(cache):
+    """Last access is the creation time, to the second."""
+    age = parse_ts(cache["last_accessed_at"]) - parse_ts(cache["created_at"])
+    return abs(age.total_seconds()) < 1
+
+
+def _gib(size):
+    return f"{size / 1024 ** 3:.2f}"
+
+
+def render_cache_report(usage, caches, now):
+    """`usage` is the cache usage endpoint's answer, `caches` the listed entries."""
+    kinds = {kind: [] for kind in REF_KINDS}
+    families = {}
+    for cache in caches:
+        kinds[ref_kind(cache["ref"])].append(cache["size_in_bytes"])
+        families.setdefault(key_family(cache["key"]), []).append(cache["size_in_bytes"])
+    lines = [
+        "# Actions cache report",
+        f"- Generated: {now:%Y-%m-%d %H:%M UTC}. A snapshot: `since` and `until` are ignored.",
+        f"- Total: **{_gib(usage['active_caches_size_in_bytes'])} GB** in "
+        f"**{usage['active_caches_count']}** caches (GB is 2^30 bytes)",
+        f"- Not accessed since created: **{sum(map(never_accessed, caches))}** of {len(caches)} listed",
+        "",
+        "| Ref kind | GB | Caches |",
+        "|---|---:|---:|",
+    ]
+    lines += [f"| {kind} | {_gib(sum(sizes))} | {len(sizes)} |" for kind, sizes in kinds.items()]
+    lines += ["", "| Key family | GB | Caches |", "|---|---:|---:|"]
+    for family, sizes in sorted(families.items(), key=lambda kv: (-sum(kv[1]), kv[0])):
+        name = family.replace("|", r"\|")
+        lines.append(f"| `{name}` | {_gib(sum(sizes))} | {len(sizes)} |")
+    return "\n".join(lines)
+
+
+# ---- Cache hit report (issue #3117) ---------------------------------------
+
+LOG_LINE = re.compile(r"\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z (.*)")
+ACTION_STEP = re.compile(r"([\w.-]+/[\w./-]+)@\S+")
+RUST_HIT = re.compile(r'Restored from cache key ".*" full match: (true|false)\.?')
+RESTORE_OUTCOMES = ("exact", "partial", "miss")
+
+
+def restore_outcomes(log):
+    """[(cache action, outcome)] for every restore a job log reports. Only the
+    output of a `uses:` step counts; the header a step echoes (its script or
+    inputs) is read for the step's `key` input and nothing else."""
+    found, action, key, section, in_header, restore_key = [], None, None, None, False, False
+    for line in log.splitlines():
+        match = LOG_LINE.fullmatch(line)
+        if not match:
+            continue
+        text = match[1]
+        if text.startswith("##[group]Run "):
+            step = ACTION_STEP.fullmatch(text.removeprefix("##[group]Run "))
+            action, key, section, in_header, restore_key = step and step[1], None, None, True, False
+        elif in_header:
+            if text == "##[endgroup]":
+                in_header = False
+            elif not text.startswith(" "):
+                section = text
+            elif section == "with:" and text.startswith("  key: "):
+                key = text.removeprefix("  key: ")
+        elif not action:
+            continue
+        elif hit := RUST_HIT.fullmatch(text):
+            found.append(("Swatinem/rust-cache", "exact" if hit[1] == "true" else "partial"))
+        elif text == "No cache found.":
+            found.append(("Swatinem/rust-cache", "miss"))
+        elif text.startswith("Cache hit for restore-key: "):
+            restore_key = True
+        elif text.startswith("Cache restored from key: "):
+            restored = text.removeprefix("Cache restored from key: ")
+            partial = restore_key or (key is not None and restored.casefold() != key.casefold())
+            found.append((action, "partial" if partial else "exact"))
+        elif text.startswith("Cache not found for input keys: "):
+            found.append((action, "miss"))
+    return found
+
+
+def sample_jobs(runs, jobs_by_run, budget):
+    """(jobs that ran in the sampled runs, at most `budget` of them), picked
+    as sample_runs picks runs: spread over every workflow and event."""
+    ran = [{"id": job["id"], "created_at": job["created_at"], "path": run.get("path"),
+            "name": run.get("name"), "event": run["event"]}
+           for run in runs
+           for job in jobs_by_run.get(run["id"], {}).get("jobs", [])
+           if job.get("status") == "completed" and used_runner(job)]
+    return ran, sample_runs(ran, budget)
+
+
+def render_cache_hit_report(runs, jobs_by_run, ran, logs, since, until, now):
+    """`logs` is [(job, its log, or None when the API no longer has it)]."""
+    counts = {}
+    for job, log in logs:
+        for action, outcome in restore_outcomes(log or ""):
+            for workflow in (f"`{workflow_name(job)}`", "**all**"):
+                row = counts.setdefault((workflow, action), dict.fromkeys(RESTORE_OUTCOMES, 0))
+                row[outcome] += 1
+    missing = sum(log is None for _, log in logs)
+    lines = [f"## Actions cache restores, {since} to {until} (UTC, both included)", "",
+             f"These figures come from a sample: jobs were fetched for {len(jobs_by_run)} of {len(runs)} runs, "
+             f"and logs were read for {len(logs) - missing} of {len(ran)} jobs that ran in those runs "
+             f"({missing} missing or expired logs skipped).", ""]
+    if counts:
+        header = ("Workflow", "Cache action", "Exact hit", "Restore-key hit", "Miss", "Exact hit rate",
+                  "Any hit rate")
+        lines += ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
+        for (workflow, action), row in sorted(counts.items(), key=lambda kv: (kv[0][0] == "**all**", kv[0])):
+            total = sum(row.values())
+            lines.append(f"| {workflow} | {action} | {row['exact']} | {row['partial']} | {row['miss']} | "
+                         f"{100 * row['exact'] / total:.1f}% | {100 * (total - row['miss']) / total:.1f}% |")
+    else:
+        lines.append("**No data:** the logs read have no cache restore lines.")
+    lines += ["", "- Counted: restores that Swatinem/rust-cache, actions/cache and actions/cache/restore (and other "
+                  "actions that log the same lines) report. The counts are those of the sample, not scaled.",
+              "- Buildx `type=gha` is not measured."]
+    if any(len(item["jobs"]) < item["total"] for item in jobs_by_run.values()):
+        lines.append("- Some runs' job lists were cut off by the request budget.")
+    if until >= now.date():
+        lines.append("- **The window ends on a day that is not over.**")
     return "\n".join(lines)
 
 
@@ -466,19 +668,20 @@ def _sleep(seconds):
     _time.sleep(seconds)
 
 
-def _get(url, token):
-    """GET one API page. Transient failures (HTTP 500/502/503/504, timeouts,
+def _get(url, token, read=json.load):
+    """GET one API page, or whatever else `read` makes of the response. Transient failures (HTTP 500/502/503/504, timeouts,
     connection errors) are retried with exponential backoff, MAX_ATTEMPTS in
     total; 4xx and rate limits are not."""
     req = urllib.request.Request(url, headers={
-        "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
+    # Job logs redirect to blob storage, which must not see the token.
+    req.add_unredirected_header("Authorization", f"Bearer {token}")
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
-                return json.load(resp)
+                return read(resp)
         except urllib.error.HTTPError as error:
             if _is_rate_limit(error):
                 raise RateLimited(f"HTTP {error.code} from {url}") from error
@@ -527,7 +730,28 @@ def count_org_jobs(org, since, until, token):
     return total
 
 
-def cost_report(repo, since, until, max_job_requests, token):
+def fetch_log(repo, job_id, token):
+    """A job's log, or None when it is missing or has expired."""
+    try:
+        return _get(f"{API}/repos/{repo}/actions/jobs/{job_id}/logs", token,
+                    lambda resp: resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as error:
+        if error.code not in (404, 410):
+            raise
+        return None
+
+
+def cache_hit_report(repo, since, until, max_job_requests, max_log_requests, token):
+    def render(runs, jobs_by_run, since, until, now):
+        ran, picked = sample_jobs(runs, jobs_by_run, max_log_requests)
+        logs = [(job, fetch_log(repo, job["id"], token)) for job in picked]
+        return render_cache_hit_report(runs, jobs_by_run, ran, logs, since, until, now)
+
+    return jobs_report(render, repo, since, until, max_job_requests, token)
+
+
+def jobs_report(render, repo, since, until, max_job_requests, token):
+    """`render` over the window's runs and the jobs of a sample of them."""
     def runs_page(start, end, page):
         window = f"{start:%Y-%m-%dT%H:%M:%SZ}..{end:%Y-%m-%dT%H:%M:%SZ}"
         q = urllib.parse.urlencode({"created": window, "per_page": 100, "page": page})
@@ -540,7 +764,7 @@ def cost_report(repo, since, until, max_job_requests, token):
 
     runs = list_runs(day_slices(since, until), runs_page)
     jobs = fetch_sampled_jobs(sample_runs(runs, max_job_requests), jobs_page, max_job_requests)
-    return render_cost_report(runs, jobs, since, until, datetime.now(timezone.utc))
+    return render(runs, jobs, since, until, datetime.now(timezone.utc))
 
 
 def fetch_artifacts(since, until, get_page, max_requests):
@@ -590,6 +814,16 @@ def artifact_report(repo, since, until, max_requests, token):
     return render_artifact_report(artifacts, total_count, since, until, datetime.now(timezone.utc))
 
 
+def cache_report(repo, token):
+    usage = _get(f"{API}/repos/{repo}/actions/cache/usage", token)
+    # Oldest first, so a restore during the listing does not reorder the pages;
+    # by id, so an entry that moves between pages still counts once.
+    caches = {c["id"]: c for c in _paginate(f"/repos/{repo}/actions/caches",
+                                            {"sort": "created_at", "direction": "asc"},
+                                            "actions_caches", token)}
+    return render_cache_report(usage, list(caches.values()), datetime.now(timezone.utc))
+
+
 def parse_day(value):
     return datetime.strptime(value, "%Y-%m-%d").date()
 
@@ -606,20 +840,34 @@ def main(argv=None):
                          help="print cost, failure rate and wall time per workflow and event instead")
     reports.add_argument("--artifact-report", action="store_true",
                          help="report created artifacts, size and retention instead")
+    reports.add_argument("--cache-report", action="store_true",
+                         help="report the Actions cache as it is now instead; ignores --since and --until")
+    reports.add_argument("--cache-hit-report", action="store_true",
+                         help="count cache restore hits and misses in sampled job logs instead")
+    reports.add_argument("--job-durations-report", action="store_true",
+                         help="print run minutes and a suggested timeout per workflow job instead")
     ap.add_argument("--max-job-requests", type=int, default=500,
-                    help="job requests --cost-report may spend (default %(default)s)")
+                    help="job requests --cost-report, --job-durations-report or --cache-hit-report may spend "
+                         "(default %(default)s)")
+    ap.add_argument("--max-log-requests", type=int, default=300,
+                    help="job logs --cache-hit-report may download (default %(default)s)")
     ap.add_argument("--max-artifact-requests", type=int, default=600,
                     help="artifact pages --artifact-report may request (default %(default)s)")
     args = ap.parse_args(argv)
-    if args.cost_report or args.artifact_report:
+    sampled_render = render_cost_report if args.cost_report else \
+        render_job_durations_report if args.job_durations_report else None
+    sampled = sampled_render or args.cache_hit_report
+    if sampled or args.artifact_report:
         try:
             since, until = parse_day(args.since), parse_day(args.until)
         except ValueError as error:
             ap.error(str(error))
         if since > until:
             ap.error("--since is after --until")
-        if args.cost_report and args.max_job_requests < 0:
+        if sampled and args.max_job_requests < 0:
             ap.error("--max-job-requests is negative")
+        if args.cache_hit_report and args.max_log_requests < 0:
+            ap.error("--max-log-requests is negative")
         if args.artifact_report and args.max_artifact_requests < 1:
             ap.error("--max-artifact-requests must be positive")
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
@@ -627,10 +875,15 @@ def main(argv=None):
         print("set GITHUB_TOKEN or GH_TOKEN", file=sys.stderr)
         return 2
     try:
-        if args.cost_report:
-            report = cost_report(args.repo, since, until, args.max_job_requests, token)
+        if sampled_render:
+            report = jobs_report(sampled_render, args.repo, since, until, args.max_job_requests, token)
+        elif args.cache_hit_report:
+            report = cache_hit_report(args.repo, since, until, args.max_job_requests, args.max_log_requests,
+                                      token)
         elif args.artifact_report:
             report = artifact_report(args.repo, since, until, args.max_artifact_requests, token)
+        elif args.cache_report:
+            report = cache_report(args.repo, token)
         else:
             jobs = fetch_jobs(args.repo, args.since, args.until, token)
             org_total = count_org_jobs(args.org, args.since, args.until, token) \
@@ -638,7 +891,8 @@ def main(argv=None):
             report = render_report(jobs, org_total, args.threshold_report)
     except RateLimited as error:
         print(f"stopped by the API rate limit, no report: {error}. Wait for the hourly reset; "
-              "lower --max-job-requests or --max-artifact-requests for the selected report also helps.",
+              "lower --max-job-requests, --max-log-requests or --max-artifact-requests for the selected report "
+              "also helps.",
               file=sys.stderr)
         return 3
     except ApiUnavailable as error:

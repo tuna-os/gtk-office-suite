@@ -54,10 +54,21 @@ fn a_message_takes_its_own_direction() {
 fn a_right_click_names_its_card() {
     assert_eq!(
         menu_lookup(r#"{"key":"2:41","sel":"  some text "}"#),
-        (Some((2, 41)), Some("  some text ".to_string()))
+        (Some((2, 41)), Some("  some text ".to_string()), None)
     );
-    assert_eq!(menu_lookup(r#"{"key":"","sel":"   "}"#), (None, None));
-    assert_eq!(menu_lookup(""), (None, None));
+    assert_eq!(
+        menu_lookup(r#"{"key":"2:41","sel":"a","quote":"<b>a</b>"}"#),
+        (
+            Some((2, 41)),
+            Some("a".to_string()),
+            Some("<b>a</b>".to_string())
+        )
+    );
+    assert_eq!(
+        menu_lookup(r#"{"key":"","sel":"   ","quote":""}"#),
+        (None, None, None)
+    );
+    assert_eq!(menu_lookup(""), (None, None, None));
     assert!(menu_skipped(r#"{"skip":1}"#));
     assert!(!menu_skipped(r#"{"key":"2:41","sel":""}"#));
     assert!(!menu_skipped(""));
@@ -227,10 +238,12 @@ fn a_cards_attachment_row_lists_its_own_files() {
         CardAttachment {
             name: "report.pdf".into(),
             size: 2048,
+            message: None,
         },
         CardAttachment {
             name: "<b>x</b>.png".into(),
             size: 10,
+            message: None,
         },
     ];
     let row = att_row_html((1, 7), Some(&atts));

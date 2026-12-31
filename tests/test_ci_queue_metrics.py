@@ -271,6 +271,63 @@ class CostReport(unittest.TestCase):
                 self.main(*extra, get=None)
 
 
+class JobDurationsReport(unittest.TestCase):
+    def rows(self, jobs):
+        """The report's table rows for one run that had these (name, job) pairs."""
+        jobs = [{**item, "name": name, "status": "completed"} for name, item in jobs]
+        out = m.render_job_durations_report(
+            [run(1, 0, 10)], {1: {"jobs": jobs, "total": len(jobs)}}, date(2026, 12, 1), date(2026, 12, 7), NOW)
+        return [line for line in out.splitlines() if line.startswith("| `")]
+
+    def test_percentiles_and_the_cap_rounded_up_to_five_minutes(self):
+        # 1..20 min: p95 is the 19th value; 1.5 x 19 = 28.5, so 30.
+        jobs = [("test (a)", job(0, n)) for n in range(1, 21)] + [("test (b)", job(0, 1))] * 10
+        self.assertEqual(self.rows(jobs), [
+            "| `gui-tests` | test (a) | 20 | 10.5 | 19.0 | 20.0 | 30 | 0 |  |",
+            "| `gui-tests` | test (b) | 10 | 1.0 | 1.0 | 1.0 | 10 | 0 |  |"])
+
+    def test_only_verdicts_are_measured_and_cut_off_jobs_are_counted_apart(self):
+        jobs = [("e2e", job(0, 10)), ("e2e", job(0, 20, "failure")),
+                ("e2e", job(0, 300, "cancelled")), ("e2e", job(0, 360, "timed_out")),
+                ("e2e", job(0, 90, "cancelled", None)), ("e2e", job(0, 90, "skipped")),
+                ("never ran", job(0, 90, "skipped")), ("cut | off", job(0, 30, "cancelled"))]
+        self.assertEqual(self.rows(jobs), [
+            "| `gui-tests` | cut \\| off | 0 | n/a | n/a | n/a | n/a | 1 | provisional |",
+            "| `gui-tests` | e2e | 2 | 15.0 | 20.0 | 20.0 | 30 | 2 | provisional |"])
+
+    def test_nine_jobs_are_provisional_and_an_unfinished_one_is_not_measured(self):
+        jobs = [{**job(0, 5), "name": "a", "status": "completed"}] * 9
+        jobs.append({"name": "a", "status": "in_progress", "conclusion": None, "runner_id": 7})
+        out = m.render_job_durations_report(
+            [run(1, 0, 10)], {1: {"jobs": jobs, "total": 10}}, date(2026, 12, 1), date(2026, 12, 7), NOW)
+        self.assertIn("| `gui-tests` | a | 9 | 5.0 | 5.0 | 5.0 | 10 | 0 | provisional |", out)
+
+    def test_dispatch_fetches_within_the_budget_and_states_the_sample(self):
+        calls = []
+
+        def urlopen(req, timeout):
+            calls.append(req.full_url)
+            if "/jobs?" in req.full_url:
+                data = {"total_count": 1, "jobs": [{**job(0, 12), "name": "test", "status": "completed"}]}
+            elif "2026-12-01T00" in req.full_url:
+                data = {"total_count": 3, "workflow_runs": [run(i, i, i + 1) for i in range(3)]}
+            else:
+                data = {"total_count": 0, "workflow_runs": []}
+            return io.BytesIO(json.dumps(data).encode())
+
+        out = io.StringIO()
+        with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "x"}), \
+                mock.patch.object(m.urllib.request, "urlopen", urlopen), redirect_stdout(out):
+            code = m.main(["--repo", "o/r", "--since", "2026-12-01", "--until", "2026-12-02",
+                           "--job-durations-report", "--max-job-requests", "2"])
+        self.assertEqual(code, 0)
+        self.assertEqual(sum("/jobs?" in url for url in calls), 2)
+        self.assertIn("2026-12-01 to 2026-12-02", out.getvalue())
+        self.assertIn("2 of 3 runs", out.getvalue())
+        self.assertIn("sample", out.getvalue())
+        self.assertIn("| `gui-tests` | test | 2 | 12.0 | 12.0 | 12.0 | 20 | 0 | provisional |", out.getvalue())
+
+
 class GetRetries(unittest.TestCase):
     URL = "https://api.github.com/repos/o/r/actions/artifacts?per_page=100&page=7"
 
@@ -432,6 +489,182 @@ class ArtifactReport(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertEqual(out.getvalue(), "")
         self.assertIn("request cap", err.getvalue())
+
+
+def cache_entry(key, ref, size, accessed="2026-12-18T10:00:00Z", entry_id=None):
+    return {"id": entry_id or f"{ref} {key}", "key": key, "ref": ref, "size_in_bytes": size,
+            "created_at": "2026-12-18T10:00:00.123456Z", "last_accessed_at": accessed}
+
+
+GIB = 1024 ** 3
+
+
+class CacheReport(unittest.TestCase):
+    def test_ref_kinds(self):
+        for ref, kind in (("refs/heads/main", "main"), ("refs/pull/7/merge", "pull request"),
+                          ("refs/tags/v1.0", "tag"), ("refs/heads/collab/x", "other"),
+                          ("refs/heads/gh-readonly-queue/main/pr-1", "other")):
+            with self.subTest(ref=ref):
+                self.assertEqual(m.ref_kind(ref), kind)
+
+    def test_key_family_strips_hashes_and_shas(self):
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        for key, family in (
+            (f"flatpak-letters-{sha}", "flatpak-letters-*"),
+            ("v0-rust-lifafa-Linux-x64-1a2b3c4d-9e8f7a6b", "v0-rust-lifafa-Linux-x64-*-*"),
+            (f"buildkit-blob-1-sha256:{sha}{sha[:24]}", "buildkit-blob-1-*"),
+            (f"flatpak-builder-{sha}-x86_64", "flatpak-builder-*-x86_64"),
+            ("iroh-relay-0.35.0-server-Linux", "iroh-relay-0.35.0-server-Linux"),
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(m.key_family(key), family)
+
+    def test_report_totals_groups_and_unused_entries(self):
+        caches = [
+            cache_entry("rust-aaaaaaa1", "refs/heads/main", 2 * GIB, accessed="2026-12-19T10:00:00Z"),
+            cache_entry("rust-bbbbbbb2", "refs/pull/7/merge", GIB),
+            cache_entry("flatpak-x", "refs/tags/v1", GIB // 2),
+        ]
+        usage = {"active_caches_size_in_bytes": 7 * GIB // 2, "active_caches_count": 3}
+        out = m.render_cache_report(usage, caches, datetime(2026, 12, 30, tzinfo=timezone.utc))
+        self.assertIn("Total: **3.50 GB** in **3** caches", out)
+        self.assertIn("| main | 2.00 | 1 |", out)
+        self.assertIn("| pull request | 1.00 | 1 |", out)
+        self.assertIn("| tag | 0.50 | 1 |", out)
+        self.assertIn("| other | 0.00 | 0 |", out)
+        self.assertIn("| `rust-*` | 3.00 | 2 |", out)
+        self.assertIn("Not accessed since created: **2** of 3 listed", out)
+        self.assertIn("`since` and `until` are ignored", out)
+
+    def test_cli_pages_through_the_list_with_two_endpoints(self):
+        first = [cache_entry(f"k{i}", "refs/heads/main", 1, entry_id=i) for i in range(100)]
+        # An entry that moved between pages is listed twice and counted once.
+        second = [first[0], cache_entry("last", "refs/heads/main", 1, entry_id=100)]
+        urls = []
+
+        def urlopen(req, timeout):
+            urls.append(req.full_url)
+            self.assertEqual(req.get_method(), "GET")
+            if "/cache/usage" in req.full_url:
+                body = {"active_caches_size_in_bytes": 101, "active_caches_count": 101}
+            else:
+                page = first if req.full_url.endswith("&page=1") else second
+                body = {"total_count": 101, "actions_caches": page}
+            return io.BytesIO(json.dumps(body).encode())
+
+        out = io.StringIO()
+        with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "x"}), \
+                mock.patch.object(m.urllib.request, "urlopen", urlopen), redirect_stdout(out):
+            code = m.main(["--repo", "o/r", "--since", "2026-12-18", "--until", "2026-12-18",
+                           "--cache-report"])
+        self.assertEqual(code, 0)
+        self.assertIn("of 101 listed", out.getvalue())
+        self.assertEqual([u.split("?")[0].removeprefix(m.API) for u in urls],
+                         ["/repos/o/r/actions/cache/usage"] + ["/repos/o/r/actions/caches"] * 2)
+
+
+def log(*lines):
+    """A job log as the API serves it: a BOM, then a timestamp before every line."""
+    return "\ufeff" + "".join(f"2026-12-20T10:00:00.1234567Z {line}\r\n" for line in lines)
+
+
+def step(action, *inputs):
+    return [f"##[group]Run {action}", "with:", *(f"  {i}" for i in inputs), "env:", "  key: from-env", "##[endgroup]"]
+
+
+RUST = step("Swatinem/rust-cache@v2.9.3", "shared-key: gui")
+CACHE = step("actions/cache@v6.1.0", "path: /tmp/x", "key: lab-abc", "restore-keys: lab-")
+RESTORE = step("actions/cache/restore@v6.1.0", "path: /tmp/x", "key: lab-abc")
+
+
+class CacheHitReport(unittest.TestCase):
+    def test_parses_both_actions(self):
+        text = log(*RUST, 'Restored from cache key "v0-rust-a" full match: true.',
+                   *RUST, 'Restored from cache key "v0-rust-b" full match: false.',
+                   *RUST, "No cache found.",
+                   *CACHE, "Cache restored from key: lab-abc",
+                   *CACHE, "Cache hit for restore-key: lab-old", "Cache restored from key: lab-old",
+                   *RESTORE, "Cache not found for input keys: lab-abc, lab-")
+        self.assertEqual(m.restore_outcomes(text), [
+            ("Swatinem/rust-cache", "exact"), ("Swatinem/rust-cache", "partial"), ("Swatinem/rust-cache", "miss"),
+            ("actions/cache", "exact"), ("actions/cache", "partial"), ("actions/cache/restore", "miss")])
+
+    def test_echoed_script_and_run_step_output_are_not_counted(self):
+        text = log("##[group]Run echo 'No cache found.'",
+                   "\x1b[36;1mecho 'No cache found.'\x1b[0m",
+                   "No cache found.",  # inside the echo group
+                   "##[endgroup]",
+                   "Cache restored from key: printed-by-a-script",
+                   *RUST, "  No cache found.", 'echo "No cache found."')
+        self.assertEqual(m.restore_outcomes(text), [])
+
+    def report(self, logs, *extra, jobs=None):
+        """Run the CLI over one run whose jobs have these logs (bytes, str or an HTTP status)."""
+        jobs = jobs or [{**job(0, 5), "id": i, "name": f"j{i}", "status": "completed",
+                         "created_at": "2026-12-01T00:00:00Z"} for i in logs]
+        requests = []
+
+        def urlopen(req, timeout):
+            requests.append(req)
+            if req.full_url.endswith("/logs"):
+                body = logs[int(req.full_url.split("/")[-2])]
+                if isinstance(body, int):
+                    raise urllib.error.HTTPError(req.full_url, body, "gone", {}, io.BytesIO(b""))
+                return io.BytesIO(body.encode())
+            if "/jobs?" in req.full_url:
+                data = {"total_count": len(jobs), "jobs": jobs}
+            elif "2026-12-01T00" in req.full_url:
+                data = {"total_count": 1, "workflow_runs": [run(1, 0, 10)]}
+            else:
+                data = {"total_count": 0, "workflow_runs": []}
+            return io.BytesIO(json.dumps(data).encode())
+
+        out = io.StringIO()
+        with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "x"}), \
+                mock.patch.object(m.urllib.request, "urlopen", urlopen), redirect_stdout(out):
+            code = m.main(["--repo", "o/r", "--since", "2026-12-01", "--until", "2026-12-01",
+                           "--cache-hit-report", *extra])
+        self.assertEqual(code, 0)
+        return out.getvalue(), [r for r in requests if r.full_url.endswith("/logs")]
+
+    def test_counts_per_workflow_and_action_and_skips_expired_logs(self):
+        out, requests = self.report({
+            1: log(*RUST, 'Restored from cache key "a" full match: true.'),
+            2: log(*RUST, "No cache found."),
+            3: 404, 4: 410})
+        self.assertIn("| `gui-tests` | Swatinem/rust-cache | 1 | 0 | 1 | 50.0% | 50.0% |", out)
+        self.assertIn("1 of 1 runs", out)
+        self.assertIn("2 of 4 jobs", out)
+        self.assertIn("2 missing or expired", out)
+        self.assertIn("type=gha` is not measured", out)
+        self.assertEqual(len(requests), 4)
+
+    def test_the_token_is_not_forwarded_to_the_redirect_target(self):
+        _, (req,) = self.report({1: log("hello")})
+        self.assertEqual(req.get_header("Authorization"), "Bearer x")
+        redirected = m.urllib.request.HTTPRedirectHandler().redirect_request(
+            req, None, 302, "Found", {}, "https://blob.example/log")
+        self.assertIsNone(redirected.get_header("Authorization"))
+
+    def test_log_downloads_stop_at_their_cap(self):
+        out, requests = self.report({i: log(*RUST, "No cache found.") for i in range(1, 6)},
+                                    "--max-log-requests", "2")
+        self.assertEqual(len(requests), 2)
+        self.assertIn("2 of 5 jobs", out)
+
+    def test_jobs_that_never_ran_are_not_read(self):
+        jobs = [{**job(0, 5, "skipped"), "id": 1, "name": "a", "status": "completed"},
+                {**job(0, 5, "cancelled", None), "id": 2, "name": "b", "status": "completed"},
+                {"id": 3, "name": "c", "status": "in_progress", "conclusion": None, "runner_id": 7,
+                 "created_at": "2026-12-01T00:00:00Z"}]
+        _, requests = self.report({}, jobs=jobs)
+        self.assertEqual(requests, [])
+
+    def test_no_restore_lines_is_no_data_and_not_zero_percent(self):
+        out, _ = self.report({1: log("hello")})
+        self.assertIn("No data", out)
+        self.assertNotIn("%", out.split("No data")[1])
+        self.assertNotIn("0.0%", out)
 
 
 if __name__ == "__main__":

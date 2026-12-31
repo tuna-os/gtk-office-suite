@@ -58,6 +58,7 @@ mod notification_count;
 mod permissions;
 #[cfg(test)]
 pub(crate) mod pinned_events_tests;
+mod search;
 #[cfg(test)]
 mod search_index_tests;
 mod timeline;
@@ -73,6 +74,7 @@ pub(crate) use self::{
     member::{Member, Membership},
     member_list::*,
     permissions::*,
+    search::{MessageSearch, SearchHit, SearchStatus, SearchView, is_search_query},
     timeline::*,
     typing_list::TypingList,
     widgets::{OpenedWidget, WIDGET_EVENT_TYPE, Widget, WidgetContext, WidgetWindowAction},
@@ -1386,9 +1388,10 @@ mod imp {
                 // for the bridge bot flag of bridge senders and own-server
                 // members here. Remote profiles are never fetched.
                 if self.is_bridge_sender(member.user_id()) || self.is_own_server(member.user_id()) {
+                    let likely_bot = self.looks_like_bot(member.user_id());
                     let member = member.clone();
                     spawn!(async move {
-                        member.load_bridge_bot_flag().await;
+                        member.load_bridge_bot_flag(likely_bot).await;
                     });
                 }
             }
@@ -1590,6 +1593,22 @@ mod imp {
             self.session
                 .upgrade()
                 .is_some_and(|session| session.user_id().server_name() == user_id.server_name())
+        }
+
+        /// Whether the account looks like a bot, to ask for its bridge bot flag
+        /// before those of the others.
+        fn looks_like_bot(&self, user_id: &UserId) -> bool {
+            user_id.localpart().ends_with("bot")
+                || self
+                    .bridge
+                    .borrow()
+                    .as_ref()
+                    .and_then(RoomBridge::info)
+                    .is_some_and(|info| info.bridge_bot == user_id)
+                || self
+                    .session
+                    .upgrade()
+                    .is_some_and(|session| session.bridges().bridge(user_id).is_some())
         }
 
         /// Whether this is the direct chat with a bridge bot, either from a
@@ -3007,7 +3026,8 @@ struct DirectMemberBotInfo {
     /// account's bridges speaks as, or they are on the session user's own
     /// homeserver.
     is_profile_trusted: bool,
-    /// The member's profile has the `com.beeper.bridge.is_bridge_bot` field.
+    /// The member's profile marks it as a bot (`is_bridge_bot` or
+    /// `is_network_bot`).
     has_bot_profile_flag: bool,
 }
 

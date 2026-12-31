@@ -32,6 +32,7 @@ pub mod welcome;
 pub mod contacts;
 pub mod online_accounts;
 pub mod page_setup;
+pub mod theme_chooser;
 pub mod menus;
 pub mod recent_files;
 pub mod new_document;
@@ -40,7 +41,7 @@ pub mod print_file;
 mod toolbar;
 pub use toolbar::{toolbar_separator, SuiteToolbar, ToolbarItem};
 pub use recent_files::{clear_recent_files, get_recent_files, push_recent_file};
-pub use suite_common_core::{actions, palette, perf_budget, format, undo, events, string_pool, units, props, style, search, print, atomic_save, autosave, interop, carry, recent, templates, session, report};
+pub use suite_common_core::{actions, palette, perf_budget, format, undo, events, string_pool, units, props, style, themes, search, print, atomic_save, autosave, interop, carry, recent, templates, session, report};
 
 pub use file_dialogs::FileDialogHelper;
 pub use toast_manager::ToastManager;

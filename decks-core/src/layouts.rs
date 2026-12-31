@@ -24,6 +24,13 @@ pub enum Placeholder {
     Title,
     Subtitle,
     Body,
+    /// The four page fields of an ODF master. A slide shows its number,
+    /// footer and date where it asks to (`crate::page_fields`); a header is
+    /// for notes and handouts, and no slide shows it.
+    Header,
+    Footer,
+    DateTime,
+    PageNumber,
 }
 
 impl Placeholder {
@@ -33,6 +40,10 @@ impl Placeholder {
             Placeholder::Title => "title",
             Placeholder::Subtitle => "subTitle",
             Placeholder::Body => "body",
+            Placeholder::Header => "hdr",
+            Placeholder::Footer => "ftr",
+            Placeholder::DateTime => "dt",
+            Placeholder::PageNumber => "sldNum",
         }
     }
 
@@ -53,6 +64,10 @@ impl Placeholder {
             Placeholder::Title => "title",
             Placeholder::Subtitle => "subtitle",
             Placeholder::Body => "outline",
+            Placeholder::Header => "header",
+            Placeholder::Footer => "footer",
+            Placeholder::DateTime => "date-time",
+            Placeholder::PageNumber => "page-number",
         }
     }
 
@@ -65,12 +80,35 @@ impl Placeholder {
         }
     }
 
+    /// The page field a master frame's `presentation:class` names.
+    pub fn page_field(class: &str) -> Option<Placeholder> {
+        [Placeholder::Header, Placeholder::Footer, Placeholder::DateTime, Placeholder::PageNumber]
+            .into_iter()
+            .find(|p| p.to_odf() == class)
+    }
+
+    /// The text standing for a page field in its frame, and the ODF
+    /// element it is saved as. The marks are the ones Impress shows.
+    pub fn odf_field(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Placeholder::Header => Some(("<header>", "<presentation:header/>")),
+            Placeholder::Footer => Some(("<footer>", "<presentation:footer/>")),
+            Placeholder::DateTime => Some(("<date/time>", "<presentation:date-time/>")),
+            Placeholder::PageNumber => Some(("<number>", "<text:page-number>&lt;number&gt;</text:page-number>")),
+            _ => None,
+        }
+    }
+
     /// The prompt an empty placeholder shows while editing.
     pub fn prompt(self) -> &'static str {
         match self {
             Placeholder::Title => "Click to add title",
             Placeholder::Subtitle => "Click to add subtitle",
             Placeholder::Body => "Click to add text",
+            Placeholder::Header => "Header",
+            Placeholder::Footer => "Footer",
+            Placeholder::DateTime => "Date and time",
+            Placeholder::PageNumber => "Slide number",
         }
     }
 }
@@ -201,6 +239,22 @@ pub fn standard() -> Vec<Layout> {
         layout("Title Only", K::TitleOnly, vec![ph(P::Title, 80.0, 40.0, 800.0, 90.0)]),
         layout("Blank", K::Blank, vec![]),
     ]
+}
+
+impl MasterSlide {
+    /// The layout (its index) a slide that names none is written on, as
+    /// both file formats want one: the first, unless that has a look of its
+    /// own (a cover), which the slide doesn't have; then the blank one, or
+    /// any other without a look.
+    pub(crate) fn plain_layout(&self) -> Option<usize> {
+        let plain = |l: &Layout| l.background.is_none() && l.shapes.is_empty() && l.show_master_shapes;
+        let first = self.layouts.first()?;
+        if plain(first) {
+            return Some(0);
+        }
+        let blank = self.layouts.iter().position(|l| l.kind == LayoutKind::Blank && plain(l));
+        blank.or_else(|| self.layouts.iter().position(plain)).or(Some(0))
+    }
 }
 
 /// A master's background and decorations for a slide on layout `layout_id`:
@@ -354,7 +408,7 @@ mod tests {
     }
 
     fn slide(objects: Vec<SlideObject>) -> Slide {
-        Slide { hidden: false,
+        Slide { hidden: false, fields: Default::default(),
             title: "s".into(),
             background: "#ffffff".into(),
             background_picture: None,

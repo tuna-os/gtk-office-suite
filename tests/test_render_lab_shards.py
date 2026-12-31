@@ -4,8 +4,10 @@ change what is judged: the shards partition the fixtures, `report` fails on a
 fixture no shard captured, and a parallel run writes what a one-worker run does.
 """
 
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -191,3 +193,91 @@ def _pid(_):
 
 def _threads(_):
     return os.environ.get("OMP_THREAD_LIMIT")
+
+
+# ── the combine job reuses the shards' scores ─────────────────────────────
+def lab_job_uploads(app):
+    yaml = pytest.importorskip("yaml")
+    jobs = yaml.safe_load((REPO_ROOT / ".github/workflows/render-parity.yml").read_text())["jobs"]
+    upload = next(s for s in jobs["lab"]["steps"] if s.get("name") == "Upload captures")
+    return upload["with"]["path"].replace("${{ matrix.app }}", app).split()
+
+
+def shard_then_report(tmp_path, spoil=()):
+    """(fixtures, out) as the report job has them: a shard scored the captures
+    and only the files the lab job uploads came along."""
+    fixtures, shard = make_run(tmp_path / "shard" / "render-lab")
+    for fx in spoil:
+        (shard / fx / "A-1.png").write_bytes(blank_png())
+    for name, args in (("compare.py", (fixtures, shard)), ("pixel_diff.py", (shard, "--overlay"))):
+        run = tool(name, *args)
+        assert run.returncode == 0, run.stderr
+    _, out = make_run(tmp_path / "report")
+    shutil.rmtree(out)
+    for app in APPS:
+        for pattern in lab_job_uploads(app):
+            for path in shard.parent.glob("out/" + pattern.removeprefix("render-lab-out/")):
+                (out / path.relative_to(shard)).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(path, out / path.relative_to(shard))
+    return fixtures, out
+
+
+def blank_png():
+    Image = pytest.importorskip("PIL.Image")
+    data = io.BytesIO()
+    Image.new("RGB", (200, 150), "white").save(data, "PNG")
+    return data.getvalue()
+
+
+def report_job(fixtures, out, *flags):
+    baseline = out.parent / "baseline.json"
+    baseline.write_text(json.dumps({"letters/a": {"A": "green"}, "letters/b": {"A": "green"}}))
+    compare = tool("compare.py", fixtures, out, "--baseline", baseline,
+                   "--propose", out / "baseline.proposed.json", "--require-captures", *flags)
+    pixels = tool("pixel_diff.py", out, "--overlay", "--scoreboard", out / "pixel-scoreboard.md", *flags)
+    files = written(out, "*.json", "*.md", "*.txt", "report.html", "*/*/diff-*.png", "*/*/pixel-*.png")
+    files.pop("seconds.json", None)
+    return (compare.returncode, compare.stdout, compare.stderr,
+            pixels.returncode, pixels.stdout, pixels.stderr, files)
+
+
+def test_reused_scores_give_the_outputs_and_status_of_scoring_from_scratch(tmp_path):
+    scratch = report_job(*shard_then_report(tmp_path / "1"))
+    fixtures, out = shard_then_report(tmp_path / "2")
+    assert list(out.glob("*/*/score-compare.json")) and list(out.glob("*/*/score-pixel-*.json"))
+    assert report_job(fixtures, out, "--reuse-scores") == scratch
+
+
+def test_a_regression_a_shard_recorded_fails_the_combined_ratchet_without_rescoring(tmp_path):
+    fixtures, out = shard_then_report(tmp_path, spoil=["letters/b"])
+    # A capture that would now pass, and overlays no rescoring would leave be.
+    shutil.copy(out / "letters" / "b" / "lo-1.png", out / "letters" / "b" / "A-1.png")
+    overlays = [out / "letters" / "b" / name for name in ("diff-A-1.png", "pixel-1.png")]
+    for path in overlays:
+        path.write_bytes(b"from the shard")
+    run = report_job(fixtures, out, "--reuse-scores")
+    assert run[0] == 1
+    assert "letters/b A: green -> red" in run[2]
+    assert json.loads((out / "pixel-scores.json").read_text())["letters/b"] == 1.0
+    assert [p.read_bytes() for p in overlays] == [b"from the shard"] * 2
+
+
+@pytest.mark.parametrize("damage", [None, "", "{", "[]", "{}", '{"scores": {}, "entry": {}}'])
+def test_a_missing_or_corrupt_score_file_is_scored_again(tmp_path, damage):
+    scratch = report_job(*shard_then_report(tmp_path / "1"))
+    fixtures, out = shard_then_report(tmp_path / "2")
+    for path in out.glob("*/*/score-*.json"):
+        path.unlink() if damage is None else path.write_text(damage)
+    assert report_job(fixtures, out, "--reuse-scores") == scratch
+
+
+def test_parity_uploads_the_scores_and_only_the_report_reuses_them():
+    for app in APPS:
+        assert f"render-lab-out/{app}/*/score-*.json" in lab_job_uploads(app)
+    workflow = (REPO_ROOT / ".github/workflows/render-parity.yml").read_text()
+    for script in ("compare.py", "pixel_diff.py"):
+        report = workflow.split("name: Compare the apps in scope")[1].split("- name: Job summary")[0]
+        command = report.split(f"tools/render-lab/{script} ")[1].split("python3")[0]
+        assert "--reuse-scores" in command, script
+    assert workflow.count("--reuse-scores") == 2
+    assert "--reuse-scores" not in (LAB / "run.sh").read_text()

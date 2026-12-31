@@ -2141,6 +2141,63 @@ fn header_and_footer_pictures_survive_writer_both_ways() {
     close(&rt, "odt → Writer → docx");
 }
 
+/// A later section's header and footer pictures survive Writer both ways,
+/// and the first section's stay the document's.
+#[test]
+fn later_section_header_and_footer_pictures_survive_writer_both_ways() {
+    let Some(bin) = require_or_skip() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let png: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x02, 0x08, 0x02, 0x00, 0x00, 0x00, 0x12, 0x16, 0xf1,
+        0x4d, 0x00, 0x00, 0x00, 0x15, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x3c, 0x21, 0x27, 0xc7,
+        0xc0, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0, 0xc4, 0x00, 0x03, 0x00, 0x13, 0x2e, 0x01, 0x08, 0x6a, 0xc0,
+        0x65, 0x61, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let png_path = dir.path().join("logo.png");
+    std::fs::write(&png_path, png).unwrap();
+    let picture = |alt: &str| Run {
+        text: alt.into(),
+        style: RunStyle { image: Some(png_path.to_string_lossy().into()), image_extent_emu: Some((1_304_925, 542_925)), ..Default::default() },
+    };
+    let mut d = Document::from_plain_text("first section\nsecond section");
+    d.header = Some("Running".into());
+    d.header_pictures = vec![picture("crest")];
+    let section = |id: u32| letters_core::DocSection {
+        id,
+        range: letters_core::ParagraphRange::new(id as usize, id as usize + 1),
+        geometry: Default::default(),
+        header: None,
+        footer: None,
+        header_lines: Vec::new(),
+        footer_lines: Vec::new(),
+        header_pictures: Vec::new(),
+        footer_pictures: Vec::new(),
+    };
+    d.sections = vec![section(0), section(1)];
+    d.sections[1].header = Some("Annex".into());
+    d.sections[1].header_pictures = vec![picture("annex")];
+    d.sections[1].footer_pictures = vec![picture("seal")];
+    let close = |got: &Document, how: &str| {
+        let alts = |pictures: &[Run]| pictures.iter().map(|r| r.text.clone()).collect::<Vec<_>>();
+        assert_eq!(alts(&got.header_pictures), ["crest"], "{how}");
+        assert_eq!(got.sections.len(), 2, "{how}");
+        assert_eq!(alts(&got.sections[1].header_pictures), ["annex"], "{how}");
+        assert_eq!(alts(&got.sections[1].footer_pictures), ["seal"], "{how}");
+        assert!(got.paragraphs.iter().all(|p| p.runs.iter().all(|r| r.style.image.is_none())), "{how}: a picture moved into the body");
+    };
+
+    let docx_path = dir.path().join("sections.docx");
+    docx::write(&d, &docx_path).expect("write docx");
+    let _ = soffice_convert(bin, &docx_path, "odt").ok();
+    let odt_path = dir.path().join("sections.odt");
+    assert!(odt_path.exists(), "soffice did not convert docx to odt");
+    close(&letters_core::odt::read(odt_path.to_str().unwrap()).expect("read converted odt"), "docx → Writer → odt");
+
+    let Some(rt) = through_lo_to_docx(&d, "sections") else { return };
+    close(&rt, "odt → Writer → docx");
+}
+
 /// A header at the right and a footer centred survive Writer both ways:
 /// our docx converted to odt, and our odt converted to docx.
 #[test]
@@ -2517,8 +2574,8 @@ fn multi_section_geometry_survives_writer_both_ways() {
     let mut d = Document::from_plain_text("Portrait part.\nLandscape part, first column.\nMore landscape text.");
     d.header = Some("Report".into());
     d.sections = vec![
-        DocSection { id: 0, range: ParagraphRange::new(0, 1), geometry: portrait, header: None, footer: None, header_lines: Vec::new(), footer_lines: Vec::new() },
-        DocSection { id: 1, range: ParagraphRange::new(1, 3), geometry: landscape, header: Some("Appendix".into()), footer: None, header_lines: Vec::new(), footer_lines: Vec::new() },
+        DocSection { id: 0, range: ParagraphRange::new(0, 1), geometry: portrait, header: None, footer: None, header_lines: Vec::new(), footer_lines: Vec::new(), header_pictures: Vec::new(), footer_pictures: Vec::new() },
+        DocSection { id: 1, range: ParagraphRange::new(1, 3), geometry: landscape, header: Some("Appendix".into()), footer: None, header_lines: Vec::new(), footer_lines: Vec::new(), header_pictures: Vec::new(), footer_pictures: Vec::new() },
     ];
     d.page = Some(portrait);
     d.next_section_id = 2;
@@ -3104,6 +3161,8 @@ fn a_sections_own_floating_labels_survive_writer() {
         footer: footer.map(str::to_string),
         header_lines,
         footer_lines,
+        header_pictures: Vec::new(),
+        footer_pictures: Vec::new(),
     };
     d.sections = vec![
         section(0, 0, None, None, vec![], vec![]),

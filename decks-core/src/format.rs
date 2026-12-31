@@ -327,6 +327,8 @@ pub fn edit_para(p: &mut ParaStyle, edit: &FormatEdit) {
                 if was_list {
                     p.margin_left = 0.0;
                     p.indent = 0.0;
+                    // The indent the file stated went with the list.
+                    p.indent_stated = false;
                 }
             } else if !was_list || p.indent >= 0.0 {
                 p.margin_left = LEVEL_STEP * (p.level as f64 + 1.0);
@@ -572,6 +574,42 @@ mod tests {
         apply_edit(&mut o, &FormatEdit::Anchor(Anchor::Middle));
         let f = ObjectFormat::of(&o);
         assert_eq!((f.align, f.anchor), (ParaAlign::Center, Anchor::Middle));
+    }
+
+    /// Making a paragraph with tab stops a list, or plain again, draws the
+    /// same stops before a save as after reopening it (#2992).
+    #[test]
+    fn a_list_toggled_on_tab_stops_reopens_as_drawn() {
+        use crate::engine::{read_pptx, write_pptx, text_body::FileTextFactor, Deck, TabStop};
+        // Where the stops are drawn, from the box's edge.
+        let drawn = |o: &SlideObject| {
+            let SlideObject::TextBox { body, .. } = o else { panic!() };
+            let p = body.para(0);
+            let text = p.margin_left;
+            p.tab_stops_to_set(FileTextFactor::default()).iter().map(|t| (t.pos + text).round()).collect::<Vec<_>>()
+        };
+        let reopened = |o: &SlideObject| {
+            let mut deck = Deck::default();
+            deck.slides[0].objects = vec![o.clone()];
+            let dir = tempfile::tempdir().expect("a folder");
+            let path = dir.path().join("tabs.pptx");
+            let path = path.to_str().expect("utf-8");
+            write_pptx(path, &deck).expect("write");
+            read_pptx(path).expect("read").slides[0].objects[0].clone()
+        };
+        for (indent_stated, bulleted) in [(false, false), (true, false), (true, true), (false, true)] {
+            let mut o = text_box("a\tb");
+            let SlideObject::TextBox { body, .. } = &mut o else { panic!() };
+            let mut para = ParaStyle { tab_stops: vec![TabStop { pos: 192.0, ..Default::default() }], indent_stated, ..Default::default() };
+            if bulleted {
+                (para.bullet, para.margin_left, para.indent) = (Bullet::Char("•".into()), 36.0, -36.0);
+            }
+            body.paras = vec![para];
+            let kind = if bulleted { ListKind::None } else { ListKind::Bullet };
+            apply_edit(&mut o, &FormatEdit::List(kind));
+            assert_eq!(drawn(&o).first(), Some(&192.0), "indent stated {indent_stated}, was a list {bulleted}");
+            assert_eq!(drawn(&reopened(&o)), drawn(&o), "indent stated {indent_stated}, was a list {bulleted}");
+        }
     }
 
     #[test]

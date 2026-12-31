@@ -15,10 +15,12 @@ pub mod fragment;
 pub mod io;
 pub mod paginate;
 mod protection;
+pub mod row_fit;
 pub mod sheet;
 pub mod snapshot;
 pub mod sparse;
 pub mod style;
+pub mod table_style;
 
 pub use engine::TablesEngine;
 pub use sheet::SheetModel;

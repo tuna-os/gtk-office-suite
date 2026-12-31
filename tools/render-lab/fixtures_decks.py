@@ -160,6 +160,39 @@ def decks(img):
         r.font.color.rgb = RGBColor(*rgb)
     save(p, "text-styles", "Three lines: 14pt black, 32pt red, 54pt blue")
 
+    # Explicit tab stops (a:tabLst, #2992): one-line boxes holding A<tab>B<tab>C
+    # with a stop 2in on, measured from the paragraph's marL. The fifth states
+    # an indent, at which Impress drops the list. With a bullet or number it
+    # keeps the list whatever the indent, and measures from the box's edge.
+    # A, B and C are words: OCR reads lone letters differently by machine, and
+    # two misread on a line score it as lost.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    hang = {"marL": "342900", "indent": "-342900"}
+    for i, (align, attrs, bullet) in enumerate((
+        ("l", {}, None), ("l", {"marL": "914400"}, None), ("ctr", {}, None), ("r", {}, None),
+        ("l", {"indent": "0"}, None),
+        ("l", hang, ("a:buChar", "char", "\u2022")), ("l", hang, ("a:buAutoNum", "type", "arabicPeriod")),
+    )):
+        tf = s.shapes.add_textbox(Inches(1), Inches(0.4 + 0.9 * i), Inches(8), Inches(0.6)).text_frame
+        fixed_box(tf)
+        tf.margin_left = 0
+        tf.text = "Net\tTax\tSum"
+        for run in tf.paragraphs[0].runs:
+            run.font.size = Pt(32)
+        ppr = tf.paragraphs[0]._p.get_or_add_pPr()
+        for key, value in attrs.items():
+            ppr.set(key, value)
+        if bullet:
+            etree.SubElement(ppr, qn(bullet[0])).set(bullet[1], bullet[2])
+        tab = etree.SubElement(etree.SubElement(ppr, qn("a:tabLst")), qn("a:tab"))
+        tab.set("pos", "1828800")
+        tab.set("algn", align)
+    save(p, "tab-stops",
+         "Seven lines of 'Net Tax Sum' with Tax at a 2in tab stop: left aligned; the same 1in further right (marL); "
+         "Tax centred on the stop; Tax ending at it; then one which states indent=0, with Tax at the first default stop; "
+         "a bulleted and a numbered line with Tax 2in from the box's edge, as on the first")
+
     # Line spacing (#2353): Office's themes set text at 90%; a paragraph may
     # set its own. Three wrapped paragraphs at 90%, 100% and 150%, side by
     # side, so each column's lines sit at their own pitch.
@@ -1188,6 +1221,57 @@ def decks(img):
         add_par(tf, n, text, 18, True)
     save(p, "autofit-over-columns", "A body shrunk to fit at 55% with lines 20% closer ends above a two-column bullet list; the body's last line and the list do not overlap and every line is readable")
 
+    # Blank paragraphs as on slide 4 of the inclusion committee deck
+    # (#3010): their unsized end marks inherit the master's size (32 pt in
+    # this template), and the shrunk box rounds them to whole points as it
+    # does its runs. Impress 24.2 draws 20 pt with lines 10% closer;
+    # measuring the end marks unrounded, Decks took 19 pt at full spacing.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[1])
+    title = s.shapes.title._element
+    title.getparent().remove(title)
+    box = s.placeholders[1]
+    box.left, box.top, box.width, box.height = Pt(60), Pt(60), Pt(820), Pt(200)
+    body = box.text_frame._txBody.bodyPr
+    for child in list(body):
+        body.remove(child)
+    etree.SubElement(body, qn("a:normAutofit"))
+    for n, text in enumerate(("Alpha line of text", "", "Bravo line of text", "", "Charlie line of text", "", "Delta line of text")):
+        para = box.text_frame.paragraphs[0] if n == 0 else box.text_frame.add_paragraph()
+        ppr = para._p.get_or_add_pPr()
+        ppr.set("marL", "0")
+        ppr.set("indent", "0")
+        etree.SubElement(etree.SubElement(ppr, qn("a:spcBef")), qn("a:spcPts")).set("val", "600")
+        etree.SubElement(ppr, qn("a:buNone"))
+        if text:
+            r = para.add_run()
+            r.text, r.font.name = text, "Arial"
+        else:
+            etree.SubElement(para._p, qn("a:endParaRPr")).set("lang", "en-US")
+    save(p, "autofit-blank-lines", "Four lines with a blank line between each, shrunk to 20pt with lines 10% closer; each line sits where LibreOffice draws it")
+
+    # A body placeholder whose 20 pt runs differ from its 32 pt level-1
+    # default, shrunk to fit: LibreOffice 24.2.7 draws them at 19 pt. It
+    # does not take its fit's steps from that default; we take ours from the
+    # first run (#3010).
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[1])
+    title = s.shapes.title._element
+    title.getparent().remove(title)
+    body = s.placeholders[1]
+    body.left, body.top, body.width, body.height = Pt(60), Pt(40), Pt(600), Pt(138)
+    etree.SubElement(body.text_frame._txBody.bodyPr, qn("a:normAutofit"))
+    body.text_frame.text = "\n".join((
+        "Quarterly review of the programme",
+        "Delivery against the agreed plan",
+        "Risks raised by the pay centre teams",
+        "Next steps and owners for each item",
+        "Questions from the steering committee",
+    ))
+    for para in body.text_frame.paragraphs:
+        para.runs[0].font.size, para.runs[0].font.name = Pt(20), "Arial"
+    save(p, "autofit-placeholder-run-size", "Five 20pt bullets in a body placeholder whose default is 32pt, shrunk to 19pt; each line sits where LibreOffice draws it")
+
     # Slide 5 of the real deck in #1406: a 26 pt bold lead and 22 pt bold
     # sub-heads over 22 pt paragraphs, 6 pt before and after each, shrunk by
     # a stored 92.5% with lines 20% closer. Impress 24.2 settles on 19/16 pt
@@ -1353,6 +1437,28 @@ def decks(img):
         r.font.name = "Aptos"
     save(p, "overlong-word-break", "Each title breaks where LibreOffice breaks it, including inside a word that is wider than its box; no glyph is clipped or lost; every line is readable")
 
+    # #3347: LibreOffice breaks lines after a hyphen before a digit, never at
+    # a slash past a paragraph's first word, and never between a full stop
+    # and a number, where Unicode's rules (Pango's) say the opposite. In
+    # narrow boxes each such break moves every line below it.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for i, (w, text) in enumerate((
+        (1.5, "Requests received in 2018-2019, 2019-2020 and 2020-2021 by region"),
+        (2.0, "Changes since COVID-19 and before Q2-2025 under review"),
+        (2.0, "Name the branch/region and the manager/employee for each claim"),
+        (3.2, "Department for Education (2026) School belonging survey. "
+              "https://www.gov.uk/government/publications/learner-voice-surveys-for-2025-to-2026/march-2026"),
+        (1.6, "Answers to question No.2025 and form Ref:1048 stay whole"),
+    )):
+        tf = s.shapes.add_textbox(Inches(0.5 + i % 3 * 4), Inches(0.5 + i // 3 * 3.5), Inches(w), Inches(3)).text_frame
+        fixed_box(tf)
+        r = tf.paragraphs[0].add_run()
+        r.text = text
+        r.font.size = Pt(18)
+        r.font.name = "Liberation Sans"
+    save(p, "line-break-punctuation", "Every line breaks at the same place as in LibreOffice: after the hyphen of a year range, not at a slash inside a sentence")
+
     # #3005: a link over its own solidFill draws in the theme's hyperlink
     # colour, unless it asks for the text colour (ahyp:hlinkClr val="tx").
     from pptx.oxml import parse_xml
@@ -1400,3 +1506,201 @@ def decks(img):
     # CT_TextCharacterProperties order: the fill, the highlight, the fonts.
     rpr.find(qn("a:latin")).addprevious(mark)
     save(p, "text-run-highlight", "A pale-blue band behind 'a highlighted phrase' only; all the text is black and the runs beside it have no background")
+
+    # Impress keeps prompt text in its masters ("Click to edit Master title
+    # style") and page-number frames that slides switch on for themselves.
+    # Neither shows here; the master's own text and bar do.
+    import zipfile
+
+    ns = " ".join(
+        f'xmlns:{prefix}="urn:oasis:names:tc:opendocument:xmlns:{name}:1.0"'
+        for prefix, name in (
+            ("office", "office"), ("style", "style"), ("text", "text"), ("draw", "drawing"),
+            ("fo", "xsl-fo-compatible"), ("svg", "svg-compatible"), ("presentation", "presentation"),
+            ("table", "table"),
+        )
+    )
+
+    def frame(cls, y, text):
+        kind = f'presentation:style-name="pr1" presentation:class="{cls}"' if cls else 'draw:style-name="gr1"'
+        return (
+            f'<draw:frame {kind} draw:layer="layout" svg:x="2cm" svg:y="{y}cm" svg:width="21cm" svg:height="2cm">'
+            f'<draw:text-box><text:p text:style-name="P1"><text:span text:style-name="T1">{text}</text:span></text:p></draw:text-box></draw:frame>'
+        )
+
+    plain = '<style:graphic-properties draw:stroke="none" draw:fill="none" draw:auto-grow-height="false" '
+    plain += 'fo:padding-left="0.25cm" fo:padding-right="0.25cm" fo:padding-top="0.125cm" fo:padding-bottom="0.125cm"/>'
+    looks = (
+        f'<style:style style:name="pr1" style:family="presentation">{plain}</style:style>'
+        f'<style:style style:name="gr1" style:family="graphic">{plain}</style:style>'
+        '<style:style style:name="gr2" style:family="graphic"><style:graphic-properties draw:stroke="none" '
+        'draw:fill="solid" draw:fill-color="#26a269"/></style:style>'
+        '<style:style style:name="P1" style:family="paragraph"><style:paragraph-properties fo:text-align="start"/></style:style>'
+        '<style:style style:name="T1" style:family="text"><style:text-properties fo:font-family="\'Liberation Sans\'" '
+        'fo:font-size="28pt" fo:color="#000000"/></style:style>'
+        '<style:style style:name="dp1" style:family="drawing-page"><style:drawing-page-properties draw:fill="none" '
+        'presentation:background-visible="true" presentation:background-objects-visible="true" '
+        'presentation:display-footer="false" presentation:display-page-number="false" '
+        'presentation:display-date-time="false"/></style:style>'
+    )
+    master = (
+        '<draw:rect draw:style-name="gr2" draw:layer="backgroundobjects" svg:x="0cm" svg:y="13.288cm" svg:width="25.4cm" svg:height="1cm"/>'
+        + frame("title", 1, "Click to edit Master title style")
+        + frame("outline", 5, "Click to edit Master text styles")
+        + frame("page-number", 9, "<text:page-number>&lt;number&gt;</text:page-number>")
+        + frame("", 11, "Text on the master")
+    )
+    def save_odp(name, page, expect, master="", named="", auto="", master_auto="", size=(25.4, 14.288), pages=None):
+        """One slide holding `page` (or everything in office:presentation, as
+        `pages`), with `named` styles in office:styles, and beside `looks`
+        `auto` in content.xml and `master_auto` in styles.xml."""
+        pages = pages or f'<draw:page draw:name="One" draw:style-name="dp1" draw:master-page-name="Default">{page}</draw:page>'
+        path = os.path.join(d, f"{name}.odp")
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("mimetype", "application/vnd.oasis.opendocument.presentation", compress_type=zipfile.ZIP_STORED)
+            z.writestr(
+                "META-INF/manifest.xml",
+                '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">'
+                '<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.presentation"/>'
+                '<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>'
+                '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>',
+            )
+            z.writestr(
+                "styles.xml",
+                # Without <office:styles>, LibreOffice skips the masters too.
+                f'<office:document-styles {ns} office:version="1.3"><office:styles>{named}</office:styles><office:automatic-styles>'
+                f'<style:page-layout style:name="PM1"><style:page-layout-properties fo:page-width="{size[0]}cm" fo:page-height="{size[1]}cm" '
+                'fo:margin-top="0cm" fo:margin-bottom="0cm" fo:margin-left="0cm" fo:margin-right="0cm"/></style:page-layout>'
+                f'{looks}{master_auto}</office:automatic-styles><office:master-styles>'
+                f'<style:master-page style:name="Default" style:page-layout-name="PM1" draw:style-name="dp1">{master}</style:master-page>'
+                '</office:master-styles></office:document-styles>',
+            )
+            z.writestr(
+                "content.xml",
+                f'<office:document-content {ns} office:version="1.3"><office:automatic-styles>{looks}{auto}</office:automatic-styles>'
+                "<office:body><office:presentation>"
+                f"{pages}</office:presentation></office:body></office:document-content>",
+            )
+        core.add("decks", name, path, expect)
+
+    save_odp("odp-master-prompts", frame("title", 1, "The slide's own title"),
+             "The slide's title, the text on the master and a green bar; no 'Click to edit' prompt and no <number>",
+             master=master)
+
+    # The same frames as Impress itself writes them: small text sized by the
+    # paragraph, in a row along the bottom. Each slide says which it shows.
+    def field(cls, x, w, para, text):
+        return (
+            f'<draw:frame presentation:style-name="pr1" presentation:class="{cls}" draw:layer="backgroundobjects" '
+            f'svg:x="{x}cm" svg:y="12.5cm" svg:width="{w}cm" svg:height="1.2cm">'
+            f'<draw:text-box><text:p text:style-name="{para}">{text}</text:p></draw:text-box></draw:frame>'
+        )
+
+    small = "".join(
+        f'<style:style style:name="{name}" style:family="paragraph"><style:paragraph-properties fo:text-align="{align}"/>'
+        f'<style:text-properties fo:font-family="\'Liberation Sans\'" fo:font-size="{size}" fo:color="{color}"/></style:style>'
+        for name, align, size, color in (("MP1", "start", "14pt", "#1c71d8"), ("MP2", "center", "14pt", "#000000"), ("MP3", "end", "20pt", "#c01c28"))
+    )
+    number = "<text:page-number>&lt;number&gt;</text:page-number>"
+    fields = (
+        field("date-time", 1.5, 6, "MP1", "<presentation:date-time/>")
+        + field("footer", 8.5, 9, "MP2", "<presentation:footer/>")
+        + field("page-number", 18, 6, "MP3", f"Slide {number}")
+    )
+
+    def shows(name, footer, page, date):
+        return (
+            f'<style:style style:name="{name}" style:family="drawing-page"><style:drawing-page-properties draw:fill="none" '
+            'presentation:background-visible="true" presentation:background-objects-visible="true" '
+            f'presentation:display-footer="{footer}" presentation:display-page-number="{page}" '
+            f'presentation:display-date-time="{date}"/></style:style>'
+        ).replace("True", "true").replace("False", "false")
+
+    def slide(n, style, text, uses=""):
+        return f'<draw:page draw:name="S{n}" draw:style-name="{style}" draw:master-page-name="Default"{uses}>{frame("title", 1, text)}</draw:page>'
+
+    save_odp(
+        "odp-page-fields", "",
+        "Along the bottom, slide 1 has the date '4 May' in blue, the centred footer 'Quarterly review' and 'Slide 1' in larger red; "
+        "slide 2 has only 'Slide 2'; slide 3 only the footer 'Draft & notes'; slide 4 nothing",
+        master=fields,
+        master_auto=small,
+        auto=shows("dp2", True, True, True) + shows("dp3", False, True, False) + shows("dp4", True, False, False),
+        pages='<presentation:footer-decl presentation:name="ftr1">Quarterly review</presentation:footer-decl>'
+        '<presentation:footer-decl presentation:name="ftr2">Draft &amp; notes</presentation:footer-decl>'
+        '<presentation:date-time-decl presentation:name="dtd1" presentation:source="fixed">4 May</presentation:date-time-decl>'
+        + slide(1, "dp2", "All three", ' presentation:use-footer-name="ftr1" presentation:use-date-time-name="dtd1"')
+        + slide(2, "dp3", "Number only", ' presentation:use-footer-name="ftr1"')
+        + slide(3, "dp4", "Footer only", ' presentation:use-footer-name="ftr2"')
+        + slide(4, "dp1", "None of them", ' presentation:use-footer-name="ftr1" presentation:use-date-time-name="dtd1"'),
+    )
+
+    # Tables, which Decks skipped in an .odp. The first is Impress's own
+    # shape: a template in styles.xml naming a cell style per part, and
+    # cells with styles of their own over it. The second has no template:
+    # its row names the cells' style, as a table from a .pptx is saved.
+    # Large type, pale rules and light fills: OCR read one word of the
+    # reference with 18pt text in a grey grid, and scored a misread.
+    def cell_style(name, fill, border, text="", parent="", more=""):
+        parent = f' style:parent-style-name="{parent}"' if parent else ""
+        fill = f'<style:graphic-properties {fill} {more}/>' if fill or more else ""
+        border = f"<style:paragraph-properties {border}/>" if border else ""
+        text = f"<style:text-properties {text}/>" if text else ""
+        return f'<style:style style:name="{name}" style:family="table-cell"{parent}>{fill}{border}{text}</style:style>'
+
+    def solid(colour):
+        return f'draw:fill="solid" draw:fill-color="#{colour}"'
+
+    pad = 'fo:padding-left="0.25cm" fo:padding-right="0.25cm" fo:padding-top="0.13cm" fo:padding-bottom="0.13cm"'
+    named = (
+        cell_style("base", solid("ffffff"), 'fo:border="1pt solid #c0bfbc"',
+                   'fo:font-family="\'Liberation Sans\'" fo:font-size="24pt" fo:color="#000000"', more=pad)
+        + cell_style("head", solid("1a5fb4"), "", 'fo:color="#ffffff" fo:font-weight="bold"', "base")
+        + cell_style("band", solid("deddda"), "", "", "base")
+        + '<table:table-template table:name="lab"><table:first-row table:style-name="head"/>'
+        '<table:odd-rows table:style-name="band"/><table:even-rows table:style-name="base"/>'
+        '<table:body table:style-name="base"/></table:table-template>'
+    )
+    auto = (
+        '<style:style style:name="co1" style:family="table-column"><style:table-column-properties style:column-width="12cm"/></style:style>'
+        '<style:style style:name="co2" style:family="table-column"><style:table-column-properties style:column-width="8cm"/></style:style>'
+        '<style:style style:name="ro1" style:family="table-row"><style:table-row-properties style:row-height="1.7cm"/></style:style>'
+        '<style:style style:name="ro2" style:family="table-row"><style:table-row-properties style:row-height="2.7cm"/></style:style>'
+        '<style:style style:name="Pr" style:family="paragraph"><style:paragraph-properties fo:text-align="end"/></style:style>'
+        + cell_style("ce1", 'draw:fill-color="#f9f06b"', "")
+        + cell_style("ce2", "", 'fo:border="1pt solid #c0bfbc" fo:border-bottom="3pt solid #c01c28"', more='draw:textarea-vertical-align="middle"')
+        + cell_style("ce3", solid("8ff0a4"), 'fo:border="none"',
+                     'fo:font-family="\'Liberation Sans\'" fo:font-size="24pt"',
+                     more='fo:padding-left="1cm" fo:padding-right="0.2cm" fo:padding-top="0.2cm" fo:padding-bottom="0.2cm" '
+                     'draw:textarea-vertical-align="bottom"')
+    )
+
+    def tc(text, attrs="", para=""):
+        return f"<table:table-cell{attrs}><text:p{para}>{text}</text:p></table:table-cell>"
+
+    def table(y, height, attrs, columns, rows):
+        return (
+            f'<draw:frame draw:style-name="gr1" draw:layer="layout" svg:x="2.6cm" svg:y="{y}cm" svg:width="28cm" svg:height="{height}cm">'
+            f"<table:table{attrs}>{columns}{rows}</table:table></draw:frame>"
+        )
+
+    right = ' text:style-name="Pr"'
+    templated = table(
+        1.3, 7.8, ' table:template-name="lab" table:use-first-row-styles="true" table:use-banding-rows-styles="true"',
+        '<table:table-column table:style-name="co1"/><table:table-column table:style-name="co2" table:number-columns-repeated="2"/>',
+        '<table:table-row table:style-name="ro1">' + tc("Region") + tc("Planned", para=right) + tc("Actual", para=right) + "</table:table-row>"
+        '<table:table-row table:style-name="ro1">' + tc("North") + tc("120", para=right) + tc("135", ' table:style-name="ce1"', right) + "</table:table-row>"
+        '<table:table-row table:style-name="ro1">' + tc("South") + tc("90", para=right) + tc("88", para=right) + "</table:table-row>"
+        '<table:table-row table:style-name="ro2">' + tc("Two columns", ' table:style-name="ce2" table:number-columns-spanned="2"')
+        + "<table:covered-table-cell/>" + tc("223", ' table:style-name="ce2"', right) + "</table:table-row>",
+    )
+    plain_table = table(
+        12, 4, "",
+        '<table:table-column table:style-name="co1"/><table:table-column table:style-name="co2"/><table:table-column table:style-name="co2"/>',
+        '<table:table-row table:style-name="ro2" table:default-cell-style-name="ce3">' + tc("Low left") + tc("Second") + tc("Third") + "</table:table-row>",
+    )
+    save_odp("odp-tables", templated + plain_table,
+             "Two tables. The upper has a blue header row in white bold text, a grey and a white band, one yellow cell, "
+             "numbers aligned right, and a last row whose first cell spans two columns over a thick red line. "
+             "The lower is one green row, its text at the bottom of each cell",
+             named=named, auto=auto, size=(33.867, 19.05))

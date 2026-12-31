@@ -1,7 +1,6 @@
 //! Showing a message: `Show`, the remote-content choices, and the theme and
 //! paint events that render it again.
 
-use super::remote::has_remote_resources;
 use super::types::{MessageViewInput, MessageViewOutput};
 use super::MessageView;
 use crate::models::Message;
@@ -95,8 +94,7 @@ impl MessageView {
             self.paint_account_chip();
         }
         self.remote_allowed = allow_remote;
-        let has_remote = self.thread.iter().any(|m| has_remote_resources(&m.body));
-        self.blocked = has_remote && !allow_remote;
+        self.blocked = self.has_remote() && !allow_remote;
         // Repaint the cover for what is arriving, even when the spinner
         // is about to be shown instead of a document: the whole point is
         // that the spinner already sits on the right color.
@@ -167,6 +165,11 @@ impl MessageView {
     }
 
     pub(super) fn on_load_remote_once(&mut self, sender: &ComponentSender<Self>) {
+        // Ctrl+I comes with nothing blocked too, and the banner hidden in
+        // Settings still blocks: `blocked` is the one that counts.
+        if !self.blocked || self.current.is_none() {
+            return;
+        }
         // Tell the app as well, so the choice survives the next repaint
         // and the reader menu stops offering to do what is already done.
         if let Some(m) = &self.current {
@@ -251,6 +254,7 @@ impl MessageView {
         // what was known when the render was queued.
         let keys: Vec<(u32, u32)> = self.thread.iter().map(|m| (m.account_id, m.id)).collect();
         self.patch_card_atts(&keys);
+        self.patch_attached();
         self.patch_owed_faces();
         // After the patches: the page is shown with them in.
         self.reveal_when_drawn();

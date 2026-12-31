@@ -1475,6 +1475,10 @@ msgstr "Usuń wszystkie etykiety"
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Wyświetl zdalne treści"
+
 msgid "Print the message you are reading"
 msgstr "Drukuj czytaną wiadomość"
 
@@ -1955,6 +1959,10 @@ msgstr "Język zostanie zmieniony przy następnym uruchomieniu aplikacji Hylki."
 #, fuzzy
 msgid "The new language applies after app restarts."
 msgstr "Język zostanie zmieniony przy następnym uruchomieniu aplikacji Hylki."
+
+#, fuzzy
+msgid "Quote Selection"
+msgstr "Wyczyść zaznaczenie"
 
 msgid "Edit this message"
 msgstr "Modyfikuj tę wiadomość"
@@ -4611,6 +4619,15 @@ msgid ""
 "series."
 msgstr ""
 
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Czy trwale usunąć tę wiadomość?"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+
 msgid "Only This Event"
 msgstr ""
 
@@ -4968,12 +4985,18 @@ msgstr "Nie ma nic do wyeksportowania."
 msgid "Yesterday"
 msgstr "wczoraj"
 
+msgid "No events in the week ahead."
+msgstr ""
+
+msgid "No events in the next {n} day."
+msgid_plural "No events in the next {n} days."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
 #, fuzzy
 msgid "Nothing Coming Up"
 msgstr "Nie ma nic do wyeksportowania."
-
-msgid "No events in the week ahead."
-msgstr ""
 
 #, fuzzy
 msgid "More Details…"
@@ -5249,6 +5272,28 @@ msgstr "Wygląd"
 #, fuzzy
 msgid "Dim past events"
 msgstr "Importuj podpis"
+
+#, fuzzy
+msgid "Show the day's hours"
+msgstr "Wyświetl załączniki"
+
+#, fuzzy
+msgid "{n} week"
+msgid_plural "{n} weeks"
+msgstr[0] "{n} wiadomość"
+msgstr[1] "{n} wiadomości"
+msgstr[2] "{n} wiadomości"
+
+#, fuzzy
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "{n} dni"
+msgstr[1] "{n} dni"
+msgstr[2] "{n} dni"
+
+#, fuzzy
+msgid "Coming Up shows"
+msgstr "Nie ma nic do wyeksportowania."
 
 msgid "First day of the week"
 msgstr ""
@@ -7408,6 +7453,9 @@ msgstr ""
 msgid "Older"
 msgstr "Katalog"
 
+msgid "Double-click to open in a new window"
+msgstr "Kliknij dwukrotnie, aby otworzyć w nowym oknie"
+
 #, fuzzy
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
@@ -7502,9 +7550,6 @@ msgstr "Ukrywanie podglądu treści"
 #, fuzzy
 msgid "Copy Address"
 msgstr "Adres e-mail"
-
-msgid "Double-click to open in a new window"
-msgstr "Kliknij dwukrotnie, aby otworzyć w nowym oknie"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -8426,6 +8471,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Dodaj słowo"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Przełącz panel boczny"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Pisanie w oknie głównym"
+
 msgid "All Inboxes"
 msgstr "Wszystkie skrzynki odbiorcze"
 
@@ -8772,6 +8825,14 @@ msgstr "Usuń rozmowę"
 msgid "Attachments on each message"
 msgstr "Załączniki przy każdej wiadomości"
 
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "Wyświetl wiadomość tak, jak zostanie wysłana"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Wyślij pisaną wiadomość"
+
 msgid "Attachment drawer"
 msgstr "Szuflada załączników"
 
@@ -9103,6 +9164,10 @@ msgstr ""
 #, fuzzy
 msgid "Show New Message button"
 msgstr "Wyświetl w wiadomości"
+
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Edytor odpowiedzi"
 
 msgid "Open at startup"
 msgstr "Widok po uruchomieniu"
@@ -12177,9 +12242,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Archive this message"
 #~ msgstr "Archiwizuj tę wiadomość"
-
-#~ msgid "Show remote content"
-#~ msgstr "Wyświetl zdalne treści"
 
 #~ msgid "Block remote content"
 #~ msgstr "Blokuj zdalne treści"

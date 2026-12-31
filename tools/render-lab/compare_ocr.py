@@ -146,24 +146,35 @@ def ocr_line_text(grey):
 # A row or column of a rescue crop inked along this much of its length is a
 # rule (a cell border, a frame), not part of a glyph: a word's strokes span
 # its x-height or cap height, which the crop's padding keeps well under it.
-# Ink is anything off-white: grid lines are drawn light (217 on 255).
+# Ink is anything this many grey levels off the crop's own background: grid
+# lines are drawn light (217 on 255), and the paper may be a coloured fill.
 RESCUE_RULE_SPAN = 0.9
 
-RESCUE_RULE_INK = 245
+RESCUE_RULE_CONTRAST = 10
 
 
 def blank_rules(grey):
     """`grey`, a rescue crop, with its rules (rows and columns inked along
-    RESCUE_RULE_SPAN of the crop) painted white. A grid line beside a lone
-    digit stops tesseract's single-word mode reading the digit at all
-    (tables/chart-pie in Tier C, #1199), and a rule is never the text being
-    rescued. erase_rules can't do this: a crop is shorter than RULE_MIN, and
-    a light grid line is not ink by its measure."""
-    arr = np.asarray(grey).copy()
-    ink = arr < RESCUE_RULE_INK
+    RESCUE_RULE_SPAN of the crop) painted over with its background. A grid
+    line beside a lone digit stops tesseract's single-word mode reading the
+    digit at all (tables/chart-pie in Tier C, #1199), and a rule is never the
+    text being rescued. erase_rules can't do this: a crop is shorter than
+    RULE_MIN, and a light grid line is not ink by its measure.
+
+    The background is the crop's commonest grey, so a word on a coloured
+    fill is read against that fill. Measured against white, every row and
+    column of a grey fill was a rule: the whole crop was painted white on
+    both renderings and no word on a fill was ever rescued (#2862, #3015).
+    Not the median: strokes and a border can crowd a crop until its median
+    is well off the paper."""
+    arr = np.array(grey)
+    if not arr.size:
+        return Image.fromarray(arr)
+    background = int(np.bincount(arr.ravel(), minlength=256).argmax())
+    ink = np.abs(arr.astype(np.int16) - background) > RESCUE_RULE_CONTRAST
     rows, cols = ink.mean(axis=1) >= RESCUE_RULE_SPAN, ink.mean(axis=0) >= RESCUE_RULE_SPAN
-    arr[rows, :] = 255
-    arr[:, cols] = 255
+    arr[rows, :] = background
+    arr[:, cols] = background
     return Image.fromarray(arr)
 
 
@@ -179,8 +190,7 @@ DARK_FILL_NOISE = 4.0
 def invert_dark_fill(grey):
     """Invert a light-on-dark-fill crop so its dark background maps to white
     (255) and its light text maps toward black (0), or return None if the crop
-    is not dark-filled. Lifting the background to 255 also stops blank_rules
-    from treating the dark fill itself as full-span ink."""
+    is not dark-filled."""
     arr = np.asarray(grey, dtype=np.float32)
     if not arr.size:
         return None

@@ -12,6 +12,7 @@ use ruma::{api::error::ErrorKind, presence::PresenceState};
 use tokio::task::AbortHandle;
 use tracing::{debug, error};
 
+mod bridge_bot_flags;
 // TODO: Remove the allow when the call UI is mounted in the room view and
 // uses the join/leave API.
 pub(crate) mod bridges;
@@ -20,7 +21,10 @@ mod call;
 mod global_account_data;
 mod ignored_users;
 mod lifecycle;
+mod live_location;
 mod notifications;
+#[cfg(test)]
+mod offline_start_tests;
 mod presence;
 #[cfg(test)]
 pub(crate) mod presence_sharing_tests;
@@ -40,6 +44,7 @@ mod user;
 mod user_sessions_list;
 mod verification;
 
+use self::bridge_bot_flags::BridgeBotFlags;
 #[cfg(test)]
 pub(crate) use self::notifications::SessionBus;
 #[cfg(test)]
@@ -51,6 +56,7 @@ pub(crate) use self::{
     call::*,
     global_account_data::*,
     ignored_users::*,
+    live_location::*,
     notifications::*,
     presence::{LastActive, Presence},
     recovery_screen::*,
@@ -175,6 +181,11 @@ mod imp {
         /// Whether this session is synchronized with the homeserver.
         #[property(get)]
         pub(super) is_offline: Cell<bool>,
+        /// Whether rooms were restored from the store when this session was
+        /// prepared.
+        pub(super) has_cached_rooms: Cell<bool>,
+        /// Whether a sync succeeded since this session was prepared.
+        pub(super) has_synced: Cell<bool>,
         /// The current settings for this session.
         #[property(get, construct_only)]
         pub(super) settings: OnceCell<SessionSettings>,
@@ -187,6 +198,9 @@ mod imp {
         /// The native calls API for this session.
         #[property(get)]
         call_manager: CallManager,
+        /// The live locations that we share.
+        #[property(get)]
+        live_location: LiveLocationManager,
         /// The ignored users API for this session.
         #[property(get)]
         ignored_users: IgnoredUsers,
@@ -205,6 +219,8 @@ mod imp {
         pub(super) bridge_state_follower: RefCell<Option<super::sync::AbortOnDrop>>,
         /// The cache for remote data.
         remote_cache: OnceCell<RemoteCache>,
+        /// The bridge bot flags of the members of direct chats.
+        pub(super) bridge_bot_flags: Arc<BridgeBotFlags>,
         /// The previews of links that the homeserver made.
         pub(super) url_previews: UrlPreviews,
         pub(super) session_changes_handle: RefCell<Option<AbortHandle>>,
@@ -259,6 +275,7 @@ mod imp {
                 handle.abort();
             }
 
+            self.live_location.clear();
             self.stop_presence_renewal();
             self.stop_sliding_sync();
         }
@@ -377,6 +394,7 @@ mod imp {
                 // The session list drops this session now, so the application
                 // does not reach its calls anymore when it shuts down.
                 self.call_manager.close_inhibitor();
+                self.live_location.clear();
             }
 
             self.state.set(state);
@@ -493,6 +511,11 @@ impl Session {
             .clone()
     }
 
+    /// The bridge bot flags of the members of direct chats.
+    fn bridge_bot_flags(&self) -> Arc<BridgeBotFlags> {
+        self.imp().bridge_bot_flags.clone()
+    }
+
     /// The cache for remote data.
     pub(crate) fn remote_cache(&self) -> &RemoteCache {
         self.imp().remote_cache()
@@ -514,6 +537,9 @@ impl Session {
             self.session_id(),
         )
         .await;
+
+        // While the access token is still valid.
+        self.live_location().stop_all().await;
 
         let client = self.client();
         let handle = spawn_tokio!(async move { client.logout().await });

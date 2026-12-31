@@ -18,6 +18,7 @@ mod layout_picker;
 mod master_view;
 mod template_chooser;
 mod notes_pane;
+mod page_fields_inspector;
 mod presenter_window;
 mod canvas_area;
 mod canvas_input;

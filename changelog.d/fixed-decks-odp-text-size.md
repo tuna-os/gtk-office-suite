@@ -1,0 +1,1 @@
+- Decks: text in ODP decks is drawn and saved at its right size on every page size. It was a third too large on widescreen decks made in PowerPoint, and saving a widescreen PPTX as ODP shrank its text by a quarter. Text set not to wrap also stays that way in ODP.

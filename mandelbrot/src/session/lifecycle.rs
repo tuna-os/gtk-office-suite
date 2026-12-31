@@ -132,6 +132,36 @@ impl Session {
 
         self.is_offline.set(is_offline);
         self.obj().notify_is_offline();
+
+        self.show_cached_rooms_if_offline();
+    }
+
+    /// Show the rooms restored from the store while offline, instead of
+    /// waiting for a first sync that cannot happen.
+    ///
+    /// Without such rooms, as at the first login, there is nothing to show yet.
+    fn show_cached_rooms_if_offline(&self) {
+        if self.is_offline.get()
+            && self.has_cached_rooms.get()
+            && self.state.get() == SessionState::InitialSync
+        {
+            info!(
+                session = self.obj().session_id(),
+                "Offline, showing the cached rooms"
+            );
+            // Notifications are only set up with the first sync.
+            self.set_state(SessionState::Ready);
+        }
+    }
+
+    /// Mark this session as ready after a successful sync, and set up the
+    /// notifications the first time.
+    pub(super) fn handle_synced(&self) {
+        self.set_state(SessionState::Ready);
+
+        if !self.has_synced.replace(true) {
+            self.init_notifications();
+        }
     }
     /// Finish initialization of this session.
     pub(super) async fn prepare(&self) {
@@ -154,6 +184,7 @@ impl Session {
         self.update_homeserver_reachable().await;
 
         self.room_list().load().await;
+        self.has_cached_rooms.set(self.room_list().n_items() > 0);
         self.verification_list().init();
         self.security.set_session(Some(&*self.obj()));
 
@@ -167,13 +198,25 @@ impl Session {
                 .await;
         });
 
-        self.set_state(SessionState::InitialSync);
-        self.sync();
+        self.start_initial_sync();
 
         debug!(
             session = self.obj().session_id(),
             "A new session was prepared"
         );
+    }
+
+    /// Start the first sync, once the store is loaded.
+    pub(super) fn start_initial_sync(&self) {
+        self.set_state(SessionState::InitialSync);
+
+        // The homeserver was checked, and might have been lost, before this.
+        if !self.is_homeserver_reachable.get() && self.has_cached_rooms.get() {
+            self.set_offline(true);
+            self.show_cached_rooms_if_offline();
+        }
+
+        self.sync();
     }
 
     /// Watch the changes of the session, like being logged out or the

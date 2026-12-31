@@ -296,7 +296,10 @@ time. Right-clicking its circle, or holding it on a touch screen,
 opens the account's menu, as its header has in the classic layout. Clicking the item already picked goes back to its Inbox, or to All
 Inboxes. When Hylki opens a folder by itself, from a notification or **Go to
 Message**, the strip moves to that folder's account. Collapsed, the sidebar is
-the strip alone, with Refresh at its head. Focus Mode keeps the strip and
+the strip alone, with Refresh at its head. **Settings → Sidebar → Refresh
+button position** set to **Bottom of the sidebar** puts Refresh in the strip
+above the gear instead, folded or not, and the circles move up into its
+place; the classic layout keeps it at the top, and the setting is greyed out there. Focus Mode keeps the strip and
 folds the sidebar down to it while it is on.
 **Show Accounts** off (the main menu, <kbd>Ctrl+Shift+A</kbd> or **Settings →
 Sidebar → Show accounts**) leaves the strip with the unified views alone, as
@@ -1154,12 +1157,16 @@ or another program asks which calendar its events go to, as **Add Calendar →
 Import Events…** does.
 
 The **day panel** shows one day's hours down the right of the window,
-beside the mail, Contacts or the attachments, with what is coming up in the
-week after it underneath. The calendar button at the right of the reader's
+beside the mail, Contacts or the attachments, with **Coming Up** underneath:
+the rest of today, then the week after. Settings → Calendars → Day Panel
+hides the hours, leaving the list, and sets how far ahead it looks, from a
+week to 90 days. Another day's list starts the day after it, or on the day
+itself while the hours are hidden. The calendar button at the right of the reader's
 toolbar, **Main Menu → Layout → Day Panel** or Ctrl+Shift+D shows and hides it; it
 stays out of the way while the calendar itself is open. The arrows move it
-a day at a time, the calendar button returns it to today, and its last
-button opens the calendar on that day. Events are made, moved, opened and
+a day at a time, the calendar button returns it to today, **+** adds an
+event as the calendar's own **+** does (its **New Event…** on the panel's
+day), and its last button opens the calendar on that day. Events are made, moved, opened and
 answered in it as in the Day view.
 
 The header switches between **Day**, **Week**, **Month**, **Year** and
@@ -1193,7 +1200,9 @@ when it links to Zoom, Google Meet, Teams, Webex, Jitsi or a similar
 service, or to a Matrix room. When an event links to both, it joins the
 service. A meeting someone else organized has **Accept**, **Maybe** and
 **Decline**, which mail the organizer the answer from your account and
-keep it in your copy. Double-click, or **Edit**, for the editor.
+keep it in your copy. For a repeating meeting they ask whether the answer is
+for that event only, that one and the ones after it, or all of them.
+Double-click, or **Edit**, for the editor.
 
 Drag an event to move it, and drag its bottom edge to make it longer or
 shorter; times snap to the quarter hour, and Ctrl and the wheel make the
@@ -1483,6 +1492,14 @@ reach the folded quote, such as Select All and Delete, opens it instead of
 removing text that cannot be seen; the next one removes it. Markdown and
 HTML source show the quote as source. **Settings → Composing → Fold quoted
 text**, on by default, switched off, opens every quote in full.
+
+To quote only part of a message, select the text in the reader, right-click
+it and choose Reply, Reply All or Forward under **Quote Selection**. The
+quote keeps paragraphs, lists, links, tables, bold and italics, without the
+sender's colors, fonts and pictures, and opens unfolded. Text selected in an
+older quote stays marked as one. A forward made this way leaves the
+message's attachments out; **Forward** itself still takes them along. Every
+other way to answer quotes the whole message, whatever is selected.
 
 A message that was replied to shows a reply arrow in the message list, one
 that was forwarded a forward arrow, and one that was both shows both. A
@@ -2682,6 +2699,25 @@ Its HTML or plain text, its attachments and the pictures in its text all
 come through. A message whose text Outlook kept only as RTF shows no text,
 and a message attached to it is left out.
 
+### Attached messages
+
+Messages attached to a message, as in a mailing list digest or mail
+forwarded as an attachment, are shown below its text, each in a box with its
+own sender, subject, recipients and date, and its own files under its text.
+They are in the attachment drawer as `.eml` files too. A click on a box's
+header closes or opens it. A double click on the header, or the button at its
+end, opens the message in a window of its own, where it can be answered and
+copied to a folder.
+
+The first 30 messages, or 4 MB of them, open by themselves, and the rest
+show their header until clicked. A message attached to an attached one is
+listed among that one's files. An encrypted message is shown only as a file,
+as reading it can ask for a passphrase.
+
+Remote content in attached messages is blocked or loaded with that of the
+message they came with. Printing includes them.
+**Settings → Conversations → Show attached messages in full** turns them off.
+
 ### Plain text
 
 Most formatted mail also carries a plain-text version written by the
@@ -3390,9 +3426,10 @@ A new-mail notification shows the sender's face: their contact photo, else
 their Gravatar or their domain's icon when those Privacy switches are on, cut
 to a circle as in the list. A summary of several messages shows the face of
 the newest sender, the one its text names. A face not looked up yet is looked
-for for up to a second and a half before the notification goes up; without one
-the notification shows the app's icon, as it does with **Show sender and
-subject** off. Outside the Flatpak the
+for for up to four seconds before the notification goes up, which on most
+connections takes a fraction of a second. Without one by then the notification
+shows the domain's icon when one is stored, else the app's icon. With **Show
+sender and subject** off it shows the app's icon. Outside the Flatpak the
 picture is kept in `~/.cache/hylki/notifications/` for the desktop to read,
 the newest 32 at most.
 
@@ -3634,7 +3671,10 @@ importing it on the same computer keeps the secret already there, and on
 another one, an account with its own OAuth client needs the secret typed in
 again.
 
-**Remote content**, once allowed for a message, is fetched by Hylki itself, with
+**Remote content** is loaded for one message by **Load** in the bar above
+it, **Show Remote Content** in its right-click menu or <kbd>Ctrl+I</kbd>, the
+key Evolution uses; the menu entry is there when Settings hides the bar.
+Once allowed for a message, it is fetched by Hylki itself, with
 no cookies and no Referer, and kept in `~/.cache/hylki/remote/` for a week, up
 to 2 GB, so a message shown again does not fetch it again. **Settings →
 Privacy → Pre-load remote content for the next messages** fetches it for the next

@@ -1382,6 +1382,10 @@ msgstr "Удалить все теги"
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Показать удалённое содержимое"
+
 msgid "Print the message you are reading"
 msgstr "Печать открытого сообщения"
 
@@ -1826,6 +1830,10 @@ msgstr "Средство визуализации применяется при 
 #, fuzzy
 msgid "The new language applies after app restarts."
 msgstr "Изменения вступят в силу после перезагрузки."
+
+#, fuzzy
+msgid "Quote Selection"
+msgstr "Снять выделение"
 
 msgid "Edit this message"
 msgstr "Редактировать сообщение"
@@ -4411,6 +4419,15 @@ msgid ""
 "series."
 msgstr ""
 
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Удалить навсегда"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+
 msgid "Only This Event"
 msgstr ""
 
@@ -4768,12 +4785,18 @@ msgstr "Нечего экспортировать."
 msgid "Yesterday"
 msgstr "Вчера"
 
+msgid "No events in the week ahead."
+msgstr ""
+
+msgid "No events in the next {n} day."
+msgid_plural "No events in the next {n} days."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
 #, fuzzy
 msgid "Nothing Coming Up"
 msgstr "Нечего экспортировать."
-
-msgid "No events in the week ahead."
-msgstr ""
 
 #, fuzzy
 msgid "More Details…"
@@ -5048,6 +5071,28 @@ msgstr "Внешний вид"
 #, fuzzy
 msgid "Dim past events"
 msgstr "Импортировать в"
+
+#, fuzzy
+msgid "Show the day's hours"
+msgstr "Показать вложения"
+
+#, fuzzy
+msgid "{n} week"
+msgid_plural "{n} weeks"
+msgstr[0] "за {n} неделю"
+msgstr[1] "за {n} недели"
+msgstr[2] "за {n} недель"
+
+#, fuzzy
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "{n} дн. назад"
+msgstr[1] "{n} дн. назад"
+msgstr[2] "{n} дн. назад"
+
+#, fuzzy
+msgid "Coming Up shows"
+msgstr "Нечего экспортировать."
 
 msgid "First day of the week"
 msgstr ""
@@ -7142,6 +7187,9 @@ msgstr "Последние 14 дней"
 msgid "Older"
 msgstr "Старше"
 
+msgid "Double-click to open in a new window"
+msgstr "Дважды щёлкните, чтобы открыть в новом окне"
+
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
 msgstr[0] "Выбрана {n} переписка"
@@ -7230,9 +7278,6 @@ msgstr "Скрыть цитируемый текст"
 
 msgid "Copy Address"
 msgstr "Копировать адрес"
-
-msgid "Double-click to open in a new window"
-msgstr "Дважды щёлкните, чтобы открыть в новом окне"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -8107,6 +8152,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Добавить слово"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Показать/скрыть боковую панель"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Нижняя часть окна"
+
 msgid "All Inboxes"
 msgstr "Все входящие"
 
@@ -8441,6 +8494,14 @@ msgstr "При порядке чтения редактор ответа рас�
 msgid "Attachments on each message"
 msgstr "Вложения в каждом сообщении"
 
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "Показать сообщение в том виде, в котором оно будет отправлено"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Отправить создаваемое сообщение"
+
 msgid "Attachment drawer"
 msgstr "Панель вложений"
 
@@ -8769,6 +8830,10 @@ msgstr ""
 #, fuzzy
 msgid "Show New Message button"
 msgstr "Показать сообщение"
+
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Позиция редактора ответа"
 
 msgid "Open at startup"
 msgstr "Открывать при запуске"
@@ -11963,9 +12028,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Archive this message"
 #~ msgstr "Архивировать это сообщение"
-
-#~ msgid "Show remote content"
-#~ msgstr "Показать удалённое содержимое"
 
 #~ msgid "Block remote content"
 #~ msgstr "Блокировать удалённое содержимое"
