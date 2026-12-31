@@ -222,9 +222,10 @@ fn write_para_pr<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, plac
     if st.level != 0 {
         p.push_attribute(("lvl", st.level.to_string().as_str()));
     }
-    // Stating an `indent`, 0 included, is what leaves tab stops undrawn
-    // (`text_xml.rs`): live stops must not gain one, ignored ones keep it.
-    if st.indent != 0.0 || st.tab_stops_ignored || (placeholder && st.tab_stops.is_empty()) {
+    // Stating an `indent`, 0 included, can leave tab stops undrawn
+    // (`ParaStyle::draws_tab_stops`): a paragraph with stops must not gain
+    // one, and keeps the one it had.
+    if st.indent != 0.0 || st.indent_stated || (placeholder && st.tab_stops.is_empty()) {
         p.push_attribute(("indent", emu(st.indent).as_str()));
     }
     if st.align != ParaAlign::Left || placeholder {
@@ -2216,7 +2217,7 @@ mod tab_stop_tests {
         assert!(live.contains(r#"<a:tabLst><a:tab pos="457200" algn="l"/><a:tab pos="914400" algn="dec"/></a:tabLst>"#), "{live}");
         assert!(!live.contains("indent="), "{live}");
         assert!(live.find("a:buNone") < live.find("a:tabLst"), "the schema's order: {live}");
-        let ignored = para_pr(&ParaStyle { tab_stops_ignored: true, ..st });
+        let ignored = para_pr(&ParaStyle { indent_stated: true, ..st });
         assert!(ignored.contains(r#"indent="0""#) && ignored.contains("a:tabLst"), "{ignored}");
     }
 

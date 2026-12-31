@@ -161,14 +161,18 @@ def decks(img):
     save(p, "text-styles", "Three lines: 14pt black, 32pt red, 54pt blue")
 
     # Explicit tab stops (a:tabLst, #2992): one-line boxes holding A<tab>B
-    # with a stop 2in on, measured from the paragraph's marL. The last states
-    # an indent, at which Impress drops the list.
+    # with a stop 2in on, measured from the paragraph's marL. The fifth states
+    # an indent, at which Impress drops the list. With a bullet or number it
+    # keeps the list whatever the indent, and measures from the box's edge.
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
-    for i, (align, attrs) in enumerate(
-        (("l", {}), ("l", {"marL": "914400"}), ("ctr", {}), ("r", {}), ("l", {"indent": "0"}))
-    ):
-        tf = s.shapes.add_textbox(Inches(1), Inches(0.8 + i), Inches(8), Inches(0.6)).text_frame
+    hang = {"marL": "342900", "indent": "-342900"}
+    for i, (align, attrs, bullet) in enumerate((
+        ("l", {}, None), ("l", {"marL": "914400"}, None), ("ctr", {}, None), ("r", {}, None),
+        ("l", {"indent": "0"}, None),
+        ("l", hang, ("a:buChar", "char", "\u2022")), ("l", hang, ("a:buAutoNum", "type", "arabicPeriod")),
+    )):
+        tf = s.shapes.add_textbox(Inches(1), Inches(0.4 + 0.9 * i), Inches(8), Inches(0.6)).text_frame
         fixed_box(tf)
         tf.margin_left = 0
         tf.text = "A\tB\tC"
@@ -177,12 +181,15 @@ def decks(img):
         ppr = tf.paragraphs[0]._p.get_or_add_pPr()
         for key, value in attrs.items():
             ppr.set(key, value)
+        if bullet:
+            etree.SubElement(ppr, qn(bullet[0])).set(bullet[1], bullet[2])
         tab = etree.SubElement(etree.SubElement(ppr, qn("a:tabLst")), qn("a:tab"))
         tab.set("pos", "1828800")
         tab.set("algn", align)
     save(p, "tab-stops",
-         "Five lines of 'A B C' with B at a 2in tab stop: left aligned; the same 1in further right (marL); "
-         "B centred on the stop; B ending at it; the last, which states indent=0, with B at the first default stop")
+         "Seven lines of 'A B C' with B at a 2in tab stop: left aligned; the same 1in further right (marL); "
+         "B centred on the stop; B ending at it; then one which states indent=0, with B at the first default stop; "
+         "a bulleted and a numbered line with B 2in from the box's edge, as on the first")
 
     # Line spacing (#2353): Office's themes set text at 90%; a paragraph may
     # set its own. Three wrapped paragraphs at 90%, 100% and 150%, side by

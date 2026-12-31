@@ -229,16 +229,11 @@ fn tab_list(list: &Node) -> Vec<TabStop> {
 }
 
 impl LevelProps {
-    /// Put the resolved tab stops on `st`, scaled by `k`.
-    ///
-    /// Impress draws none of them where the paragraph has an `indent` at any
-    /// level, 0 included (measured on LibreOffice 24.2 and 26.2, #2992).
-    /// That looks like a bug in its pptx import; we follow it because
-    /// Impress is the reference. To stop following it, make
-    /// `tab_stops_ignored` false here.
+    /// Put the resolved tab stops on `st`, scaled by `k`, and whether an
+    /// `indent` was stated, which decides whether they are drawn.
     fn tabs_onto(&self, st: &mut ParaStyle, k: f64) {
         st.tab_stops = self.tabs.iter().flatten().map(|t| TabStop { pos: t.pos * k, ..*t }).collect();
-        st.tab_stops_ignored = !st.tab_stops.is_empty() && self.indent.is_some();
+        st.indent_stated = !st.tab_stops.is_empty() && self.indent.is_some();
     }
 }
 
@@ -833,7 +828,7 @@ mod tests {
         let stop = |pos, align| TabStop { pos, align };
         let p = &got[0].paras[0];
         assert_eq!(p.tab_stops, [stop(48.0, TabAlign::Center), stop(96.0, TabAlign::Left), stop(192.0, TabAlign::Right), stop(288.0, TabAlign::Decimal)]);
-        assert!(!p.tab_stops_ignored);
+        assert!(p.draws_tab_stops());
         assert_eq!(got[1].paras[0].tab_stops, [stop(96.0, TabAlign::Left)]);
         assert!(got[1].paras[1].tab_stops.is_empty(), "an empty list of its own");
         let tree = parse_tree(&format!(r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{}"#, &own["<a:p>".len()..]));
@@ -851,10 +846,24 @@ mod tests {
         let got = resolve(&format!("{}{}", sp("", &own), sp("", "").replace("<a:lstStyle/>", &listed)));
         for text in &got {
             let p = &text.paras[0];
-            assert!(p.tab_stops_ignored && p.tab_stops.len() == 1, "kept to be saved: {p:?}");
+            assert!(!p.draws_tab_stops() && p.tab_stops.len() == 1, "kept to be saved: {p:?}");
         }
         let plain = resolve(&sp("", r#"<a:p><a:pPr indent="0"/><a:r><a:t>a</a:t></a:r></a:p>"#));
-        assert!(!plain[0].paras[0].tab_stops_ignored, "nothing to ignore");
+        assert!(!plain[0].paras[0].indent_stated, "only tab stops need it");
+    }
+
+    /// With a bullet or number, stated on the paragraph or inherited, the
+    /// stops are drawn whatever the `indent`; `buNone` takes that away.
+    #[test]
+    fn a_marker_keeps_the_tab_stops_drawn() {
+        let tabs = r#"<a:tabLst><a:tab pos="914400"/></a:tabLst>"#;
+        let para = |attrs: &str, bu: &str| format!(r#"<a:p><a:pPr {attrs}>{bu}{tabs}</a:pPr><a:r><a:t>a</a:t></a:r></a:p>"#);
+        let attrs = r#"marL="342900" indent="-342900""#;
+        let own = [para(attrs, r#"<a:buChar char="-"/>"#), para(attrs, "<a:buAutoNum type=\"arabicPeriod\"/>"), para(r#"indent="0""#, r#"<a:buChar char="-"/>"#)].concat();
+        let list = format!(r#"<a:lstStyle><a:lvl1pPr {attrs}><a:buChar char="-"/></a:lvl1pPr></a:lstStyle>{}{}"#, para("", ""), para("", "<a:buNone/>"));
+        let got = resolve(&format!("{}{}", sp("", &own), sp("", "").replace("<a:lstStyle/>", &list)));
+        let drawn: Vec<bool> = got.iter().flat_map(|t| &t.paras).map(ParaStyle::draws_tab_stops).collect();
+        assert_eq!(drawn, [true, true, true, true, false]);
     }
 
     /// A file may state any interval. It is read as written, and the one a

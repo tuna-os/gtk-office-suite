@@ -27,10 +27,10 @@ fn text_layout(cr: &cairo::Context) -> pango::Layout {
 }
 
 /// The paragraph's tab stops, `k` pixels a model unit: its explicit ones
-/// (`a:tabLst`), then one every `defTabSz`, as PowerPoint and Impress set
-/// them. Pango's own are eight spaces apart.
+/// (`a:tabLst`), then one every `defTabSz`, as Impress sets them
+/// (`ParaStyle::tab_stops_to_set`). Pango's own are eight spaces apart.
 fn set_tab_stops(layout: &pango::Layout, st: &ParaStyle, file: FileTextFactor, k: f64) {
-    let mut stops = st.explicit_tab_stops(file);
+    let mut stops = st.tab_stops_to_set(file);
     if stops.is_empty() {
         // One stop: Pango repeats its distance from the line's start.
         stops.push(TabStop { pos: st.tab_interval_in(file), align: TabAlign::Left });
@@ -1686,7 +1686,7 @@ mod tests {
                 margin_left: 10.0,
                 tab_size: Some(40.0),
                 tab_stops: stops.iter().map(|&(pos, align)| TabStop { pos, align }).collect(),
-                tab_stops_ignored: ignored,
+                indent_stated: ignored,
                 ..Default::default()
             };
             let zero = Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
@@ -1716,6 +1716,40 @@ mod tests {
         let dot = at("A\t12.5", &[(100.0, TabAlign::Decimal)], false)(4);
         near((dot.0 + dot.1) / 2.0, 220.0);
         near(at("A\tB", &[(67.0, TabAlign::Left)], true)(2).0, 100.0);
+    }
+
+    /// A bulleted paragraph's stops, and the default ones after them, are
+    /// measured from the box's edge, a stated `indent` or not (#2992).
+    #[test]
+    fn a_bulleted_paragraphs_tab_stops_are_from_the_boxs_edge() {
+        for indent in [-10.0, 0.0] {
+            for bullet in [Bullet::Char("•".into()), Bullet::AutoNum { scheme: "arabicPeriod".into(), start: 1 }] {
+                let para = ParaStyle {
+                    margin_left: 30.0,
+                    indent,
+                    indent_stated: true,
+                    bullet,
+                    tab_size: Some(40.0),
+                    tab_stops: [-20.0, 67.0].map(|pos| TabStop { pos, align: TabAlign::Left }).to_vec(),
+                    ..Default::default()
+                };
+                let zero = Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
+                let body = TextBody { paras: vec![para], insets: Some(zero), ..Default::default() };
+                let text = "A\tB\tC";
+                let placed = place(&ctx(), text, &runs(text), &body, (0.0, 0.0, 600.0, 100.0), 2.0, &desc());
+                let at = |i: i32| placed[0].x + placed[0].layout.index_to_pos(i).x() as f64 / pango::SCALE as f64;
+                for (i, want) in [(2, 134.0), (4, 160.0)] {
+                    assert!((at(i) - want).abs() < 1.0, "indent {indent}: {} != {want}", at(i));
+                }
+                // With no stop of its own, the default ones: B at 80 px, not
+                // 80 px on from the margin at 60.
+                let mut body = body.clone();
+                body.paras[0].tab_stops.clear();
+                let placed = place(&ctx(), text, &runs(text), &body, (0.0, 0.0, 600.0, 100.0), 2.0, &desc());
+                let b = placed[0].x + placed[0].layout.index_to_pos(2).x() as f64 / pango::SCALE as f64;
+                assert!((b - 80.0).abs() < 1.0, "indent {indent}: {b} != 80");
+            }
+        }
     }
 
     #[test]
