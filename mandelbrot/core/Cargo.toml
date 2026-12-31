@@ -1,0 +1,33 @@
+# What a Mandelbrot front end does with Matrix, with no GTK or GLib in it, so the
+# Rune UI (../rune) and later the GTK app can share it. See ../docs/RUNE_PORT.md.
+[package]
+name = "mandelbrot-core"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+
+# Please keep dependencies sorted.
+[dependencies]
+futures-util = "0.3"
+rand = "0.10"
+# Only to install the TLS crypto provider, as the GTK app does in `main`.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
+url = "2"
+
+[dependencies.matrix-sdk]
+version = "0.21"
+default-features = false
+features = ["e2e-encryption", "markdown", "sqlite"]
+
+[dependencies.matrix-sdk-ui]
+version = "0.21"
+default-features = false
+
+[dev-dependencies]
+tempfile = "3"

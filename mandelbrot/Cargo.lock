@@ -3709,6 +3709,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "mandelbrot-core"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "matrix-sdk",
+ "matrix-sdk-ui",
+ "rand 0.10.4",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "mandelbrot-matrixrtc"
 version = "0.1.0"
 dependencies = [

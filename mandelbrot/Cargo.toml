@@ -5,8 +5,11 @@
 # resolves from. hooks/checks (the pre-commit binary meson builds for the
 # development profile) is not a dependency and keeps its own lockfile; without
 # the exclude, cargo refuses to build it inside this workspace.
+# mandelbrot-core (core/) is what the Rune port shares (docs/RUNE_PORT.md), and
+# is built and tested here. The Rune app (rune/) is its own workspace.
 [workspace]
-exclude = ["hooks/checks"]
+members = ["core"]
+exclude = ["hooks/checks", "rune"]
 
 [package]
 name = "fractal"
