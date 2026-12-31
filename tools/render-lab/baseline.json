@@ -20,6 +20,10 @@
     "A": "amber",
     "B": "amber"
   },
+  "decks/autofit-placeholder-run-size": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/autofit-search": {
     "A": "green",
     "B": "green"

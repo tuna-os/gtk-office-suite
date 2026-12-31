@@ -1250,6 +1250,28 @@ def decks(img):
             etree.SubElement(para._p, qn("a:endParaRPr")).set("lang", "en-US")
     save(p, "autofit-blank-lines", "Four lines with a blank line between each, shrunk to 20pt with lines 10% closer; each line sits where LibreOffice draws it")
 
+    # A body placeholder whose 20 pt runs differ from its 32 pt level-1
+    # default, shrunk to fit: LibreOffice 24.2.7 draws them at 19 pt. It
+    # does not take its fit's steps from that default; we take ours from the
+    # first run (#3010).
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[1])
+    title = s.shapes.title._element
+    title.getparent().remove(title)
+    body = s.placeholders[1]
+    body.left, body.top, body.width, body.height = Pt(60), Pt(40), Pt(600), Pt(138)
+    etree.SubElement(body.text_frame._txBody.bodyPr, qn("a:normAutofit"))
+    body.text_frame.text = "\n".join((
+        "Quarterly review of the programme",
+        "Delivery against the agreed plan",
+        "Risks raised by the pay centre teams",
+        "Next steps and owners for each item",
+        "Questions from the steering committee",
+    ))
+    for para in body.text_frame.paragraphs:
+        para.runs[0].font.size, para.runs[0].font.name = Pt(20), "Arial"
+    save(p, "autofit-placeholder-run-size", "Five 20pt bullets in a body placeholder whose default is 32pt, shrunk to 19pt; each line sits where LibreOffice draws it")
+
     # Slide 5 of the real deck in #1406: a 26 pt bold lead and 22 pt bold
     # sub-heads over 22 pt paragraphs, 6 pt before and after each, shrunk by
     # a stored 92.5% with lines 20% closer. Impress 24.2 settles on 19/16 pt
