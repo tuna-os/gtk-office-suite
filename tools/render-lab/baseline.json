@@ -4,6 +4,10 @@
     "B": "green",
     "C": "green"
   },
+  "decks/autofit-blank-lines": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/autofit-caps-title": {
     "A": "green",
     "B": "green"
@@ -186,7 +190,7 @@
     "B": "green"
   },
   "decks/table-height-sweep-tall-slide": {
-    "A": "amber"
+    "A": "green"
   },
   "decks/table-height-sweep-two-line": {
     "A": "green",
@@ -426,6 +430,10 @@
     "B": "green",
     "C": "green"
   },
+  "letters/section-header-pictures": {
+    "A": "green",
+    "B": "green"
+  },
   "letters/super-subscript": {
     "A": "green",
     "B": "green",
@@ -650,6 +658,14 @@
     "A": "green",
     "B": "green"
   },
+  "tables/paginated-ods-optimal-height-long": {
+    "A": "green",
+    "B": "green"
+  },
+  "tables/paginated-sheets": {
+    "A": "green",
+    "B": "green"
+  },
   "tables/pivot-crosstab": {
     "A": "green",
     "B": "green",
@@ -756,5 +772,9 @@
     "A": "amber",
     "B": "amber",
     "C": "amber"
+  },
+  "tables/wrapped-row-without-custom-height": {
+    "A": "green",
+    "B": "green"
   }
 }

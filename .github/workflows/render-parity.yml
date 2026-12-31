@@ -108,7 +108,8 @@ jobs:
 
   # Two jobs per app in scope, in parallel (#3121): each builds only its
   # app, renders its half of the fixtures (tools/render-lab/shards.py), and
-  # gates on those verdicts (the ratchet in run.sh). The combine job below turns their outputs into one report, PR
+  # gates on those verdicts (the ratchet in run.sh). The combine job below turns their outputs, the scores
+  # included (tools/render-lab/score_cache.py), into one report, PR
   # comment, proposed baseline and issue sync, and is the verdict: it runs
   # on every pull request and fails when a lab in scope did not succeed.
   lab:
@@ -116,6 +117,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.apps != '[]'
     runs-on: ubuntu-24.04
+    # Kept: p95 12.4 min, 2 measured jobs (slowest shard), 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -184,6 +186,7 @@ jobs:
             render-lab-out/${{ matrix.app }}/*/lo-*.txt
             render-lab-out/${{ matrix.app }}/*/*.log
             render-lab-out/${{ matrix.app }}/*/geom.json
+            render-lab-out/${{ matrix.app }}/*/score-*.json
           retention-days: 14
 
   report:
@@ -354,10 +357,10 @@ jobs:
             python3 tools/render-lab/edit_journeys.py render-lab-out/fixtures --manifest-only &&
             python3 tools/render-lab/compare.py render-lab-out/fixtures render-lab-out $APP_ARGS \
               --baseline tools/render-lab/baseline.json --propose render-lab-out/baseline.proposed.json \
-              --require-captures
+              --require-captures --reuse-scores
             status=$?
             # The pixel scoreboard, worst fixture first, whatever the ratchet said.
-            python3 tools/render-lab/pixel_diff.py render-lab-out $APP_ARGS --overlay \
+            python3 tools/render-lab/pixel_diff.py render-lab-out $APP_ARGS --overlay --reuse-scores \
               --previous render-lab-out/pixel-previous.json \
               --scoreboard render-lab-out/pixel-scoreboard.md \
               --title "Pixel scoreboard: fixtures" >/dev/null || echo "(pixel scoring failed)"
@@ -527,7 +530,8 @@ jobs:
     needs: scope
     if: needs.scope.outputs.apps != '[]'
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    # At least 30, not 1.5x p95: a cache miss rebuilds the image (#3199).
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -796,7 +800,8 @@ jobs:
         with:
           bundle: ${{ matrix.app }}.flatpak
           manifest-path: flatpak/org.tunaos.${{ matrix.app }}.json
-          cache-key: render-lab-flatpak-${{ matrix.app }}-${{ github.sha }}
+          # No later commit could restore a cache keyed by this one (#3117).
+          cache: false
           upload-artifact: false
       - uses: actions/upload-artifact@v7.0.2
         with:
@@ -868,6 +873,7 @@ jobs:
     # unreported (and failing), not the rest of Tier C unrun.
     if: ${{ !cancelled() && needs.flatpak.result == 'success' }}
     runs-on: ubuntu-24.04
+    # Kept: p95 29.8 min, 1 measured job, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 120
     # Non-gating until Tier C has a fresh week of green nightly runs on main
     # (#1199). Workflow success alone is insufficient: inspect this job
@@ -985,6 +991,7 @@ jobs:
     needs: flatpak
     if: ${{ !cancelled() && needs.flatpak.result == 'success' }}
     runs-on: ubuntu-24.04
+    # Kept: p95 3.3 min, 1 measured job, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 150
     # Non-gating, like `vm`, until its verdicts are in baseline-real.json
     # and hold for a week of nightly runs. Read the Compare step, not the

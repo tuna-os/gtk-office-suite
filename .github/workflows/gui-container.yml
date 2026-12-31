@@ -16,7 +16,7 @@ on:
       - 'tests/gui/container/**'
       - '.github/workflows/gui-container.yml'
   schedule:
-    - cron: '0 5 * * 1'   # Mondays: pick up base-image security updates
+    - cron: '7 5 * * 1'   # Mondays: pick up base-image security updates
   repository_dispatch:   # by hand; always runs main's copy (#1690)
     types: [build-gui-test-image]
 
@@ -57,7 +57,8 @@ jobs:
           tags: gui-test:candidate
           cache-from: type=gha
           # The GHA cache can hit its budget and become read-only; a failed cache export must not fail the build.
-          cache-to: type=gha,mode=max,ignore-error=true
+          # Only main saves: a pull request's cache is readable by nothing else (#3117).
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,ignore-error=true' || '' }}
 
       # The image is only useful if the tools the journeys call are all
       # present and runnable. Checking that here means a broken image

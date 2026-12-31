@@ -5,7 +5,7 @@ use gtk::{glib, glib::clone, pango};
 use matrix_sdk::ruma::events::room::message::FormattedBody;
 use ruma::{
     events::room::message::MessageFormat,
-    html::{Html, ListBehavior, SanitizerConfig},
+    html::{Html, ListBehavior, PropertiesNames, SanitizerConfig},
 };
 
 mod inline_html;
@@ -432,9 +432,14 @@ fn formatted_body_is_html(formatted: &FormattedBody) -> bool {
     formatted.format == MessageFormat::Html && !formatted.body.contains("<!-- raw HTML omitted -->")
 }
 
+/// The attribute of an `img` element that is a custom emoji.
+const CUSTOM_EMOJI_ATTRIBUTE: &str = "data-mx-emoticon";
+
 /// All supported inline elements from the Matrix spec.
 const SUPPORTED_INLINE_ELEMENTS: &[&str] = &[
     "del", "a", "sup", "sub", "b", "i", "u", "strong", "em", "s", "code", "br", "span",
+    // Only custom emoji are shown, as their text.
+    "img",
 ];
 
 /// All supported block elements from the Matrix spec.
@@ -466,6 +471,13 @@ static HTML_MESSAGE_SANITIZER_CONFIG: LazyLock<SanitizerConfig> = LazyLock::new(
                 .chain(SUPPORTED_BLOCK_ELEMENTS.iter())
                 .copied(),
             ListBehavior::Override,
+        )
+        .allow_attributes(
+            [PropertiesNames {
+                parent: "img",
+                properties: &[CUSTOM_EMOJI_ATTRIBUTE],
+            }],
+            ListBehavior::Add,
         )
         .remove_reply_fallback()
 });

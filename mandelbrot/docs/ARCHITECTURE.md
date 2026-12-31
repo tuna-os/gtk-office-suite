@@ -20,8 +20,8 @@ Crates in this repository
 The app crate, the Meson project, and the installed binary are all still named `fractal`; the
 application ID, the user-visible name, and the Flatpak are `org.tunaos.mandelbrot` / Mandelbrot.
 
-Key dependencies (see `Cargo.toml`): `matrix-sdk`, `matrix-sdk-ui` and `matrix-sdk-base` 0.19,
-`ruma` 0.17 (with the MatrixRTC `unstable-msc3401` and `unstable-msc4140` features), `gtk4`,
+Key dependencies (see `Cargo.toml`): `matrix-sdk`, `matrix-sdk-ui` and `matrix-sdk-base` 0.21,
+`ruma` 0.18 (with the MatrixRTC `unstable-msc3401` and `unstable-msc4140` features), `gtk4`,
 `libadwaita`, GStreamer for media, `ashpd` for XDG portals, and `oo7` for secret storage.
 
 ## Runtime model

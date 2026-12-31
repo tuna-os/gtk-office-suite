@@ -68,7 +68,9 @@ What each crate holds: `docs/ARCHITECTURE.md` (Workspace Structure).
 
 - New logic ⇒ unit test in the same (GTK-free) crate. TDD preferred.
 - **Anything that changes what a document looks like ⇒ a render-lab fixture**
-  (`tools/render-lab/fixtures.py`) whose screenshot is compared against
+  (Letters in `tools/render-lab/fixtures_letters.py`, Tables in
+  `tools/render-lab/fixtures.py`, Decks in
+  `tools/render-lab/fixtures_decks.py`) whose screenshot is compared against
   LibreOffice's rendering of the same file. Passing round-trip tests
   do not prove a feature is drawn; several ✅ PARITY rows were invisible on
   screen. Run `tools/render-lab/run.sh --app <app>` and look at

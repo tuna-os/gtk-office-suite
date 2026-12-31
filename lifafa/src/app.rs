@@ -17,6 +17,9 @@ crate::new_action_group!(WindowActionGroup, "win");
 crate::new_stateless_action!(AccountsAction, WindowActionGroup, "accounts");
 crate::new_stateless_action!(PreferencesAction, WindowActionGroup, "preferences");
 crate::new_stateless_action!(AboutAction, WindowActionGroup, "about");
+// The update dialog, from the sidebar's indicator and the burger menu.
+// It does nothing in an install the app never updates (`app::updates`).
+crate::new_stateless_action!(UpdatesAction, WindowActionGroup, "updates");
 crate::new_stateless_action!(ShortcutsAction, WindowActionGroup, "shortcuts");
 crate::new_stateless_action!(PrintAction, WindowActionGroup, "print");
 crate::new_stateless_action!(PrintPreviewAction, WindowActionGroup, "print-preview");
@@ -110,6 +113,7 @@ mod prefs_list;
 mod prefs_reader;
 mod prefs_sidebar;
 pub(crate) mod quick_reply;
+mod quote_selection;
 mod reader_select;
 mod reader_toolbar;
 mod reading_pane;
@@ -152,6 +156,7 @@ mod unified;
 mod unified_starred;
 mod view_counts;
 mod unsubscribe;
+mod updates;
 mod uri_queue;
 mod view_flags;
 mod window;
@@ -1091,6 +1096,7 @@ impl SimpleComponent for AppModel {
         model.install_drop_targets(&root, &widgets, &sender);
 
         model.start_outbox_clocks(&sender);
+        model.start_update_checks(&sender);
         ComponentParts { model, widgets }
     }
 

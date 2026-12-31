@@ -13,6 +13,7 @@ use matrix_sdk::{
     config::RequestConfig,
     deserialized_responses::RawAnySyncOrStrippedTimelineEvent,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
+    search_index::SearchIndexStoreKind,
 };
 use ruma::{
     EventId, IdParseError, MatrixToUri, MatrixUri, MatrixUriError, MilliSecondsSinceUnixEpoch,
@@ -219,6 +220,9 @@ pub(crate) async fn client_with_stored_session(
     let mut client_builder = Client::builder()
         .homeserver_url(homeserver)
         .sqlite_store_with_cache_path(data_path, cache_path, Some(&passphrase))
+        // Never keep the index on disk: the SDK uses the room ID as its path
+        // unchecked, so a homeserver could reach, and delete, other folders.
+        .search_index_store(SearchIndexStoreKind::InMemory)
         // force_auth option to solve an issue with some servers configuration to require
         // auth for profiles:
         // https://gitlab.gnome.org/World/fractal/-/issues/934

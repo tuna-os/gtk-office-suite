@@ -11,7 +11,7 @@ use matrix_sdk::{
     config::SyncSettings, store::RoomLoadSettings,
 };
 use matrix_sdk_ui::timeline::TimelineEventItemId;
-use ruma::{EventId, RoomId, event_id, owned_device_id, owned_user_id, room_id};
+use ruma::{EventId, OwnedRoomId, RoomId, event_id, owned_device_id, owned_user_id, room_id};
 use serde_json::{Value as JsonValue, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -40,6 +40,14 @@ struct ServerState {
     syncs: u32,
     /// The content of the messages that were sent by our own user.
     sent: Vec<JsonValue>,
+    /// The events of Alice that the next sync delivers.
+    incoming: Vec<JsonValue>,
+    /// The ID that the homeserver gives the room, if not [`test_room_id()`].
+    room_id: Option<OwnedRoomId>,
+    /// Whether the requests for the events of a thread fail.
+    are_relations_failing: bool,
+    /// The number of requests for the events of a thread.
+    relations_requests: u32,
 }
 
 /// The homeserver, that other clients can use too.
@@ -70,6 +78,7 @@ impl Server {
                 state.syncs += 1;
                 (state.pinned.clone(), state.own_power_level, state.syncs)
             };
+            let timeline = std::mem::take(&mut self.0.lock().unwrap().incoming);
             let events = [
                 self.state_event("m.room.create", "", &json!({ "room_version": "10" })),
                 self.state_event("m.room.member", ALICE, &json!({ "membership": "join" })),
@@ -81,9 +90,14 @@ impl Server {
                 ),
                 self.state_event("m.room.pinned_events", "", &json!({ "pinned": pinned })),
             ];
+            let room_id = self.0.lock().unwrap().room_id.clone();
+            let room_id = room_id.unwrap_or_else(|| test_room_id().to_owned());
             return Some(json!({
                 "next_batch": syncs.to_string(),
-                "rooms": { "join": { test_room_id().as_str(): { "state": { "events": events } } } },
+                "rooms": { "join": { room_id.as_str(): {
+                    "state": { "events": events },
+                    "timeline": { "events": timeline },
+                } } },
             }));
         }
         if path.contains("/state/m.room.pinned_events") {
@@ -96,12 +110,17 @@ impl Server {
             // There is no such state in a room until something is pinned.
             return (!state.pinned.is_empty()).then(|| json!({ "pinned": state.pinned }));
         }
-        if path.contains("/send/m.room.message/") {
+        if path.contains("/send/m.room.message/") || path.contains("/send/m.sticker/") {
             let mut state = self.0.lock().unwrap();
             state.sent.push(serde_json::from_slice(body).unwrap());
             return Some(json!({ "event_id": format!("$sent-{}", state.sent.len()) }));
         }
         if path.contains("/relations/") {
+            let mut state = self.0.lock().unwrap();
+            state.relations_requests += 1;
+            if state.are_relations_failing {
+                return None;
+            }
             return Some(json!({ "chunk": [] }));
         }
 
@@ -190,7 +209,7 @@ impl Server {
     }
 
     /// Accept connections, and return the URL of the homeserver.
-    async fn serve(&self) -> String {
+    pub(super) async fn serve(&self) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = self.clone();
@@ -209,6 +228,63 @@ impl Server {
         self.0.lock().unwrap().pinned = event_ids.iter().map(ToString::to_string).collect();
     }
 
+    /// Deliver a message of Alice with the given text in the next sync.
+    pub(crate) fn receive(&self, body: &str) {
+        self.receive_event("$incoming", &json!({ "msgtype": "m.text", "body": body }));
+    }
+
+    /// Deliver a message of Alice with the given ID and content in the next
+    /// sync.
+    pub(crate) fn receive_event(&self, event_id: &str, content: &JsonValue) {
+        self.receive_event_of_type("m.room.message", event_id, content);
+    }
+
+    /// Deliver an event of Alice of the given type in the next sync.
+    pub(crate) fn receive_event_of_type(
+        &self,
+        event_type: &str,
+        event_id: &str,
+        content: &JsonValue,
+    ) {
+        self.push_event(event_type, event_id, 1000, content);
+    }
+
+    /// Deliver a message of Alice that was sent at the given time, in
+    /// milliseconds, in the next sync.
+    pub(crate) fn receive_event_at(&self, event_id: &str, timestamp: u64, content: &JsonValue) {
+        self.push_event("m.room.message", event_id, timestamp, content);
+    }
+
+    fn push_event(&self, event_type: &str, event_id: &str, timestamp: u64, content: &JsonValue) {
+        self.0.lock().unwrap().incoming.push(json!({
+            "event_id": event_id,
+            "origin_server_ts": timestamp,
+            "sender": ALICE,
+            "type": event_type,
+            "content": content,
+        }));
+    }
+
+    /// Give the room another ID in the next syncs.
+    pub(crate) fn set_room_id(&self, room_id: &RoomId) {
+        self.0.lock().unwrap().room_id = Some(room_id.to_owned());
+    }
+
+    /// Make the requests for the events of a thread fail.
+    pub(crate) fn fail_relations(&self) {
+        self.0.lock().unwrap().are_relations_failing = true;
+    }
+
+    /// Make the requests for the events of a thread succeed again.
+    pub(crate) fn recover_relations(&self) {
+        self.0.lock().unwrap().are_relations_failing = false;
+    }
+
+    /// The number of requests for the events of a thread.
+    pub(crate) fn relations_requests(&self) -> u32 {
+        self.0.lock().unwrap().relations_requests
+    }
+
     /// The content of the messages that were sent by our own user.
     pub(crate) fn sent(&self) -> Vec<JsonValue> {
         self.0.lock().unwrap().sent.clone()
@@ -220,7 +296,7 @@ impl Server {
 }
 
 /// Sync the given client once.
-async fn sync(client: &Client) -> matrix_sdk::sync::RoomUpdates {
+pub(crate) async fn sync(client: &Client) -> matrix_sdk::sync::RoomUpdates {
     let client = client.clone();
     spawn_tokio!(async move {
         client

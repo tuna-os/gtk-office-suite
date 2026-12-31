@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+- **New: quoting only the selected text** (#775, requested by 3v1n0). With
+  text selected in a message, its right-click menu has **Quote Selection**
+  with Reply, Reply All and Forward. The quote keeps paragraphs, lists,
+  links, tables and emphasis, and leaves out colors, pictures and text that
+  does not show. It opens unfolded, text from an earlier quote stays a quote
+  within it, and the forward attaches none of the message's files. The
+  toolbar, the keys and the menu's own Reply quote the whole message as
+  before.
+
+- **New: more in Coming Up** (#773, requested by CDrummond). The day
+  panel's list starts with what is left of today, events that have ended
+  dropping out as they end. Settings → Calendars → Day Panel has **Show the
+  day's hours**, which off leaves the panel to the list, and **Coming Up
+  shows**, from 1 week to 90 days. Stored as `day_panel_hours` and
+  `coming_up_days` in `calendar.toml`. The panel's header has a New Event
+  button, the calendar's quick add, whose **New Event…** opens the editor
+  on the panel's day.
+
+- **Changed: the calendar's views switch at once**, without the crossfade.
+
+- **New: update alerts.** The Flatpak, the AppImage and the RPM and DEB
+  packages show a button above Settings in the account rail (at the bottom
+  right of the classic sidebar) when a newer version is out. It opens a
+  dialog with Update, Later and Skip This Version, and the burger menu has
+  Check for Updates. The Flatpak updates through the Flatpak portal's update
+  monitor, and offers only the restart when GNOME Software installed the
+  update already. The AppImage compares its SHA-1 with its channel's
+  `.zsync` header, downloads the new AppImage beside itself, checks it and
+  renames it over itself. The packages read the index of each enabled
+  `hylki` dnf or apt repository and give the command that installs the
+  update. Restart Now goes through the restart helper. Settings → System →
+  Check for updates turns the daily check off.
+
 - **New: encrypting whenever every recipient has a key** (#759). An
   account's *OpenPGP* group has **Encrypt when every recipient has a key**:
   Encrypt turns on once each recipient has a key in the keyring, from
@@ -156,10 +189,10 @@
 
 - **Translations:** Brazilian Portuguese (PRs #758 and #768 by Jeferson
   Araujo): the dialogs for changing or deleting a repeating event, and the
-  calendar's week and working-hours settings. Simplified Chinese (PR #764
-  by lancelee25, and PR #772 by Leo Huo for the OpenPGP prompts) complete,
-  all 2884 strings. German (PR #763 by Samuel Edlmeier) and Spanish (PR #766
-  by Miguel Angel Nieto) updated, with 2868 of 2884 translated.
+  calendar's week and working-hours settings. German (PRs #763 and #776 by
+  Samuel Edlmeier), Simplified Chinese (PR #764 by lancelee25, and PR #772 by
+  Leo Huo for the OpenPGP prompts) and Spanish (PR #766 by Miguel Angel Nieto)
+  updated, with 2914, 2884 and 2868 of 2915 translated.
 
 ## 2.0.0 — 2026-12-04
 

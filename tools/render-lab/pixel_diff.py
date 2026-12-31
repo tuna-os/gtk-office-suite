@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """pixel_diff.py — compare our pages with LibreOffice's pixel by pixel.
 
-Usage: pixel_diff.py OUT_DIR [--app APP]... [--tier A] [--tol 64] [--overlay]
+Usage: pixel_diff.py OUT_DIR [--app APP]... [--tier A] [--tol 64] [--overlay] [--reuse-scores]
                      [--scoreboard FILE [--title T] [--previous JSON] [--limit N]]
 
 For every fixture under OUT_DIR/<app>/<name>/ with LibreOffice pages
@@ -47,8 +47,10 @@ writes OUT_DIR/pixel-<app>-<tier>.json.
 """
 
 import argparse
+import contextlib
 import functools
 import glob
+import io
 import json
 import os
 import re
@@ -59,6 +61,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import score_cache  # noqa: E402
 from parallel import ordered_map  # noqa: E402
 from scoreboard import scoreboard  # noqa: E402
 
@@ -221,9 +224,51 @@ def aligned_sheet(d, name, tier, lo_pages, ours, tol, overlay):
     return pages, expected
 
 
-def measure_fixture(app, tier, tol, overlay, ref, d):
+def saved_measure(d, filename, tol, overlay):
+    """(entry, stderr) as an earlier run with these settings saved them, or
+    None; also None when an overlay it drew is not there."""
+    record = score_cache.load(d, filename, ("tol", "overlays", "entry", "log"))
+    if record is None or record["tol"] != tol:
+        return None
+    if overlay and (record["overlays"] is None
+                    or not all(os.path.exists(os.path.join(d, n)) for n in record["overlays"])):
+        return None
+    try:
+        entry = record["entry"]
+        # JSON keys are strings; page 10 must still sort after page 2.
+        entry["pages"] = {int(n): page for n, page in entry["pages"].items()}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    return entry, record["log"]
+
+
+def measure_fixture(app, tier, tol, overlay, ref, d, reuse=False):
     """(name, entry) for one fixture directory, or None without reference
-    pages; runs in a pool worker."""
+    pages; runs in a pool worker. With `reuse`, the entry a lab shard saved
+    in `d` stands in for measuring it."""
+    name = f"{app}/{os.path.basename(d)}"
+    filename = f"score-pixel-{tier}-{ref}.json"
+    saved = saved_measure(d, filename, tol, overlay) if reuse else None
+    if saved:
+        entry, log = saved
+        sys.stderr.write(log)
+        return name, entry
+    score_cache.drop(d, filename)
+    log = io.StringIO()
+    with contextlib.redirect_stderr(log):
+        entry = _measure(app, tier, tol, overlay, ref, d, name)
+    sys.stderr.write(log.getvalue())
+    if entry is None:
+        return None
+    stem = "pixel" if ref == "lo" else f"pixel-{ref}"
+    overlays = None
+    if overlay:
+        overlays = [f for f in (f"{stem}-{n}.png" for n in entry["pages"]) if os.path.exists(os.path.join(d, f))]
+    score_cache.save(d, filename, {"tol": tol, "overlays": overlays, "entry": entry, "log": log.getvalue()})
+    return name, entry
+
+
+def _measure(app, tier, tol, overlay, ref, d, name):
     on_cells = app == "tables" and ref == "lo" and tier in APP_TIERS
     lo_pages = {page_no(p): p for p in glob.glob(os.path.join(d, f"{ref}-[0-9]*.png"))}
     ours = {page_no(p): p for p in glob.glob(os.path.join(d, f"{tier}-[0-9]*.png"))}
@@ -231,7 +276,6 @@ def measure_fixture(app, tier, tol, overlay, ref, d):
         return None
     if ref == "office" and app == "tables" and 1 in ours and len(lo_pages) > 1:
         lo_pages = sheet_reference(lo_pages, ours[1])
-    name = f"{app}/{os.path.basename(d)}"
     pages = {}
     if on_cells and ours:
         pages, lo_pages = aligned_sheet(d, name, tier, lo_pages, ours, tol, overlay)
@@ -242,7 +286,7 @@ def measure_fixture(app, tier, tol, overlay, ref, d):
         stem = "pixel" if ref == "lo" else f"pixel-{ref}"
         path = os.path.join(d, f"{stem}-{n}.png") if overlay else None
         pages[n] = compare(lo_pages[n], ours[n], tol, path)
-    return name, {
+    return {
         "score": score(pages, len(ours)),
         "band": float(np.mean([p["band_miss"] for p in pages.values()])),
         "worst": max(p["ink_miss_1px"] for p in pages.values()),
@@ -256,12 +300,12 @@ def measure_fixture(app, tier, tol, overlay, ref, d):
     }
 
 
-def measure(out, app, tier, tol, overlay, ref="lo"):
+def measure(out, app, tier, tol, overlay, ref="lo", reuse=False):
     """{"<app>/<fixture>": entry} for every fixture of `app` LibreOffice
     rendered (or, with ref="office", of every one with a publisher Office
     PDF's pages, office-N.png: the Office reference tier, #1534). A fixture
     we failed to capture scores 1.0."""
-    fixture = functools.partial(measure_fixture, app, tier, tol, overlay, ref)
+    fixture = functools.partial(measure_fixture, app, tier, tol, overlay, ref, reuse=reuse)
     return dict(filter(None, ordered_map(fixture, sorted(glob.glob(os.path.join(out, app, "*"))))))
 
 
@@ -276,6 +320,7 @@ def main(argv=None):
                          "Office PDF's (office-N.png, from office_render.py) or the Craft engines' "
                          "(craft-N.png, from craft_render.py)")
     ap.add_argument("--overlay", action="store_true")
+    ap.add_argument("--reuse-scores", action="store_true", help="take a fixture's entry as a lab shard saved it")
     ap.add_argument("--scoreboard", metavar="FILE", help="write the ranked Markdown scoreboard here")
     ap.add_argument("--title", default="Pixel scoreboard")
     ap.add_argument("--previous", metavar="JSON", help="an earlier pixel-scores.json: adds a change column")
@@ -286,7 +331,7 @@ def main(argv=None):
     report = {}
     suffix = "" if a.ref == "lo" else f"-{a.ref}"
     for app in apps:
-        part = measure(a.out, app, a.tier, a.tol, a.overlay, a.ref)
+        part = measure(a.out, app, a.tier, a.tol, a.overlay, a.ref, a.reuse_scores)
         report.update(part)
         with open(os.path.join(a.out, f"pixel-{app}-{a.tier}{suffix}.json"), "w") as f:
             json.dump(part, f, indent=1, sort_keys=True)

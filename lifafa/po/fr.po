@@ -1778,6 +1778,10 @@ msgstr ""
 msgid "The new language applies after app restarts."
 msgstr "La nouvelle langue s’applique après le redémarrage de l’application."
 
+#, fuzzy
+msgid "Quote Selection"
+msgstr "Effacer la sélection"
+
 msgid "Edit this message"
 msgstr "Modifier ce message"
 
@@ -2150,6 +2154,92 @@ msgstr "Désabonné(e) de {name}."
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr ""
 "La page de désabonnement de la liste est ouverte dans votre navigateur."
+
+msgid "Hylki {new} is available. You have {old}."
+msgstr ""
+
+msgid "A newer version of Hylki is available."
+msgstr ""
+
+msgid "Install it with Software, or in a terminal:"
+msgstr ""
+
+#, fuzzy
+msgid "Update Available"
+msgstr "Aucun aperçu disponible"
+
+msgid "Skip This Version"
+msgstr ""
+
+#, fuzzy
+msgid "Copy Command"
+msgstr "Copier le code"
+
+msgid "Update"
+msgstr "Mettre à jour"
+
+#, fuzzy
+msgid "Updating Hylki"
+msgstr "Redémarrage de Hylki"
+
+msgid "Hide"
+msgstr ""
+
+msgid "Hylki {new} is installed. Restart to use it."
+msgstr ""
+
+msgid "A newer version of Hylki is installed. Restart to use it."
+msgstr ""
+
+#, fuzzy
+msgid "Close the messages you are writing first."
+msgstr "Envoyer le message en cours de rédaction"
+
+#, fuzzy
+msgid "Restart to Update"
+msgstr "Redémarrer maintenant"
+
+msgid "Hylki Is Up to Date"
+msgstr ""
+
+#, fuzzy
+msgid "Version {version} is the newest."
+msgstr "Version {version}, sur cet ordinateur."
+
+msgid "OK"
+msgstr "OK"
+
+#, fuzzy
+msgid ""
+"Could not restart automatically. Quit and open Hylki again to use the new "
+"version."
+msgstr ""
+"Redémarrage automatique impossible. Quittez et rouvrez Hylki pour terminer "
+"le changement d’icône."
+
+msgid "Update Available…"
+msgstr ""
+
+#, fuzzy
+msgid "Updating…"
+msgstr "Téléversement…"
+
+msgid "Restart to Update…"
+msgstr ""
+
+msgid "Check for Updates…"
+msgstr ""
+
+#, fuzzy
+msgid "Could Not Check for Updates"
+msgstr "Impossible d’enregistrer votre mot de passe"
+
+msgid "Software, or flatpak update in a terminal, can install it instead."
+msgstr ""
+
+#, fuzzy
+msgid "Could Not Update"
+msgstr "Impossible de téléverser {name}"
 
 msgid "No message with the ID {id} was found"
 msgstr "Aucun message portant l’identifiant {id} n’a été trouvé"
@@ -3496,9 +3586,6 @@ msgstr "Aucun nouveau tag"
 msgid "Every tag in your mailboxes is already set up here."
 msgstr "Tous les tags de vos boîtes aux lettres sont déjà configurés ici."
 
-msgid "OK"
-msgstr "OK"
-
 msgid "Tags Found"
 msgstr "Tags trouvés"
 
@@ -4547,11 +4634,17 @@ msgstr "À venir"
 msgid "Yesterday"
 msgstr "Hier"
 
-msgid "Nothing Coming Up"
-msgstr "Rien à venir"
-
 msgid "No events in the week ahead."
 msgstr "Aucun événement dans la semaine à venir."
+
+#, fuzzy
+msgid "No events in the next {n} day."
+msgid_plural "No events in the next {n} days."
+msgstr[0] "Aucun événement dans les 60 prochains jours."
+msgstr[1] "Aucun événement dans les 60 prochains jours."
+
+msgid "Nothing Coming Up"
+msgstr "Rien à venir"
 
 msgid "More Details…"
 msgstr "Plus de détails…"
@@ -4772,6 +4865,26 @@ msgstr "Apparence"
 #, fuzzy
 msgid "Dim past events"
 msgstr "Importer des événements"
+
+#, fuzzy
+msgid "Show the day's hours"
+msgstr "Afficher les pièces jointes"
+
+#, fuzzy
+msgid "{n} week"
+msgid_plural "{n} weeks"
+msgstr[0] "{n} semaine avant"
+msgstr[1] "{n} semaines avant"
+
+#, fuzzy
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "il y a {n} jour"
+msgstr[1] "il y a {n} jours"
+
+#, fuzzy
+msgid "Coming Up shows"
+msgstr "À venir"
 
 msgid "First day of the week"
 msgstr "Premier jour de la semaine"
@@ -10687,6 +10800,13 @@ msgstr "Mode console"
 msgid "Shows a console in the status bar."
 msgstr "Affiche une console dans la barre d’état."
 
+#, fuzzy
+msgid "Check for updates"
+msgstr "Vérifier s’il y a de nouveaux messages"
+
+msgid "Asks the server this copy was installed from, once a day."
+msgstr ""
+
 msgid "For bug reports. Addresses are cut to their domain for privacy."
 msgstr ""
 "Pour les rapports de bogue. Les adresses sont réduites à leur domaine par "
@@ -10750,9 +10870,6 @@ msgstr "Liens"
 
 msgid "Open links in"
 msgstr "Ouvrir les liens dans"
-
-msgid "Update"
-msgstr "Mettre à jour"
 
 msgid "Install"
 msgstr "Installer"
