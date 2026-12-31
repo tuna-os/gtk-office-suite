@@ -1,5 +1,5 @@
-//! The `com.beeper.bridge.is_bridge_bot` field of the profiles of the other
-//! members of direct chats.
+//! The `com.beeper.bridge.is_bridge_bot` and `is_network_bot` fields of the
+//! profiles of the other members of direct chats.
 //!
 //! An account with many bridged chats asks this for thousands of users at every
 //! start. So the answers are kept in the state store, the requests are limited,
@@ -14,11 +14,12 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use mandelbrot_bridges::ghost::bot_flag;
 use matrix_sdk::{Client, HttpError, config::RequestConfig};
 use ruma::{
     UserId,
     api::{
-        client::profile::{StaticProfileField, get_profile},
+        client::profile::get_profile,
         error::{ErrorKind, RetryAfter},
     },
 };
@@ -48,19 +49,10 @@ const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(5);
 /// The longest wait after a rate limit.
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
 
-/// The `com.beeper.bridge.is_bridge_bot` profile field.
-#[derive(Clone, Copy)]
-pub(super) struct IsBridgeBotProfileField;
-
-impl StaticProfileField for IsBridgeBotProfileField {
-    type Value = bool;
-    const NAME: &'static str = "com.beeper.bridge.is_bridge_bot";
-}
-
 /// An answer of the homeserver, as kept in the state store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct BridgeBotAnswer {
-    /// The value of the field, `None` if the profile doesn't have it.
+    /// Whether either field marks a bot, `None` if the profile has neither.
     pub(super) is_bridge_bot: Option<bool>,
     /// When the homeserver answered, in seconds since the Unix epoch.
     fetched_at: u64,
@@ -133,7 +125,7 @@ impl BridgeBotFlags {
         }
     }
 
-    /// Whether the profile of the given user has the bridge bot flag, asking
+    /// Whether the profile of the given user marks it as a bot, asking
     /// the homeserver unless a recent answer is in the state store.
     ///
     /// `likely_bot` is whether the account looks like a bot.
@@ -196,10 +188,7 @@ impl BridgeBotFlags {
 
             let error = match result {
                 Ok(response) => {
-                    return Ok(response
-                        .get_static::<IsBridgeBotProfileField>()
-                        .ok()
-                        .flatten());
+                    return Ok(bot_flag(|key| response.get(key)));
                 }
                 Err(error) => error,
             };
@@ -313,6 +302,22 @@ mod tests {
 
     const BOT: &str = r#"{"com.beeper.bridge.is_bridge_bot":true}"#;
     const PERSON: &str = r#"{"displayname":"Alice"}"#;
+
+    #[tokio::test]
+    async fn a_network_bot_is_a_bot_too() {
+        let network_bot = r#"{"com.beeper.bridge.is_network_bot":true}"#;
+        let both =
+            r#"{"com.beeper.bridge.is_bridge_bot":false,"com.beeper.bridge.is_network_bot":true}"#;
+        let (client, _) = client(&[("200 OK", network_bot), ("200 OK", both)]).await;
+        let flags = BridgeBotFlags::default();
+
+        for user in [
+            user_id!("@status:matrix.example"),
+            user_id!("@other:matrix.example"),
+        ] {
+            assert_eq!(flags.fetch(&client, user, false).await.unwrap(), Some(true));
+        }
+    }
 
     #[tokio::test]
     async fn answers_are_kept_including_the_negative_ones() {
