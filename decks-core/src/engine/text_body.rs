@@ -635,8 +635,14 @@ impl TextBody {
     /// whose first sized text is `first_run`. A plain text box's is its own
     /// default, 18 pt, whatever its text states: stepping from a 26 pt first
     /// run tried 74.96% for 75%, which fitted where 75% does not, and drew
-    /// the text two points larger than Impress (#3343). A placeholder's
-    /// default comes from its layout, taken here to be `first_run`.
+    /// the text two points larger than Impress (#3343). A placeholder is
+    /// stepped from `first_run`, which is not known to be Impress's base.
+    /// Measured on LibreOffice 24.2.7.2 (#3010): a body placeholder of
+    /// 40 pt runs drew the same at 140 box heights whether its master's
+    /// level-1 default was 18, 32, 44 or 60 pt, so Impress does not step
+    /// from that default. Stepping from 32 pt matched LibreOffice's size at
+    /// 128 of those heights against 129 from the first run, and runs of 20
+    /// and 26 pt drew the same from either.
     pub fn fit_base_pt(&self, first_run: Option<f64>) -> Option<f64> {
         first_run.map(|pt| if self.is_text_box() { 18.0 } else { pt })
     }
