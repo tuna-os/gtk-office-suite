@@ -1567,6 +1567,12 @@ fn open_paragraph(textbox: &mut Option<(Vec<String>, Vec<Run>)>, paras: &mut Vec
     }
 }
 
+/// Whether a master frame's `presentation:class` is one of the fields a
+/// slide switches on for itself (`presentation:display-footer` and so on).
+fn is_page_field(class: &str) -> bool {
+    matches!(class, "header" | "footer" | "date-time" | "page-number")
+}
+
 /// Walk a part's pages, collecting frames, shapes and notes.
 ///
 /// `page_tag` is `draw:page` for `content.xml` and `style:master-page` for
@@ -2002,6 +2008,11 @@ fn parse_pages(
                         if let Some(s) = slide.as_mut() {
                             if in_notes {
                                 s.notes = text;
+                            } else if page_tag == "style:master-page" && frame_class.as_deref().is_some_and(is_page_field) {
+                                // Not modelled. Impress shows these only on
+                                // slides that ask for them; kept as a plain
+                                // box, every slide read "<number>".
+                                paras.clear();
                             } else {
                                 // Every box keeps its runs. This used to
                                 // drop them for anything multi-paragraph,

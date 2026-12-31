@@ -220,6 +220,13 @@ pub fn effective_master(master: &MasterSlide, layout_id: Option<u64>) -> MasterS
     m
 }
 
+/// Whether a master's or layout's object is drawn on the slides over it. A
+/// placeholder's text there is a prompt ("Click to edit Master title
+/// style") for whoever edits the master, never slide content.
+pub fn shows_on_slides(o: &SlideObject) -> bool {
+    !matches!(o, SlideObject::TextBox { body, .. } if body.placeholder.is_some())
+}
+
 /// The background colour everything falls back to when no level states
 /// one: white. The one documented fallback in the slide → layout →
 /// master → theme precedence (DCK-006). Import never writes this into
