@@ -108,6 +108,51 @@ impl Spacing {
     }
 }
 
+/// How text sits at a tab stop (`a:tab algn`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum TabAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+    Decimal,
+}
+
+impl TabAlign {
+    /// From a DrawingML `algn` value.
+    pub fn from_drawingml(v: &str) -> Option<Self> {
+        Some(match v {
+            "l" => TabAlign::Left,
+            "ctr" => TabAlign::Center,
+            "r" => TabAlign::Right,
+            "dec" => TabAlign::Decimal,
+            _ => return None,
+        })
+    }
+
+    /// As a DrawingML `algn` value.
+    pub fn to_drawingml(self) -> &'static str {
+        match self {
+            TabAlign::Left => "l",
+            TabAlign::Center => "ctr",
+            TabAlign::Right => "r",
+            TabAlign::Decimal => "dec",
+        }
+    }
+}
+
+/// An explicit tab stop (`a:pPr/a:tabLst/a:tab`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct TabStop {
+    /// In model units, as Impress measures it: from the box's inner left
+    /// edge in a paragraph with a bullet or number, from `margin_left` in
+    /// one without.
+    pub pos: f64,
+    pub align: TabAlign,
+}
+
 /// One paragraph's layout.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -145,6 +190,14 @@ pub struct ParaStyle {
     /// the file states one; `None` is one inch of the model slide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab_size: Option<f64>,
+    /// The explicit tab stops, in order of position; the default stops
+    /// resume after the last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tab_stops: Vec<TabStop>,
+    /// The file states an `indent`, at any level, for a paragraph with
+    /// `tab_stops`. Only they need to know: see `draws_tab_stops`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub indent_stated: bool,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -183,6 +236,50 @@ impl ParaStyle {
             Some(size) if size > 0.0 => size.max(Self::MIN_TAB),
             _ => Self::DEFAULT_TAB * file.get(),
         }
+    }
+
+    /// A stop further on than this, in model units, is not laid out.
+    const MAX_TAB_POS: f64 = 100_000.0;
+
+    /// Whether `tab_stops` are drawn. Impress draws them in every paragraph
+    /// with a bullet or number, and in one without only where no level
+    /// states an `indent`, 0 included (measured on LibreOffice 24.2 and
+    /// 26.2, #2992). The second rule looks like a bug in its pptx import; we
+    /// follow it because Impress is the reference. To stop following it,
+    /// return true here.
+    ///
+    /// Asked of the paragraph as it is now, so that an edit and a reopened
+    /// save agree: a non-zero `indent` is always saved.
+    pub fn draws_tab_stops(&self) -> bool {
+        self.bullet != Bullet::None || (!self.indent_stated && self.indent == 0.0)
+    }
+
+    /// The stops a layout of this paragraph sets, in model units from where
+    /// its text starts, `margin_left`: the explicit ones, then the next two
+    /// default stops, whose gap the layout repeats from there on (as Pango
+    /// does with a tab array's last two). Both kinds are counted from the
+    /// same origin (`TabStop::pos`), so a paragraph with a bullet or number
+    /// needs them even with no explicit stop. A stop left of the text is
+    /// left out. Empty where the layout's one repeating default stop will do.
+    pub fn tab_stops_to_set(&self, file: FileTextFactor) -> Vec<TabStop> {
+        let marked = self.bullet != Bullet::None;
+        if !self.draws_tab_stops() || (!marked && self.tab_stops.is_empty()) {
+            return Vec::new();
+        }
+        // Where the text starts, measured as the stops are.
+        let start = if marked { self.margin_left } else { 0.0 };
+        let interval = self.tab_interval_in(file);
+        // Past any slide, two stops would land on one of the layout's
+        // positions, leaving it no gap to repeat.
+        let interval = interval.min(Self::MAX_TAB_POS);
+        let stops = || self.tab_stops.iter().copied().filter(|t| t.pos <= Self::MAX_TAB_POS);
+        let last = stops().fold(start, |m, t| m.max(t.pos));
+        let next = (last / interval).floor() + 1.0;
+        stops()
+            .chain([next, next + 1.0].map(|n| TabStop { pos: n * interval, align: TabAlign::Left }))
+            .map(|t| TabStop { pos: t.pos - start, ..t })
+            .filter(|t| t.pos >= 0.0)
+            .collect()
     }
 }
 
@@ -783,6 +880,34 @@ mod tests {
     /// 0.714 of the model's on a 14-inch slide (the overpayment dashboard,
     /// #1407), the model's own where the file's size is unrecorded. A
     /// stated interval is the file's whatever the slide.
+    /// A bulleted paragraph's stops are from the box's edge, whatever its
+    /// `indent`; the layout, which starts at the margin, gets none left of
+    /// that and none it cannot hold (#2992).
+    #[test]
+    fn tab_stops_are_laid_out_from_where_the_text_starts() {
+        let st = |positions: &[f64]| ParaStyle {
+            margin_left: 30.0,
+            indent: -30.0,
+            indent_stated: true,
+            bullet: Bullet::Char("•".into()),
+            tab_size: Some(40.0),
+            tab_stops: positions.iter().map(|&pos| TabStop { pos, ..Default::default() }).collect(),
+            ..Default::default()
+        };
+        let at = |st: ParaStyle| st.tab_stops_to_set(FileTextFactor::default()).iter().map(|t| t.pos).collect::<Vec<_>>();
+        assert_eq!(at(st(&[100.0])), [70.0, 90.0, 130.0]);
+        assert_eq!(at(st(&[])), [10.0, 50.0], "no stops: the default ones, from the edge");
+        // Left of the text: left out, the default stops still from the edge.
+        assert_eq!(at(st(&[-500.0, 10.0])), [10.0, 50.0]);
+        assert_eq!(at(st(&[1e12])), [10.0, 50.0]);
+        assert_eq!(at(ParaStyle { tab_size: Some(1e12), ..st(&[100.0]) }).len(), 3);
+        assert!(at(ParaStyle { tab_size: Some(1e12), ..st(&[100.0]) }).windows(2).all(|w| w[0] < w[1]));
+        let plain = |positions: &[f64]| ParaStyle { bullet: Bullet::None, indent: 0.0, indent_stated: false, ..st(positions) };
+        assert_eq!(at(plain(&[100.0])), [100.0, 120.0, 160.0]);
+        assert_eq!(at(plain(&[-500.0])), [40.0, 80.0]);
+        assert!(at(ParaStyle { indent: 5.0, ..plain(&[100.0]) }).is_empty(), "as it reopens");
+    }
+
     #[test]
     fn an_unstated_tab_interval_is_an_inch_of_the_files_slide() {
         let wide = FileTextFactor { type_size: Some(714), stretch: None };

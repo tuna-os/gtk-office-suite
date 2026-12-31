@@ -222,7 +222,10 @@ fn write_para_pr<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, plac
     if st.level != 0 {
         p.push_attribute(("lvl", st.level.to_string().as_str()));
     }
-    if st.indent != 0.0 || placeholder {
+    // Stating an `indent`, 0 included, can leave tab stops undrawn
+    // (`ParaStyle::draws_tab_stops`): a paragraph with stops must not gain
+    // one, and keeps the one it had.
+    if st.indent != 0.0 || st.indent_stated || (placeholder && st.tab_stops.is_empty()) {
         p.push_attribute(("indent", emu(st.indent).as_str()));
     }
     if st.align != ParaAlign::Left || placeholder {
@@ -302,6 +305,16 @@ fn write_para_pr<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, plac
             }
             writer.write_event(Event::Empty(e))?;
         }
+    }
+    if !st.tab_stops.is_empty() {
+        writer.write_event(Event::Start(BytesStart::new("a:tabLst")))?;
+        for tab in &st.tab_stops {
+            let mut e = BytesStart::new("a:tab");
+            e.push_attribute(("pos", emu(tab.pos).as_str()));
+            e.push_attribute(("algn", tab.align.to_drawingml()));
+            writer.write_event(Event::Empty(e))?;
+        }
+        writer.write_event(Event::End(BytesEnd::new("a:tabLst")))?;
     }
     writer.write_event(Event::End(BytesEnd::new("a:pPr")))?;
     Ok(())
@@ -2180,6 +2193,7 @@ pub fn write_pptx_bytes(deck: &Deck) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tab_stop_tests {
     use super::*;
+    use super::super::text_body::{TabAlign, TabStop};
 
     fn para_pr(st: &ParaStyle) -> String {
         let mut writer = Writer::new(Vec::new());
@@ -2193,6 +2207,23 @@ mod tab_stop_tests {
         let half_inch = ParaStyle { tab_size: Some(48.0), ..Default::default() };
         assert!(para_pr(&half_inch).contains(r#"defTabSz="457200""#), "{}", para_pr(&half_inch));
         assert!(!para_pr(&ParaStyle { align: ParaAlign::Center, ..Default::default() }).contains("defTabSz"));
+    }
+
+    /// Explicit stops are written back in EMU. An `indent` is stated only
+    /// where it was, or Impress would draw none of them on reopening; live
+    /// stops in a placeholder state none.
+    #[test]
+    fn a_paragraphs_tab_stops_are_written_back() {
+        let tab_stops = vec![TabStop { pos: 48.0, align: TabAlign::Left }, TabStop { pos: 96.0, align: TabAlign::Decimal }];
+        let st = ParaStyle { tab_stops, ..Default::default() };
+        let mut writer = Writer::new(Vec::new());
+        write_para_pr(&mut writer, &st, true).expect("write");
+        let live = String::from_utf8(writer.into_inner()).expect("utf-8");
+        assert!(live.contains(r#"<a:tabLst><a:tab pos="457200" algn="l"/><a:tab pos="914400" algn="dec"/></a:tabLst>"#), "{live}");
+        assert!(!live.contains("indent="), "{live}");
+        assert!(live.find("a:buNone") < live.find("a:tabLst"), "the schema's order: {live}");
+        let ignored = para_pr(&ParaStyle { indent_stated: true, ..st });
+        assert!(ignored.contains(r#"indent="0""#) && ignored.contains("a:tabLst"), "{ignored}");
     }
 
     /// A right margin is written back in EMU; none states nothing.
