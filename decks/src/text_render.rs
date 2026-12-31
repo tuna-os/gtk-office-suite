@@ -9,7 +9,8 @@
 
 use crate::canvas::set_styled_text;
 use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs};
-use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, Run, TextBody};
+use decks_core::engine::text_body::FileTextFactor;
+use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, ParaStyle, Run, TabAlign, TabStop, TextBody};
 use gtk4::{cairo, pango};
 
 /// A layout for slide text on `cr`, its glyphs at their fractional
@@ -25,14 +26,26 @@ fn text_layout(cr: &cairo::Context) -> pango::Layout {
     layout
 }
 
-/// Tab stops every `interval` pixels, as PowerPoint and Impress set them
-/// (`defTabSz`): Pango's own are eight spaces apart.
-fn set_default_tabs(layout: &pango::Layout, interval: f64) {
-    if interval > 0.0 {
-        let mut tabs = pango::TabArray::new(1, false);
-        tabs.set_tab(0, pango::TabAlign::Left, (interval * pango::SCALE as f64) as i32);
-        layout.set_tabs(Some(&tabs));
+/// The paragraph's tab stops, `k` pixels a model unit: its explicit ones
+/// (`a:tabLst`), then one every `defTabSz`, as PowerPoint and Impress set
+/// them. Pango's own are eight spaces apart.
+fn set_tab_stops(layout: &pango::Layout, st: &ParaStyle, file: FileTextFactor, k: f64) {
+    let mut stops = st.explicit_tab_stops(file);
+    if stops.is_empty() {
+        // One stop: Pango repeats its distance from the line's start.
+        stops.push(TabStop { pos: st.tab_interval_in(file), align: TabAlign::Left });
     }
+    let mut tabs = pango::TabArray::new(stops.len() as i32, false);
+    for (i, stop) in stops.iter().enumerate() {
+        let align = match stop.align {
+            TabAlign::Left => pango::TabAlign::Left,
+            TabAlign::Center => pango::TabAlign::Center,
+            TabAlign::Right => pango::TabAlign::Right,
+            TabAlign::Decimal => pango::TabAlign::Decimal,
+        };
+        tabs.set_tab(i as i32, align, (stop.pos * k * pango::SCALE as f64) as i32);
+    }
+    layout.set_tabs(Some(&tabs));
 }
 
 /// Whether OpenSymbol is installed and draws `c`: Impress's stand-in for
@@ -804,7 +817,7 @@ fn place_inner(
         layout.set_width((g.text_width / ratio * pango::SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
         layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
-        set_default_tabs(&layout, st.tab_interval_in(body.text_factor) * scale.x);
+        set_tab_stops(&layout, st, body.text_factor, scale.x);
         // The paragraph's own line spacing is set below, once the line's
         // own height is known.
         let fraction = match st.line_spacing {
@@ -1661,6 +1674,48 @@ mod tests {
             let attrs = placed[0].marker.as_ref().expect("a marker").layout.attributes().unwrap().attributes();
             assert_eq!(attrs.iter().any(|a| a.type_() == pango::AttrType::Background), want, "{bullet:?}");
         }
+    }
+
+    /// A tab goes to the file's stop, measured from the paragraph's margin;
+    /// past the last one, to the next default stop (#2992).
+    #[test]
+    fn tabs_go_to_the_explicit_stops_then_the_default_ones() {
+        // Where each character of the paragraph's line starts and ends.
+        let at = |text: &str, stops: &[(f64, TabAlign)], ignored: bool| {
+            let para = ParaStyle {
+                margin_left: 10.0,
+                tab_size: Some(40.0),
+                tab_stops: stops.iter().map(|&(pos, align)| TabStop { pos, align }).collect(),
+                tab_stops_ignored: ignored,
+                ..Default::default()
+            };
+            let zero = Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
+            let body = TextBody { paras: vec![para], insets: Some(zero), ..Default::default() };
+            let placed = place(&ctx(), text, &runs(text), &body, (0.0, 0.0, 600.0, 100.0), 2.0, &desc());
+            move |i: usize| {
+                let p = &placed[0];
+                let r = p.layout.index_to_pos(i as i32);
+                let px = |v: i32| v as f64 / pango::SCALE as f64;
+                (p.x + px(r.x()), p.x + px(r.x() + r.width()))
+            }
+        };
+        let near = |got: f64, want: f64| assert!((got - want).abs() < 1.0, "{got} != {want}");
+        // The margin is at 20 px, so a stop 67 units on is at 154 px; the
+        // defaults are every 80 px from the margin.
+        let left = at("A\tB\tC\tD", &[(67.0, TabAlign::Left)], false);
+        near(left(2).0, 154.0);
+        near(left(4).0, 180.0);
+        near(left(6).0, 260.0);
+        let two = at("A\tB\tC", &[(67.0, TabAlign::Left), (150.0, TabAlign::Left)], false);
+        near(two(4).0, 320.0);
+        near(at("A\tB", &[(100.0, TabAlign::Right)], false)(2).1, 220.0);
+        let centred = at("A\tB", &[(100.0, TabAlign::Center)], false)(2);
+        near((centred.0 + centred.1) / 2.0, 220.0);
+        // Pango centres the decimal point on its stop (Impress starts it
+        // there, half a point's width further right).
+        let dot = at("A\t12.5", &[(100.0, TabAlign::Decimal)], false)(4);
+        near((dot.0 + dot.1) / 2.0, 220.0);
+        near(at("A\tB", &[(67.0, TabAlign::Left)], true)(2).0, 100.0);
     }
 
     #[test]

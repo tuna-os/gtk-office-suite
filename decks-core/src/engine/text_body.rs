@@ -108,6 +108,50 @@ impl Spacing {
     }
 }
 
+/// How text sits at a tab stop (`a:tab algn`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum TabAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+    Decimal,
+}
+
+impl TabAlign {
+    /// From a DrawingML `algn` value.
+    pub fn from_drawingml(v: &str) -> Option<Self> {
+        Some(match v {
+            "l" => TabAlign::Left,
+            "ctr" => TabAlign::Center,
+            "r" => TabAlign::Right,
+            "dec" => TabAlign::Decimal,
+            _ => return None,
+        })
+    }
+
+    /// As a DrawingML `algn` value.
+    pub fn to_drawingml(self) -> &'static str {
+        match self {
+            TabAlign::Left => "l",
+            TabAlign::Center => "ctr",
+            TabAlign::Right => "r",
+            TabAlign::Decimal => "dec",
+        }
+    }
+}
+
+/// An explicit tab stop (`a:pPr/a:tabLst/a:tab`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct TabStop {
+    /// From the paragraph's `margin_left`, as Impress measures it, in model
+    /// units.
+    pub pos: f64,
+    pub align: TabAlign,
+}
+
 /// One paragraph's layout.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -145,6 +189,14 @@ pub struct ParaStyle {
     /// the file states one; `None` is one inch of the model slide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab_size: Option<f64>,
+    /// The explicit tab stops, in order of position; the default stops
+    /// resume after the last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tab_stops: Vec<TabStop>,
+    /// The file states `tab_stops` but Impress draws none of them, so
+    /// neither does the canvas. They are kept to be saved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tab_stops_ignored: bool,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -183,6 +235,20 @@ impl ParaStyle {
             Some(size) if size > 0.0 => size.max(Self::MIN_TAB),
             _ => Self::DEFAULT_TAB * file.get(),
         }
+    }
+
+    /// The stops a layout of this paragraph sets, in model units from
+    /// `margin_left`: the explicit ones, then the next two default stops,
+    /// whose gap the layout repeats from there on (as Pango does with a tab
+    /// array's last two). Empty where only the default stops apply.
+    pub fn explicit_tab_stops(&self, file: FileTextFactor) -> Vec<TabStop> {
+        let mut stops = if self.tab_stops_ignored { Vec::new() } else { self.tab_stops.clone() };
+        if let Some(last) = stops.last().map(|t| t.pos) {
+            let interval = self.tab_interval_in(file);
+            let next = (last / interval).floor() + 1.0;
+            stops.extend([next, next + 1.0].map(|n| TabStop { pos: n * interval, align: TabAlign::Left }));
+        }
+        stops
     }
 }
 
