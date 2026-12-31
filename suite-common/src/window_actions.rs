@@ -103,10 +103,9 @@ mod tests {
     #[test]
     fn each_window_gets_its_own_actions_back_and_shared_ones_are_left_alone() {
         crate::gtk_test::run(|| {
-            let app = gtk::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
             // Listing an application's actions needs it registered, as the
             // apps are by the time they build a window.
-            app.register(None::<&gio::Cancellable>).expect("register");
+            let app = crate::gtk_test::registered_application();
             let quit = named("quit");
             app.add_action(&quit);
 

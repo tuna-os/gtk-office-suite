@@ -4,11 +4,13 @@ use matrix_sdk::encryption::identities::UserIdentity;
 use ruma::{
     MatrixToUri, OwnedMxcUri, OwnedUserId,
     api::client::profile::{AvatarUrl, DisplayName},
-    profile::StaticProfileField,
 };
 use tracing::{debug, error};
 
-use super::{IdentityVerification, Room, Session};
+use super::{
+    IdentityVerification, Room, Session,
+    bridge_bot_flags::{BridgeBotFlags, IsBridgeBotProfileField},
+};
 use crate::{
     components::{AvatarImage, AvatarUriSource, PillSource},
     prelude::*,
@@ -487,18 +489,39 @@ pub trait UserExt: IsA<User> {
     ///
     /// Unlike `load_profile`, this leaves the display name and avatar alone, so
     /// it is safe for room members, whose name can differ per room.
-    async fn load_bridge_bot_flag(&self) {
+    async fn load_bridge_bot_flag(&self, likely_bot: bool) {
         let user_id = self.user_id().clone();
-        let client = self.session().client();
+        let session = self.session();
+        let client = session.client();
+        let flags = session.bridge_bot_flags();
+
+        let client_clone = client.clone();
         let user_id_clone = user_id.clone();
         let handle =
             spawn_tokio!(
-                async move { client.account().fetch_user_profile_of(&user_id_clone).await }
+                async move { BridgeBotFlags::cached(&client_clone, &user_id_clone).await }
             );
+        let cached = handle.await.expect("task was not aborted");
+
+        if let Some(is_bridge_bot) = cached.and_then(|answer| answer.is_bridge_bot) {
+            self.upcast_ref::<User>()
+                .imp()
+                .set_is_bridge_bot(is_bridge_bot);
+        }
+        if cached.is_some_and(|answer| flags.is_fresh(answer, likely_bot)) {
+            return;
+        }
+
+        let user_id_clone = user_id.clone();
+        let handle =
+            spawn_tokio!(async move { flags.fetch(&client, &user_id_clone, likely_bot).await });
 
         match handle.await.expect("task was not aborted") {
-            Ok(response) => {
-                if let Ok(Some(is_bridge_bot)) = response.get_static::<IsBridgeBotProfileField>() {
+            Ok(is_bridge_bot) => {
+                // A flag that was removed from the profile clears the old answer.
+                if let Some(is_bridge_bot) =
+                    is_bridge_bot.or_else(|| cached.and_then(|a| a.is_bridge_bot).map(|_| false))
+                {
                     self.upcast_ref::<User>()
                         .imp()
                         .set_is_bridge_bot(is_bridge_bot);
@@ -539,12 +562,4 @@ where
     fn instance_init(instance: &mut glib::subclass::InitializingObject<T>) {
         <glib::Object as IsSubclassable<T>>::instance_init(instance);
     }
-}
-
-/// The MSC4133 profile field marking a bridge bot user.
-struct IsBridgeBotProfileField;
-
-impl StaticProfileField for IsBridgeBotProfileField {
-    type Value = bool;
-    const NAME: &'static str = "com.beeper.bridge.is_bridge_bot";
 }
