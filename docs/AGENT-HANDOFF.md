@@ -165,12 +165,11 @@ Use the readiness pages and ledger for the actual bounded claims.
   for any further BetterOffice/Artcraft/reference-app investigation. Do not
   claim reference products were reverse-engineered merely from this handoff.
 
-## Known release blocker
+## Former release blocker
 
-Issue #1549 tracks unchanged `unsafe-libyaml` advisory RUSTSEC-2024-0449 through
-Typst 0.15.1's direct `serde_yaml` dependency. It is an unmaintained dependency
-advisory, not evidence of an observed exploit. A Hayagriva-only migration does
-not remove the direct path. Do not suppress the advisory to make CI green.
+Issue #1549 tracked the unmaintained `unsafe-libyaml` (RUSTSEC-2024-0449) through
+Typst 0.15.1's direct `serde_yaml` dependency. `serde_yaml` is now patched with
+a stand-in for the maintained `yaml_serde` (docs/DEPENDENCIES.md).
 
 ## Specification verification already completed
 

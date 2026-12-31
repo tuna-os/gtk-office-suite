@@ -37,6 +37,10 @@ Local changes, also reflected in `Cargo.toml.orig`:
   `styles` and `locales` repositories checked out beside the crate. See
   docs/DEPENDENCIES.md for how to remove it.
 
+`serde_yaml` is not an unpacked release but our own one-line stand-in, which
+re-exports the maintained `yaml_serde` so typst no longer pulls the
+unmaintained `unsafe-libyaml` (#1549). See docs/DEPENDENCIES.md.
+
 ## How to remove
 
 Upgrade to published Loro/serde_columnar releases carrying these changes, then
