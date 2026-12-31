@@ -106,7 +106,8 @@
     "C": "green"
   },
   "decks/odp-master-prompts": {
-    "A": "green"
+    "A": "green",
+    "B": "green"
   },
   "decks/overlong-word-break": {
     "A": "green",
