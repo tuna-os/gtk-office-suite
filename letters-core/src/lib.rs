@@ -35,6 +35,7 @@ pub mod session;
 pub mod sections;
 pub mod structured;
 pub mod table_text;
+pub mod theme;
 pub mod toc;
 pub mod track;
 pub mod word_count;

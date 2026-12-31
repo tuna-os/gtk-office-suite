@@ -30,6 +30,7 @@ pub const ICONS: &[(&str, &[u8])] = &[
     ("office-row-insert-symbolic", include_bytes!("../icons/office-row-insert-symbolic.svg")),
     ("office-shapes-symbolic", include_bytes!("../icons/office-shapes-symbolic.svg")),
     ("office-table-symbolic", include_bytes!("../icons/office-table-symbolic.svg")),
+    ("office-theme-symbolic", include_bytes!("../icons/office-theme-symbolic.svg")),
 ];
 
 /// Make the suite's icons available by name to every widget on `display`.
