@@ -214,10 +214,8 @@ impl TextStyles {
     pub(crate) fn declare(&self) -> String {
         let mut out = String::new();
         for (i, st) in self.paras.iter().enumerate() {
-            let mut props = String::new();
-            if st.align != ParaAlign::Left {
-                props.push_str(&format!(" fo:text-align=\"{}\"", st.align.to_odf()));
-            }
+            // The left is said too: unsaid, Impress centres a title.
+            let mut props = format!(" fo:text-align=\"{}\"", st.align.to_odf());
             if st.margin_left != 0.0 {
                 props.push_str(&format!(" fo:margin-left=\"{}\"", pt(crate::odp::page_x(st.margin_left))));
             }

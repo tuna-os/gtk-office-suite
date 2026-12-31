@@ -50,6 +50,7 @@ pub(crate) fn context_menu() -> gio::Menu {
     menu.append_section(None, &section(&[
         (&i18n("Edit Note…"), "app.edit-note"),
         (&i18n("Define Name…"), "app.define-name"),
+        (&i18n("Table Style…"), "app.table-style"),
         (&i18n("Conditional Formatting…"), "app.conditional-format"),
         (&i18n("Insert Pivot Table…"), "app.insert-pivot-table"),
         (&i18n("Refresh Pivot Tables"), "app.refresh-pivot-tables"),

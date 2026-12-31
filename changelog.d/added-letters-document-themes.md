@@ -1,0 +1,1 @@
+- Letters: Document Theme restyles the open document in one of eight themes in GNOME's accent colours, previewed as pages, and keeps the look in .docx and .odt files (#3581).

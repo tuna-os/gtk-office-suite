@@ -6,6 +6,8 @@
 
 use crate::sheet::{BorderStyle, CellBorder, SheetModel};
 use crate::style::CellStyle;
+use crate::table_style::{self, TableParts};
+use suite_common_core::themes::SuiteTheme;
 
 use super::core::WorkbookController;
 use super::ops::Op;
@@ -63,6 +65,45 @@ impl WorkbookController {
                 .collect()
         };
         self.apply_ops(description, ops);
+    }
+
+    /// The parts to offer for the table at the selection
+    /// (`table_style::suggested`).
+    pub fn suggested_table_parts(&self) -> TableParts {
+        let state = self.state.borrow();
+        let parts = table_style::suggested(&state.sheet(), |r, c| state.cell_input(r, c));
+        parts
+    }
+
+    /// Put the table at the selection (`table_style::target`) in `theme`'s
+    /// table style, or take its style off with `None`, as one undo step.
+    /// `false` when there is no table there or the sheet refuses it.
+    pub fn apply_table_style(&mut self, theme: Option<&SuiteTheme>, parts: TableParts) -> bool {
+        let target = {
+            let state = self.state.borrow();
+            let sheet = state.sheet();
+            table_style::target(&sheet).map(|range| (sheet.sheet_id, range))
+        };
+        let Some((sheet_id, (r0, c0, r1, c1))) = target else { return false };
+        let cells = || (r0..=r1).flat_map(move |r| (c0..=c1).map(move |c| (r, c)));
+        if !self.authorize_format_cells(sheet_id, cells()) {
+            return false;
+        }
+        let ops: Vec<Op> = {
+            let state = self.state.borrow();
+            let sheet = state.sheet();
+            cells()
+                .flat_map(|(row, col)| {
+                    let (style, border) = (&sheet.styles[row][col], &sheet.borders[row][col]);
+                    let (s, b) = table_style::cell_look(theme, parts, row - r0, r1 - r0 + 1, style, border);
+                    let style = (s != *style).then_some(Op::SetStyle { sheet: sheet_id, row, col, style: s });
+                    let border = (b != *border).then_some(Op::SetBorder { sheet: sheet_id, row, col, border: b });
+                    style.into_iter().chain(border)
+                })
+                .collect()
+        };
+        self.apply_ops("Table Style", ops);
+        true
     }
 
     /// Draw (or clear) borders on the selection in `style` and `color`.
