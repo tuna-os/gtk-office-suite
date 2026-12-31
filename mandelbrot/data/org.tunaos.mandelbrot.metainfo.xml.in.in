@@ -94,7 +94,6 @@
           <li>The sidebar and bridged direct chats do less work, which helps accounts with many rooms.</li>
           <li>Chats with network bots are grouped under Bridges.</li>
           <li>Unread counts appear on servers that do not send them.</li>
-          <li>Calls accept only encrypted call keys and keep every key a long call rotates through.</li>
           <li>Built with Matrix Rust SDK 0.21.</li>
         </ul>
       </description>
