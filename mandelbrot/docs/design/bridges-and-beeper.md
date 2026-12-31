@@ -352,7 +352,7 @@ assuming they still reproduce unchanged.
 |---|---|---|
 | Sign in with Beeper | Works: email code, then `org.matrix.login.jwt` on `matrix.beeper.com`. | Restarting an expired login request is fixed in #2825. |
 | Sliding sync and fallback | The first reading was wrong. Anonymous `/versions` advertises `org.matrix.simplified_msc3575`, `com.beeper.msc4169` and `com.beeper.msc4446`; a signed-in `supported_versions()` does not advertise MSC4186, so classic `/sync` is the right mode, and Beeper's own SDKs use it. | #2855: what `com.beeper.streaming` and `beeper_previews` do, and whether matrix-sdk can send them. |
-| Encryption, key backup and recovery | Recovery and key backup restore work. | #2854: some downloaded backup keys fail to deserialize, leaving their messages undecryptable. |
+| Encryption, key backup and recovery | Recovery and key backup restore work. | #2854: some downloaded backup keys fail to deserialize, leaving their messages undecryptable. See the decision below. |
 | Key requests and UTDs | No explicit live result in the first pass. The app has the SDK UTD hook and a reason per cause (#1968), but that is not proof of Beeper behaviour. | Still to check on a live account: automatic key requests, late decryption, and what the user sees while a key is missing. |
 | Authenticated media | Not exercised, so no live verdict. The SDK media path chooses authenticated media when the server supports it, but that was not checked against Beeper. | Still to check on a live account: images, files, thumbnails and encrypted attachments in bridged rooms. |
 | Read receipts and typing | Not exercised, so no live verdict. | Still to check on a live account, in both directions and on bridged rooms. |
@@ -364,6 +364,18 @@ assuming they still reproduce unchanged.
 | Bridge list with classic sync | The list arrived too late on classic sync. | Fixed in #2618. |
 | Startup rate limiting | The first pass found 18 × 429 and 9 failed timeline loads from background timeline preloads. | Fixed in 0267562d: one background preload at a time. Measured on the same account: 0 rate-limit errors and 0 failed loads over the first two minutes. |
 | Fully-read marker | `com.beeper.msc4446` suggests Beeper lets the fully-read marker move backward. Mandelbrot's current room-level unread flag is a different thing. | #2856: investigate "mark unread from here". |
+
+**Backed-up room keys that do not import (#2854).** The first pass did not
+capture the whole error or the failing entry, and it ran on matrix-sdk 0.19,
+so the affected field is not confirmed. One candidate is
+`forwarding_curve25519_key_chain: null`: matrix-sdk 0.21 accepts a missing or
+empty chain but rejects `null`, and skips the whole key. Decision: no
+workaround in Mandelbrot. The SDK decrypts and deserializes backup entries
+itself, so a workaround would mean patching the SDK or replacing its backup
+download, which is too much for an unconfirmed cause. The synthetic entries
+in `src/utils/matrix/backed_up_room_key.rs` pin what the SDK accepts. Still
+open: capture the full error on a live account with a current build, then
+report or confirm the fault upstream.
 
 A public, unauthenticated re-check of `/_matrix/client/versions` on
 2026-12-10 still showed `org.matrix.simplified_msc3575`,
