@@ -47,6 +47,10 @@ GUI_TEST_READY_TICKS="$(( GUI_TEST_READY_SECONDS * 10 ))"
 GUI_TEST_XVFB_SECONDS="${GUI_TEST_XVFB_SECONDS:-60}"
 GUI_TEST_XVFB_TICKS="$(( GUI_TEST_XVFB_SECONDS * 10 ))"
 
+# With GTK_THEME set, to any value, libadwaita leaves out its own stylesheet
+# and every row, group and card loses its padding and type sizes. Nobody
+# sees the apps that way, so the journeys and their screenshots must not.
+unset GTK_THEME
 export GDK_BACKEND=x11
 export GTK_A11Y=atspi
 # dogtail's a11y check accepts this env var (GTK4 itself ignores GTK_MODULES).
