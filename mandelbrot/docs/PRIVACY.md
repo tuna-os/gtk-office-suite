@@ -104,6 +104,11 @@ a `tokens` file holding the session's access tokens. Both live in the session's 
 for the Flatpak, `~/.var/app/org.tunaos.mandelbrot/data/fractal/<session>/`. Your account password
 is used to log in and is not stored.
 
+Messages this device receives are also indexed for search. The index holds decrypted text, so it is
+kept in memory only: Mandelbrot does not write it to disk, and it is gone when the app quits.
+Searching the messages of a room reads this index and does not send your search text to your
+homeserver.
+
 The secret storage is only as strong as what unlocks it. As the [README](../README.md#security-best-practices)
 says: use a strong password for your keyring or user session, and lock your screen when you step
 away.
@@ -177,7 +182,7 @@ messages and rotated when someone leaves. Details and limits are in
 | `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc` | Displaying windows; X11 only when no Wayland session is available. |
 | `--socket=pulseaudio` | Playing audio and recording voice messages and call audio. This socket also gives microphone access without a portal prompt. |
 | `--device=dri` | GPU-accelerated rendering. |
-| `--talk-name=org.tunaos.lifafa` | Exists so that **Send by Mail** in a message's menu shows only while Lifafa is installed. Mandelbrot reads the session bus name lists (`ListNames`, `ListActivatableNames`) once per run; nothing is called on Lifafa and no data is sent to it. The draft opens through the Email portal, and you send it from the mail app. |
+| `--talk-name=org.tunaos.lifafa` | Exists so that **Send by Mail** in a message's menu and **Schedule Meeting** in a room's menu show only while Lifafa is installed, and so that **Schedule Meeting** can open its event editor. Mandelbrot reads the session bus name lists (`ListNames`, `ListActivatableNames`) once per run. **Send by Mail** calls nothing on Lifafa: the draft opens through the Email portal, and you send it from the mail app. **Schedule Meeting** calls Lifafa's `new-event` action with the room's name and link, and the display names of the joined members only if you turn on **Include member names**, which is off each time. Nothing is saved or sent until you do it in Lifafa. |
 
 It does not get home-directory or device access beyond that, nor access to your
 [contacts](#contacts). The camera, location, files, secrets,

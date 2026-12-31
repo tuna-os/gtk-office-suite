@@ -46,7 +46,7 @@ finish-args:
   - --talk-name=com.canonical.Unity                # notice Dash/Ubuntu Dock coming back, to resend the badge (#353); Flatpak has no --see-name
   - --talk-name=org.gnome.Nautilus                 # "Restart Files" after installing the Files extension (#188)
   - --talk-name=org.gnome.NautilusPreviewer        # preview attachments in the GNOME file previewer, Sushi (#625)
-  - --talk-name=org.tunaos.mandelbrot              # Join Meeting on a Matrix room link shows its call screen (#3283)
+  - --talk-name=org.tunaos.mandelbrot              # Join Meeting (#3283) and Message on a contact with a Matrix ID (#3287)
   - --talk-name=com.microsoft.identity.broker1      # Microsoft sign-in on a managed device, Conditional Access (#329)
   # Deliberately NOT --talk-name=org.freedesktop.Flatpak: that permits
   # `flatpak-spawn --host`, i.e. arbitrary command execution outside the
@@ -211,11 +211,14 @@ modules:
   # native/proton-unofficial-sdk submodule), installed under the name the
   # app looks for, hylki-proton. The build has no network, so its modules
   # are the ones the SDK commits in vendor/.
+  # It brings its own Go: the golang SDK extension follows Flathub's
+  # schedule, which left net/http advisories unfixed and was older than the
+  # SDK's go.mod asks for (#3027).
   - name: hylki-proton
     buildsystem: simple
     subdir: native/proton-unofficial-sdk
     build-options:
-      append-path: /usr/lib/sdk/golang/bin
+      prepend-path: /run/build/hylki-proton/go-toolchain/bin
       env:
         GOFLAGS: -mod=vendor
         GOPROXY: 'off'
@@ -237,6 +240,16 @@ modules:
       - type: dir
         path: native/proton-unofficial-sdk
         dest: native/proton-unofficial-sdk
+      - type: archive
+        only-arches: [x86_64]
+        url: https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+        sha256: 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+        dest: go-toolchain
+      - type: archive
+        only-arches: [aarch64]
+        url: https://go.dev/dl/go1.27.5.linux-arm64.tar.gz
+        sha256: 6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+        dest: go-toolchain
   - name: hylki
     buildsystem: simple
     # Leave the binary as cargo built it, symbol table included, so a crash

@@ -1,8 +1,9 @@
-//! Whether Lifafa, the mail app of the suite, is installed.
+//! Lifafa, the mail app of the suite: whether it is installed, and the calls
+//! to it.
 //!
-//! Whether it is does not change while Mandelbrot runs, so the session bus is
-//! asked once. Every caller, however many rows of a timeline ask at the same
-//! time, shares that one answer.
+//! Whether it is installed does not change while Mandelbrot runs, so the
+//! session bus is asked once. Every caller, however many rows of a timeline ask
+//! at the same time, shares that one answer.
 
 use std::{
     cell::{Cell, RefCell},
@@ -14,7 +15,7 @@ use futures_util::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use gtk::gio;
+use gtk::{gio, glib, prelude::*};
 
 use crate::hand_off;
 
@@ -110,6 +111,58 @@ async fn ask_the_bus() -> bool {
         }
     }
     hand_off::lifafa_listed(&names)
+}
+
+/// Show Lifafa's event editor filled in from `uri`, a `lifafa:new-event` URI,
+/// starting Lifafa if it is not running. Nothing is saved or sent by this.
+///
+/// `widget` provides the token that lets Lifafa's window take focus.
+pub(crate) async fn new_event(
+    uri: &str,
+    widget: &impl IsA<gtk::Widget>,
+) -> Result<(), glib::Error> {
+    let token = widget
+        .display()
+        .app_launch_context()
+        .startup_notify_id(None::<&gio::AppInfo>, &[]);
+    let platform = glib::VariantDict::new(None);
+    if let Some(token) = token {
+        platform.insert("activation-token", token.as_str());
+        platform.insert("desktop-startup-id", token.as_str());
+    }
+    // `(sava{sv})`: the action, its parameter and the platform data.
+    let args = glib::Variant::tuple_from_iter([
+        "new-event".to_variant(),
+        glib::Variant::array_from_iter::<glib::Variant>([uri.to_variant().to_variant()]),
+        platform.end(),
+    ]);
+
+    let result = gio::bus_get_future(gio::BusType::Session)
+        .await?
+        .call_future(
+            Some(hand_off::LIFAFA),
+            "/org/tunaos/lifafa",
+            "org.freedesktop.Application",
+            "ActivateAction",
+            Some(&args),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+        )
+        .await;
+    match result {
+        Ok(_) => Ok(()),
+        // A Lifafa that is slow to answer still opens the editor.
+        Err(error)
+            if error.matches(gio::IOErrorEnum::TimedOut)
+                || error.matches(gio::DBusError::NoReply)
+                || error.matches(gio::DBusError::Timeout)
+                || error.matches(gio::DBusError::TimedOut) =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]

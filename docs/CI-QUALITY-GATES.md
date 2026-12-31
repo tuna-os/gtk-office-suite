@@ -71,8 +71,43 @@ For the cost report, job numbers are scaled from a sample, and the report
 prints its size. Pipelines-as-Code checks are not Actions runs and are not in
 it. Issue #3116 stays open until the two-week after measurement is recorded.
 
+`-f report=job-durations` prints one row per workflow job (matrix legs apart):
+median, p95 and max run minutes of the jobs that succeeded or failed, 1.5x p95
+rounded up to 5 minutes (at least 10), and how many were cancelled or timed
+out. Use it to set `timeout-minutes` (#3199). It reads a sample of runs, and a
+row with fewer than 10 measured jobs is provisional.
+
 The next candidate is skipping a scheduled run whose commit already has a full
 green run. It is not built; decide it on those numbers.
+
+### Actions cache policy (#3117)
+
+The repository stays within the free 10 GB Actions cache; a paid increase is
+not planned. A job should save only what a later run can restore:
+
+- No cache keyed by commit SHA. The Flatpak builds keyed that way run with
+  `cache: false`; `tests/test_workflow_gha_cache.py` rejects a new one.
+- Save from `main` only (`save-if` for `Swatinem/rust-cache`, a conditional
+  `cache-to` for buildx). A pull request still restores main's caches.
+- Exception: `collab-letters-gui.yml` also saves from `collab/**`, on purpose.
+  `feature-verification.yml` runs only on pull requests, so it never saves; it
+  restores the `shared-key` that other GUI container jobs save on `main`. Its
+  effect is still to be measured.
+
+Baseline, from the issue: **9.8 GB in 296 caches** (Actions API, 2026-12-18).
+For the after measurement, wait until the change has been on `main` for at
+least a week, so that older entries have been evicted (GitHub drops an entry
+not accessed for seven days), then run:
+
+```bash
+gh workflow run ci-metrics.yml -f report=cache -f since=YYYY-MM-DD -f until=YYYY-MM-DD
+```
+
+The report is a snapshot: the two dates are required by the workflow form but
+ignored. It gives total size and count, both by ref kind and by key family, and
+the entries not accessed since they were created. That last number is not a hit
+rate. **Hit rate and wall time are still to be measured**, and #3117 stays open
+for them.
 
 ---
 

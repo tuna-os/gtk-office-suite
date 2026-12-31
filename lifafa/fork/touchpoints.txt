@@ -79,10 +79,20 @@
 # lists text/calendar. src/calendar/ical.rs: is_calendar_file claims a file by
 # its first line and size (at most 8 MiB), not by its suffix, so a broken or
 # huge .ics stays an ordinary file. Provider-neutral: upstream could take both.
+# Message on a contact with a Matrix ID (#3287): ContactDetails::matrix_ids
+# (details.rs, pinned by parsed.txt and vcard_tests.rs), and the detail
+# view's Chat group (detail.rs) calling into fork-only desktop/mandelbrot.rs.
 # External pre-filled new-event requests (#3284): single_instance.rs accepts
 # `lifafa:` URIs and `--new-event` flags, and calendar_page opens the editor
 # pre-filled via desktop/new_event.rs (fork-only). Provider-neutral: upstream
 # could take the entry point.
+# The in-app updater (#3387). desktop/updates.rs: Install::detect passes its
+# answer through fork-only updates/lifafa.rs, so that only the Flatpak is
+# offered updates and never a build from Hylki's servers; its HTTP goes
+# through crate::http. app/updates.rs, app/updates/alert.rs and
+# desktop/updates/flatpak.rs: #[expect(deprecated)] where upstream has
+# #[allow], for the ratchet. desktop/updates/appimage.rs: sha1 0.11's hasher
+# is no io::Write.
 .github/workflows/build-appimage.yml
 .github/workflows/build-arm64.yml
 Cargo.lock
@@ -134,6 +144,8 @@ src/app/tray.rs
 src/app/tray/indicator.rs
 src/app/undo.rs
 src/app/unsubscribe.rs
+src/app/updates.rs
+src/app/updates/alert.rs
 src/app/uri_queue.rs
 src/app/window.rs
 src/app/workers.rs
@@ -166,6 +178,7 @@ src/contacts/contact_sources.rs
 src/contacts/directory.rs
 src/contacts/directory/eds_source.rs
 src/contacts/directory/tests.rs
+src/contacts/details.rs
 src/contacts/edit.rs
 src/contacts/eds_write.rs
 src/contacts/graph_directory.rs
@@ -173,6 +186,8 @@ src/contacts/group_tests.rs
 src/contacts/import.rs
 src/contacts/import_tests.rs
 src/contacts/read.rs
+src/contacts/testdata/parsed.txt
+src/contacts/vcard_tests.rs
 src/desktop.rs
 src/desktop/background.rs
 src/desktop/brand.rs
@@ -185,6 +200,9 @@ src/desktop/power.rs
 src/desktop/session.rs
 src/desktop/single_instance.rs
 src/desktop/sound.rs
+src/desktop/updates.rs
+src/desktop/updates/appimage.rs
+src/desktop/updates/flatpak.rs
 src/mail.rs
 src/mail/flowed.rs
 src/mail/markdown/dom.rs
@@ -293,6 +311,7 @@ src/ui/contact_sources/pages.rs
 src/ui/contact_tree.rs
 src/ui/contacts_browser.rs
 src/ui/contacts_page.rs
+src/ui/contacts_page/detail.rs
 src/ui/contacts_page/list.rs
 src/ui/contacts_page/menus.rs
 src/ui/contacts_page/move_dialog.rs

@@ -262,6 +262,7 @@ impl AppModel {
             | AppMsg::RunContactImport(..)
             | AppMsg::ContactsImported(..)) => self.on_contacts(msg, sender),
             msg @ AppMsg::OpenAbout => self.on_about(msg, sender),
+            AppMsg::Updates(msg) => self.on_updates(msg, sender),
             msg @ (AppMsg::AllowSender(..)
             | AppMsg::AddSender(..)
             | AppMsg::RemoveSender(..)
@@ -440,6 +441,12 @@ impl AppModel {
             msg @ (AppMsg::ReaderTagMenu | AppMsg::CardMenu { .. }) => {
                 self.on_card_menu(msg, sender)
             }
+            AppMsg::QuoteSelection {
+                quote_in,
+                message,
+                html,
+                window,
+            } => self.on_quote_selection(quote_in, *message, &html, window, &sender),
             msg @ AppMsg::ImportSettingsFrom(..) => self.on_prefs_data(msg),
             msg @ (AppMsg::SetFolders { .. }
             | AppMsg::SetHierarchy { .. }

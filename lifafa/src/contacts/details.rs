@@ -127,6 +127,7 @@ pub(crate) struct ContactDetails {
     /// `birthday` is it in words.
     pub(crate) birthday_raw: String,
     pub(crate) urls: Vec<String>,
+    pub(crate) matrix_ids: Vec<String>,
     pub(crate) photo: Option<Vec<u8>>,
     /// [`photo_key`] of `photo`, set by [`read_contact_details`]; 0 when
     /// there is none or it was not worked out.
@@ -521,6 +522,9 @@ pub(crate) fn parse_vcard_fields(vcard: &str) -> Option<ContactDetails> {
     if c.group.is_some() {
         return finish_group(c, show_addresses, email_lines);
     }
+    if let Some(matrix) = suite_common_core::people::matrix_from_vcard(vcard) {
+        c.matrix_ids = matrix.user_ids;
+    }
     // A card with no name goes by what else it has, as an address book
     // lists it; one with nothing to go by is skipped.
     if c.name.trim().is_empty() {
@@ -627,6 +631,7 @@ fn fallback_name(c: &ContactDetails) -> Option<String> {
         .or_else(|| (!c.nickname.is_empty()).then(|| c.nickname.clone()))
         .or_else(|| (!c.org.is_empty()).then(|| c.org.clone()))
         .or_else(|| c.phones.first().map(|p| p.value.clone()))
+        .or_else(|| c.matrix_ids.first().cloned())
 }
 
 /// The (name, address) of one member of an Evolution list. The value is a

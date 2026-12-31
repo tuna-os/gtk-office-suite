@@ -8,6 +8,7 @@ use ruma::html::{
 };
 use tracing::debug;
 
+use super::CUSTOM_EMOJI_ATTRIBUTE;
 use crate::{
     components::Pill,
     prelude::*,
@@ -221,6 +222,12 @@ impl<'a> InlineHtmlBuilder<'a> {
                     self.inner.push('\n');
                 }
             }
+            // Other images are filtered out before getting here.
+            MatrixElement::Img(_) => {
+                if let Some(text) = custom_emoji_text(node) {
+                    self.inner.push_str(&text.escape_markup());
+                }
+            }
             MatrixElement::Span(span) => {
                 self.append_span(&span, node.children(), should_linkify);
             }
@@ -265,7 +272,10 @@ impl<'a> InlineHtmlBuilder<'a> {
     /// Append the given inline nodes, converted to Pango markup.
     fn append_nodes(&mut self, nodes: impl IntoIterator<Item = NodeRef>, should_linkify: bool) {
         let mut is_first_child = true;
-        let mut nodes_iter = nodes.into_iter().peekable();
+        let mut nodes_iter = nodes
+            .into_iter()
+            .filter(|node| !is_ignored_image(node))
+            .peekable();
 
         while let Some(node) = nodes_iter.next() {
             let child_context = NodeContext {
@@ -378,6 +388,8 @@ impl<'a> InlineHtmlBuilder<'a> {
                         }
 
                         self.inner.push('\n');
+                    } else if let Some(text) = custom_emoji_text(&node) {
+                        self.inner.push_str(&text);
                     } else {
                         self.append_nodes_text(node.children());
                     }
@@ -391,6 +403,35 @@ impl<'a> InlineHtmlBuilder<'a> {
             }
         }
     }
+}
+
+/// The text that stands for the given node, if it is a custom emoji: its
+/// `alt`, or else its `title`.
+fn custom_emoji_text(node: &NodeRef) -> Option<String> {
+    let element = node.as_element()?;
+    if element.name.local.as_ref() != "img" {
+        return None;
+    }
+
+    let attrs = element.attrs.borrow();
+    let attr = |name: &str| {
+        attrs
+            .iter()
+            .find(|attr| attr.name.local.as_ref() == name)
+            .map(|attr| attr.value.to_string())
+    };
+    attr(CUSTOM_EMOJI_ATTRIBUTE)?;
+
+    attr("alt")
+        .filter(|alt| !alt.is_empty())
+        .or_else(|| attr("title"))
+}
+
+/// Whether the given node is an image that is not shown at all.
+pub(super) fn is_ignored_image(node: &NodeRef) -> bool {
+    node.as_element()
+        .is_some_and(|element| element.name.local.as_ref() == "img")
+        && custom_emoji_text(node).is_none()
 }
 
 /// The mentions mode of the [`InlineHtmlBuilder`].

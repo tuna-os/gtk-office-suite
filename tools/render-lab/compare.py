@@ -35,7 +35,7 @@ Reported in summary.json (`print_agreement`, `print_disagreements`); it
 does not change verdicts.
 
 Usage:
-    compare.py <fixtures-dir> <out-dir> [--baseline scorecard.json]
+    compare.py <fixtures-dir> <out-dir> [--baseline scorecard.json] [--reuse-scores]
 
 With --baseline, exits 1 if any fixture's verdict got worse (the ratchet).
 """
@@ -56,6 +56,7 @@ from PIL import Image, ImageOps
 # Sibling modules: this file is also loaded by path (tests, export_compare).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import score_cache
 from capture import PAGED_DUMP
 from compare_ocr import (  # noqa: F401  (re-exported: tests and export_compare use compare.<name>)
     LOST_LINE_MIN_WORDS,
@@ -1082,9 +1083,24 @@ def compare_fixture(out, fx):
     key = f"{fx['app']}/{fx['feature']}"
     d = os.path.join(out, fx["app"], fx["feature"])
     cache = {}  # keyed by reference page, all of them under `d`
+    score_cache.drop(d, SCORE_FILE)
     with timed(out, key, "compare"):
         scores = {t: score_fixture(fx["app"], d, t, cache, fx["feature"]) for t in TIERS}
-        return scores, tier_agreement(d), print_agreement(d)
+        agree, pdf = tier_agreement(d), print_agreement(d)
+    score_cache.save(d, SCORE_FILE, {"scores": scores, "agreement": agree, "print": pdf})
+    return scores, agree, pdf
+
+
+SCORE_FILE = "score-compare.json"
+
+
+def saved_comparison(out, fx):
+    """compare_fixture's result as an earlier run saved it, or None."""
+    d = os.path.join(out, fx["app"], fx["feature"])
+    record = score_cache.load(d, SCORE_FILE, ("scores", "agreement", "print"))
+    if record is None or not isinstance(record["scores"], dict) or set(record["scores"]) != set(TIERS):
+        return None
+    return record["scores"], record["agreement"], record["print"]
 
 
 def uncaptured(out, manifest):
@@ -1112,13 +1128,24 @@ def main():
     # the ratchet passes over an unbaselined fixture none of them captured.
     ap.add_argument("--require-captures", action="store_true",
                     help="fail on a listed fixture that has no capture")
+    ap.add_argument("--reuse-scores", action="store_true",
+                    help="take a fixture's scores and diff images as a lab shard saved them")
     args = ap.parse_args()
 
     manifest = json.load(open(os.path.join(args.fixtures, "manifest.json")))
     if args.app:
         manifest = [fx for fx in manifest if fx["app"] in args.app]
     results, agreement, printed = {}, {}, {}
-    scored = ordered_map(functools.partial(compare_fixture, args.out), manifest)
+    saved = [saved_comparison(args.out, fx) if args.reuse_scores else None for fx in manifest]
+    fresh = ordered_map(functools.partial(compare_fixture, args.out),
+                        [fx for fx, s in zip(manifest, saved) if s is None])
+    scored = (next(fresh) if s is None else s for s in saved)
+    reused = {os.path.join(args.out, fx["app"], fx["feature"]) for fx, s in zip(manifest, saved) if s is not None}
+
+    def overlay(app, lo_path, ours_path, dest):
+        if os.path.dirname(dest) not in reused or not os.path.exists(dest):
+            diff_overlay(app, lo_path, ours_path, dest)
+
     for fx, (scores, agree, pdf) in zip(manifest, scored):
         key = f"{fx['app']}/{fx['feature']}"
         results[key], agreement[key], printed[key] = scores, agree, pdf
@@ -1133,7 +1160,7 @@ def main():
             if detail:
                 print(f"    {t} {detail}")
 
-    totals = write_report(args.out, manifest, results, agreement, diff_overlay)
+    totals = write_report(args.out, manifest, results, agreement, overlay)
     # Nothing captured at all is a broken pipeline, not a clean result: the
     # ratchet skips fixtures with no verdict, so an empty run would pass.
     if manifest and not any(results[k].get(t) for k in results for t in TIERS):

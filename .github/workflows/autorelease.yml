@@ -89,6 +89,9 @@ jobs:
   oracle:
     needs: plan
     if: needs.plan.outputs.release == 'true'
+    permissions:
+      contents: read
+      actions: read   # the called workflow's schedule-gate asks for it
     uses: $/.github/workflows/nightly.yml
     with:
       oracle-only: true

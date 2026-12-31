@@ -71,8 +71,7 @@ jobs:
       matrix:
         arch: [x86_64, aarch64]
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    # mandelbrot.yml's x86_64 build takes up to an hour; aarch64 has no
-    # measured run: provisional (#3199).
+    # Kept: p95 37.4 min (x86_64, slowest leg), 1 measured job, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 120
     container:
       # The image mandelbrot.yml builds it in (GNOME 51).

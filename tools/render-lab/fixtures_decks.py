@@ -1188,6 +1188,35 @@ def decks(img):
         add_par(tf, n, text, 18, True)
     save(p, "autofit-over-columns", "A body shrunk to fit at 55% with lines 20% closer ends above a two-column bullet list; the body's last line and the list do not overlap and every line is readable")
 
+    # Blank paragraphs as on slide 4 of the inclusion committee deck
+    # (#3010): their unsized end marks inherit the master's size (32 pt in
+    # this template), and the shrunk box rounds them to whole points as it
+    # does its runs. Impress 24.2 draws 20 pt with lines 10% closer;
+    # measuring the end marks unrounded, Decks took 19 pt at full spacing.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[1])
+    title = s.shapes.title._element
+    title.getparent().remove(title)
+    box = s.placeholders[1]
+    box.left, box.top, box.width, box.height = Pt(60), Pt(60), Pt(820), Pt(200)
+    body = box.text_frame._txBody.bodyPr
+    for child in list(body):
+        body.remove(child)
+    etree.SubElement(body, qn("a:normAutofit"))
+    for n, text in enumerate(("Alpha line of text", "", "Bravo line of text", "", "Charlie line of text", "", "Delta line of text")):
+        para = box.text_frame.paragraphs[0] if n == 0 else box.text_frame.add_paragraph()
+        ppr = para._p.get_or_add_pPr()
+        ppr.set("marL", "0")
+        ppr.set("indent", "0")
+        etree.SubElement(etree.SubElement(ppr, qn("a:spcBef")), qn("a:spcPts")).set("val", "600")
+        etree.SubElement(ppr, qn("a:buNone"))
+        if text:
+            r = para.add_run()
+            r.text, r.font.name = text, "Arial"
+        else:
+            etree.SubElement(para._p, qn("a:endParaRPr")).set("lang", "en-US")
+    save(p, "autofit-blank-lines", "Four lines with a blank line between each, shrunk to 20pt with lines 10% closer; each line sits where LibreOffice draws it")
+
     # Slide 5 of the real deck in #1406: a 26 pt bold lead and 22 pt bold
     # sub-heads over 22 pt paragraphs, 6 pt before and after each, shrunk by
     # a stored 92.5% with lines 20% closer. Impress 24.2 settles on 19/16 pt

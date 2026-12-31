@@ -43,26 +43,6 @@ ignore = [
     { id = "RUSTSEC-2026-0367", reason = "zip 8.6.0 SUID/SGID bits kept by extract(); never called here or by calamine/rust_xlsxwriter; patched only in zip 9 (#1537); review by 2027-01-01" },
     { id = "RUSTSEC-2026-0368", reason = "zip 8.6.0 extract() symlink targets outside the destination; never called here or by calamine/rust_xlsxwriter; patched only in zip 9 (#1537); review by 2027-01-01" },
     { id = "RUSTSEC-2026-0369", reason = "zip 8.6.0 extract() permissions through symlinks; never called here or by calamine/rust_xlsxwriter; patched only in zip 9 (#1537); review by 2027-01-01" },
-    # collab/Cargo.lock, the collabd sidecar's own lock (RFC-0005 option B; the product's
-    # lock is unaffected: `tests/test_collab_defaults.py`). `collab-apps.yml` runs this
-    # gate on it, and on collab/headless/Cargo.lock, the two-instance test's own (#1997). These are matched only when that lock is read; the product's `advisories`
-    # job does not see the crates and does not need them.
-    { id = "RUSTSEC-2026-0319", reason = "anymap2 unmaintained, no patched release; via matrix-sdk 0.19.1 (collab/Cargo.lock only; the Matrix binding is wired in a later pull request) — resolve with the Matrix binding (#1043); review by 2027-01-01" },
-    # libsqlite3-sys via rusqlite via matrix-sdk 0.19.1 (collab/Cargo.lock
-    # only): C SQLite CVE-2026-119375, published 2026-11-09. The patched
-    # 0.39 line is unreachable — rusqlite 0.40 requires ^0.38, so migration
-    # is upstream's call (matrix-sdk). The `sqlite` feature
-    # (matrix-sdk/sqlite with bundled-sqlite) is off in every build, test
-    # and shipped artifact, so the vulnerable C never compiles; this gate
-    # runs --all-features, which is the only reason it sees it. Re-check
-    # on matrix-sdk movement (#1043).
-    # Lifafa (lifafa/Cargo.lock) does bundle SQLite (rusqlite 0.32, `bundled`)
-    # for its mail cache, so this one does reach a shipped binary there. The
-    # flaw needs a crafted database and -wal pair that a less trusted party
-    # wrote; Lifafa opens only the cache it writes in its own data directory.
-    # The fix is rusqlite 0.41 (libsqlite3-sys 0.39), a manifest change for
-    # Lifafa tracked from #1986.
-    { id = "RUSTSEC-2026-0459", reason = "libsqlite3-sys C SQLite CVE via rusqlite/matrix-sdk 0.19.1 (collab/Cargo.lock: 0.39 unreachable behind the pin, migration is upstream's call (#1043); sqlite feature off in all builds so the C never compiles); lifafa/Cargo.lock no longer needs it since Lifafa moved to rusqlite 0.41 (#1986); review by 2027-01-01" },
     # lifafa/Cargo.lock, the email client's own lock (#1957; it kept a lock of its
     # own, having come in on gtk4 0.9). `lifafa.yml` runs this gate on it. Matched only when that lock is
     # read; neither the product's nor collab's lock holds these crates.

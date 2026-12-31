@@ -20,6 +20,7 @@ mod call;
 mod global_account_data;
 mod ignored_users;
 mod lifecycle;
+mod live_location;
 mod notifications;
 #[cfg(test)]
 mod offline_start_tests;
@@ -53,6 +54,7 @@ pub(crate) use self::{
     call::*,
     global_account_data::*,
     ignored_users::*,
+    live_location::*,
     notifications::*,
     presence::{LastActive, Presence},
     recovery_screen::*,
@@ -194,6 +196,9 @@ mod imp {
         /// The native calls API for this session.
         #[property(get)]
         call_manager: CallManager,
+        /// The live locations that we share.
+        #[property(get)]
+        live_location: LiveLocationManager,
         /// The ignored users API for this session.
         #[property(get)]
         ignored_users: IgnoredUsers,
@@ -266,6 +271,7 @@ mod imp {
                 handle.abort();
             }
 
+            self.live_location.clear();
             self.stop_presence_renewal();
             self.stop_sliding_sync();
         }
@@ -384,6 +390,7 @@ mod imp {
                 // The session list drops this session now, so the application
                 // does not reach its calls anymore when it shuts down.
                 self.call_manager.close_inhibitor();
+                self.live_location.clear();
             }
 
             self.state.set(state);
@@ -521,6 +528,9 @@ impl Session {
             self.session_id(),
         )
         .await;
+
+        // While the access token is still valid.
+        self.live_location().stop_all().await;
 
         let client = self.client();
         let handle = spawn_tokio!(async move { client.logout().await });

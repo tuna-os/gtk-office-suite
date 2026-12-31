@@ -33,6 +33,7 @@ jobs:
   bench:
     name: Against Office (${{ matrix.format }})
     runs-on: ubuntu-24.04
+    # Kept: p95 21.7 min, 1 measured job per leg, 2026-12-01..30, run 52734082845; too few to lower (#3199).
     timeout-minutes: 180
     strategy:
       fail-fast: false

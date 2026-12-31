@@ -7,6 +7,20 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Security: Proton mail that should be encrypted is no longer sent in
+  cleartext** (#3027). This happened when a contact card pinned the
+  recipient's key and said not to encrypt to untrusted keys, and Proton
+  offered that same key. The mail is now encrypted and signed. If the card
+  asks for encryption and Proton offers only other keys, the send is refused.
+  The Proton helper also builds with Go 1.27.5, now the oldest it accepts,
+  which fixes three `net/http` advisories.
+
+- **Changed: update alerts are for the Flatpak only** (#3387). Upstream's new
+  updater also looks for AppImage, RPM and DEB builds on Hylki's own servers.
+  Lifafa has no such builds, so there it offers nothing; an update from them
+  would replace Lifafa with Hylki. The Flatpak asks the Flatpak portal, which
+  watches the remote Lifafa was installed from.
+
 - **Added: use a Tuta account from GNOME Online Accounts** (#3428). When GNOME
   Online Accounts exports `org.gnome.OnlineAccounts.TunaTuta`, Lifafa offers
   the account for import and forwards its mail operations through `goa-daemon`

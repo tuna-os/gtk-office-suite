@@ -281,6 +281,9 @@ pub enum Pitch {
     /// tables stood 21 px apart in Impress (1.12 of its 18.7 px size)
     /// where 1.2 put them 22.4 apart, and the tables ran off the slide.
     Font,
+    /// How tall a table row grows: `Font`, each line a `cell_line`. Lines
+    /// are drawn at `Font`'s pitch.
+    Row,
 }
 
 /// A font's vertical metrics from its OS/2 table, as fractions of the
@@ -350,6 +353,26 @@ fn font_line(layout: &pango::Layout, size_px: f64) -> Option<(f64, f64)> {
     let m = layout.context().metrics(Some(&d), None);
     let k = size_px / 1000.0 / pango::SCALE as f64;
     Some(((m.ascent() + m.descent()) as f64 * k, m.ascent() as f64 * k))
+}
+
+/// A single line's height and baseline depth under `pitch`, `or` where the
+/// font cannot be measured. `pixel` is a 96 DPI pixel of the file's page.
+fn single_line(pitch: Pitch, layout: &pango::Layout, size_px: f64, pixel: f64, or: (f64, f64)) -> (f64, f64) {
+    if pitch == Pitch::Slide {
+        return (SINGLE_LINE * size_px, size_px);
+    }
+    let (height, ascent) = font_line(layout, size_px).unwrap_or(or);
+    (if pitch == Pitch::Row { cell_line(height, pixel) } else { height }, ascent)
+}
+
+/// A table row's line for a font whose own line is `height`, where `pixel`
+/// is a 96 DPI pixel of the file's page: the next whole pixel when that is
+/// at most half a pixel more, else `height`. LibreOffice 24.2 sets 14 pt
+/// Arial 21 px apart (the font's 20.86) and 28 pt Carlito 46 (45.6), so 24
+/// one-line rows drifted 4 px short (#3403), but 18 pt Carlito no less than
+/// the font's 29.3. A fit to those measurements, not Impress's known rule.
+fn cell_line(height: f64, pixel: f64) -> f64 {
+    if pixel > 0.0 { height.max((height / pixel).round() * pixel) } else { height }
 }
 
 /// The first line's top shift and height under an exact pitch of `units`
@@ -859,8 +882,7 @@ fn place_inner(
             // them (90% in a box at 80% is 72%).
             let fraction = (fraction.unwrap_or(1.0) * line_k).max(0.1);
             // A single line, and its baseline's depth in it (`Pitch`).
-            let slide = (SINGLE_LINE * size_px, size_px);
-            let (single, single_base) = if pitch == Pitch::Slide { slide } else { font_line(&layout, size_px).unwrap_or((line_h, ascent)) };
+            let (single, single_base) = single_line(pitch, &layout, size_px, scale.x * body.text_factor.get(), (line_h, ascent));
             // Pango's factor multiplies the height the font gives a line
             // (its line gap included), not the line's extents.
             let font_line = layout.line_readonly(0).map_or(0, |l| l.height()) as f64 / pango::SCALE as f64;
@@ -962,7 +984,7 @@ fn place_inner(
 
 /// The height a text body needs laid out `w` canvas pixels wide, its
 /// insets included: what a table row grows to so its cells' text fits,
-/// its lines spaced as a cell's are (`Pitch::Font`).
+/// its lines sized as a cell's row counts them (`Pitch::Row`).
 pub fn text_body_height(
     cr: &cairo::Context,
     text: &str,
@@ -974,7 +996,7 @@ pub fn text_body_height(
 ) -> f64 {
     let scale = scale.into();
     let (_, t, _, b) = insets(body, (w, 0.0), scale);
-    place_inner(cr, text, runs, body, (0.0, 0.0, w, 0.0), scale, desc, None, Pitch::Font).1 + t + b
+    place_inner(cr, text, runs, body, (0.0, 0.0, w, 0.0), scale, desc, None, Pitch::Row).1 + t + b
 }
 
 /// Draw `layout` at `(x, y)`, its highlights painted here. Pango's own
@@ -1409,6 +1431,48 @@ mod tests {
         }
     }
 
+    /// Impress sets 14 pt Arial (18.67 px at 96 DPI) cell lines 21 px
+    /// apart, not the font's 20.86 (#3403). Drawn at 4x, that is 84 px. On
+    /// a 13.33-inch file (the tall slide) the model's type is three
+    /// quarters of the file's and so is the file's pixel: 21 of them are
+    /// 63 px, where the model's own pixel would give 64.
+    #[test]
+    fn a_14pt_table_cells_line_is_21_px_at_96_dpi() {
+        use decks_core::engine::text_body::FileTextFactor;
+        if !font_installed("Liberation Sans") {
+            eprintln!("skipping: Liberation Sans not installed");
+            return;
+        }
+        for (type_size, half_points, want) in [(None, 28, 84.0), (Some(750), 21, 63.0)] {
+            let mut d = pango::FontDescription::from_string("Liberation Sans");
+            d.set_absolute_size(56.0 / 3.0 * pango::SCALE as f64);
+            let body = TextBody {
+                insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
+                text_factor: FileTextFactor { type_size, stretch: None },
+                ..Default::default()
+            };
+            let text = ["x"; 21].join("\n");
+            let mut sized = runs(&text);
+            sized[0].style.font_size_hp = Some(half_points);
+            let height = text_body_height(&ctx(), &text, &sized, &body, 2000.0, 4.0, &d);
+            assert!((height / 21.0 - want).abs() < 0.05, "{type_size:?}: a line is {} px", height / 21.0);
+            // Only the row is sized so: the lines are drawn at the font's
+            // own pitch, as moving them lost a real deck's line to OCR.
+            let drawn = place_inner(&ctx(), &text, &sized, &body, (0.0, 0.0, 2000.0, 0.0), 4.0, &d, None, Pitch::Font).1;
+            assert!(drawn / 21.0 < want - 0.3, "{type_size:?}: drawn {} px apart", drawn / 21.0);
+        }
+    }
+
+    /// A row's line is only ever rounded up, by half a pixel at most: 18 pt
+    /// Carlito keeps its 29.3 px, which Impress draws no shorter (#3403).
+    #[test]
+    fn a_cells_line_is_never_rounded_down() {
+        for (height, pixel, want) in [(20.86, 1.0, 21.0), (45.6, 1.0, 46.0), (29.3, 1.0, 29.3), (62.56, 3.0, 63.0), (20.86, 0.0, 20.86)] {
+            let got = cell_line(height, pixel);
+            assert!((got - want).abs() < 1e-9, "{height} at {pixel}: {got}");
+        }
+    }
+
     fn font_installed(family: &str) -> bool {
         let layout = text_layout(&ctx());
         layout.set_font_description(Some(&pango::FontDescription::from_string(family)));
@@ -1689,6 +1753,37 @@ mod tests {
         // Two 24 px lines whole; at 80% the first line gives up 4.8 px and
         // the empty one none.
         assert!((span(0.0) - span(0.2) - 4.8).abs() < 0.01, "{} {}", span(0.0), span(0.2));
+    }
+
+    /// A body of four 32 pt lines with a blank paragraph between each, whose
+    /// unsized end marks inherit that size, 6 pt before every paragraph, on
+    /// a 13.33 in slide (`decks/autofit-blank-lines`). LibreOffice 24.2
+    /// draws it at 20 pt with lines 10% closer, 56.5, 56.5 and 56 pt apart.
+    /// The blank lines keep their own spacing and round to whole points:
+    /// unrounded, the fit took 19 pt at full spacing (#3010).
+    #[test]
+    fn shrunk_blank_paragraphs_are_as_tall_as_impress_draws_them() {
+        use decks_core::engine::text_body::FileTextFactor;
+        use decks_core::engine::Spacing;
+        use decks_core::layouts::Placeholder;
+        let style = RunStyle { font_size_hp: Some(48), font_family: Some("Liberation Sans".into()), ..Default::default() };
+        let para = ParaStyle { space_before: Spacing::Units(6.0), ..Default::default() };
+        let blank = ParaStyle { end_run: Some(style.clone()), ..para.clone() };
+        let body = TextBody {
+            paras: (0..7).map(|i| if i % 2 == 0 { para.clone() } else { blank.clone() }).collect(),
+            insets: Some(Insets { left: 7.2, top: 3.6, right: 7.2, bottom: 3.6 }),
+            autofit: Some(Autofit { font_scale: 1.0, line_reduction: 0.0 }),
+            placeholder: Some(Placeholder::Body),
+            text_factor: FileTextFactor { type_size: Some(750), stretch: None },
+            ..Default::default()
+        };
+        let text = "Alpha line of text\n\nBravo line of text\n\nCharlie line of text\n\nDelta line of text";
+        let runs = vec![Run { text: text.into(), style }];
+        let placed = place(&ctx(), text, &runs, &body, (0.0, 0.0, 820.0, 200.0), 1.0, &desc());
+        for (pair, impress) in [(0, 56.5), (2, 56.5), (4, 56.0)] {
+            let gap = placed[pair + 2].y - placed[pair].y;
+            assert!((gap - impress).abs() < 0.75, "{gap} where Impress draws {impress}");
+        }
     }
 
     #[test]

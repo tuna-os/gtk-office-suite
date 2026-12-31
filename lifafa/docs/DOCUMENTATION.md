@@ -1154,12 +1154,16 @@ or another program asks which calendar its events go to, as **Add Calendar →
 Import Events…** does.
 
 The **day panel** shows one day's hours down the right of the window,
-beside the mail, Contacts or the attachments, with what is coming up in the
-week after it underneath. The calendar button at the right of the reader's
+beside the mail, Contacts or the attachments, with **Coming Up** underneath:
+the rest of today, then the week after. Settings → Calendars → Day Panel
+hides the hours, leaving the list, and sets how far ahead it looks, from a
+week to 90 days. Another day's list starts the day after it, or on the day
+itself while the hours are hidden. The calendar button at the right of the reader's
 toolbar, **Main Menu → Layout → Day Panel** or Ctrl+Shift+D shows and hides it; it
 stays out of the way while the calendar itself is open. The arrows move it
-a day at a time, the calendar button returns it to today, and its last
-button opens the calendar on that day. Events are made, moved, opened and
+a day at a time, the calendar button returns it to today, **+** adds an
+event as the calendar's own **+** does (its **New Event…** on the panel's
+day), and its last button opens the calendar on that day. Events are made, moved, opened and
 answered in it as in the Day view.
 
 The header switches between **Day**, **Week**, **Month**, **Year** and
@@ -1483,6 +1487,14 @@ reach the folded quote, such as Select All and Delete, opens it instead of
 removing text that cannot be seen; the next one removes it. Markdown and
 HTML source show the quote as source. **Settings → Composing → Fold quoted
 text**, on by default, switched off, opens every quote in full.
+
+To quote only part of a message, select the text in the reader, right-click
+it and choose Reply, Reply All or Forward under **Quote Selection**. The
+quote keeps paragraphs, lists, links, tables, bold and italics, without the
+sender's colors, fonts and pictures, and opens unfolded. Text selected in an
+older quote stays marked as one. A forward made this way leaves the
+message's attachments out; **Forward** itself still takes them along. Every
+other way to answer quotes the whole message, whatever is selected.
 
 A message that was replied to shows a reply arrow in the message list, one
 that was forwarded a forward arrow, and one that was both shows both. A
@@ -3525,10 +3537,58 @@ subject and the recipients. The file is cut back to its newest half when
 it passes 512 KB. **Export log** includes its last 30 days, without
 subjects and with addresses shortened to their domain.
 
+### Updates
+
+The Flatpak, the AppImage and the RPM and DEB packages from
+hylki.hyprlab.co say when a newer version is out with a button: in the account rail, above
+Settings; in the classic sidebar, a round one at the bottom right (an icon
+row once the sidebar is collapsed). No dialog opens by itself. The button
+opens a dialog with
+**Update**, **Later** (the button stays) or **Skip This Version** (the
+button goes until a newer version; **Check for Updates…** still offers that
+one). **Release Notes** opens the version's release page. A build from
+source, or a distribution's own package, never looks.
+
+- **Flatpak:** the Flatpak portal watches the installed app and looks at
+  the repository every 30 minutes. **Update** installs the newer build, and
+  **Restart Now** starts it. The first time, the desktop asks whether Hylki
+  may update itself; the answer is kept under the app's permissions in
+  GNOME Settings. When GNOME
+  Software has already installed it in the background, the dialog only
+  offers the restart. An update that needs a new permission cannot be
+  installed this way, and the dialog says to use Software or
+  `flatpak update` instead. The portal reports builds, not version numbers,
+  so the dialog names none.
+- **AppImage:** once a day, Hylki reads the header of its channel's
+  `.zsync` file, the same file AppImageUpdate reads, and compares the
+  newest AppImage's SHA-1 with its own. **Update** downloads the new
+  AppImage next to the old one as a hidden `.update` file, checks its length
+  and SHA-1, and renames it over the old file, which needs write access to
+  its folder. **Restart Now** starts it.
+- **RPM and DEB:** once a day, Hylki reads the package index of each
+  repository that dnf or apt has turned on (`/etc/yum.repos.d/hylki*.repo`,
+  `/etc/apt/sources.list.d/hylki*.sources`), so a beta repository that is
+  on counts too. Installing needs the administrator, so the dialog gives the
+  command to run (`sudo dnf upgrade --refresh hylki`, or
+  `sudo apt update && sudo apt install --only-upgrade hylki`) with
+  **Copy Command**. GNOME Software installs it as well.
+
+The burger menu shows **Check for Updates…** (except in the Flatpak,
+where the portal reports updates on its own), and **Update Available…**,
+**Updating…** or **Restart to Update…** while an update is pending. The
+download's dialog can be hidden, and the button brings it back; when an
+update has installed, the button says **Restart to Update**.
+**Restart Now** stays unavailable while a message is being written.
+**Settings → System → Check for updates** turns the daily check and the
+button off; **Check for Updates…** still works. Stored as `update-checks`
+in `~/.config/hylki/`, and a skipped version as `update-skipped`.
+
 ## Privacy
 
 Hylki collects no telemetry and sends no analytics. Remote content in messages is
-blocked by default to defeat tracking pixels. Passwords and OAuth refresh tokens
+blocked by default to defeat tracking pixels. The only request Hylki makes
+of its own server is the daily update check (see [Updates](#updates)), which
+sends nothing but the request itself and can be turned off. Passwords and OAuth refresh tokens
 live in the system keyring (secret-service), never in plain files.
 
 **Where things live.** Settings are TOML files in `~/.config/hylki/`
