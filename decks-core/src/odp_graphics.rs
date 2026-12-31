@@ -34,7 +34,7 @@ fn hex(c: Color) -> String {
     format!("#{}", c.to_hex().to_lowercase())
 }
 
-fn color(v: &str) -> Option<Color> {
+pub(crate) fn color(v: &str) -> Option<Color> {
     let v = v.trim().trim_start_matches('#');
     if v.len() != 6 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -274,6 +274,11 @@ impl GraphicDefs {
         let [t, r, b, l] = v[..] else { return None };
         let (w, h) = natural;
         (w > 0.0 && h > 0.0).then(|| crate::engine::Crop { left: l / w, top: t / h, right: r / w, bottom: b / h, ..Default::default() })
+    }
+
+    /// Gradient `name`'s average colour, for what can only be filled flat.
+    pub(crate) fn gradient_mean(&self, name: &str) -> Option<Color> {
+        self.gradients.get(name).and_then(LinearGradient::mean)
     }
 
     /// The paint of graphic style `name`, its outline scaled by `k` (model

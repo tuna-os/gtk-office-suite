@@ -22,6 +22,7 @@ mod odp_builds;
 mod odp_graphics;
 mod odp_layouts;
 pub mod ops;
+mod odp_table;
 mod odp_text;
 pub mod presenter;
 pub mod provenance;

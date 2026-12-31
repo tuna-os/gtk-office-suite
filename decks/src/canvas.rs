@@ -1817,6 +1817,21 @@ fn add_rule(cr: &cairo::Context, (x0, y0): (f64, f64), (x1, y1): (f64, f64)) {
     cr.line_to(to.0, to.1);
 }
 
+/// Fill a cell's box, its sides moved onto whole pixels: two fills that meet
+/// inside one each cover part of it and leave the slide showing through, a
+/// pale seam between the cells of a table with no rules.
+fn fill_cell(cr: &cairo::Context, (x, y, w, h): (f64, f64, f64, f64)) {
+    let (mut from, mut to) = ((x, y), (x + w, y + h));
+    if has_pixel_rows(cr) {
+        for at in [&mut from, &mut to] {
+            let (dx, dy) = cr.user_to_device(at.0, at.1);
+            *at = cr.device_to_user(dx.round(), dy.round()).unwrap_or(*at);
+        }
+    }
+    cr.rectangle(from.0, from.1, to.0 - from.0, to.1 - from.1);
+    cr.fill().unwrap();
+}
+
 /// Draw a table in the box `(x, y, w, h)` (canvas pixels): each cell's
 /// fill from the table style, its text at DrawingML's default cell margins
 /// (0.1 in across, 0.05 in down), then the style's white 1 pt rules.
@@ -1884,8 +1899,7 @@ pub fn draw_table(
             if let Some(fill) = paint.fill {
                 let (fr, fg, fb) = fill.to_f64();
                 cr.set_source_rgb(fr, fg, fb);
-                cr.rectangle(cx, cy, *cw, *rh);
-                cr.fill().unwrap();
+                fill_cell(cr, (cx, cy, *cw, *rh));
             }
             if let Some((text, runs, body)) = body_of(r, c) {
                 let (tr, tg, tb) = paint.text.to_f64();
