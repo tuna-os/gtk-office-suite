@@ -174,7 +174,11 @@ class LettersTextIsDrawnMixin:
         from dogtail import rawinput
 
         self.new_letters_document()
-        blank = self._page_ink()
+        # The page takes the keyboard while the welcome page is still fading
+        # out over it, and that page's text counted as ink here left the
+        # typed text too little to add. At most a caret is on a blank page.
+        blank = self.wait_until(self._page_ink, lambda n: n < 50, interval=0.1,
+                                description="the new page to be blank")
         # Three short lines, so they fit the view at the display matrix's
         # 400px too, where the page stays at 100% and shows its left part.
         for k, line in enumerate(("the quick brown", "fox jumps over", "the lazy dog")):
@@ -5859,14 +5863,14 @@ class TablesSheetStructureSmoke(TablesCellEntryMixin, BaseGUITestCase):
         rawinput.absoluteMotion(2, 2)
         rawinput.keyCombo("<Shift>F10")
         # GTK 4.14 gives a popover menu's items no accessible names, so the
-        # menu is checked by its fourteen items, and the first of them, Insert
+        # menu is checked by its fifteen items, and the first of them, Insert
         # Rows Above, is the topmost. It is activated through AT-SPI, not by
         # where the keyboard focus happens to sit.
         def menu_items():
             return self.app.findChildren(lambda n: n.roleName == "menu item" and n.showing)
         items = self.wait_until(
-            menu_items, lambda ns: len(ns) == 14,
-            description="the cells' context menu and its fourteen commands")
+            menu_items, lambda ns: len(ns) == 15,
+            description="the cells' context menu and its fifteen commands")
         items = sorted(items, key=lambda n: n.position[1])
         items[0].do_action(0)
         self._wait_cells(lambda c: c.get((1, 0), ("",))[0] == "head", "Insert Rows Above to move A1 down a row")
