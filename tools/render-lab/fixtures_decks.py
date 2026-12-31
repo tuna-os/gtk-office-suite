@@ -160,10 +160,12 @@ def decks(img):
         r.font.color.rgb = RGBColor(*rgb)
     save(p, "text-styles", "Three lines: 14pt black, 32pt red, 54pt blue")
 
-    # Explicit tab stops (a:tabLst, #2992): one-line boxes holding A<tab>B
+    # Explicit tab stops (a:tabLst, #2992): one-line boxes holding A<tab>B<tab>C
     # with a stop 2in on, measured from the paragraph's marL. The fifth states
     # an indent, at which Impress drops the list. With a bullet or number it
     # keeps the list whatever the indent, and measures from the box's edge.
+    # A, B and C are words: OCR reads lone letters differently by machine, and
+    # two misread on a line score it as lost.
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     hang = {"marL": "342900", "indent": "-342900"}
@@ -175,7 +177,7 @@ def decks(img):
         tf = s.shapes.add_textbox(Inches(1), Inches(0.4 + 0.9 * i), Inches(8), Inches(0.6)).text_frame
         fixed_box(tf)
         tf.margin_left = 0
-        tf.text = "A\tB\tC"
+        tf.text = "Net\tTax\tSum"
         for run in tf.paragraphs[0].runs:
             run.font.size = Pt(32)
         ppr = tf.paragraphs[0]._p.get_or_add_pPr()
@@ -187,9 +189,9 @@ def decks(img):
         tab.set("pos", "1828800")
         tab.set("algn", align)
     save(p, "tab-stops",
-         "Seven lines of 'A B C' with B at a 2in tab stop: left aligned; the same 1in further right (marL); "
-         "B centred on the stop; B ending at it; then one which states indent=0, with B at the first default stop; "
-         "a bulleted and a numbered line with B 2in from the box's edge, as on the first")
+         "Seven lines of 'Net Tax Sum' with Tax at a 2in tab stop: left aligned; the same 1in further right (marL); "
+         "Tax centred on the stop; Tax ending at it; then one which states indent=0, with Tax at the first default stop; "
+         "a bulleted and a numbered line with Tax 2in from the box's edge, as on the first")
 
     # Line spacing (#2353): Office's themes set text at 90%; a paragraph may
     # set its own. Three wrapped paragraphs at 90%, 100% and 150%, side by
