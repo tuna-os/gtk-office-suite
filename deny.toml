@@ -12,79 +12,46 @@ yanked = "deny"
 unmaintained = "all"
 unsound = "all"
 ignore = [
+    # Every entry was last checked against crates.io and the RustSec database
+    # on 2026-12-31. All of them are "unmaintained" notices: none reports a
+    # vulnerability, and none has a patched release.
+    #
     # Font stack: ttf-parser and rustybuzz parse/shape font data embedded in
-    # .docx/.pptx/.odt files (attacker-supplied binary input), but both are
-    # unmaintained with no patched release; successors (skrifa/harfrust) are
-    # only reachable through typst/usvg, so migration is upstream's call.
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, no patched release; reached via fontdb/oxml-layout/typst/usvg — upstream successor skrifa (see #269); review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0206", reason = "rustybuzz unmaintained, no patched release; reached via krilla/typst-layout/usvg — upstream successor harfrust (see #269); review by 2027-01-01" },
-    # unsafe-libyaml: typst -> hayagriva 0.10.1 (the latest) -> serde_yaml,
-    # which is deprecated and has no maintained release. It parses CSL/YAML
-    # bibliographies, and our generated Typst never loads one (#225, #1549).
+    # .docx/.pptx/.odt files (attacker-supplied binary input). The successors
+    # are skrifa and harfrust. fontdb 0.24 and usvg 0.51 have moved, but the
+    # latest typst (0.15.1), krilla (0.8.2) and rdocx/oxml-* (0.19/0.17) have
+    # not, so migration is upstream's call.
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, no patched release; the latest typst 0.15.1, rdocx 0.19 and oxml-layout 0.17 still need it — upstream successor skrifa (see #269); review by 2027-04-01" },
+    { id = "RUSTSEC-2026-0206", reason = "rustybuzz unmaintained, no patched release; the latest typst 0.15.1 and krilla 0.8.2 still need it — upstream successor harfrust (see #269); review by 2027-04-01" },
+    # unsafe-libyaml: typst-library 0.15.1 and hayagriva 0.10.1 (both the
+    # latest) -> serde_yaml, which is deprecated and has no maintained
+    # release. It backs Typst's `yaml()` and YAML bibliographies, and our
+    # generated Typst uses neither (#225, #1549).
     # (The quick-xml 0.38 entries this sat beside went away when
     # third_party/citationberg moved typst's CSL parser to quick-xml 0.41.)
-    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml unmaintained via serde_yaml/hayagriva 0.10.1 (typst bibliography); no maintained release; our generated Typst never parses YAML bibliographies (#225); review by 2027-01-01" },
-    # syntect (syntax highlighting) pulls both; not in the untrusted-input path.
-    { id = "RUSTSEC-2025-0141", reason = "bincode development ceased, no patched release; via syntect — build/display only (#1197); review by 2027-01-01" },
-    { id = "RUSTSEC-2024-0320", reason = "yaml-rust unmaintained, no patched release; via syntect — display only (#1197); review by 2027-01-01" },
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml unmaintained via serde_yaml in the latest typst-library 0.15.1 and hayagriva 0.10.1; our generated Typst never loads YAML (#1549); review by 2027-04-01" },
+    # syntect (syntax highlighting, through typst-library) pulls both. They
+    # load the syntax definitions built into the binary, never a document.
+    { id = "RUSTSEC-2025-0141", reason = "bincode development ceased, no patched release; via the latest syntect 5.3.0, which reads only built-in syntax dumps with it (#1197); review by 2027-04-01" },
+    { id = "RUSTSEC-2024-0320", reason = "yaml-rust unmaintained, no patched release; via the latest syntect 5.3.0, never given document data (#1197); review by 2027-04-01" },
     # Build-time proc-macro; does not ship in binaries.
-    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained proc-macro; via biblatex/hayagriva/rav1e — build-time only (#1197); review by 2027-01-01" },
-    # zip: upstream yanked every 8.x from 8.5.0 on after 9.0 shipped, and
-    # calamine 0.36.1 and rust_xlsxwriter 0.99.1 (both latest) still require
-    # ^8.5, so Cargo.lock cannot leave 8.6.0. No advisory names it; remove
-    # once those crates move to zip 9 (renovate #1537).
-    { crate = "zip@8.6.0", reason = "yanked with no non-yanked 8.x left; calamine/rust_xlsxwriter latest still need ^8.5 — move to zip 9 with #1537; review by 2027-01-01" },
-    # The three zip 8.6.0 advisories of October 2026 are all in archive
-    # extraction to disk (`ZipArchive::extract`, `ZipStreamReader::extract`):
-    # permission bits and symlink targets taken from the archive. Nothing
-    # here calls either; calamine and rust_xlsxwriter read and write
-    # entries only. Patched only in zip 9, which those crates do not take
-    # yet: remove with the zip@8.6.0 entry above (#1537).
-    { id = "RUSTSEC-2026-0367", reason = "zip 8.6.0 SUID/SGID bits kept by extract(); never called here or by calamine/rust_xlsxwriter; patched only in zip 9 (#1537); review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0368", reason = "zip 8.6.0 extract() symlink targets outside the destination; never called here or by calamine/rust_xlsxwriter; patched only in zip 9 (#1537); review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0369", reason = "zip 8.6.0 extract() permissions through symlinks; never called here or by calamine/rust_xlsxwriter; patched only in zip 9 (#1537); review by 2027-01-01" },
+    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained proc-macro; via the latest biblatex 0.12.0, hayagriva 0.10.1 and rav1e 0.8.1 — build-time only (#1197); review by 2027-04-01" },
     # lifafa/Cargo.lock, the email client's own lock (#1957; it kept a lock of its
     # own, having come in on gtk4 0.9). `lifafa.yml` runs this gate on it. Matched only when that lock is
-    # read; neither the product's nor collab's lock holds these crates.
+    # read; neither the product's nor collab's lock holds this crate.
     #
-    # zvariant, zvariant_derive and zbus_names were folded into zbus 6 and are no longer
-    # released on their own. Lifafa's own code is on zbus 6 (#2027); zbus 5 is left only
-    # through ksni 0.3, secret-service 5 and zbus-secret-service-keyring-store 1, until
-    # they move to zbus 6 (#2677).
-    { id = "RUSTSEC-2026-0370", reason = "zvariant merged into zbus 6; via zbus 5 in lifafa/Cargo.lock only (ksni, secret-service, the keyring store) — resolve when they move to zbus 6 (#2677); review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names merged into zbus 6; via zbus 5 in lifafa/Cargo.lock only — resolve when ksni and the keyring store move to zbus 6 (#2677); review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive merged into zbus 6; via zbus 5 in lifafa/Cargo.lock only — resolve when ksni and the keyring store move to zbus 6 (#2677); review by 2027-01-01" },
     # pin-utils is archived; async-imap 0.12 (the latest) still depends on it. Its macros
     # expand at compile time to code std now provides.
-    { id = "RUSTSEC-2026-0441", reason = "pin-utils archived, no further release; via async-imap 0.12.0 (latest) in lifafa/Cargo.lock only — drop when async-imap moves to core::pin::pin! (#1986); review by 2027-01-01" },
-    # heapless 0.8.0: nine unsound notices issued 2026-11-19, all patched in
-    # 0.9.4. The 0.9 copy (generic-btree) is on 0.9.4 in the locks. This one
-    # is behind loro-delta, whose latest release (1.18.0) still requires
-    # ^0.8.0. loro comes in only with the `collab` feature of letters-core,
-    # tables-core and decks-core, which no shipped build turns on; the lock
-    # records the edge either way. loro-delta uses `heapless::Vec` and
-    # nothing else of the crate (its src/array_vec.rs). Of the nine, only
-    # 0577 names a function of that type (`vec::IntoIter::drop`, which needs
-    # an element whose `Drop` panics); the others are in SortedLinkedList,
-    # Spsc, IndexMap, Deque and the pools. Remove all nine when loro-delta
-    # moves to heapless 0.9 (#2304).
-    { id = "RUSTSEC-2026-0574", reason = "heapless 0.8.0 unsound in SortedLinkedList FindMutView::pop; via loro-delta (latest still needs ^0.8), collab feature only, and loro-delta uses heapless::Vec alone (#2304); review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0575", reason = "heapless 0.8.0 unsound in Spsc::peek; via loro-delta (latest still needs ^0.8), collab feature only, and loro-delta uses heapless::Vec alone (#2304); review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0576", reason = "heapless 0.8.0 unsound in IndexMap::truncate; via loro-delta (latest still needs ^0.8), collab feature only, and loro-delta uses heapless::Vec alone (#2304); review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0577", reason = "heapless 0.8.0 unsound in a panicking Drop; of its functions loro-delta reaches vec::IntoIter::drop only; via loro-delta (latest still needs ^0.8), collab feature only, and loro-delta uses heapless::Vec alone (#2304); review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0578", reason = "heapless 0.8.0 unsound in SortedLinkedList zeroize; via loro-delta (latest still needs ^0.8), collab feature only, and loro-delta uses heapless::Vec alone (#2304); review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0579", reason = "heapless 0.8.0 unsound in Deque::try_from; via loro-delta (latest still needs ^0.8), collab feature only, and loro-delta uses heapless::Vec alone (#2304); review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0580", reason = "heapless 0.8.0 unsound in the pools' treiber stack; via loro-delta (latest still needs ^0.8), collab feature only, and loro-delta uses heapless::Vec alone (#2304); review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0581", reason = "heapless 0.8.0 unsound in Deque::make_contiguous; via loro-delta (latest still needs ^0.8), collab feature only, and loro-delta uses heapless::Vec alone (#2304); review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0582", reason = "heapless 0.8.0 unsound in IndexMap::insert; via loro-delta (latest still needs ^0.8), collab feature only, and loro-delta uses heapless::Vec alone (#2304); review by 2027-01-01" },
+    { id = "RUSTSEC-2026-0441", reason = "pin-utils archived, no further release; via async-imap 0.12.0 (latest) in lifafa/Cargo.lock only — drop when async-imap moves to core::pin::pin! (#1986); review by 2027-04-01" },
     # chrono and chrono-tz are unmaintained (chronotope/chrono#1768); every
-    # version is affected and there is no release to move to. They are in
-    # every lock here: our own crates (suite-common-core, letters-core,
-    # tables-core, lifafa) and dependencies (ironcalc_base, typst-as-lib,
-    # async-imap, rmcp, schemars, matrix-sdk). The move to jiff or time is
-    # tracked in #2289; remove these two entries when it lands.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no patched release; in our own crates and via ironcalc_base/typst-as-lib/async-imap/rmcp — migrate to jiff or time (#2289); review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained, no patched release; via ironcalc_base — migrate with chrono to jiff or time (#2289); review by 2027-01-01" },
+    # version is affected and there is no release to move to. The suite's own
+    # crates are on jiff (#2457). What is left is upstream's: ironcalc_base
+    # (0.10.0, the latest, still needs both), oauth2 5 through the Matrix SDK
+    # (its 6.0 alpha drops chrono), and in Lifafa the Hylki code we do not
+    # port, async-imap, rmcp and schemars. Tracked in #2289; remove these two
+    # entries when the last of them moves.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no patched release; via ironcalc_base 0.10.0 and async-imap 0.12.0 (both latest), oauth2 5 and Lifafa's upstream code — wait for upstream (#2289); review by 2027-04-01" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained, no patched release; via the latest ironcalc_base 0.10.0 — wait for upstream (#2289); review by 2027-04-01" },
 ]
 
 # Licence policy (#1975). The office apps and collab are GPL-3.0-or-later;
