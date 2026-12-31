@@ -1510,7 +1510,7 @@ dependencies = [
 
 [[package]]
 name = "fractal"
-version = "14.3.0"
+version = "14.4.0"
 dependencies = [
  "aperture",
  "as_variant",
