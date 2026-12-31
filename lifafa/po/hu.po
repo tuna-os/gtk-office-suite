@@ -1444,6 +1444,10 @@ msgstr "Minden címke eltávolítása"
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Távoli tartalom megjelenítése"
+
 msgid "Print the message you are reading"
 msgstr "Olvasott üzenet nyomtatása"
 
@@ -4536,6 +4540,15 @@ msgid ""
 "series."
 msgstr ""
 
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Véglegesen törli ezt az üzenetet?"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+
 msgid "Only This Event"
 msgstr ""
 
@@ -7321,6 +7334,9 @@ msgstr ""
 msgid "Older"
 msgstr "Mappa"
 
+msgid "Double-click to open in a new window"
+msgstr "Kattintson duplán az új ablakban való megnyitáshoz"
+
 #, fuzzy
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
@@ -7413,9 +7429,6 @@ msgstr "Elrejtés a preview text"
 #, fuzzy
 msgid "Copy Address"
 msgstr "Hivatkozás másolása"
-
-msgid "Double-click to open in a new window"
-msgstr "Kattintson duplán az új ablakban való megnyitáshoz"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -8324,6 +8337,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Szó hozzáadása"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Oldalsáv ki/bekapcsolása"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Levélírás a főablakban"
+
 msgid "All Inboxes"
 msgstr "Összes beérkezett"
 
@@ -8673,6 +8694,14 @@ msgstr "Beszélgetés törlése"
 msgid "Attachments on each message"
 msgstr "Mellékletek az egyes üzenetekhez"
 
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "Az üzenet megjelenítése úgy, ahogyan elküldésre kerül"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Küldd el az éppen írt üzenetet"
+
 msgid "Attachment drawer"
 msgstr "Csatolmány tároló"
 
@@ -9004,6 +9033,10 @@ msgstr ""
 #, fuzzy
 msgid "Show New Message button"
 msgstr "Megjelenítés az üzenetben"
+
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Válasz szerkesztő"
 
 msgid "Open at startup"
 msgstr "Automatikus indítás rendszerindításkor"
@@ -12097,9 +12130,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Archive this message"
 #~ msgstr "Üzenet archiválása"
-
-#~ msgid "Show remote content"
-#~ msgstr "Távoli tartalom megjelenítése"
 
 #~ msgid "Block remote content"
 #~ msgstr "Távoli tartalom letiltása"
