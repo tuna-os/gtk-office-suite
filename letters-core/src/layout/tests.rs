@@ -2892,3 +2892,48 @@ fn a_row_height_from_the_file_is_bounded() {
     d.table_rows.insert(0, vec![Some(RowHeight { pt: 3.0 * page, exact: false })]);
     assert_eq!(lay(&d).pages.len(), 3);
 }
+
+/// A header's or footer's tab stops are the file's to state, and past the
+/// last one Pango repeats the last gap, one step at a time (#2999): stops a
+/// thousandth of a point apart were hundreds of thousands of steps for each
+/// tab of a page-wide line. A line crosses a short list of them.
+#[test]
+fn a_header_line_crosses_a_short_list_of_tab_stops_whatever_the_file_states() {
+    struct Stops(Vec<(Vec<TabStop>, f64)>);
+    impl Shaper for Stops {
+        fn shape(&mut self, req: &ShapeRequest<'_>) -> Vec<LineBox> {
+            if req.runs.iter().any(|r| r.text.contains('\t')) {
+                self.0.push((req.tab_stops.clone(), req.width_pt));
+            }
+            MonoShaper.shape(req)
+        }
+    }
+    let shaped = |positions: &[f64]| {
+        let mut d = doc_of(1, "x");
+        d.header = Some("\tOFSI".into());
+        d.header_lines = vec![HfLine { tab_stops: positions.iter().copied().map(TabStop::left).collect(), ..HfLine::default() }];
+        let mut seen = Stops(Vec::new());
+        layout(&d, &opts(), &mut seen);
+        assert!(!seen.0.is_empty(), "the header's line was shaped");
+        seen.0.remove(0)
+    };
+    // The stops given, then the last gap (a lone stop's distance from the
+    // edge) repeated as far as the line goes.
+    let crossed = |stops: &[TabStop], width: f64| {
+        let (last, gap) = match stops {
+            [] => return 0.0,
+            [only] => (only.pos_pt, only.pos_pt),
+            [.., a, b] => (b.pos_pt, b.pos_pt - a.pos_pt),
+        };
+        stops.len() as f64 + ((width - last) / gap).max(0.0)
+    };
+    for positions in [&[0.001][..], &[0.001, 0.002], &[10.0, 10.0], &[10.001, 3.0, 10.0]] {
+        let (stops, width) = shaped(positions);
+        assert!(crossed(&stops, width) <= 1100.0, "{positions:?}: {stops:?}");
+    }
+    // Ordinary stops reach Pango as the file states them.
+    for positions in [&[][..], &[100.0], &[225.0, 451.0]] {
+        let (stops, _) = shaped(positions);
+        assert_eq!(stops.iter().map(|t| t.pos_pt).collect::<Vec<_>>(), positions);
+    }
+}

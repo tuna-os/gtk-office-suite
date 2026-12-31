@@ -3115,6 +3115,29 @@ impl<'o> Flow<'o> {
     }
 }
 
+/// A header's or footer's tab stops for a line `width_pt` wide: the file's,
+/// and one more where they would make a tab cost too many steps (#2999).
+///
+/// Past the last stop Pango repeats the last gap (a lone stop's distance
+/// from the edge) one stop at a time. Where that gap is shorter than a
+/// grid step and the line would cross more than `MAX_GRID_STOPS` of it, a
+/// stop a grid step past the last makes Pango repeat that step instead.
+fn header_footer_tabs(stops: &[crate::model::TabStop], width_pt: f64) -> Vec<crate::model::TabStop> {
+    let mut stops = stops.to_vec();
+    // The order Pango reads them in.
+    stops.sort_by(|a, b| a.pos_pt.total_cmp(&b.pos_pt));
+    let floor = (width_pt.max(DEFAULT_TAB_PT) / f64::from(MAX_GRID_STOPS)).min(DEFAULT_TAB_PT);
+    let (last, gap) = match stops.as_slice() {
+        [] => return stops,
+        [only] => (only.pos_pt, only.pos_pt),
+        [.., a, b] => (b.pos_pt, b.pos_pt - a.pos_pt),
+    };
+    if gap < floor {
+        stops.push(crate::model::TabStop::left(last.max(0.0) + DEFAULT_TAB_PT));
+    }
+    stops
+}
+
 /// A header's or footer's text broken into lines across `width`, aligned
 /// as the document has it. With lines of its own (`story`), each line of
 /// the text is shaped alone in its look, alignment and tab stops, its
@@ -3152,7 +3175,8 @@ fn shape_header_footer(text: &str, alignment: crate::model::Alignment, story: &[
             (_, Some(c)) => (c.width_pt, line.map_or(alignment, |l| l.alignment)),
             _ => (width, line.map_or(alignment, |l| l.alignment)),
         };
-        let shaped = request(&[run], aligned, line.map(|l| l.tab_stops.clone()).unwrap_or_default(), width);
+        let tab_stops = line.map_or_else(Vec::new, |l| header_footer_tabs(&l.tab_stops, width));
+        let shaped = request(&[run], aligned, tab_stops, width);
         out.extend(shaped.into_iter().map(|mut lb| {
             lb.start += offset;
             lb.end += offset;

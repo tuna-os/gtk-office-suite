@@ -1571,7 +1571,7 @@ impl Typeset {
                         alignment: Alignment::Left,
                         width_pt: *box_width_pt,
                         first_line_indent_pt: 0.0,
-                        tab_stops: story_line.as_ref().map(|l| l.tab_stops.clone()).unwrap_or_default(),
+                        tab_stops: story_line.as_ref().map_or_else(Vec::new, |l| super::header_footer_tabs(&l.tab_stops, *box_width_pt)),
                         right_tab: false,
                         defaults: &self.opts,
                     };
