@@ -4,9 +4,10 @@
 # as a path dependency, so this directory's Cargo.lock is the only one it
 # resolves from. hooks/checks (the pre-commit binary meson builds for the
 # development profile) is not a dependency and keeps its own lockfile; without
-# the exclude, cargo refuses to build it inside this workspace.
+# the exclude, cargo refuses to build it inside this workspace. third_party/
+# holds patched releases, which are dependencies rather than members.
 [workspace]
-exclude = ["hooks/checks"]
+exclude = ["hooks/checks", "third_party"]
 
 [package]
 name = "fractal"
@@ -221,3 +222,8 @@ new_without_default = "allow"
 struct_field_names = "allow"
 unsafe_derive_deserialize = "allow"
 wildcard_imports = "allow"
+
+# aperture's QR code detector decodes with zxing-cpp instead of rqrr, which could
+# not read sign-in codes from a webcam; see third_party/README.md.
+[patch.crates-io]
+aperture = { path = "third_party/aperture" }
