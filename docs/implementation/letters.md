@@ -663,7 +663,6 @@ loosening budgets without evidence.
 | Second reference publisher/Office PDFs #1534 | Idea only; needs licensed Office install + revision-matched PDFs before use as oracle |
 | Manual Orca + IME journeys on GNOME/Wayland; narrow/scale/dark/high-contrast; external-display observation | Human observer per SH-006; agents must not fabricate |
 | Branch required-check configuration (only `test` required at 2026-10-13 inspection) | Repository admin per SH-001 |
-| RustSec #1549 (Typst → `serde_yaml` → `unsafe-libyaml`) policy | Maintainer + SH-007 migration/waiver; feature PRs must not suppress it |
 | Exact-revision candidate freeze, architectures, reproducible/offline builds, Flathub submission, legacy Letters #263 cutover | Maintainer + SH-008; meta-tracker #1190 ends at v3.0 |
 | Multi-window same-document races, soak streaks (20 consecutive + matrix), coredump collection in CI | SH-002/SH-004; release-soak.yml exists — bind candidate, do not duplicate |
 

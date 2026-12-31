@@ -14,7 +14,7 @@
     {"workflow": ".github/workflows/ci.yml", "job": "interop-corpus", "policy": "required"},
     {"workflow": ".github/workflows/ci.yml", "job": "flatpak", "policy": "required"},
     {"workflow": ".github/workflows/ci.yml", "job": "advisories", "policy": "pending", "issue": 1549,
-     "reason": "Fails on main today: Typst's direct serde_yaml pulls in unsafe-libyaml (RUSTSEC-2024-0449). Required now, it would block every merge until SH-007 removes or waives the path; the failure must stay visible, not be suppressed."},
+     "reason": "Failed on Typst's serde_yaml (unsafe-libyaml, RUSTSEC-2024-0449) until #1549 patched it onto the maintained yaml_serde. It reports on every pull request and can be required now; doing so is for the administrator."},
     {"workflow": ".github/workflows/gui-tests.yml", "job": "smoke", "policy": "required"},
     {"workflow": ".github/workflows/gui-tests.yml", "job": "vlm-audit", "policy": "optional",
      "reason": "Scheduled/dispatch only and continue-on-error: model judgments flake and need API keys, so they inform rather than gate (AGENTS.md)."},
