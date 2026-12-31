@@ -6942,6 +6942,58 @@ class DecksTemplateChooserSmoke(BaseGUITestCase):
         self.assertTrue(b > r + 40 and b < 200, f"the slide's top corner is {(r, g, b)}, not Ocean's blue")
         self.assertIsNone(self.process.poll(), "decks crashed creating from a template")
 
+    def _create(self, theme):
+        """A new deck in `theme`, through the chooser."""
+        aid = "org.tunaos.decks"
+        self.gapplication_action(aid, "new-from-template")
+        tile = self.wait_until(lambda: self.app.findChildren(
+                                   lambda n: n.roleName == "toggle button" and n.name == theme and n.showing),
+                               bool, interval=0.25, description=f"{theme} in the chooser")[0]
+        tile.do_action(0)
+        self.wait_until(lambda: self._chosen(theme), bool, interval=0.25,
+                        description=f"{theme} to be the chosen theme")
+        self.app.child(name="Create", roleName="push button").do_action(0)
+        self._wait_for_slides(2)
+
+    def _wait_for_slides(self, count):
+        self.wait_until(lambda: self.trigger_snapshot("org.tunaos.decks"),
+                        lambda s: s and s.get("slide_count") == count,
+                        interval=0.5, description=f"a deck of {count} slides")
+
+    def _corners(self, count):
+        """The colour near the top left corner of each slide as rendered."""
+        import subprocess
+        from PIL import Image
+        subprocess.run(["gapplication", "action", "org.tunaos.decks", "test-render-dump"], check=True, timeout=5)
+        corners = []
+        for n in range(1, count + 1):
+            path = os.path.join(self._dump, f"A-{n}.png")
+            self.wait_until(lambda: os.path.exists(path) and os.path.getsize(path) > 0, bool, interval=0.25,
+                            description=f"slide {n} rendered")
+            img = Image.open(path).convert("RGB")
+            w, h = img.size
+            corners.append(img.getpixel((w // 20, h // 20)))
+        return corners
+
+    def test_a_dark_theme_is_dark_on_every_slide(self):
+        """Basic Black has no decoration over its background, so its slides
+        showed white under white text while each stated a white of its own.
+        A slide added to the deck shows the theme too."""
+        self._create("Basic Black")
+        self.app.child(name="Add Slide", roleName="push button").do_action(0)
+        self._wait_for_slides(3)
+        corners = self._corners(3)
+        self.assertTrue(all(max(c) < 60 for c in corners), f"the slides' corners are {corners}, not Basic Black's")
+        self.assertIsNone(self.process.poll(), "decks crashed adding a slide to a themed deck")
+
+    def test_new_after_a_theme_is_a_plain_white_deck(self):
+        """New used to keep the last theme's master under its blank slide."""
+        self._create("Ocean")
+        self.gapplication_action("org.tunaos.decks", "new-document")
+        self._wait_for_slides(1)
+        self.assertEqual(self._corners(1), [(255, 255, 255)], "a blank deck is white")
+        self.assertIsNone(self.process.poll(), "decks crashed starting a new deck")
+
 
 class DecksSpeakerNotesSmoke(BaseGUITestCase):
     """The speaker notes pane under the slide (Keynote's presenter notes,

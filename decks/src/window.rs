@@ -13,7 +13,7 @@ use crate::sidebar::rebuild_slide_list;
 use crate::toolbar::{find_toolbar_child, build_decks_toolbar};
 use crate::transition::{TransitionState, TransitionType, draw_transition};
 
-use decks_core::engine::{Slide, SlideObject, MasterSlide, Deck};
+use decks_core::engine::{Slide, SlideObject, Deck};
 use decks_core::{read_deck_with_context, write_deck_with_context, DecksController};
 
 /// Late-bound thumbnail-refresh callback (the slide list is built after
@@ -51,30 +51,8 @@ pub struct DecksWindow {
 impl DecksWindow {
     #[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
     pub fn new(app: &adw::Application) -> Self {
-        let controller = Rc::new(DecksController::new(
-            vec![Slide { hidden: false, fields: Default::default(),
-                title: "Slide 1".into(),
-                background: "#ffffff".into(),
-                background_picture: None,
-                objects: vec![],
-                notes: String::new(),
-                master_id: None,
-                transition: Default::default(),
-                builds: Vec::new(),
-                ids: Default::default(),
-                layout_id: None,
-            }],
-            vec![MasterSlide {
-                id: 0,
-                name: "Default".into(),
-                background: "#ffffff".into(),
-                default_font: MasterSlide::DEFAULT_FONT.into(),
-                shapes: vec![],
-                theme_id: None,
-                color_map: Default::default(),
-                layouts: Vec::new(),
-            }],
-        ));
+        let (slides, masters) = decks_core::templates::blank_deck();
+        let controller = Rc::new(DecksController::new(slides, masters));
         let slides = controller.slides.clone();
         let masters = controller.masters.clone();
         let dirty = controller.dirty.clone();
@@ -797,18 +775,7 @@ impl DecksWindow {
                 // Its slide number, footer and date follow the slide before
                 // it, as in Impress.
                 let fields = ss.borrow().last().map(|s| s.fields.clone()).unwrap_or_default();
-                let new_slide = Slide { hidden: false, fields,
-                    title: format!("Slide {}", idx + 1),
-                    background: "#ffffff".into(),
-                    background_picture: None,
-                    objects: vec![],
-                    notes: String::new(),
-                    master_id: None,
-                    transition: Default::default(),
-                    builds: Vec::new(),
-                    ids: Default::default(),
-                    layout_id: None,
-                };
+                let new_slide = Slide { fields, ..decks_core::templates::blank_slide(&format!("Slide {}", idx + 1)) };
                 let Some(id) = controller.add_slide(idx, new_slide) else { return };
                 controller.select_slide(id);
                 let to = controller.slide_index(id).unwrap_or(idx);
@@ -1142,21 +1109,10 @@ impl DecksWindow {
                     cs.add_titled(&cs_scroll, Some("editor"), "Editor");
                 }
                 cs.set_visible_child_name("editor");
-                {
-                    let mut slides = ss.borrow_mut();
-                    *slides = vec![Slide { hidden: false, fields: Default::default(),
-                        title: "Slide 1".into(),
-                        background: "#ffffff".into(),
-                        background_picture: None,
-                        objects: vec![],
-                        notes: String::new(),
-                        master_id: None,
-                        transition: Default::default(),
-                        builds: Vec::new(),
-                        ids: Default::default(),
-                        layout_id: None,
-                    }];
-                }
+                // The master too: a theme's would stay on the blank deck.
+                let (blank_slides, blank_masters) = decks_core::templates::blank_deck();
+                *ss.borrow_mut() = blank_slides;
+                *masters.borrow_mut() = blank_masters;
                 // Fresh literals carry no ids; mint them so the
                 // controller's selection can name the first slide.
                 decks_core::ops::ensure_all_ids(&mut ss.borrow_mut(), &mut masters.borrow_mut());
