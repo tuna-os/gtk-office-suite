@@ -88,6 +88,16 @@ pub enum SessionState {
     Unavailable,
 }
 
+/// What is left to load of a room after asking for more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Older {
+    More,
+    /// The first message of the room is loaded.
+    None,
+    /// The request failed; there may be more.
+    Failed,
+}
+
 /// What the engine has to say.
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -96,6 +106,11 @@ pub enum Event {
     Error(String),
     /// Every joined room, ordered as [`sort_rooms`] does.
     Rooms(Vec<RoomSummary>),
+    /// A request for older messages of a room is over.
+    Paginated {
+        room_id: String,
+        older: Older,
+    },
     /// The open room's messages, oldest first.
     Timeline {
         room_id: String,
@@ -338,7 +353,11 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
             }
             Some(Command::LoadOlder) => {
                 if let Some(open) = account.as_ref().and_then(|a| a.open.as_ref()) {
-                    paginate(open.timeline.clone(), listener.clone());
+                    paginate(
+                        open.room_id.to_string(),
+                        open.timeline.clone(),
+                        listener.clone(),
+                    );
                 }
             }
             Some(Command::Send { room_id, body }) => {
@@ -673,7 +692,7 @@ async fn open_room(account: &mut Account, room_id: &str, listener: &Listener) {
         }
     }));
 
-    paginate(timeline.clone(), listener.clone());
+    paginate(room_id.to_string(), timeline.clone(), listener.clone());
     account.open = Some(Open {
         room_id,
         timeline,
@@ -681,13 +700,19 @@ async fn open_room(account: &mut Account, room_id: &str, listener: &Listener) {
     });
 }
 
-fn paginate(timeline: Arc<Timeline>, listener: Listener) {
+fn paginate(room_id: String, timeline: Arc<Timeline>, listener: Listener) {
     tokio::spawn(async move {
-        if let Err(error) = timeline.paginate_backwards(PAGE).await {
-            listener(Event::Error(format!(
-                "Could not load older messages: {error}"
-            )));
-        }
+        let older = match timeline.paginate_backwards(PAGE).await {
+            Ok(true) => Older::None,
+            Ok(false) => Older::More,
+            Err(error) => {
+                listener(Event::Error(format!(
+                    "Could not load older messages: {error}"
+                )));
+                Older::Failed
+            }
+        };
+        listener(Event::Paginated { room_id, older });
     });
 }
 

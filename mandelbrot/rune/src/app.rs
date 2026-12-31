@@ -3,19 +3,26 @@
 use std::rc::Rc;
 
 use adw::{Build, prelude::*, rune};
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::tz::TimeZone;
 use mandelbrot_core::{
-    Body, Command, Delivery, Event as EngineEvent, Message, Recovery, RoomSummary, SessionState,
-    Trust, VerificationStep, filter_rooms,
+    Command, Event as EngineEvent, Message, Older, Recovery, RoomSummary, SessionState, Trust,
+    VerificationStep,
 };
 
 use crate::{
-    list::LongList,
+    rooms, timeline,
     trust::{self, Sheet},
 };
 
-/// Messages from one person closer together than this share one heading.
-const GROUP_MILLISECONDS: u64 = 5 * 60 * 1000;
+/// Whether the open room has older messages to ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum History {
+    /// A page of them is on its way.
+    Loading,
+    More,
+    /// The first message of the room is here.
+    Start,
+}
 
 pub struct Mandelbrot {
     engine: Box<dyn Fn(Command)>,
@@ -26,10 +33,15 @@ pub struct Mandelbrot {
     username: String,
     password: String,
     draft: String,
-    rooms: Vec<RoomSummary>,
-    open: Option<String>,
-    messages: Rc<Vec<Message>>,
-    time_zone: TimeZone,
+    pub(crate) rooms: Vec<RoomSummary>,
+    pub(crate) open: Option<String>,
+    pub(crate) messages: Rc<Vec<Message>>,
+    pub(crate) time_zone: TimeZone,
+    /// Changes when the open room's messages do.
+    pub(crate) revision: u64,
+    pub(crate) history: History,
+    /// Whether the oldest loaded messages are in sight.
+    pub(crate) near_start: bool,
     pub(crate) trust: Trust,
     pub(crate) verification: Option<VerificationStep>,
     pub(crate) recovery_key: Option<String>,
@@ -52,6 +64,9 @@ impl Mandelbrot {
             open: None,
             messages: Rc::default(),
             time_zone: TimeZone::system(),
+            revision: 0,
+            history: History::Loading,
+            near_start: false,
             trust: Trust::default(),
             verification: None,
             recovery_key: None,
@@ -68,6 +83,7 @@ impl Mandelbrot {
                     self.rooms.clear();
                     self.open = None;
                     self.messages = Rc::default();
+                    self.revision += 1;
                     self.draft.clear();
                     self.trust = Trust::default();
                     self.verification = None;
@@ -96,9 +112,24 @@ impl Mandelbrot {
             EngineEvent::Timeline { room_id, messages } => {
                 if self.open.as_ref() == Some(&room_id) {
                     self.messages = Rc::new(messages);
+                    self.revision += 1;
                 }
             }
             EngineEvent::Online(online) => self.online = online,
+            EngineEvent::Paginated { room_id, older } => {
+                if self.open.as_ref() != Some(&room_id) {
+                    return;
+                }
+                self.history = match older {
+                    Older::None => History::Start,
+                    Older::More | Older::Failed => History::More,
+                };
+                // The list only says where it is when that changes, which a
+                // page with nothing to show doesn't do.
+                if older == Older::More && self.near_start {
+                    self.load_older();
+                }
+            }
             EngineEvent::Trust(trust) => {
                 self.trust = trust;
                 if trust.verified == Some(true) && self.sheet == Some(Sheet::Verify) {
@@ -108,6 +139,13 @@ impl Mandelbrot {
             }
             EngineEvent::Verification(step) => self.verification = Some(step),
             EngineEvent::RecoveryKey(key) => self.recovery_key = Some(key),
+        }
+    }
+
+    pub(crate) fn load_older(&mut self) {
+        if self.history == History::More {
+            self.history = History::Loading;
+            self.command(Command::LoadOlder);
         }
     }
 
@@ -165,7 +203,10 @@ impl Mandelbrot {
             return;
         }
         self.open = Some(room_id.clone());
+        self.history = History::Loading;
+        self.near_start = false;
         self.messages = Rc::default();
+        self.revision += 1;
         self.draft.clear();
         self.error = None;
         (self.engine)(Command::OpenRoom(room_id));
@@ -222,14 +263,6 @@ impl Mandelbrot {
     }
 
     fn sidebar(&self, query: &str) -> Sidebar<Self> {
-        let item = |room: &RoomSummary| {
-            SidebarItem::new(room.id.clone(), room.name.clone())
-                .avatar()
-                .badge(room.unread.max(room.mentions), room.mentions > 0)
-        };
-        let shown: Vec<_> = filter_rooms(&self.rooms, query).collect();
-        let pinned = shown.iter().filter(|r| r.is_favourite).map(|r| item(r));
-        let others = shown.iter().filter(|r| !r.is_favourite).map(|r| item(r));
         let mut menu = Menu::new();
         if self.trust.verified == Some(false) {
             menu = menu.item("Verify This Device…", |app: &mut Self, ev| {
@@ -247,7 +280,7 @@ impl Mandelbrot {
             ev.close_popover();
             app.log_out();
         });
-        let sidebar = Sidebar::new("Chats")
+        Sidebar::new("Chats")
             .header_end(MenuButton::icon(
                 "main-menu",
                 "open-menu-symbolic",
@@ -256,18 +289,7 @@ impl Mandelbrot {
             ))
             .searchable()
             .search_placeholder("Search chats")
-            .row_height(48.0)
-            .section(pinned)
-            .section(others)
-            .on_select(|app: &mut Self, id, ev| {
-                app.open_room(id);
-                // Ready to type, as in the GTK app.
-                ev.tx.focus("composer-entry", true);
-            });
-        match &self.open {
-            Some(id) => sidebar.selected(id.clone()),
-            None => sidebar,
-        }
+            .body(rooms::list(self, query))
     }
 
     fn room_page(&self) -> Page<Self> {
@@ -280,17 +302,10 @@ impl Mandelbrot {
                 .description("Choose a chat from the list");
             return self.with_banner(Page::status("", status));
         };
-        let messages = self.messages.clone();
-        let time_zone = self.time_zone.clone();
-        let list = LongList::new(messages.len() + 1, move |i, b| match i.checked_sub(1) {
-            None => load_older(b),
-            Some(i) => message_row(b, &messages, i, &time_zone),
+        let timeline = timeline::list(self, &room.id);
+        let page = Page::fill(room.name.clone(), timeline).bottom_bar(Composer {
+            draft: self.draft.clone(),
         });
-        let page = Page::content(room.name.clone(), list)
-            .follow_end()
-            .bottom_bar(Composer {
-                draft: self.draft.clone(),
-            });
         self.with_banner(page)
     }
 
@@ -366,89 +381,6 @@ impl Widget<Mandelbrot> for Composer {
     }
 }
 
-fn load_older(b: &mut Build<'_, Mandelbrot>) -> rune::El {
-    let button = Button::new("load-older", "Load Older Messages")
-        .on_press(|app: &mut Mandelbrot, _| (app.engine)(Command::LoadOlder));
-    rune::row()
-        .w_full()
-        .justify_center()
-        .py(12.0)
-        .child(Widget::build(Box::new(button), b))
-}
-
-fn message_row(
-    b: &mut Build<'_, Mandelbrot>,
-    messages: &[Message],
-    i: usize,
-    time_zone: &TimeZone,
-) -> rune::El {
-    let s = b.style;
-    let message = &messages[i];
-    let date = |m: &Message| zoned(m.timestamp, time_zone).date();
-    let previous = i.checked_sub(1).map(|i| &messages[i]);
-    let new_day = previous.is_none_or(|p| date(p) != date(message));
-    let heading = new_day
-        || previous.is_none_or(|p| {
-            p.sender != message.sender
-                || message.timestamp.saturating_sub(p.timestamp) > GROUP_MILLISECONDS
-        });
-
-    let mut body = rune::col().grow(1.0).shrink().min_w(0.0);
-    let when = zoned(message.timestamp, time_zone);
-    if heading {
-        let name = rune::text(message.sender_name.clone())
-            .font(s.heading())
-            .truncate();
-        let time = rune::text(when.strftime("%H:%M").to_string())
-            .font(s.smaller())
-            .color(s.dimmed());
-        body = body.child(rune::row().gap(8.0).items_center().child(name).child(time));
-    }
-    let (text, dimmed) = match &message.body {
-        Body::Text(text) => (text.clone(), false),
-        Body::Placeholder(what) => (what.clone(), true),
-        Body::Redacted => ("This message was removed".to_owned(), true),
-        Body::UnableToDecrypt => ("Unable to decrypt this message".to_owned(), true),
-    };
-    let text = rune::text(text).font(s.body()).wrap();
-    body = body.child(if dimmed { text.color(s.dimmed()) } else { text });
-    let note = match message.delivery {
-        Delivery::Failed => Some(("Not sent", s.destructive)),
-        Delivery::Sending => Some(("Sending…", s.dimmed())),
-        Delivery::Sent => message.edited.then(|| ("Edited", s.dimmed())),
-    };
-    if let Some((note, color)) = note {
-        body = body.child(rune::text(note).font(s.smaller()).color(color));
-    }
-
-    let mut row = rune::row().w_full().items_start().gap(10.0);
-    row = if heading {
-        let avatar = Box::new(Avatar::new(36.0, message.sender_name.clone()));
-        row.child(Widget::<Mandelbrot>::build(avatar, b))
-    } else {
-        row.child(rune::el().w(36.0))
-    };
-    let row = row.child(body).px(12.0).role("listitem");
-    let row = if heading { row.pt(10.0) } else { row.pt(2.0) };
-
-    let mut entry = rune::col().key(format!("message-{}", message.key)).w_full();
-    if new_day {
-        let day = rune::text(when.strftime("%A %-d %B").to_string())
-            .font(s.smaller())
-            .color(s.dimmed());
-        entry = entry.child(rune::row().w_full().justify_center().pt(12.0).child(day));
-    }
-    entry.child(row)
-}
-
-fn zoned(milliseconds: u64, time_zone: &TimeZone) -> jiff::Zoned {
-    i64::try_from(milliseconds)
-        .ok()
-        .and_then(|ms| Timestamp::from_millisecond(ms).ok())
-        .unwrap_or_default()
-        .to_zoned(time_zone.clone())
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -492,7 +424,7 @@ mod tests {
     #[test]
     fn a_room_is_opened_read_and_written_to() {
         let (mut t, sent) = tester(demo::logged_in());
-        t.click(&format!("nav-{}", demo::ROOM));
+        t.click(demo::ROOM);
         assert!(matches!(&sent.borrow()[..], [Command::OpenRoom(id)] if id == demo::ROOM));
         t.act(|app, _| app.apply(demo::timeline()));
         assert!(t.reads("Bring the big flask"));
@@ -537,6 +469,35 @@ mod tests {
         assert!(sent.borrow().is_empty());
         t.click("response-logout");
         assert!(matches!(&sent.borrow()[..], [Command::Logout]));
+    }
+
+    #[test]
+    fn older_messages_are_asked_for_once_at_a_time() {
+        let (mut t, sent) = tester(demo::logged_in());
+        t.click(demo::ROOM);
+        t.act(|app, _| app.apply(demo::timeline()));
+        let asked = |sent: &Sent| {
+            let sent = sent.borrow();
+            sent.iter()
+                .filter(|c| matches!(c, Command::LoadOlder))
+                .count()
+        };
+        // The page that opening the room asked for is still on its way.
+        assert_eq!(asked(&sent), 0);
+        t.act(|app, _| {
+            app.apply(EngineEvent::Paginated {
+                room_id: demo::ROOM.into(),
+                older: Older::More,
+            });
+        });
+        assert_eq!(asked(&sent), 1);
+        t.act(|app, _| {
+            app.apply(EngineEvent::Paginated {
+                room_id: demo::ROOM.into(),
+                older: Older::None,
+            });
+        });
+        assert_eq!(asked(&sent), 1);
     }
 
     #[test]

@@ -63,7 +63,7 @@ with the GTK app closed, that copies rather than moves.
 2. **Trust.** Secrets in the Secret Service instead of a file; device verification and recovery key
    entry, without which older encrypted messages stay unreadable. Then it can hold a real account.
    OAuth (MAS) login and QR login in both directions follow.
-3. **Reading.** Room list and timeline virtualised; pictures for avatars; images, files, audio and
+3. **Reading.** Room list and timeline virtualised (done: `ListView`); pictures for avatars; images, files, audio and
    video; formatted text, links, replies, reactions, edits, redactions; read receipts and unread
    markers; the pinned-chat grid with large round avatars.
 4. **Writing and reach.** Composer (multiline, mentions, attachments, voice messages, drafts, spell
@@ -93,7 +93,8 @@ State in the Rune app: **yes**, **partly**, or empty for not started.
 | Sliding sync with classic fallback | yes | 1 |
 | Room list, unread counts, search by name | partly | 1, 3 |
 | Pinned chats as a grid of large round avatars | | 3 |
-| Timeline: text, older messages, send state | partly | 1, 3 |
+| Timeline: text, send state | yes | 1 |
+| Virtualised lists; older messages load as you scroll up | yes | 3 |
 | Media, formatted text, replies, reactions, edits, polls, stickers | | 3 |
 | Read receipts, typing, presence | | 3 |
 | Sending text (Markdown) | yes | 1 |
@@ -143,6 +144,8 @@ State in the Rune app: **yes**, **partly**, or empty for not started.
 | No emoji picker | Reactions and the composer need one made here |
 | No HTML-to-rich-text conversion | Formatted messages need their own converter |
 | No CSS | Styling is done in code; the GTK app's stylesheet is not reused |
+| `ListView` rows have GtkListView's padding, with no way to change it | Grouped messages sit further apart than in the GTK app |
+| `ListView` rows can't open popovers | A message's actions are a context menu |
 
 ## Trying it
 

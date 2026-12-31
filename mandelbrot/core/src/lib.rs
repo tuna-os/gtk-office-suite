@@ -12,7 +12,7 @@ mod model;
 mod storage;
 mod trust;
 
-pub use engine::{Command, Engine, Event, SessionState};
+pub use engine::{Command, Engine, Event, Older, SessionState};
 pub use model::{Body, Delivery, Message, RoomSummary, filter_rooms, sort_rooms};
 pub use storage::{Paths, SecretStore, StorageError, check_homeserver_url};
 pub use trust::{Emoji, Recovery, Trust, VerificationStep};

@@ -5,7 +5,8 @@
 
 mod app;
 mod demo;
-mod list;
+mod rooms;
+mod timeline;
 mod trust;
 
 use std::{env, path::PathBuf};
