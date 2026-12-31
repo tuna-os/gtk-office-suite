@@ -17,18 +17,10 @@ template $SidebarRoomRow: Adw.Bin {
 
       // The network a bridged room is bridged to (#2579).
       [overlay]
-      $Avatar network_badge {
-        size: 12;
+      $NetworkBadge {
+        room: bind template.room;
         halign: end;
         valign: end;
-        visible: bind template.room as <$Room>.is-bridged;
-        data: bind template.room as <$Room>.bridge as <$RoomBridge>.network-avatar;
-        tooltip-text: bind template.room as <$Room>.bridge as <$RoomBridge>.network-name;
-        accessible-role: presentation;
-
-        styles [
-          "network-badge",
-        ]
       }
     }
 

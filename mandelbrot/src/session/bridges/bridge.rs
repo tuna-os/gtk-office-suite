@@ -342,7 +342,7 @@ impl Bridge {
 
     /// Forget the logins.
     pub(crate) fn clear_logins(&self) {
-        self.imp().logins.remove_all();
+        self.logins().remove_all();
     }
 
     /// Set the network name and icon.
