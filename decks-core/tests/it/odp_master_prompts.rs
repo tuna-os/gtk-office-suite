@@ -22,7 +22,7 @@ fn impress_deck(path: &std::path::Path) {
         frame("outline", 5, "Click to edit Master text styles"),
         frame("date-time", 14, "<presentation:date-time/>"),
         frame("footer", 14, "<presentation:footer/>"),
-        frame("page-number", 14, "<text:page-number>&lt;number&gt;</text:page-number>"),
+        frame("page-number", 14, "Page <text:page-number>&lt;Nummer&gt;</text:page-number>"),
         frame("", 12, "Company name"),
     ]
     .concat();
@@ -56,8 +56,8 @@ fn check(deck: &Deck) {
     assert_eq!(texts(shapes.iter().filter(|o| shows_on_slides(o))), ["Company name"], "only the master's own text is drawn on slides");
     assert_eq!(
         texts(shapes.iter()),
-        ["Click to edit Master title style", "Click to edit Master text styles", "Company name"],
-        "the prompts stay in the master, for editing and for saving"
+        ["Click to edit Master title style", "Click to edit Master text styles", "<date/time>", "<footer>", "Page <number>", "Company name"],
+        "the prompts and page fields stay in the master, for editing and for saving"
     );
     assert_eq!(texts(deck.slides[0].objects.iter()), ["Real title"]);
 }
@@ -71,4 +71,17 @@ fn master_prompts_are_kept_but_not_shown_on_slides() {
     check(&deck);
     decks_core::odp::write(&deck, to.to_str().unwrap()).unwrap();
     check(&decks_core::odp::read(to.to_str().unwrap()).unwrap());
+
+    // The page fields are saved as fields, not as the text standing for them.
+    let mut styles = String::new();
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&to).unwrap()).unwrap();
+    std::io::Read::read_to_string(&mut zip.by_name("styles.xml").unwrap(), &mut styles).unwrap();
+    for (class, field) in [
+        ("date-time", "<presentation:date-time/>"),
+        ("footer", "<presentation:footer/>"),
+        ("page-number", "<text:page-number>&lt;number&gt;</text:page-number>"),
+    ] {
+        assert!(styles.contains(&format!(r#"presentation:class="{class}""#)), "{class}: {styles}");
+        assert!(styles.contains(field), "{field}: {styles}");
+    }
 }

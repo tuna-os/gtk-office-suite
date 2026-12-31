@@ -24,6 +24,13 @@ pub enum Placeholder {
     Title,
     Subtitle,
     Body,
+    /// The four page fields of an ODF master. A slide shows each only when
+    /// it asks (`presentation:display-page-number` and the like), which is
+    /// not modelled yet: kept in the master, never on a slide.
+    Header,
+    Footer,
+    DateTime,
+    PageNumber,
 }
 
 impl Placeholder {
@@ -33,6 +40,10 @@ impl Placeholder {
             Placeholder::Title => "title",
             Placeholder::Subtitle => "subTitle",
             Placeholder::Body => "body",
+            Placeholder::Header => "hdr",
+            Placeholder::Footer => "ftr",
+            Placeholder::DateTime => "dt",
+            Placeholder::PageNumber => "sldNum",
         }
     }
 
@@ -53,6 +64,10 @@ impl Placeholder {
             Placeholder::Title => "title",
             Placeholder::Subtitle => "subtitle",
             Placeholder::Body => "outline",
+            Placeholder::Header => "header",
+            Placeholder::Footer => "footer",
+            Placeholder::DateTime => "date-time",
+            Placeholder::PageNumber => "page-number",
         }
     }
 
@@ -65,12 +80,35 @@ impl Placeholder {
         }
     }
 
+    /// The page field a master frame's `presentation:class` names.
+    pub fn page_field(class: &str) -> Option<Placeholder> {
+        [Placeholder::Header, Placeholder::Footer, Placeholder::DateTime, Placeholder::PageNumber]
+            .into_iter()
+            .find(|p| p.to_odf() == class)
+    }
+
+    /// The text standing for a page field in its frame, and the ODF
+    /// element it is saved as. The marks are the ones Impress shows.
+    pub fn odf_field(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Placeholder::Header => Some(("<header>", "<presentation:header/>")),
+            Placeholder::Footer => Some(("<footer>", "<presentation:footer/>")),
+            Placeholder::DateTime => Some(("<date/time>", "<presentation:date-time/>")),
+            Placeholder::PageNumber => Some(("<number>", "<text:page-number>&lt;number&gt;</text:page-number>")),
+            _ => None,
+        }
+    }
+
     /// The prompt an empty placeholder shows while editing.
     pub fn prompt(self) -> &'static str {
         match self {
             Placeholder::Title => "Click to add title",
             Placeholder::Subtitle => "Click to add subtitle",
             Placeholder::Body => "Click to add text",
+            Placeholder::Header => "Header",
+            Placeholder::Footer => "Footer",
+            Placeholder::DateTime => "Date and time",
+            Placeholder::PageNumber => "Slide number",
         }
     }
 }
