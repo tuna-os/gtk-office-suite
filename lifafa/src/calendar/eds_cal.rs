@@ -525,9 +525,10 @@ mod tests {
     /// Answers to a repeating meeting against a real EDS (#777): one
     /// occurrence, one and those after it, then all of them, each change
     /// read back. Only in the sealed rig: on a new local calendar with
-    /// `HYLKI_CAL_RIG=1`, or on the calendar whose UID that names.
+    /// `HYLKI_CAL_RIG=1`, or on the calendar whose UID that names. Build with
+    /// the `live-tests` feature to run it.
     #[test]
-    #[ignore]
+    #[cfg(feature = "live-tests")]
     fn live_rig_answers() {
         let Ok(which) = std::env::var("HYLKI_CAL_RIG") else {
             return;
