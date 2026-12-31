@@ -2927,9 +2927,14 @@ fn a_header_line_crosses_a_short_list_of_tab_stops_whatever_the_file_states() {
         };
         stops.len() as f64 + ((width - last) / gap).max(0.0)
     };
-    for positions in [&[0.001][..], &[0.001, 0.002], &[10.0, 10.0], &[10.001, 3.0, 10.0]] {
+    // Far more stops than a line has room for, each one a step of its own.
+    let many: Vec<f64> = (1..=5000).map(|i| f64::from(i) * 0.001).collect();
+    // A negative position is not one Pango takes: the slot stays at the
+    // edge, so what it repeats is the gap from there.
+    for positions in [&[0.001][..], &[0.001, 0.002], &[10.0, 10.0], &[10.001, 3.0, 10.0], &[-1.0, 0.001], &[-1.0], &[-2.0, -1.0], &[0.0], &many] {
         let (stops, width) = shaped(positions);
-        assert!(crossed(&stops, width) <= 1100.0, "{positions:?}: {stops:?}");
+        assert!(stops.iter().all(|t| t.pos_pt > 0.0), "{:?}: a stop at or left of the edge reached the shaper", &positions[..positions.len().min(4)]);
+        assert!(crossed(&stops, width) <= 1100.0, "{:?}: {} stops", &positions[..positions.len().min(4)], stops.len());
     }
     // Ordinary stops reach Pango as the file states them.
     for positions in [&[][..], &[100.0], &[225.0, 451.0]] {
