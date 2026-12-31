@@ -4,8 +4,10 @@
 Used by tests/e2e/run-gui-launcher-entry.sh. It subscribes on the session bus
 to the `com.canonical.Unity.LauncherEntry` `Update` broadcast, and prints one
 JSON object per signal that names the given application: its rank (`seq`), when
-it came in (`time`, milliseconds since the epoch) and its properties. The first
-line, `seq` 0, is printed once the bus has registered the subscription.
+it came in (`time`, milliseconds since the epoch, to compare with other logs, and
+`monotonic`, milliseconds on a clock that is never set, to measure durations)
+and its properties. The first line, `seq` 0, is printed once the bus has
+registered the subscription.
 
 Usage: launcher_entry_listener.py <application ID>
 """
@@ -25,9 +27,11 @@ def main():
 
     def record(properties):
         nonlocal seq
-        print(
-            json.dumps({"seq": seq, "time": time.time_ns() // 1_000_000, **properties}), flush=True
-        )
+        clocks = {
+            "time": time.time_ns() // 1_000_000,
+            "monotonic": time.monotonic_ns() // 1_000_000,
+        }
+        print(json.dumps({"seq": seq, **clocks, **properties}), flush=True)
         seq += 1
 
     def on_update(_bus, _sender, _path, _interface, _signal, parameters):
