@@ -48,6 +48,8 @@ pub struct SlideSnapshot {
     pub master_id: Option<u64>,
     /// The slide's layout id and its name.
     pub layout: Option<(u64, String)>,
+    /// The slide number, footer and date it shows.
+    pub fields: crate::page_fields::PageFields,
     pub objects: Vec<ObjectSnapshot>,
 }
 
@@ -146,6 +148,7 @@ pub fn snapshot(controller: &DecksController) -> DeckSnapshot {
                     .unwrap_or_default();
                 (id, name)
             }),
+            fields: crate::page_fields::of_slide(slide),
             objects: slide
                 .objects
                 .iter()
@@ -260,13 +263,14 @@ impl DeckSnapshot {
                     .collect::<Vec<_>>()
                     .join(",");
                 format!(
-                    "{{\"index\":{},\"id\":{},\"title\":{},\"notes\":{},\"master_id\":{},\"layout\":{},\"objects\":[{}]}}",
+                    "{{\"index\":{},\"id\":{},\"title\":{},\"notes\":{},\"master_id\":{},\"layout\":{},\"fields\":{},\"objects\":[{}]}}",
                     s.index,
                     s.id,
                     json_str(&s.title),
                     json_str(&s.notes),
                     s.master_id.map_or("null".to_string(), |id| id.to_string()),
                     s.layout.as_ref().map_or("null".to_string(), |(id, n)| format!("{{\"id\":{id},\"name\":{}}}", json_str(n))),
+                    serde_json::to_string(&s.fields).unwrap_or_else(|_| "null".into()),
                     objects,
                 )
             })
