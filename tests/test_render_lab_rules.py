@@ -3,6 +3,7 @@ removes grid-, border- and axis lines and coloured legend keys, and keeps
 filled areas and glyphs (tools/render-lab/compare.py)."""
 
 import os
+import shutil
 import sys
 import unittest
 
@@ -116,6 +117,50 @@ class BlankRulesTest(unittest.TestCase):
         self.g[3:16, 8] = 0  # a tall stroke, 13 of 18 rows
         out = self.blanked()
         self.assertTrue((out[3:16, 8] == 0).all())
+
+    def test_a_coloured_fill_is_not_a_rule(self):
+        # Measured against white, every row and column of a fill was a rule
+        # and the crop was painted out, its word with it (#2862, #3015).
+        for fill in (241, 191, 60):
+            with self.subTest(fill=fill):
+                self.setUp()
+                self.g[self.g == 255] = fill
+                before = self.g.copy()
+                np.testing.assert_array_equal(self.blanked(), before)
+
+    def test_a_border_on_a_fill_goes_to_the_fill(self):
+        self.g[self.g == 255] = 191
+        self.g[1:18, 13] = 120
+        out = self.blanked()
+        self.assertTrue((out[:, 13] == 191).all())
+        self.assertTrue((out[6:14, 6:11] == 40).all(), "the glyph stays")
+
+
+@unittest.skipIf(np is None or not shutil.which("tesseract"), "needs the render lab's numpy, Pillow and tesseract")
+class RescueOnFillTest(unittest.TestCase):
+    """Reading words on a fill must not excuse text we did not draw."""
+
+    BOX = (20, 12, 88, 18)
+
+    def page(self, word, fill):
+        from PIL import ImageDraw, ImageFont
+
+        img = Image.new("L", (130, 44), fill)
+        if word:
+            ink = 255 if fill < 128 else 20
+            ImageDraw.Draw(img).text((22, 10), word, fill=ink, font=ImageFont.load_default(18))
+        return img
+
+    def test_only_the_same_word_is_rescued(self):
+        import compare
+
+        for fill in (241, 191, 150, 60):
+            ref = self.page("Release", fill)
+            with self.subTest(fill=fill):
+                self.assertEqual(compare.rescue_unread(ref, self.page("Release", fill), self.BOX), "release")
+                self.assertIsNone(compare.rescue_unread(ref, self.page("", fill), self.BOX), "missing")
+                self.assertIsNone(compare.rescue_unread(ref, self.page("Rebuild", fill), self.BOX), "another word")
+                self.assertIsNone(compare.rescue_unread(ref, self.page("Rel", fill), self.BOX), "cut short")
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")

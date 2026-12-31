@@ -492,9 +492,11 @@ pub fn set_styled_text(
     let attrs = pango::AttrList::new();
     attrs.insert(pango::AttrInt::new_insert_hyphens(false));
     if runs.is_empty() {
+        let kept = break_lines_like_impress(&attrs, text, &[]);
         hang_trailing_spaces(&attrs, text);
         layout.set_text(text);
         layout.set_attributes(Some(&attrs));
+        fill_broken_words(layout, &attrs, &kept);
         return;
     }
     let mut buf = String::new();
@@ -602,6 +604,7 @@ pub fn set_styled_text(
             add(pango::AttrColor::new_background(r, g, b).into());
         }
     }
+    let kept = break_lines_like_impress(&attrs, &buf, &links);
     hang_trailing_spaces(&attrs, &buf);
     layout.set_text(&buf);
     layout.set_attributes(Some(&attrs));
@@ -612,7 +615,7 @@ pub fn set_styled_text(
     // so the only places it can break are where Impress breaks it.
     if layout.width() > 0 && !links.is_empty() && layout.extents().1.width() > layout.width() {
         let chunks: Vec<(u32, u32)> = links.iter().flat_map(|&(s, e)| line_chunks(layout, &attrs, &buf, s, e)).collect();
-        let _ = attrs.filter(|a| a.type_() == pango::AttrType::AllowBreaks);
+        let _ = attrs.filter(|a| a.type_() == pango::AttrType::AllowBreaks && links.contains(&(a.start_index(), a.end_index())));
         for (s, e) in chunks {
             let mut a: pango::Attribute = pango::AttrInt::new_allow_breaks(false).into();
             a.set_start_index(s);
@@ -623,6 +626,70 @@ pub fn set_styled_text(
         // when handed a list equal to its own: clear it first.
         layout.set_attributes(None);
         layout.set_attributes(Some(&attrs));
+    }
+    fill_broken_words(layout, &attrs, &kept);
+}
+
+/// Break the lines of `text`, one paragraph, inside its words where Impress
+/// does (`impress_line_breaks`). Attributes only, so the text and its
+/// indices are unchanged. `links` are left alone: they are kept whole.
+/// Returns the byte ranges no line breaks inside.
+fn break_lines_like_impress(attrs: &pango::AttrList, text: &str, links: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let breaks = decks_core::engine::line_breaks::impress_line_breaks(text);
+    let ranges = |found: Vec<std::ops::Range<usize>>| -> Vec<(u32, u32)> {
+        let unlinked = |&(start, end): &(u32, u32)| !links.iter().any(|&(s, e)| start < e && s < end);
+        found.into_iter().map(|r| (r.start as u32, r.end as u32)).filter(unlinked).collect()
+    };
+    let add = |mut a: pango::Attribute, (start, end): (u32, u32)| {
+        a.set_start_index(start);
+        a.set_end_index(end);
+        attrs.insert(a);
+    };
+    for r in ranges(breaks.before) {
+        // Pango lets a line start at a range marked as a word.
+        add(pango::AttrInt::new_word().into(), r);
+    }
+    let kept = ranges(breaks.never);
+    for &r in &kept {
+        add(pango::AttrInt::new_allow_breaks(false).into(), r);
+    }
+    kept
+}
+
+/// Fill the lines of a word too long for one. Such a word breaks wherever
+/// its line is full, and where that is inside a range of `kept` Pango broke
+/// a character early, before the slash and not after it. That range is let
+/// go where its first character fits the line: the text up to it fills that
+/// line, so no earlier one can take it.
+fn fill_broken_words(layout: &pango::Layout, attrs: &pango::AttrList, kept: &[(u32, u32)]) {
+    if layout.width() <= 0 {
+        return;
+    }
+    let text = layout.text();
+    let in_a_word = |at: u32| !text[..at as usize].ends_with(char::is_whitespace);
+    let apply = || {
+        // Cleared first: the layout holds this very list (see above).
+        layout.set_attributes(None);
+        layout.set_attributes(Some(attrs));
+    };
+    let starts = || layout.lines_readonly().iter().skip(1).map(|l| l.start_index() as u32).collect::<Vec<_>>();
+    // Each pass settles one line; a slide has no room for more.
+    let mut settled = 0;
+    for _ in 0..64 {
+        let lines = starts();
+        let Some(&range) = kept.iter().find(|r| r.0 >= settled && lines.contains(&r.0) && in_a_word(r.0)) else {
+            return;
+        };
+        let let_go = attrs.filter(|a| a.type_() == pango::AttrType::AllowBreaks && (a.start_index(), a.end_index()) == range);
+        apply();
+        if starts().contains(&range.0) {
+            // It does not fit: the line ends before it after all.
+            for a in let_go.iter().flat_map(|l| l.attributes()) {
+                attrs.insert(a);
+            }
+            apply();
+        }
+        settled = range.0 + 1;
     }
 }
 

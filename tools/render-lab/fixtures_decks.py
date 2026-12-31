@@ -1382,6 +1382,28 @@ def decks(img):
         r.font.name = "Aptos"
     save(p, "overlong-word-break", "Each title breaks where LibreOffice breaks it, including inside a word that is wider than its box; no glyph is clipped or lost; every line is readable")
 
+    # #3347: LibreOffice breaks lines after a hyphen before a digit, never at
+    # a slash past a paragraph's first word, and never between a full stop
+    # and a number, where Unicode's rules (Pango's) say the opposite. In
+    # narrow boxes each such break moves every line below it.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for i, (w, text) in enumerate((
+        (1.5, "Requests received in 2018-2019, 2019-2020 and 2020-2021 by region"),
+        (2.0, "Changes since COVID-19 and before Q2-2025 under review"),
+        (2.0, "Name the branch/region and the manager/employee for each claim"),
+        (3.2, "Department for Education (2026) School belonging survey. "
+              "https://www.gov.uk/government/publications/learner-voice-surveys-for-2025-to-2026/march-2026"),
+        (1.6, "Answers to question No.2025 and form Ref:1048 stay whole"),
+    )):
+        tf = s.shapes.add_textbox(Inches(0.5 + i % 3 * 4), Inches(0.5 + i // 3 * 3.5), Inches(w), Inches(3)).text_frame
+        fixed_box(tf)
+        r = tf.paragraphs[0].add_run()
+        r.text = text
+        r.font.size = Pt(18)
+        r.font.name = "Liberation Sans"
+    save(p, "line-break-punctuation", "Every line breaks at the same place as in LibreOffice: after the hyphen of a year range, not at a slash inside a sentence")
+
     # #3005: a link over its own solidFill draws in the theme's hyperlink
     # colour, unless it asks for the text colour (ahyp:hlinkClr val="tx").
     from pptx.oxml import parse_xml

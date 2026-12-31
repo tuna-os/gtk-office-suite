@@ -368,6 +368,16 @@ Tables artifact, only `tables/paginated` changes verdict; `tables/chart`,
 single-word agreement skips the line read, so the extra pass costs only
 words that are still unmatched.
 
+The magnifier was blind on coloured fills until 2026-12-31 (#2862, #3015).
+Before it reads a crop it paints out the rules crossing it, and it
+measured a rule against white paper: on a fill every row and column was
+"ink", so the crop was painted white on both renderings and no word there
+was ever rescued. Rules are now measured against the crop's commonest
+grey. To check that this excuses nothing, words in our captures of the
+Decks fixtures were erased whole: of 93 on a fill and 286 on white, none
+was rescued. Left in place, 92 of the 93 on a fill are now confirmed, up
+from 51.
+
 A known difference in behaviour, not in the metric, and why it has no
 fixture: **keep with next** (2026-09-25). In LibreOffice's rendering of a
 Word document, a paragraph with a direct `<w:keepNext/>` that falls as
