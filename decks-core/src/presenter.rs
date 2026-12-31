@@ -292,8 +292,8 @@ mod tests {
     fn deck() -> Deck {
         Deck {
             slides: vec![
-                Slide { hidden: false, title: "Opening".into(), background: "#fff".into(), background_picture: None, objects: vec![], notes: "Welcome".into(), master_id: None, transition: Default::default(), builds: Vec::new(), ids: Default::default(), layout_id: None },
-                Slide { hidden: false, title: "Details".into(), background: "#fff".into(), background_picture: None, objects: vec![], notes: "Explain this".into(), master_id: None, transition: Default::default(), builds: Vec::new(), ids: Default::default(), layout_id: None },
+                Slide { hidden: false, fields: Default::default(), title: "Opening".into(), background: "#fff".into(), background_picture: None, objects: vec![], notes: "Welcome".into(), master_id: None, transition: Default::default(), builds: Vec::new(), ids: Default::default(), layout_id: None },
+                Slide { hidden: false, fields: Default::default(), title: "Details".into(), background: "#fff".into(), background_picture: None, objects: vec![], notes: "Explain this".into(), master_id: None, transition: Default::default(), builds: Vec::new(), ids: Default::default(), layout_id: None },
             ],
             masters: vec![],
             page_size: None,
