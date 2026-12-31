@@ -124,7 +124,8 @@ async fn generate_video_thumbnail_and_blurhash(
 
     let texture = texture?;
     let thumbnail_blurhash = TextureThumbnailer(texture)
-        .generate_thumbnail_and_blurhash(widget.scale_factor(), &renderer);
+        .generate_thumbnail_and_blurhash(widget.scale_factor(), &renderer)
+        .await;
 
     if thumbnail_blurhash.is_none() {
         warn!("Could not generate thumbnail and Blurhash from GdkTexture");
