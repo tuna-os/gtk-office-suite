@@ -831,30 +831,46 @@ pub fn draw_slide_objects(
     chrome: Chrome,
     objects: &[decks_core::magic_move::FrameObject],
 ) {
-    draw_slide_objects_at(cr, width, height, slides, index, masters, chrome, objects, SlidePosition::of(index, slides));
+    draw_slide_objects_at(cr, (width, height), &SlideView::new(slides, index, masters), chrome, objects);
 }
 
 /// `slide` as a show presents it, taken out of its deck, where it stood
 /// `at`: what a transition slides and fades.
 pub fn draw_slide_alone(cr: &cairo::Context, width: f64, height: f64, slide: &Slide, at: SlidePosition, masters: &[MasterSlide]) {
     let objects: Vec<_> = slide.objects.iter().map(|o| decks_core::magic_move::FrameObject { object: o.clone(), opacity: 1.0 }).collect();
-    draw_slide_objects_at(cr, width, height, std::slice::from_ref(slide), 0, masters, Chrome::Show, &objects, at);
+    draw_slide_objects_at(cr, (width, height), &SlideView::alone(slide, at, masters), Chrome::Show, &objects);
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The slide being drawn: one of `slides`, over `masters`, and where it
+/// stands in its deck, which its slide number says.
+pub struct SlideView<'a> {
+    slides: &'a [Slide],
+    index: usize,
+    masters: &'a [MasterSlide],
+    at: SlidePosition,
+}
+
+impl<'a> SlideView<'a> {
+    fn new(slides: &'a [Slide], index: usize, masters: &'a [MasterSlide]) -> Self {
+        SlideView { slides, index, masters, at: SlidePosition::of(index, slides) }
+    }
+
+    /// A slide taken out of its deck, as a transition draws one, where it
+    /// stood `at`.
+    pub fn alone(slide: &'a Slide, at: SlidePosition, masters: &'a [MasterSlide]) -> Self {
+        SlideView { slides: std::slice::from_ref(slide), index: 0, masters, at }
+    }
+}
+
 fn draw_slide_objects_at(
     cr: &cairo::Context,
-    width: f64,
-    height: f64,
-    slides: &[Slide],
-    index: usize,
-    masters: &[MasterSlide],
+    size: (f64, f64),
+    view: &SlideView,
     chrome: Chrome,
     objects: &[decks_core::magic_move::FrameObject],
-    at: SlidePosition,
 ) {
-    let (frame, bg) = draw_slide_base_at(cr, width, height, slides, index, masters, chrome, at);
-    let master = master_for(slides, index, masters);
+    let (frame, bg) = draw_slide_view_base(cr, size, view, chrome);
+    let master = master_for(view.slides, view.index, view.masters);
     let master = master.as_deref();
     let _ = cr.save();
     cr.rectangle(frame.0, frame.1, frame.2, frame.3);
@@ -887,16 +903,12 @@ pub fn draw_slide_base(
     cr: &cairo::Context, width: f64, height: f64,
     slides: &[Slide], slide: usize, masters: &[MasterSlide], chrome: Chrome,
 ) -> SlideFrame {
-    draw_slide_base_at(cr, width, height, slides, slide, masters, chrome, SlidePosition::of(slide, slides))
+    draw_slide_view_base(cr, (width, height), &SlideView::new(slides, slide, masters), chrome)
 }
 
-/// `draw_slide_base` for a slide taken out of its deck, as a transition
-/// draws one: `at` is where it stood, which its slide number says.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_slide_base_at(
-    cr: &cairo::Context, width: f64, height: f64,
-    slides: &[Slide], slide: usize, masters: &[MasterSlide], chrome: Chrome, at: SlidePosition,
-) -> SlideFrame {
+/// `draw_slide_base` for a [`SlideView`].
+pub fn draw_slide_view_base(cr: &cairo::Context, (width, height): (f64, f64), view: &SlideView, chrome: Chrome) -> SlideFrame {
+    let SlideView { slides, index: slide, masters, at } = *view;
     suite_common::use_ui_font_rendering(cr);
     let (ox, oy, slide_w, slide_h) = slide_frame(width, height, chrome);
     if chrome == Chrome::Show {

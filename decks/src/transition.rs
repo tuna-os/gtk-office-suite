@@ -154,12 +154,12 @@ fn render_slide_to_surface(slide: &Slide, at: SlidePosition, masters: &[MasterSl
 /// at its place and opacity. Nothing of the editor is drawn: no selection,
 /// no slide number, no "empty slide" caption.
 fn draw_magic_move(cr: &cairo::Context, m: &MagicMove, t: f64, canvas_w: f64, canvas_h: f64, chrome: crate::canvas::Chrome) {
-    use crate::canvas::{draw_object, draw_slide_base_at, master_for};
+    use crate::canvas::{draw_object, draw_slide_view_base, master_for, SlideView};
     let e = decks_core::magic_move::ease(t);
     let to = std::slice::from_ref(&m.to);
-    let (frame, bg) = draw_slide_base_at(cr, canvas_w, canvas_h, to, 0, &m.masters, chrome, m.at[1]);
+    let (frame, bg) = draw_slide_view_base(cr, (canvas_w, canvas_h), &SlideView::alone(&m.to, m.at[1], &m.masters), chrome);
     cr.push_group();
-    draw_slide_base_at(cr, canvas_w, canvas_h, std::slice::from_ref(&m.from), 0, &m.masters, chrome, m.at[0]);
+    draw_slide_view_base(cr, (canvas_w, canvas_h), &SlideView::alone(&m.from, m.at[0], &m.masters), chrome);
     let _ = cr.pop_group_to_source();
     let _ = cr.paint_with_alpha(1.0 - e);
     let master = master_for(to, 0, &m.masters);
