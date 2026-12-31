@@ -1,0 +1,5 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+
+This stand-in is part of gtk-office-suite and is under the repository's
+licence; see LICENSE at the repository root. It contains no serde_yaml source.
+The crate it re-exports, yaml_serde, is MIT OR Apache-2.0.
