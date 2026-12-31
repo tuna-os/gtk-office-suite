@@ -7,6 +7,11 @@
 //! These tests pin the behaviour with synthetic entries, so that an SDK upgrade
 //! which changes it is noticed. The decision is recorded in
 //! `docs/design/bridges-and-beeper.md`.
+//!
+//! Rejecting a `null` forwarding chain is reported upstream as
+//! matrix-org/matrix-rust-sdk#7629. Once an SDK upgrade includes the fix,
+//! `null_forwarding_chain_is_rejected_by_the_sdk` fails: it should then assert
+//! that the `null` entry parses with an empty chain.
 
 use matrix_sdk_base::crypto::{
     olm::BackedUpRoomKey,
@@ -59,8 +64,10 @@ fn null_forwarding_chain_is_rejected_by_the_sdk() {
     // `BackedUpRoomKey` is not `Debug`, so `expect_err` is not available.
     let Err(error) = parse(entry) else {
         panic!(
-            "matrix-sdk now accepts a null forwarding chain: update the #2854 \
-             decision in docs/design/bridges-and-beeper.md"
+            "matrix-sdk now accepts a null forwarding chain \
+             (matrix-org/matrix-rust-sdk#7629): assert that this entry parses with \
+             an empty chain, and update the #2854 decision in \
+             docs/design/bridges-and-beeper.md"
         );
     };
     assert!(

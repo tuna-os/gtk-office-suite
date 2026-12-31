@@ -367,15 +367,26 @@ assuming they still reproduce unchanged.
 
 **Backed-up room keys that do not import (#2854).** The first pass did not
 capture the whole error or the failing entry, and it ran on matrix-sdk 0.19,
-so the affected field is not confirmed. One candidate is
-`forwarding_curve25519_key_chain: null`: matrix-sdk 0.21 accepts a missing or
-empty chain but rejects `null`, and skips the whole key. Decision: no
-workaround in Mandelbrot. The SDK decrypts and deserializes backup entries
-itself, so a workaround would mean patching the SDK or replacing its backup
-download, which is too much for an unconfirmed cause. The synthetic entries
-in `src/utils/matrix/backed_up_room_key.rs` pin what the SDK accepts. Still
-open: capture the full error on a live account with a current build, then
-report or confirm the fault upstream.
+so the affected field is not confirmed. The suspect is
+`forwarding_curve25519_key_chain: null`. matrix-sdk 0.21 accepts a missing or
+empty chain but rejects `null`, and skips the whole key. The evidence:
+
+- The truncated log, `Json(Error("i…`, is consistent with
+  `invalid type: null, expected a sequence`, though other errors also start
+  with "i".
+- According to
+  [matrix-org/matrix-rust-sdk#7629](https://github.com/matrix-org/matrix-rust-sdk/issues/7629),
+  mautrix-go wrote `null` for sessions that were never forwarded until
+  2025-05-06, and gomuks has uploaded such keys to backups since 2024-10-27.
+
+Decision: no workaround in Mandelbrot. The SDK decrypts and deserializes
+backup entries itself, so a workaround would mean patching the SDK or
+replacing its backup download, which is too much for an unconfirmed cause.
+The SDK fix is tracked in matrix-rust-sdk#7629, which proposes it in
+`deserialize_curve_key_vec`. The synthetic entries in
+`src/utils/matrix/backed_up_room_key.rs` pin what the SDK accepts. Still open:
+the live check. With a current build, confirm that this is the field Beeper's
+entries fail on, and follow up on matrix-rust-sdk#7629 with the result.
 
 A public, unauthenticated re-check of `/_matrix/client/versions` on
 2026-12-10 still showed `org.matrix.simplified_msc3575`,
