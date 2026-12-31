@@ -6884,6 +6884,79 @@ class DecksShowBuildsSmoke(BaseGUITestCase):
         self.assertIsNone(self.process.poll(), "decks crashed playing builds")
 
 
+class ThemeChooserMixin:
+    """The suite's theme chooser on an open document: applying a theme and
+    opening the chooser again shows that theme as the chosen one, which it
+    reads back from the document. Undo takes it off again."""
+
+    def _tile(self, name):
+        return self.wait_until(
+            lambda: self.app.findChildren(lambda n: n.roleName == "toggle button" and n.name == name),
+            bool, interval=0.25, description=f"{name} in the chooser")[0]
+
+    def _wait_chosen(self, name):
+        import pyatspi
+        self.wait_until(
+            lambda: self._tile(name).getState(),
+            lambda s: s.contains(pyatspi.STATE_PRESSED) or s.contains(pyatspi.STATE_CHECKED),
+            interval=0.25, description=f"{name} to be the chosen theme")
+
+    def _press(self, name):
+        self.wait_until(
+            lambda: self.app.findChildren(lambda n: n.roleName == "push button" and n.name == name and n.showing),
+            bool, interval=0.25, description=f"the {name} button")[0].do_action(0)
+
+    def _wait_closed(self, name):
+        self.wait_until(
+            lambda: self.app.findChildren(lambda n: n.roleName == "toggle button" and n.name == name),
+            lambda found: not found, interval=0.25, description="the chooser to close")
+
+    def _apply_and_reopen(self, app_id, action, theme, before):
+        self.gapplication_action(app_id, action)
+        self._wait_chosen(before)
+        self._tile(theme).do_action(0)
+        self._wait_chosen(theme)
+        self._press("Apply")
+        self._wait_closed(theme)
+        self.gapplication_action(app_id, action)
+        self._wait_chosen(theme)
+        self._press("Cancel")
+        self._wait_closed(theme)
+        self.gapplication_action(app_id, "undo")
+        self.gapplication_action(app_id, action)
+        self._wait_chosen(before)
+        self.assertIsNone(self.process.poll(), "crashed applying a theme")
+
+
+class LettersDocumentThemeSmoke(ThemeChooserMixin, BaseGUITestCase):
+    app_name = "letters"
+
+    def setUp(self):
+        path = os.path.join(self.temp_dir(prefix="letters-theme-"), "guide.md")
+        with open(path, "w") as f:
+            f.write("# Guide\n\nThe path follows the cliffs.\n")
+        self.launch_args = [path]
+        super().setUp()
+
+    def test_a_document_takes_a_theme_and_gives_it_back(self):
+        self._apply_and_reopen("org.tunaos.letters", "document-theme", "Lagoon", "No Theme")
+
+
+class TablesTableStyleSmoke(ThemeChooserMixin, BaseGUITestCase):
+    app_name = "tables"
+
+    def setUp(self):
+        path = os.path.join(self.temp_dir(prefix="tables-style-"), "t.csv")
+        with open(path, "w") as f:
+            f.write("Region,Q1\nNorth,12\nSouth,9\nEast,14\n")
+        self.launch_args = [path]
+        super().setUp()
+
+    def test_a_table_takes_a_style_and_gives_it_back(self):
+        # A table without a style opens the chooser on the first theme.
+        self._apply_and_reopen("org.tunaos.tables", "table-style", "Evergreen", "Adwaita")
+
+
 class DecksTemplateChooserSmoke(BaseGUITestCase):
     """New From Template (DESIGN-UI.md, "Templates that look finished"):
     the chooser lists the built-in themes, and choosing Ocean then Create
@@ -6909,11 +6982,12 @@ class DecksTemplateChooserSmoke(BaseGUITestCase):
         from PIL import Image
         aid = "org.tunaos.decks"
         self.gapplication_action(aid, "new-from-template")
-        themes = ["Basic White", "Basic Black", "Ocean", "Paper", "Bold"]
+        themes = ["Basic White", "Basic Black", "Adwaita", "Midnight", "Lagoon", "Evergreen", "Ember",
+                  "Blossom", "Orchid", "Sandstone", "Ocean", "Paper", "Bold"]
         # The tiles are a group of toggle buttons, named by theme (a set:
         # the text toolbar has a Bold toggle too).
         self.wait_until(lambda: {n.name for n in self.app.findChildren(
-                            lambda n: n.roleName == "toggle button" and n.name in themes and n.showing)},
+                            lambda n: n.roleName == "toggle button" and n.name in themes)},
                         lambda names: names == set(themes), interval=0.25,
                         description="every theme in the chooser")
         self.app.child(name="Ocean", roleName="toggle button").do_action(0)

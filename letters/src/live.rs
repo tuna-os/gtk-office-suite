@@ -181,8 +181,10 @@ impl LiveModel {
         if comments_changed {
             crate::bridge::set_comments(buf, &self.doc.comments);
         }
-        // So do the header, footer, footnotes, page setup and sections.
-        let notes_changed = (&old.header, &old.footer, &old.footnotes, &old.page, &old.sections) != (&self.doc.header, &self.doc.footer, &self.doc.footnotes, &self.doc.page, &self.doc.sections);
+        // So do the header, footer, footnotes, page setup and sections, and
+        // the document's look (its body font and headings).
+        let look_changed = (&old.base_font, &old.heading_styles) != (&self.doc.base_font, &self.doc.heading_styles);
+        let notes_changed = look_changed || (&old.header, &old.footer, &old.footnotes, &old.page, &old.sections) != (&self.doc.header, &self.doc.footer, &self.doc.footnotes, &self.doc.page, &self.doc.sections);
         if notes_changed {
             crate::bridge::set_page_furniture(buf, &self.doc);
         }
@@ -294,6 +296,9 @@ impl LiveModel {
         // While tracking, a text edit is recorded as a tracked change (an
         // insertion marked, a deletion marked rather than removed); an edit
         // that is not a text edit (a table's structure) applies as it is.
+        // A paragraph restyled or added takes the document's theme.
+        let themed = letters_core::theme::follow(&self.doc, ops);
+        let ops = themed.as_deref().unwrap_or(ops);
         let tracked = self.tracking.as_deref().and_then(|author| letters_core::track::tracked(&self.doc, ops, author, &letters_core::track::now()));
         self.apply_ops(buf, tracked.as_deref().unwrap_or(ops), typing)
     }

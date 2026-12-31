@@ -248,17 +248,23 @@ fn para_style_props(st: &ParaStyle) -> String {
         };
         format!("{:.2}pt {style} #{}", e.width_pt, e.color)
     };
+    // The gap between a rule and the text.
+    let padding = |side: &str, e: &ParaBorder| if e.space_pt > 0.0 { format!(" fo:padding-{side}=\"{}pt\"", e.space_pt) } else { String::new() };
     if let Some(e) = &st.borders.top {
         props.push_str(&format!(" fo:border-top=\"{}\"", border(e)));
+        props.push_str(&padding("top", e));
     }
     if let Some(e) = &st.borders.left {
         props.push_str(&format!(" fo:border-left=\"{}\"", border(e)));
+        props.push_str(&padding("left", e));
     }
     if let Some(e) = &st.borders.bottom {
         props.push_str(&format!(" fo:border-bottom=\"{}\"", border(e)));
+        props.push_str(&padding("bottom", e));
     }
     if let Some(e) = &st.borders.right {
         props.push_str(&format!(" fo:border-right=\"{}\"", border(e)));
+        props.push_str(&padding("right", e));
     }
     // ODF spells paragraph spacing `fo:margin-top`/`fo:margin-bottom`,
     // the same XSL-FO properties the page geometry below already uses.
@@ -506,7 +512,7 @@ fn content_xml(doc: &Document) -> String {
         ));
     }
     // Paragraph automatic styles: one per used (alignment, break) combo.
-    let mut para_autos: Vec<(String, String, Option<u8>)> = Vec::new();
+    let mut para_autos: Vec<(String, String, Option<String>)> = Vec::new();
     let mut para_style_idx: Vec<Option<usize>> = Vec::new();
     for p in &doc.paragraphs {
         let props = para_style_props(&p.style);
@@ -518,7 +524,13 @@ fn content_xml(doc: &Document) -> String {
         // Keyed on the whole element: two paragraphs share a style only
         // when their attributes *and* their tab stops match. A heading's
         // inherits its level's look (#1297).
-        let parent = p.style.heading.filter(|_| p.style.named_style.is_none() && p.style.toc.is_none());
+        // A Title's, Subtitle's or quote's inherits that style.
+        let parent = match (&p.style.named_style, p.style.heading) {
+            _ if p.style.toc.is_some() => None,
+            (Some(name), _) => Some(esc(name)),
+            (None, Some(n)) => Some(format!("Heading_20_{n}")),
+            (None, None) => p.style.block_quote.then(|| "Quotations".to_string()),
+        };
         let elem = (props, kids, parent);
         let pos = para_autos.iter().position(|x| *x == elem).unwrap_or_else(|| {
             para_autos.push(elem.clone());
@@ -528,13 +540,13 @@ fn content_xml(doc: &Document) -> String {
     }
     // A paragraph automatic style: its properties and tab stops, its
     // heading level's style as parent, and `extra` attributes.
-    let para_auto = |(props, kids, parent): &(String, String, Option<u8>), name: &str, extra: &str| -> String {
+    let para_auto = |(props, kids, parent): &(String, String, Option<String>), name: &str, extra: &str| -> String {
         let body = if kids.is_empty() {
             format!("<style:paragraph-properties{props}/>")
         } else {
             format!("<style:paragraph-properties{props}>{kids}</style:paragraph-properties>")
         };
-        let parent = parent.map(|n| format!(" style:parent-style-name=\"Heading_20_{n}\"")).unwrap_or_default();
+        let parent = parent.as_ref().map(|n| format!(" style:parent-style-name=\"{n}\"")).unwrap_or_default();
         format!("<style:style style:name=\"{name}\" style:family=\"paragraph\"{parent}{extra}>{body}</style:style>")
     };
     for (i, elem) in para_autos.iter().enumerate() {
@@ -824,6 +836,10 @@ fn content_xml(doc: &Document) -> String {
         // names (Title, Subtitle, Quotations) are ODF/LO conventions.
         let (style_name, own_auto) = if let Some(level) = p.style.toc {
             (Some(format!("Contents_20_{}", level.clamp(1, 10))), None)
+        } else if let Some(i) = para_style_idx[pi].filter(|_| p.style.named_style.is_some() || p.style.block_quote) {
+            // With properties of its own (a centred Title, a theme's
+            // band): an automatic style inheriting the named one.
+            (Some(format!("P{}", i + 1)), Some(i))
         } else if let Some(name) = &p.style.named_style {
             (Some(esc(name)), None)
         } else if p.style.block_quote {
@@ -1425,6 +1441,7 @@ fn styles_xml(doc: &Document) -> String {
             + CODE_STYLES
             + if para_styles.contains(GRAPHICS_PARENT) { "<style:style style:name=\"Graphics\" style:family=\"graphic\"/>" } else { "" }
             + &heading_styles(doc)
+            + &title_styles(doc)
             + &if doc.paragraphs.iter().any(|p| p.style.toc.is_some()) { contents_styles(doc) } else { String::new() }
     )
 }
@@ -1447,6 +1464,22 @@ fn heading_styles(doc: &Document) -> String {
                 "<style:style style:name=\"Heading_20_{n}\" style:display-name=\"Heading {n}\" style:family=\"paragraph\" \
                  style:default-outline-level=\"{n}\" style:class=\"text\"><style:paragraph-properties fo:keep-with-next=\"always\"/>\
                  <style:text-properties{}/></style:style>",
+                run_style_props(&look, look.font_size_hp)
+            )
+        })
+        .collect()
+}
+
+/// A theme's Title and Subtitle (`crate::theme`). Any other document leaves
+/// them undefined, so its own reopen in Letters' look.
+fn title_styles(doc: &Document) -> String {
+    let Some(t) = crate::theme::of(doc) else { return String::new() };
+    ["Title", "Subtitle"]
+        .iter()
+        .zip(crate::theme::title_styles(t))
+        .map(|(name, look)| {
+            format!(
+                "<style:style style:name=\"{name}\" style:family=\"paragraph\" style:class=\"chapter\"><style:text-properties{}/></style:style>",
                 run_style_props(&look, look.font_size_hp)
             )
         })
@@ -4831,6 +4864,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         }
     }
 
+    crate::theme::recognise(&mut doc);
     Ok((doc, consumed))
 }
 

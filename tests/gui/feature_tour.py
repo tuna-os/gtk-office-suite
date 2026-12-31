@@ -162,6 +162,29 @@ def _(_=None):
     app.close()
 
 
+def choose_theme(app, action, name, apply="Apply"):
+    """Open the theme chooser, pick `name` and apply it."""
+    app.action(action, settle=1.5)
+    app.press(name, "toggle button", settle=0.5)
+    app.press(apply, settle=1.5)
+
+
+@stop("letters", "letters-themes", "Document Theme: eight themes in GNOME's accent colours, each previewed as a page")
+def _(_=None):
+    app = letters()
+    app.action("document-theme", settle=2.0)
+    shot("letters-themes")
+    app.close()
+
+
+@stop("letters", "letters-themed", "The same document in the Lagoon theme")
+def _(_=None):
+    app = letters()
+    choose_theme(app, "document-theme", "Lagoon")
+    shot("letters-themed")
+    app.close()
+
+
 @stop("letters", "letters-outline", "The outline sidebar lists the headings; choosing one moves to it")
 def _(_=None):
     app = letters()
@@ -316,6 +339,24 @@ def _(_=None):
     app.close()
 
 
+@stop("tables", "tables-table-style", "Table Style: a header, banded rows and a total row in one of eight themes")
+def _(_=None):
+    app = tables()
+    goto("B3")
+    app.action("table-style", settle=2.0)
+    shot("tables-table-style")
+    app.close()
+
+
+@stop("tables", "tables-table-styled", "The same table in the Evergreen style")
+def _(_=None):
+    app = tables()
+    goto("B3")
+    choose_theme(app, "table-style", "Evergreen")
+    shot("tables-table-styled")
+    app.close()
+
+
 @stop("tables", "tables-conditional-format", "Conditional formatting: colour cells by a rule on their value")
 def _(_=None):
     app = tables()
@@ -455,7 +496,7 @@ def _(_=None):
     app.close()
 
 
-@stop("decks", "decks-templates", "New From Template: a theme chooser, each theme previewed")
+@stop("decks", "decks-templates", "New From Template: a theme chooser, each theme previewed by its title slide")
 def _(_=None):
     app = decks()
     app.action("new-from-template", settle=2.0)

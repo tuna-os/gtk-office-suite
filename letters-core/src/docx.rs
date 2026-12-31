@@ -733,6 +733,7 @@ fn read_on_this_thread(path: &str) -> Result<Document, String> {
         crate::docx_comments::restore(&mut read, comments);
     }
     crate::docx_toc::restore(&mut read);
+    crate::theme::recognise(&mut read);
     // Page-number fields in the header and footer, as "{page}"/"{total}".
     // A file of several sections has its first section's read so already
     // (`read_sections`).
@@ -2837,7 +2838,7 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
     let bytes = out
         .to_bytes()
         .map_err(|e| format!("Cannot save {}: {}", path.as_ref().display(), e))?;
-    let bytes = with_letters_styles(&bytes, &doc.base_font, &doc.heading_styles, doc.note_style)
+    let bytes = with_letters_styles(&bytes, doc)
         .map_err(|e| format!("Cannot save {}: {}", path.as_ref().display(), e))?;
     let tabbed = paras.iter().flat_map(|p| &p.runs).any(|r| r.text.contains('\t'));
     let has_post = post.iter().any(ParaPost::nontrivial);
@@ -2903,7 +2904,8 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
 /// This writes the document's base font with no paragraph spacing, and
 /// Heading 1–6 as Letters draws them: bold, `layout::heading_scale` times
 /// the body size.
-fn with_letters_styles(package: &[u8], base: &crate::model::BaseFont, heading_styles: &[RunStyle], note: Option<NoteStyle>) -> Result<Vec<u8>, String> {
+fn with_letters_styles(package: &[u8], doc: &Document) -> Result<Vec<u8>, String> {
+    let (base, heading_styles, note) = (&doc.base_font, doc.heading_styles.as_slice(), doc.note_style);
     let family = base.family.clone().unwrap_or_else(|| crate::layout::LayoutOptions::default().font_family);
     let size_hp = base.size_hp.unwrap_or((crate::layout::LayoutOptions::default().font_size_pt * 2.0) as u16);
     let family = xml_escape(&family);
@@ -2913,29 +2915,30 @@ fn with_letters_styles(package: &[u8], base: &crate::model::BaseFont, heading_st
          </w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" \
          w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>"
     );
+    let look_xml = |h: &RunStyle| {
+        let mut r = String::new();
+        if let Some(f) = &h.font_family {
+            let f = xml_escape(f);
+            r.push_str(&format!("<w:rFonts w:ascii=\"{f}\" w:hAnsi=\"{f}\" w:cs=\"{f}\"/>"));
+        }
+        if h.bold {
+            r.push_str("<w:b/><w:bCs/>");
+        }
+        if h.italic {
+            r.push_str("<w:i/><w:iCs/>");
+        }
+        if let Some(c) = &h.color {
+            r.push_str(&format!("<w:color w:val=\"{}\"/>", xml_escape(c)));
+        }
+        let hp = h.font_size_hp.map_or(u32::from(size_hp), u32::from);
+        r.push_str(&format!("<w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/>"));
+        r
+    };
     let headings: String = (1u8..=6)
         .map(|n| {
             // The document's own heading look if it has one, else Letters'.
             let rpr = match heading_styles.get(usize::from(n) - 1) {
-                Some(h) => {
-                    let mut r = String::new();
-                    if let Some(f) = &h.font_family {
-                        let f = xml_escape(f);
-                        r.push_str(&format!("<w:rFonts w:ascii=\"{f}\" w:hAnsi=\"{f}\" w:cs=\"{f}\"/>"));
-                    }
-                    if h.bold {
-                        r.push_str("<w:b/><w:bCs/>");
-                    }
-                    if h.italic {
-                        r.push_str("<w:i/><w:iCs/>");
-                    }
-                    if let Some(c) = &h.color {
-                        r.push_str(&format!("<w:color w:val=\"{}\"/>", xml_escape(c)));
-                    }
-                    let hp = h.font_size_hp.map_or(u32::from(size_hp), u32::from);
-                    r.push_str(&format!("<w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/>"));
-                    r
-                }
+                Some(h) => look_xml(h),
                 None => {
                     let hp = (f64::from(size_hp) * crate::layout::heading_scale(n)).round() as u32;
                     format!("<w:b/><w:bCs/><w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/>")
@@ -2961,7 +2964,25 @@ fn with_letters_styles(package: &[u8], base: &crate::model::BaseFont, heading_st
             hp = n.size_hp,
         )
     });
-    let styles = headings + &note_style;
+    // A theme's Title and Subtitle (`crate::theme`). Any other document
+    // leaves them undefined, so its own reopen in Letters' look.
+    let titles: String = crate::theme::of(doc)
+        .map(|t| {
+            let looks = crate::theme::title_styles(t);
+            ["Title", "Subtitle"]
+                .iter()
+                .zip(&looks)
+                .map(|(name, look)| {
+                    format!(
+                        "<w:style w:type=\"paragraph\" w:styleId=\"{name}\"><w:name w:val=\"{name}\"/><w:basedOn w:val=\"Normal\"/>\
+                         <w:next w:val=\"Normal\"/><w:qFormat/><w:rPr>{}</w:rPr></w:style>",
+                        look_xml(look)
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let styles = headings + &titles + &note_style;
 
     let mut zin = zip::ZipArchive::new(std::io::Cursor::new(package)).map_err(|e| e.to_string())?;
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

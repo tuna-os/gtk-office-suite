@@ -241,6 +241,22 @@ pub fn standard() -> Vec<Layout> {
     ]
 }
 
+impl MasterSlide {
+    /// The layout (its index) a slide that names none is written on, as
+    /// both file formats want one: the first, unless that has a look of its
+    /// own (a cover), which the slide doesn't have; then the blank one, or
+    /// any other without a look.
+    pub(crate) fn plain_layout(&self) -> Option<usize> {
+        let plain = |l: &Layout| l.background.is_none() && l.shapes.is_empty() && l.show_master_shapes;
+        let first = self.layouts.first()?;
+        if plain(first) {
+            return Some(0);
+        }
+        let blank = self.layouts.iter().position(|l| l.kind == LayoutKind::Blank && plain(l));
+        blank.or_else(|| self.layouts.iter().position(plain)).or(Some(0))
+    }
+}
+
 /// A master's background and decorations for a slide on layout `layout_id`:
 /// the layout's background over the master's, and its decorations after
 /// the master's. The layout is resolved by stable id; an unknown id draws
