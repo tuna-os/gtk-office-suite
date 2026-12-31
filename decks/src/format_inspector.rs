@@ -295,7 +295,9 @@ pub fn build(ctl: &Rc<DecksController>, changed: Rc<dyn Fn()>) -> FormatInspecto
     let chart_tab = stack.add_titled_with_icon(&chart.page, Some("chart"), "Chart", "office-chart-symbolic");
     stack.add_titled_with_icon(&arrange_page, Some("arrange"), "Arrange", "object-select-symbolic");
     stack.add_titled_with_icon(&animate_page, Some("animate"), "Animate", "media-playback-start-symbolic");
-    let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).build();
+    // Narrow puts each name under its icon: side by side, the sidebar's
+    // 280 px cut them to "Arran…" and "Anim…".
+    let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Narrow).build();
     switcher.set_margin_top(6);
     switcher.set_margin_bottom(6);
     switcher.set_margin_start(6);

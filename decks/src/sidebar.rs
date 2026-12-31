@@ -182,6 +182,9 @@ pub fn rebuild_slide_list(
             slide_thumbnail(slides, masters, i)
         };
         if let Some(pic) = pic {
+            // As wide as the slide: a card stretched to the row shows its
+            // white background as two lobes beside the picture.
+            pic.set_halign(gtk::Align::Center);
             pic.add_css_class("card");
             column.append(&pic);
         }

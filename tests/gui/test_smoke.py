@@ -1424,12 +1424,6 @@ class DarkModeKeptMixin:
         self.isolate_gsettings(prefix=f"dark-{self.app_name}-")
         super().setUp()
 
-    def configure_deterministic_environment(self):
-        # libadwaita ignores every colour scheme, the app's own ForceDark
-        # included, while GTK_THEME is set (framework/base.py sets it).
-        super().configure_deterministic_environment()
-        self.launch_env.pop("GTK_THEME", None)
-
     def _header_brightness(self):
         import mss
         with mss.mss() as sct:

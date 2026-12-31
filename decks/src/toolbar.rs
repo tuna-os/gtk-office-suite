@@ -41,7 +41,8 @@ pub fn build_decks_toolbar() -> gtk::Box {
     let present = gtk::Button::builder()
         .icon_name("view-fullscreen-symbolic").tooltip_text("Present (F5)").build();
     present.set_margin_start(12);
-    present.add_css_class("flat");
+    // Not "flat" as well: a flat suggested button is a white icon with no fill,
+    // which nobody can see on the bar.
     present.add_css_class("suggested-action");
     toolbar.append(&present);
 
