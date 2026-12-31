@@ -332,3 +332,13 @@ def test_a_token_with_a_line_end_is_not_printed(tmp_path):
     result = check_labelled(repo, [], env_extra={"GH_TOKEN": "s3cret\n"})
     assert result.returncode == 0, result.stderr
     assert "s3cret" not in result.stdout + result.stderr
+
+
+def test_the_daily_workflow_counts_the_security_label():
+    path = os.path.join(REPO, ".github", "workflows", "unreleased-security-fixes.yml")
+    with open(path, encoding="utf-8") as handle:
+        workflow = handle.read()
+    assert "permissions:\n  contents: read\n  pull-requests: read\n  issues: read\n\n" in workflow
+    assert "GH_TOKEN: ${{ github.token }}" in workflow
+    assert "--github-label security" in workflow
+    assert "--path ':(exclude).github'" in workflow
