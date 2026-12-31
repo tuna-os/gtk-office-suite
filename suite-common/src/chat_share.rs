@@ -196,7 +196,6 @@ fn granted_path(reply: &glib::Variant, name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use libadwaita as adw;
 
     #[test]
     fn the_menu_item_is_hidden_while_the_action_is_disabled() {
@@ -251,8 +250,7 @@ mod tests {
     #[test]
     fn the_palette_lists_only_enabled_actions() {
         crate::gtk_test::run(|| {
-            let app = adw::Application::builder().flags(gio::ApplicationFlags::NON_UNIQUE).build();
-            app.register(gio::Cancellable::NONE).expect("register");
+            let app = crate::gtk_test::registered_application();
             let action = gio::SimpleAction::new("share-to-chat", None);
             app.add_action(&action);
             let names = || crate::collect_palette_entries(&app).into_iter().map(|e| e.name).collect::<Vec<_>>();
@@ -267,8 +265,7 @@ mod tests {
     #[test]
     fn share_to_chat_is_named_in_the_palette() {
         crate::gtk_test::run(|| {
-            let app = adw::Application::builder().flags(gio::ApplicationFlags::NON_UNIQUE).build();
-            app.register(gio::Cancellable::NONE).expect("register");
+            let app = crate::gtk_test::registered_application();
             install(&app, || {});
             let action = app.lookup_action("share-to-chat").and_downcast::<gio::SimpleAction>().expect("installed");
             action.set_enabled(true);
