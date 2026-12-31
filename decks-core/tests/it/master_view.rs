@@ -11,7 +11,7 @@ use decks_core::DecksController;
 /// A deck from the Paper theme whose master gets a red triangle in the
 /// master view.
 pub fn edited() -> (DecksController, SlideObject) {
-    let (slides, masters) = decks_core::templates::deck(3).unwrap();
+    let (slides, masters) = decks_core::templates::deck(decks_core::templates::templates().iter().position(|t| t.name == "Paper").unwrap()).unwrap();
     let c = DecksController::new(slides, masters);
     let triangle = SlideObject::Shape {
         kind: ShapeKind::Triangle,

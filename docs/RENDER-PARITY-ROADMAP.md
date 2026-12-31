@@ -678,6 +678,18 @@ amber in both tiers and accepted as metric artifacts, each recorded under
 The remaining artifacts stay amber rather than having budgets loosened,
 so a real regression on those fixtures still shows.
 
+#### Decks autofit: known differences not being fixed (#3010)
+
+Shrink-to-fit still differs from LibreOffice 24.2 in these ways. They are
+recorded here and are not being fixed under #3010:
+
+- **Per-line height parity.** LibreOffice rounds each line's height to
+  1/100 mm, so a box on the boundary can settle a point apart (pulse-check
+  slide 2, ccrm slide 13).
+- **Line positions around wrapped lines** on inclusion slide 4.
+- **Layout-inherited autofit** shrinks a box that has no `normAutofit` of
+  its own, where LibreOffice draws it at full size.
+
 ### Phase 3: Real documents
 
 - Build a real-world corpus: about 30 per app, with licences recorded, from

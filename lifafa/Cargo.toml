@@ -1,11 +1,13 @@
 [package]
 name = "hylki"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
 description = "A clean, fast GNOME-native email client"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/hyprlab/hylki"
 homepage = "https://hylki.hyprlab.co"
+# src/bin/ holds a helper only the Flatpak installs.
+default-run = "hylki"
 
 # Its own workspace root: the suite's root Cargo.toml excludes lifafa/ (it came
 # in on gtk4 0.9, which could not share the suite's lockfile; it is on 0.11

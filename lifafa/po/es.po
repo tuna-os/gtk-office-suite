@@ -1333,6 +1333,10 @@ msgstr "Eliminar todas las etiquetas"
 msgid "Show the plain text or the formatted text"
 msgstr "Mostrar el texto sin formato o el texto con formato"
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Mostrar contenido remoto"
+
 msgid "Print the message you are reading"
 msgstr "Imprimir el mensaje que está leyendo"
 
@@ -4173,6 +4177,18 @@ msgstr ""
 "Eliminar solo este evento, este y los siguientes, o todos los eventos de la "
 "serie."
 
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "¿Cambiar un evento periódico?"
+
+#, fuzzy
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+"Cambiar solo este evento, este y los siguientes, o todos los eventos de la "
+"serie."
+
 msgid "Only This Event"
 msgstr "Solo este evento"
 
@@ -6615,6 +6631,9 @@ msgstr "Últimos 14 días"
 msgid "Older"
 msgstr "Anteriores"
 
+msgid "Double-click to open in a new window"
+msgstr "Haga doble clic para abrir en una ventana nueva"
+
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
 msgstr[0] "{n} conversación seleccionada"
@@ -6701,9 +6720,6 @@ msgstr "Ocultar texto citado"
 
 msgid "Copy Address"
 msgstr "Copiar dirección"
-
-msgid "Double-click to open in a new window"
-msgstr "Haga doble clic para abrir en una ventana nueva"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -7547,6 +7563,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Añadir una palabra"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Plegar la barra lateral"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Parte inferior de la ventana"
+
 msgid "All Inboxes"
 msgstr "Todas las bandejas de entrada"
 
@@ -7871,6 +7895,14 @@ msgstr "Seguir el orden de lectura lo sitúa donde termina la conversación."
 msgid "Attachments on each message"
 msgstr "Archivos adjuntos en cada mensaje"
 
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "Mostrar el mensaje tal como se enviará"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Enviar el mensaje que está escribiendo"
+
 msgid "Attachment drawer"
 msgstr "Panel de archivos adjuntos"
 
@@ -8186,6 +8218,10 @@ msgstr ""
 
 msgid "Show New Message button"
 msgstr "Mostrar el botón de mensaje nuevo"
+
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Posición del editor de respuestas"
 
 msgid "Open at startup"
 msgstr "Abrir al iniciar"
@@ -11566,9 +11602,6 @@ msgstr ""
 
 #~ msgid "Archive this message"
 #~ msgstr "Archivar este mensaje"
-
-#~ msgid "Show remote content"
-#~ msgstr "Mostrar contenido remoto"
 
 #~ msgid "Block remote content"
 #~ msgstr "Bloquear contenido remoto"

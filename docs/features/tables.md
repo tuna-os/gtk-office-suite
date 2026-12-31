@@ -59,6 +59,25 @@ rows; **Clear Filter** shows them again. Each change is one undo step.
 labels. It previews the chart as Column, Line, Area, Pie or XY (Scatter)
 before **Insert**.
 
+## Table styles
+
+*Table Style: a header, banded rows and a total row in one of eight themes.*
+
+![The table style chooser](img/tables-table-style.png)
+
+**Table Style…** (the palette on the toolbar, or right-click) styles the
+table around the selected cell, or the selected cells. Choose one of the
+suite's eight themes, and switch the header row, banded rows and total row
+on or off; the previews follow. A last row of sums is offered as a total.
+
+*The same table in the Evergreen style.*
+
+![A table in the Evergreen style](img/tables-table-styled.png)
+
+A style is ordinary cell formatting, so it saves to `.xlsx` and any cell can
+still be changed. Choosing another style replaces it, **No Style** takes it
+off, and fills and borders of your own are kept.
+
 ## Conditional formatting
 
 *Conditional formatting: colour cells by a rule on their value.*
@@ -122,7 +141,7 @@ Without a screenshot of their own:
   value or continue a series.
 - **Merge cells** and **cell borders** on the toolbar.
 - **Right-click on the cells** (or Shift+F10): insert, delete and hide
-  rows and columns, edit a note, define a name, conditional formatting and
+  rows and columns, edit a note, define a name, table styles, conditional formatting and
   Format Cells.
 - **Data validation lists**: a cell with a list offers it on Alt+Down.
 - **In the main menu**: Page Setup, Export as PDF, Set Print Area, Freeze

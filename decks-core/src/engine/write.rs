@@ -2075,7 +2075,7 @@ pub fn write_pptx_bytes(deck: &Deck) -> Result<Vec<u8>, String> {
             .or(if deck.masters.is_empty() { None } else { Some(0) })
             .and_then(|k| {
                 let j = slide.layout_id.and_then(|id| deck.masters[k].layouts.iter().position(|l| l.id == id));
-                layout_part_of(&parts, k, j)
+                layout_part_of(&parts, k, j.or_else(|| deck.masters[k].plain_layout()))
             });
         if !slide_rels.is_empty() || has_notes || layout.is_some() {
             let mut rels_str = String::from(

@@ -613,10 +613,15 @@ fn frame_attrs(body: &crate::engine::TextBody, text: &str, frame_style: Option<S
     }
 }
 
+/// The style of a placeholder's paragraphs that have none of their own:
+/// they start at the left. Unsaid, Impress centres a title and a subtitle.
+const LEFT_STYLE: &str = "<style:style style:name=\"prDecksLeft\" style:family=\"paragraph\"><style:paragraph-properties fo:text-align=\"start\"/></style:style>";
+
 /// A box's paragraphs, with each mark standing for a page field saved as
 /// the field's element.
 fn with_page_fields(body: &crate::engine::TextBody, paras: String) -> String {
     let own = body.placeholder.and_then(crate::layouts::Placeholder::odf_field);
+    let paras = if body.placeholder.is_some() { paras.replace("<text:p>", "<text:p text:style-name=\"prDecksLeft\">") } else { paras };
     own.into_iter().chain(ANYWHERE_FIELDS).fold(paras, |paras, (mark, xml)| paras.replace(&esc(mark), xml))
 }
 
@@ -860,7 +865,7 @@ fn content_xml(deck: &Deck, media: &mut Vec<Media>) -> Result<String, String> {
         let master_attrs = master
             .map(|m| {
                 let style = encode_style_name(&m.name);
-                let layout = slide.layout_id.and_then(|id| m.layouts.iter().position(|l| l.id == id)).or((!m.layouts.is_empty()).then_some(0));
+                let layout = slide.layout_id.and_then(|id| m.layouts.iter().position(|l| l.id == id)).or_else(|| m.plain_layout());
                 let page = match layout {
                     Some(j) if crate::odp_layouts::has_look(&m.layouts[j]) => crate::odp_layouts::look_page_name(&style, j),
                     _ => style.clone(),
@@ -906,7 +911,7 @@ fn content_xml(deck: &Deck, media: &mut Vec<Media>) -> Result<String, String> {
     let decls = decls.declare();
     auto.push_str(&format!(
         "<style:style style:name=\"{PRESENTATION_STYLE}\" style:family=\"presentation\">\
-         <style:graphic-properties draw:fill=\"none\" draw:stroke=\"none\"/></style:style>"
+         <style:graphic-properties draw:fill=\"none\" draw:stroke=\"none\"/></style:style>{LEFT_STYLE}"
     ));
 
     Ok(format!(
@@ -1058,7 +1063,8 @@ fn styles_xml(deck: &Deck, media: &mut Vec<Media>) -> Result<String, String> {
         // master's decorations and then the layout's (odp_layouts).
         let style = encode_style_name(&master.name);
         for (j, l) in master.layouts.iter().enumerate().filter(|(_, l)| crate::odp_layouts::has_look(l)) {
-            let mut shapes = master.shapes.clone();
+            let mut shapes = if l.show_master_shapes { master.shapes.clone() } else { Vec::new() };
+            let hides = if l.show_master_shapes { "" } else { " decks:hides-master=\"true\"" };
             shapes.extend(l.shapes.iter().cloned());
             let lstyles = distinct_run_styles(&shapes);
             let prefix = format!("{}L{}", master_style_prefix(i), j + 1);
@@ -1079,7 +1085,7 @@ fn styles_xml(deck: &Deck, media: &mut Vec<Media>) -> Result<String, String> {
                 String::new()
             };
             pages.push_str(&format!(
-                "<style:master-page style:name=\"{}\" style:page-layout-name=\"PM1\"{ldp} decks:layout-of=\"{}\" decks:layout=\"{}\">{}</style:master-page>",
+                "<style:master-page style:name=\"{}\" style:page-layout-name=\"PM1\"{ldp} decks:layout-of=\"{}\" decks:layout=\"{}\"{hides}>{}</style:master-page>",
                 esc(&crate::odp_layouts::look_page_name(&style, j)),
                 esc(&style),
                 j,
@@ -1089,6 +1095,7 @@ fn styles_xml(deck: &Deck, media: &mut Vec<Media>) -> Result<String, String> {
         page_layouts.push_str(&crate::odp_layouts::page_layouts_xml(master, &style, &page_x, &page_y));
     }
     auto.push_str(&master_graphics.declare());
+    auto.push_str(LEFT_STYLE);
     // ODF wants a font it uses declared as well as referenced; Impress
     // writes both, and a reference to an undeclared face is what a
     // conforming reader is entitled to ignore.
@@ -1658,6 +1665,8 @@ struct Page {
     /// A master page that is a layout's look (odp_layouts): its master's
     /// style name and the layout's index.
     layout_of: Option<(String, usize)>,
+    /// A layout's look page that leaves the master's decorations out.
+    hides_master: bool,
 }
 
 /// Start a paragraph in the text box being read. The break between two
@@ -1792,6 +1801,7 @@ fn parse_pages(
     let mut page_style: Option<String> = None;
     let mut page_layout: Option<String> = None;
     let mut layout_of: Option<(String, usize)> = None;
+    let mut hides_master = false;
     let mut uses_fields = crate::odp_fields::Uses::default();
     let on_master = page_tag == "style:master-page";
     let count = if on_master { 0 } else { xml.matches("<draw:page ").count() + xml.matches("<draw:page>").count() };
@@ -1964,6 +1974,7 @@ fn parse_pages(
                     uses_fields = crate::odp_fields::Uses::of(e);
                     page_layout = attr(e, "presentation:presentation-page-layout-name");
                     layout_of = attr(e, "decks:layout-of").zip(attr(e, "decks:layout").and_then(|j| j.parse().ok()));
+                    hides_master = attr(e, "decks:hides-master").as_deref() == Some("true");
                     slide = Some(Slide { hidden: false, fields: Default::default(),
                         title: attr(e, "draw:name")
                             .or_else(|| attr(e, "style:name").map(|n| decode_style_name(&n)))
@@ -2290,6 +2301,7 @@ fn parse_pages(
                             uses_fields: std::mem::take(&mut uses_fields),
                             page_layout: page_layout.take(),
                             layout_of: layout_of.take(),
+                            hides_master,
                         });
                     }
                 }
@@ -2483,8 +2495,9 @@ pub fn read(path: &str) -> Result<Deck, String> {
         let Some((of, j)) = page.layout_of.clone() else { continue };
         let Some(&mi) = master_idx_by_name.get(&decode_style_name(&of)) else { continue };
         let m = &mut masters[mi];
-        let own = m.shapes.len().min(page.slide.objects.len());
+        let own = if page.hides_master { 0 } else { m.shapes.len().min(page.slide.objects.len()) };
         if let Some(l) = m.layouts.get_mut(j) {
+            l.show_master_shapes = !page.hides_master;
             l.shapes = page.slide.objects[own..].to_vec();
             l.background = (page.slide.background != m.background).then(|| page.slide.background.clone());
             look_slot.insert(page.slide.title.clone(), (mi, j));

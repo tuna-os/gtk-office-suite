@@ -497,6 +497,9 @@ pub(crate) enum AppMsg {
     /// Ctrl+Shift+T: the open message's plain text, or its formatted text
     /// (#747).
     TogglePlainText,
+    /// Ctrl+I: load the reader's blocked remote content, as the banner's
+    /// Load does (#785).
+    LoadRemoteContent,
 
     // ---- on_attachments (attachments.rs) ----
     /// Download a specific message's attachments (from a popout window).
@@ -520,6 +523,7 @@ pub(crate) enum AppMsg {
         account_id: u32,
         id: u32,
         index: usize,
+        inner: Option<usize>,
         action: crate::ui::message_view::ChipAction,
     },
     /// An attachment opened from the reader was saved in another app, at this

@@ -581,7 +581,7 @@ MANIFEST.write_text(manifest)
 # that changed. The binaries are installed from there. Each module first puts
 # back the timestamps flatpak-builder's copy loses (fork/ci-mtimes.py); in a
 # build that did not record them, that does nothing.
-for binary in ("tuta-helper", "hylki"):
+for binary in ("tuta-helper", "hylki", "hylki-flatpak-spawn"):
     sub(MANIFEST, rf"^      - install -Dm755 target/release/{binary} ",
         literal(f'      - install -Dm755 "$CARGO_TARGET_DIR"/release/{binary} '), count=1)
 sub(MANIFEST, r"^        CARGO_NET_OFFLINE: 'true'\n",

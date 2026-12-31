@@ -13,6 +13,7 @@ pub(in crate::ui::preferences) struct SidebarPage {
     pub(in crate::ui::preferences) start_view_row: adw::ComboRow,
     pub(in crate::ui::preferences) show_accounts_row: adw::SwitchRow,
     pub(in crate::ui::preferences) compose_button_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) refresh_place_row: adw::ComboRow,
     pub(in crate::ui::preferences) account_rail_row: adw::SwitchRow,
     /// Its placements are the old layout's: greyed, and saying so, while
     /// the account rail is on.
@@ -109,6 +110,17 @@ impl SidebarPage {
             });
         }
         preferences_group_1.add(&compose_button_row);
+        let refresh_place_row = adw::ComboRow::default();
+        // The classic layout has no strip to put it in.
+        refresh_place_row.set_sensitive(model.account_rail);
+        refresh_place_row.set_title(&i18n("Refresh button position"));
+        {
+            let sender = sender.clone();
+            refresh_place_row.connect_selected_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetRefreshBottom(row.selected() == 1));
+            });
+        }
+        preferences_group_1.add(&refresh_place_row);
         let start_view_row = adw::ComboRow::default();
         start_view_row.set_title(&i18n("Open at startup"));
         {
@@ -552,6 +564,7 @@ impl SidebarPage {
             start_view_row,
             show_accounts_row,
             compose_button_row,
+            refresh_place_row,
             account_rail_row,
             folder_sort_row,
             chevron_side_row,
@@ -610,6 +623,7 @@ impl SidebarPage {
             .set_sensitive(model.show_accounts_allowed);
         self.compose_button_row.set_active(model.compose_button);
         self.account_rail_row.set_active(!model.account_rail);
+        self.refresh_place_row.set_sensitive(model.account_rail);
         self.account_click_row.set_sensitive(!model.account_rail);
         self.icon_rail_group.set_sensitive(!model.account_rail);
         // The unified section's switch: off, or with one account, it greys

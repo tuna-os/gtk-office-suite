@@ -970,6 +970,10 @@ pub fn draw_slide_view_base(cr: &cairo::Context, (width, height): (f64, f64), vi
         for obj in master.shapes.iter().filter_map(|o| decks_core::page_fields::on_slide(o, &fields, at)) {
             let obj = &*obj;
             cr.save().unwrap();
+            // Decoration belongs to the slide: what runs off its edge (a
+            // theme's hill) is not drawn on the desk around it.
+            cr.rectangle(ox, oy, slide_w, slide_h);
+            cr.clip();
             // Render master shapes with reduced opacity
             match obj {
                 SlideObject::Rect { x, y, w, h, .. } => {

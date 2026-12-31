@@ -1648,7 +1648,12 @@ fn impress_keeps_a_themes_decorations_in_both_formats() {
     for (i, t) in decks_core::templates::templates().iter().enumerate() {
         let (slides, masters) = decks_core::templates::deck(i).unwrap();
         let deck = Deck { slides, masters, page_size: None, themes: Vec::new(), skipped_slides: Vec::new() };
-        let want: Vec<String> = deck.masters[0].shapes.iter().map(look).collect();
+        // A cover layout has art of its own in place of the master's.
+        let want: Vec<Vec<String>> = deck
+            .slides
+            .iter()
+            .map(|s| decks_core::layouts::effective_master(&deck.masters[0], s.layout_id).shapes.iter().map(look).collect())
+            .collect();
         for ext in ["pptx", "odp"] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(format!("theme.{ext}"));
@@ -1658,10 +1663,11 @@ fn impress_keeps_a_themes_decorations_in_both_formats() {
             // Impress makes a master of each layout a slide uses (its own
             // model has no layouts), so the theme's decorations are on each
             // master a slide is on.
-            for s in &read.slides {
+            assert_eq!(read.slides.len(), want.len(), "{} {ext}", t.name);
+            for (s, want) in read.slides.iter().zip(&want) {
                 let m = s.master_id.and_then(|id| read.masters.iter().find(|m| m.id == id)).unwrap_or(&read.masters[0]);
                 let got: Vec<String> = m.shapes.iter().map(look).collect();
-                assert_eq!(got, want, "{} {ext}: the master's decorations through Impress", t.name);
+                assert_eq!(&got, want, "{} {ext}: the master's decorations through Impress", t.name);
             }
         }
     }
@@ -1712,7 +1718,7 @@ fn impress_keeps_a_master_view_edit() {
         return;
     }
     use decks_core::engine::shape::{Color, ShapeKind, ShapeStyle};
-    let (slides, masters) = decks_core::templates::deck(3).unwrap();
+    let (slides, masters) = decks_core::templates::deck(decks_core::templates::templates().iter().position(|t| t.name == "Paper").unwrap()).unwrap();
     let c = decks_core::DecksController::new(slides, masters);
     c.edit_master(c.slide_id_at(0).unwrap()).unwrap();
     let style = ShapeStyle { glow: None, shadow: None, fill_alpha: None, fill: Some(Color(0xE0, 0x1B, 0x24)), gradient: None, stroke: None, fill_src: None, stroke_src: None };
@@ -1745,7 +1751,7 @@ fn impress_keeps_our_layouts_and_placeholders() {
     if !require_or_skip() {
         return;
     }
-    let (slides, masters) = decks_core::templates::deck(3).unwrap();
+    let (slides, masters) = decks_core::templates::deck(decks_core::templates::templates().iter().position(|t| t.name == "Paper").unwrap()).unwrap();
     let c = decks_core::DecksController::new(slides, masters);
     let s = c.slide_id_at(1).unwrap();
     let two = c.masters.borrow()[0].layouts[3].id;

@@ -20,6 +20,7 @@ mod print_ui;
 mod persistence;
 mod window_dialogs;
 mod sheet_actions;
+mod table_style_ui;
 mod protection_ui;
 mod loss_ui;
 mod preferences;

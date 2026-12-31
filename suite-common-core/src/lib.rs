@@ -23,6 +23,7 @@ pub mod zip_guard;
 pub mod media_cache;
 pub mod recent;
 pub mod templates;
+pub mod themes;
 pub mod session;
 pub mod peak_heap;
 pub mod perf_budget;
