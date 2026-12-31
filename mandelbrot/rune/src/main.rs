@@ -6,20 +6,32 @@
 mod app;
 mod demo;
 mod list;
+mod trust;
 
 use std::{env, path::PathBuf};
 
 use adw::{Shell, prelude::*};
 use app::Mandelbrot;
-use mandelbrot_core::{Engine, Event as EngineEvent, Paths, SessionState};
+use mandelbrot_core::{
+    Emoji, Engine, Event as EngineEvent, Paths, SecretStore, SessionState, VerificationStep,
+};
 
 const APP_ID: &str = "org.tunaos.mandelbrot.Rune";
+
+/// The keyring, unless a throwaway account is asked for.
+fn secrets() -> SecretStore {
+    match env::var("MANDELBROT_RUNE_INSECURE_SECRETS").as_deref() {
+        Ok("1") => SecretStore::PlainFile,
+        _ => SecretStore::Keyring,
+    }
+}
 
 fn paths() -> Option<Paths> {
     if let Some(dir) = env::var_os("MANDELBROT_RUNE_DIR").map(PathBuf::from) {
         return Some(Paths {
             data: dir.join("data"),
             cache: dir.join("cache"),
+            secrets: secrets(),
         });
     }
     let xdg = |variable: &str, fallback: &str| {
@@ -32,6 +44,7 @@ fn paths() -> Option<Paths> {
     Some(Paths {
         data: xdg("XDG_DATA_HOME", ".local/share")?,
         cache: xdg("XDG_CACHE_HOME", ".cache")?,
+        secrets: secrets(),
     })
 }
 
@@ -72,5 +85,25 @@ const SCENES: &[(&str, Scene)] = &[
         demo::logged_in().into_iter().for_each(|e| s.app.apply(e));
         s.app.open_room(demo::ROOM.into());
         s.app.apply(demo::timeline());
+    }),
+    ("verify", |s| {
+        demo::logged_in().into_iter().for_each(|e| s.app.apply(e));
+        let emoji = [
+            ("🐶", "Dog"),
+            ("🔑", "Key"),
+            ("🌵", "Cactus"),
+            ("🚀", "Rocket"),
+            ("🎩", "Hat"),
+            ("🐢", "Turtle"),
+            ("⏰", "Clock"),
+        ];
+        let emoji = emoji
+            .map(|(symbol, description)| Emoji {
+                symbol: symbol.into(),
+                description: description.into(),
+            })
+            .to_vec();
+        s.app
+            .apply(EngineEvent::Verification(VerificationStep::Emoji(emoji)));
     }),
 ];

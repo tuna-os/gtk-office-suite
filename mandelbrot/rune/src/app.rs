@@ -5,10 +5,14 @@ use std::rc::Rc;
 use adw::{Build, prelude::*, rune};
 use jiff::{Timestamp, tz::TimeZone};
 use mandelbrot_core::{
-    Body, Command, Delivery, Event as EngineEvent, Message, RoomSummary, SessionState, filter_rooms,
+    Body, Command, Delivery, Event as EngineEvent, Message, Recovery, RoomSummary, SessionState,
+    Trust, VerificationStep, filter_rooms,
 };
 
-use crate::list::LongList;
+use crate::{
+    list::LongList,
+    trust::{self, Sheet},
+};
 
 /// Messages from one person closer together than this share one heading.
 const GROUP_MILLISECONDS: u64 = 5 * 60 * 1000;
@@ -26,6 +30,11 @@ pub struct Mandelbrot {
     open: Option<String>,
     messages: Rc<Vec<Message>>,
     time_zone: TimeZone,
+    pub(crate) trust: Trust,
+    pub(crate) verification: Option<VerificationStep>,
+    pub(crate) recovery_key: Option<String>,
+    pub(crate) recovery_input: String,
+    pub(crate) sheet: Option<Sheet>,
 }
 
 impl Mandelbrot {
@@ -43,6 +52,11 @@ impl Mandelbrot {
             open: None,
             messages: Rc::default(),
             time_zone: TimeZone::system(),
+            trust: Trust::default(),
+            verification: None,
+            recovery_key: None,
+            recovery_input: String::new(),
+            sheet: None,
         }
     }
 
@@ -55,6 +69,11 @@ impl Mandelbrot {
                     self.open = None;
                     self.messages = Rc::default();
                     self.draft.clear();
+                    self.trust = Trust::default();
+                    self.verification = None;
+                    self.recovery_key = None;
+                    self.recovery_input.clear();
+                    self.sheet = None;
                 }
                 if matches!(session, SessionState::LoggingIn) {
                     self.error = None;
@@ -80,6 +99,46 @@ impl Mandelbrot {
                 }
             }
             EngineEvent::Online(online) => self.online = online,
+            EngineEvent::Trust(trust) => {
+                self.trust = trust;
+                if trust.verified == Some(true) && self.sheet == Some(Sheet::Verify) {
+                    self.sheet = None;
+                    self.recovery_input.clear();
+                }
+            }
+            EngineEvent::Verification(step) => self.verification = Some(step),
+            EngineEvent::RecoveryKey(key) => self.recovery_key = Some(key),
+        }
+    }
+
+    pub(crate) fn command(&self, command: Command) {
+        (self.engine)(command);
+    }
+
+    pub(crate) fn recover(&mut self) {
+        if !self.recovery_input.trim().is_empty() {
+            // Not kept once handed over.
+            let key = std::mem::take(&mut self.recovery_input);
+            self.command(Command::Recover(key));
+        }
+    }
+
+    pub(crate) fn end_verification(&mut self) {
+        let over = matches!(
+            self.verification.take(),
+            Some(VerificationStep::Done | VerificationStep::Cancelled)
+        );
+        if !over {
+            self.command(Command::CancelVerification);
+        }
+    }
+
+    /// Signs out, after asking if that would lose keys.
+    fn log_out(&mut self) {
+        if self.trust.recovery == Recovery::Enabled {
+            self.command(Command::Logout);
+        } else {
+            self.sheet = Some(Sheet::ConfirmLogout);
         }
     }
 
@@ -171,9 +230,22 @@ impl Mandelbrot {
         let shown: Vec<_> = filter_rooms(&self.rooms, query).collect();
         let pinned = shown.iter().filter(|r| r.is_favourite).map(|r| item(r));
         let others = shown.iter().filter(|r| !r.is_favourite).map(|r| item(r));
-        let menu = Menu::new().item("Log Out", |app: &mut Self, ev| {
+        let mut menu = Menu::new();
+        if self.trust.verified == Some(false) {
+            menu = menu.item("Verify This Device…", |app: &mut Self, ev| {
+                ev.close_popover();
+                app.sheet = Some(Sheet::Verify);
+            });
+        }
+        if self.trust.recovery == Recovery::Disabled {
+            menu = menu.item("Set Up Recovery…", |app: &mut Self, ev| {
+                ev.close_popover();
+                app.command(Command::SetUpRecovery);
+            });
+        }
+        let menu = menu.item("Log Out", |app: &mut Self, ev| {
             ev.close_popover();
-            (app.engine)(Command::Logout);
+            app.log_out();
         });
         let sidebar = Sidebar::new("Chats")
             .header_end(MenuButton::icon(
@@ -206,7 +278,7 @@ impl Mandelbrot {
         let Some(room) = room else {
             let status = StatusPage::new("user-available-symbolic", "No Chat Open")
                 .description("Choose a chat from the list");
-            return Page::status("", status);
+            return self.with_banner(Page::status("", status));
         };
         let messages = self.messages.clone();
         let time_zone = self.time_zone.clone();
@@ -219,15 +291,25 @@ impl Mandelbrot {
             .bottom_bar(Composer {
                 draft: self.draft.clone(),
             });
-        match (self.online, &self.error) {
-            (false, _) => page.banner("Reconnecting…", None),
-            (true, Some(error)) => {
-                let dismiss = Button::new("dismiss-error", "Dismiss")
-                    .on_press(|app: &mut Self, _| app.error = None);
-                page.banner(error.clone(), Some(dismiss))
-            }
-            (true, None) => page,
+        self.with_banner(page)
+    }
+
+    /// The most pressing thing to say across the top of a page.
+    fn with_banner(&self, page: Page<Self>) -> Page<Self> {
+        if !self.online {
+            return page.banner("Reconnecting…", None);
         }
+        if let Some(error) = &self.error {
+            let dismiss = Button::new("dismiss-error", "Dismiss")
+                .on_press(|app: &mut Self, _| app.error = None);
+            return page.banner(error.clone(), Some(dismiss));
+        }
+        if self.trust.verified == Some(false) {
+            let verify = Button::new("verify", "Verify")
+                .on_press(|app: &mut Self, _| app.sheet = Some(Sheet::Verify));
+            return page.banner("This device is not verified", Some(verify));
+        }
+        page
     }
 }
 
@@ -249,9 +331,10 @@ impl App for Mandelbrot {
                 Window::new(Page::status("Mandelbrot", status))
             }
             SessionState::LoggedOut | SessionState::LoggingIn => self.login_window(),
-            SessionState::LoggedIn { .. } => {
-                Window::new(self.room_page()).sidebar(self.sidebar(&cx.search))
-            }
+            SessionState::LoggedIn { .. } => Window::new(self.room_page())
+                .sidebar(self.sidebar(&cx.search))
+                .dialog(trust::dialog(self))
+                .alert(trust::alert(self)),
         }
     }
 }
@@ -421,6 +504,39 @@ mod tests {
                 if room_id == demo::ROOM && body == "See you there"
         ));
         assert!(t.app().draft.is_empty());
+    }
+
+    #[test]
+    fn an_unverified_device_is_offered_verification() {
+        let (mut t, sent) = tester(demo::logged_in());
+        t.act(|app, _| {
+            app.apply(EngineEvent::Trust(Trust {
+                verified: Some(false),
+                recovery: Recovery::Incomplete,
+            }));
+        });
+        t.click("verify");
+        t.click("recovery-input-entry");
+        t.type_text("invented key");
+        t.press(rune::Key::Enter);
+        assert!(matches!(&sent.borrow()[..], [Command::Recover(key)] if key == "invented key"));
+        assert!(t.app().recovery_input.is_empty());
+        t.act(|app, _| app.apply(EngineEvent::Verification(VerificationStep::Requested)));
+        t.click("accept-verification");
+        t.click("decline-verification");
+        assert!(matches!(
+            &sent.borrow()[1..],
+            [Command::AcceptVerification, Command::CancelVerification]
+        ));
+    }
+
+    #[test]
+    fn logging_out_without_recovery_asks_first() {
+        let (mut t, sent) = tester(demo::logged_in());
+        t.act(|app, _| app.log_out());
+        assert!(sent.borrow().is_empty());
+        t.click("response-logout");
+        assert!(matches!(&sent.borrow()[..], [Command::Logout]));
     }
 
     #[test]

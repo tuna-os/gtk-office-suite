@@ -23,11 +23,16 @@ url = "2"
 [dependencies.matrix-sdk]
 version = "0.21"
 default-features = false
-features = ["e2e-encryption", "markdown", "sqlite"]
+features = ["e2e-encryption", "markdown", "qrcode", "sqlite"]
 
 [dependencies.matrix-sdk-ui]
 version = "0.21"
 default-features = false
+
+[dependencies.oo7]
+version = "0.7"
+default-features = false
+features = ["native_crypto", "tokio", "tracing"]
 
 [features]
 # Tests that need a homeserver: see tests/live.rs.

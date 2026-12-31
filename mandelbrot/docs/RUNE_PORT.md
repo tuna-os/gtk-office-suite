@@ -61,8 +61,8 @@ with the GTK app closed, that copies rather than moves.
    text, logout. Not yet in it: read receipts (opening a room leaves it unread), and
    focus or scroll handling beyond following the newest message.
 2. **Trust.** Secrets in the Secret Service instead of a file; device verification and recovery key
-   entry, without which older encrypted messages stay unreadable; OAuth (MAS) login; QR login in
-   both directions. Then it can hold a real account.
+   entry, without which older encrypted messages stay unreadable. Then it can hold a real account.
+   OAuth (MAS) login and QR login in both directions follow.
 3. **Reading.** Room list and timeline virtualised; pictures for avatars; images, files, audio and
    video; formatted text, links, replies, reactions, edits, redactions; read receipts and unread
    markers; the pinned-chat grid with large round avatars.
@@ -88,7 +88,8 @@ State in the Rune app: **yes**, **partly**, or empty for not started.
 | Login with QR code, and linking another device (MSC4108) | | 2 |
 | Beeper login | | 6 |
 | Several accounts | | 5 |
-| Verification, cross-signing, key backup and recovery | | 2 |
+| Verification with another of your devices (emoji), recovery key, setting recovery up | yes | 2 |
+| Verifying other people, verification by QR code | | 5 |
 | Sliding sync with classic fallback | yes | 1 |
 | Room list, unread counts, search by name | partly | 1, 3 |
 | Pinned chats as a grid of large round avatars | | 3 |
@@ -127,8 +128,21 @@ State in the Rune app: **yes**, **partly**, or empty for not started.
 * **Toolchain**: Rune needs Rust 1.99, newer than the GNOME SDK extension the Flatpak builds with
   may offer. Check before stage 7.
 * **Two apps drifting** while both exist: every feature added to the GTK app adds to the list above.
-* **Secrets**: until stage 2 the session token and store passphrase are in a file only the user can
-  read. The preview is not for a real account yet.
+* **Secrets**: the session token and store passphrase are in the Secret Service (or, in a sandbox,
+  the keyring the secret portal unlocks); `session.json` holds neither. Without a keyring, login is
+  refused. `MANDELBROT_RUNE_INSECURE_SECRETS=1` keeps them in a file, for throwaway accounts only.
+* **Keys**: logging out without a recovery key asks first. Requests to verify are only taken from
+  the account's own devices.
+
+## Gaps found in Rune and rune-adwaita
+
+| Gap | Effect on the port |
+| --- | --- |
+| No web view (WebKitGTK is unsupported) | Bridge cookie login needs the system browser or a helper process |
+| No map widget | Locations can only be linked to |
+| No emoji picker | Reactions and the composer need one made here |
+| No HTML-to-rich-text conversion | Formatted messages need their own converter |
+| No CSS | Styling is done in code; the GTK app's stylesheet is not reused |
 
 ## Trying it
 
@@ -136,7 +150,8 @@ Needs Rust 1.99, and at run time the Adwaita icons and the Adwaita Sans font.
 
 ```sh
 cd mandelbrot/rune
-MANDELBROT_RUNE_DIR=/tmp/mb-rune cargo run      # a throwaway account directory
+# A throwaway account: its own directory, secrets in a file instead of the keyring.
+MANDELBROT_RUNE_DIR=/tmp/mb-rune MANDELBROT_RUNE_INSECURE_SECRETS=1 cargo run
 cargo test                                      # the window, without a display
 cargo run -- --scene room --snap room.png --settle --size 900x640 --scale 2
 

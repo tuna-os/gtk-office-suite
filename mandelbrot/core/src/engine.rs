@@ -5,6 +5,7 @@ use std::{sync::Arc, thread, time::Duration};
 use futures_util::StreamExt;
 use matrix_sdk::{
     Client, Room, RoomState, SessionChange, SessionMeta,
+    authentication::matrix::MatrixSession,
     config::SyncSettings,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
     ruma::{
@@ -26,8 +27,10 @@ use tokio::{sync::mpsc, task::JoinHandle, time::sleep};
 use tracing::{debug, warn};
 
 use crate::{
-    Body, Delivery, Message, Paths, RoomSummary, check_homeserver_url, sort_rooms,
-    storage::{DataLock, StoredSession},
+    Body, Delivery, Message, Paths, RoomSummary, Trust, VerificationStep, check_homeserver_url,
+    sort_rooms,
+    storage::{DataLock, PublicSession, Secrets, StoredSession},
+    trust::{self, Flow},
 };
 
 /// The name the homeserver's session list shows for this device.
@@ -53,6 +56,19 @@ pub enum Command {
     LoadOlder,
     /// Sends Markdown to the open room. Nothing is sent if `room_id` isn't it.
     Send { room_id: String, body: String },
+    /// Unlocks the account's secrets with its recovery key or passphrase,
+    /// which also verifies this device.
+    Recover(String),
+    /// Creates a recovery key for an account that has none.
+    SetUpRecovery,
+    /// Asks the account's other devices to verify this one.
+    RequestVerification,
+    /// Agrees to verify with the device that asked.
+    AcceptVerification,
+    /// The emoji are the same on both devices, or not.
+    ConfirmVerification(bool),
+    /// Gives up on the verification under way.
+    CancelVerification,
     /// Stops the engine.
     Shutdown,
 }
@@ -87,9 +103,15 @@ pub enum Event {
     },
     /// Whether sync is reaching the homeserver.
     Online(bool),
+    /// Whether this device is verified and the account can be recovered.
+    Trust(Trust),
+    /// How a verification between two devices is going.
+    Verification(VerificationStep),
+    /// The new recovery key, to be written down. It is not kept.
+    RecoveryKey(String),
 }
 
-type Listener = Arc<dyn Fn(Event) + Send + Sync>;
+pub(crate) type Listener = Arc<dyn Fn(Event) + Send + Sync>;
 
 /// A running client. Dropping it stops it and releases the data directory.
 pub struct Engine {
@@ -143,7 +165,13 @@ impl Drop for Engine {
 }
 
 /// A task that ends when this is dropped.
-struct Task(JoinHandle<()>);
+pub(crate) struct Task(JoinHandle<()>);
+
+impl Task {
+    pub(crate) fn new(handle: JoinHandle<()>) -> Self {
+        Self(handle)
+    }
+}
 
 impl Drop for Task {
     fn drop(&mut self) {
@@ -161,12 +189,16 @@ struct Account {
     client: Client,
     sync: Option<Arc<SyncService>>,
     open: Option<Open>,
+    verification: Option<Flow>,
+    /// Requests to verify from our other devices, by flow ID.
+    requests: mpsc::UnboundedReceiver<String>,
     _tasks: Vec<Task>,
 }
 
 impl Account {
     async fn stop(&mut self) {
         self.open = None;
+        self.verification = None;
         if let Some(sync) = &self.sync {
             sync.stop().await;
         }
@@ -202,11 +234,21 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
     loop {
         let command = tokio::select! {
             command = commands.recv() => command,
+            Some(flow_id) = next_request(&mut account) => {
+                if let Some(account) = &mut account {
+                    // One at a time: a newer request waits until this one ends.
+                    if account.verification.as_ref().is_none_or(Flow::is_over) {
+                        account.verification =
+                            trust::incoming(&account.client, &flow_id, &listener).await;
+                    }
+                }
+                continue;
+            }
             Some(()) = expired.recv() => {
                 if let Some(mut account) = account.take() {
                     account.stop().await;
                     drop(account);
-                    if let Err(error) = paths.clear() {
+                    if let Err(error) = paths.clear().await {
                         warn!("Could not delete the expired session: {error}");
                     }
                     listener(Event::Error("You have been signed out by the server".into()));
@@ -218,6 +260,37 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
 
         match command {
             None | Some(Command::Shutdown) => break,
+            Some(Command::Recover(key)) => {
+                if let Some(account) = &account {
+                    trust::recover(&account.client, &key, &listener).await;
+                }
+            }
+            Some(Command::SetUpRecovery) => {
+                if let Some(account) = &account {
+                    trust::set_up_recovery(&account.client, &listener).await;
+                }
+            }
+            Some(Command::RequestVerification) => {
+                if let Some(account) = &mut account {
+                    account.verification = trust::request(&account.client, &listener).await;
+                }
+            }
+            Some(Command::AcceptVerification) => {
+                if let Some(flow) = account.as_ref().and_then(|a| a.verification.as_ref()) {
+                    flow.accept(&listener).await;
+                }
+            }
+            Some(Command::ConfirmVerification(matches)) => {
+                if let Some(flow) = account.as_ref().and_then(|a| a.verification.as_ref()) {
+                    flow.confirm(matches, &listener).await;
+                }
+            }
+            Some(Command::CancelVerification) => {
+                if let Some(flow) = account.as_mut().and_then(|a| a.verification.take()) {
+                    flow.cancel().await;
+                    listener(Event::Verification(VerificationStep::Cancelled));
+                }
+            }
             Some(Command::Login {
                 homeserver,
                 username,
@@ -248,7 +321,7 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
                     )));
                 }
                 drop(old);
-                if let Err(error) = paths.clear() {
+                if let Err(error) = paths.clear().await {
                     listener(Event::Error(error.to_string()));
                 }
                 listener(Event::Session(SessionState::LoggedOut));
@@ -289,6 +362,14 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
     }
 }
 
+/// The next request from another device to verify, while signed in.
+async fn next_request(account: &mut Option<Account>) -> Option<String> {
+    match account {
+        Some(account) => account.requests.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn build_client(paths: &Paths, homeserver: &str, passphrase: &str) -> Result<Client, String> {
     Client::builder()
         .server_name_or_homeserver_url(homeserver)
@@ -304,12 +385,16 @@ async fn build_client(paths: &Paths, homeserver: &str, passphrase: &str) -> Resu
 }
 
 async fn restore(paths: &Paths) -> Result<Option<Client>, String> {
-    let Some(stored) = paths.load().map_err(|e| e.to_string())? else {
+    let Some(stored) = paths.load().await.map_err(|e| e.to_string())? else {
         return Ok(None);
     };
-    let client = build_client(paths, &stored.homeserver, &stored.passphrase).await?;
+    let StoredSession { public, secrets } = stored;
+    let client = build_client(paths, &public.homeserver, &secrets.passphrase).await?;
     client
-        .restore_session(stored.session)
+        .restore_session(MatrixSession {
+            meta: public.meta,
+            tokens: secrets.tokens,
+        })
         .await
         .map_err(|error| format!("Could not restore the session: {error}"))?;
     Ok(Some(client))
@@ -328,8 +413,12 @@ async fn login(
     {
         return Err("The homeserver must use HTTPS".into());
     }
+    paths
+        .check_secret_store()
+        .await
+        .map_err(|e| e.to_string())?;
     // What is left of an earlier account can't be used by a new device.
-    paths.clear().map_err(|e| e.to_string())?;
+    paths.clear().await.map_err(|e| e.to_string())?;
     let passphrase = Alphanumeric.sample_string(&mut rand::rng(), 32);
 
     let result = async {
@@ -350,17 +439,24 @@ async fn login(
             .ok_or("The server did not give a session")?;
         paths
             .save(&StoredSession {
-                homeserver: client.homeserver().to_string(),
-                passphrase: passphrase.clone(),
-                session,
+                public: PublicSession {
+                    homeserver: client.homeserver().to_string(),
+                    meta: session.meta,
+                    client_id: None,
+                },
+                secrets: Secrets {
+                    passphrase: passphrase.clone(),
+                    tokens: session.tokens,
+                },
             })
+            .await
             .map_err(|e| e.to_string())?;
         Ok(client)
     }
     .await;
 
     if result.is_err()
-        && let Err(error) = paths.clear()
+        && let Err(error) = paths.clear().await
     {
         warn!("Could not clean up after a failed login: {error}");
     }
@@ -390,12 +486,19 @@ async fn start_account(
         }
     })));
 
+    // Before sync starts, so that no request is missed.
+    let (request_sender, requests) = mpsc::unbounded_channel();
+    trust::listen(&client, request_sender);
+    tasks.push(Task::new(trust::watch(client.clone(), listener.clone())));
+
     let sync = start_sync(&client, listener, &mut tasks).await;
 
     Account {
         client,
         sync,
         open: None,
+        verification: None,
+        requests,
         _tasks: tasks,
     }
 }
