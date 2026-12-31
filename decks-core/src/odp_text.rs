@@ -499,6 +499,11 @@ impl TextDefs {
         st
     }
 
+    /// Whether a paragraph style states an alignment.
+    pub(crate) fn states_align(&self, style: Option<&str>) -> bool {
+        style.and_then(|s| self.paras.get(s)).is_some_and(|d| d.align.is_some())
+    }
+
     /// A frame's anchor and insets, from its graphic style.
     pub(crate) fn frame(&self, style: Option<&str>, k: (f64, f64)) -> (Anchor, Option<Insets>) {
         let Some((anchor, pad)) = style.and_then(|s| self.frames.get(s)) else { return (Anchor::Top, None) };

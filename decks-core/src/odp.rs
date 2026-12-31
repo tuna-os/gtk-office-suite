@@ -349,6 +349,9 @@ fn text_style(st: &RunStyle) -> String {
     let mut props = String::new();
     if st.bold {
         props.push_str(" fo:font-weight=\"bold\"");
+    } else if st.regular {
+        // Said, not left out: a table's header may be bold under it.
+        props.push_str(" fo:font-weight=\"normal\"");
     }
     if st.italic {
         props.push_str(" fo:font-style=\"italic\"");
@@ -460,6 +463,8 @@ pub(crate) struct GraphicStyles {
     gradients: Vec<crate::engine::shape::LinearGradient>,
     /// Text boxes' paragraph, list and frame styles, under the same prefix.
     text: crate::odp_text::TextStyles,
+    /// Tables' column, row and cell styles.
+    tables: crate::odp_table::TableStyles,
     /// Pictures' crops, as `fo:clip` values (named `<prefix>c<n>`).
     clips: Vec<String>,
 }
@@ -492,6 +497,10 @@ impl GraphicStyles {
             styles: Vec::new(),
             gradients: crate::odp_graphics::deck_gradients(deck),
             text: crate::odp_text::TextStyles::new(prefix),
+            tables: crate::odp_table::TableStyles::new(
+                prefix,
+                crate::odp_table::DocumentText { font: document_font(deck).to_string(), size_pt: file_pt(18.0) },
+            ),
             clips: Vec::new(),
         }
     }
@@ -522,7 +531,7 @@ impl GraphicStyles {
     /// The `<style:style>` declarations, for `office:automatic-styles`. A
     /// gradient is named: styles.xml declares it (`odp_graphics`).
     fn declare(&self) -> String {
-        let text = self.text.declare();
+        let text = self.text.declare() + &self.tables.declare();
         self.styles
             .iter()
             .enumerate()
@@ -702,41 +711,22 @@ fn shapes_xml(
                     ));
                 }
                 SlideObject::Table { x, y, w, h, rotation, table } => {
-                    // A table in a frame, as Impress writes one. Its default
-                    // look (header row, banding) isn't carried: ODF expresses
-                    // it through a table template, not yet written.
-                    let cols = table.rows.first().map_or(0, |r| r.len());
-                    let mut t = format!("<draw:frame {}><table:table>", geometry(*x, *y, *w, *h, *rotation));
-                    t.push_str(&"<table:table-column/>".repeat(cols));
-                    let owners = table.owners();
-                    for (r, row) in table.rows.iter().enumerate() {
-                        t.push_str("<table:table-row>");
-                        for (c, cell) in row.iter().enumerate() {
-                            // A cell a merged one covers is ODF's covered
-                            // cell; the merged one says how far it spans.
-                            if owners.get(r).and_then(|o| o.get(c)).is_some_and(|o| *o != (r, c)) {
-                                t.push_str("<table:covered-table-cell/>");
-                                continue;
-                            }
-                            let inner: String = if cell.runs.is_empty() {
-                                "<text:p/>".to_string()
-                            } else {
-                                styled_paragraphs(&cell.runs, style_of, prefix)
-                            };
-                            let (cs, rs) = cell.span();
-                            let mut span = String::new();
-                            if cs > 1 {
-                                span.push_str(&format!(" table:number-columns-spanned=\"{cs}\""));
-                            }
-                            if rs > 1 {
-                                span.push_str(&format!(" table:number-rows-spanned=\"{rs}\""));
-                            }
-                            t.push_str(&format!("<table:table-cell{span}>{inner}</table:table-cell>"));
+                    // A table in a frame, as Impress writes one (odp_table.rs).
+                    let GraphicStyles { tables, text, .. } = &mut *graphics;
+                    let (grid, h) = tables.table(table, (*w, *h), file_pt, |cell| {
+                        if cell.runs.is_empty() {
+                            return "<text:p/>".to_string();
                         }
-                        t.push_str("</table:table-row>");
-                    }
-                    t.push_str("</table:table></draw:frame>");
-                    pages.push_str(&t);
+                        if cell.paras.is_empty() {
+                            return styled_paragraphs(&cell.runs, style_of, prefix);
+                        }
+                        let inner: Vec<String> = crate::engine::text_body::paragraphs(&cell.runs)
+                            .iter()
+                            .map(|p| p.iter().map(|r| run_span(r, style_of(&r.style), prefix)).collect())
+                            .collect();
+                        text.paragraphs(&crate::engine::TextBody { paras: cell.paras.clone(), ..Default::default() }, &inner)
+                    });
+                    pages.push_str(&format!("<draw:frame {}>{grid}</draw:frame>", geometry(*x, *y, *w, h, *rotation)));
                 }
                 SlideObject::Shape { kind, x, y, w, h, rotation, style } => {
                     use crate::engine::shape::ShapeKind;
@@ -991,6 +981,11 @@ fn decode_style_name(token: &str) -> String {
     out
 }
 
+/// The one font an odp's text defaults to: the first master's.
+fn document_font(deck: &Deck) -> &str {
+    deck.masters.first().map(|m| m.font_family()).unwrap_or(MasterSlide::DEFAULT_FONT)
+}
+
 /// `styles.xml` — the page layout, one drawing-page style per master's
 /// background, the master pages with their decorations, and the document's
 /// default graphic font.
@@ -1090,11 +1085,7 @@ fn styles_xml(deck: &Deck, media: &mut Vec<Media>) -> Result<String, String> {
     // ODF wants a font it uses declared as well as referenced; Impress
     // writes both, and a reference to an undeclared face is what a
     // conforming reader is entitled to ignore.
-    let font = deck
-        .masters
-        .first()
-        .map(|m| m.font_family())
-        .unwrap_or(MasterSlide::DEFAULT_FONT);
+    let font = document_font(deck);
     let font_decls = format!(
         "<office:font-face-decls><style:font-face style:name=\"{f}\" \
          svg:font-family=\"&apos;{f}&apos;\"/></office:font-face-decls>",
@@ -1312,14 +1303,32 @@ fn text_scale(styles: &str, page_pt: (f64, f64)) -> Option<crate::engine::SlideS
 fn scale_page_text(pages: &mut [Page], scale: Option<crate::engine::SlideScale>, ours: bool) {
     let Some(scale) = scale else { return };
     for obj in pages.iter_mut().flat_map(|p| p.slide.objects.iter_mut()) {
-        let SlideObject::TextBox { runs, body, .. } = obj else { continue };
-        let scaled = scale.text_runs(runs);
-        for (run, scaled) in runs.iter_mut().zip(scaled) {
-            if !(ours && run.style.size_pt().is_none()) {
-                *run = scaled;
+        let scale_runs = |runs: &mut Vec<Run>| {
+            let scaled = scale.text_runs(runs);
+            for (run, scaled) in runs.iter_mut().zip(scaled) {
+                if !(ours && run.style.size_pt().is_none()) {
+                    *run = scaled;
+                }
             }
+        };
+        match obj {
+            SlideObject::TextBox { runs, body, .. } => {
+                scale_runs(runs);
+                *body = scale.text_body(std::mem::take(body));
+            }
+            SlideObject::Table { table, .. } => {
+                table.text_factor = scale.text_body(Default::default()).text_factor;
+                for cell in table.rows.iter_mut().flatten() {
+                    scale_runs(&mut cell.runs);
+                    let paras = std::mem::take(&mut cell.paras);
+                    cell.paras = scale.text_body(crate::engine::TextBody { paras, ..Default::default() }).paras;
+                    for edge in cell.edges.iter_mut().flatten() {
+                        edge.width_pt *= scale.text_factor();
+                    }
+                }
+            }
+            _ => {}
         }
-        *body = scale.text_body(std::mem::take(body));
     }
 }
 
@@ -1713,6 +1722,7 @@ fn parse_pages(
     text_styles: &std::collections::HashMap<String, RunStyle>,
     text_defs: &crate::odp_text::TextDefs,
     graphics: &crate::odp_graphics::GraphicDefs,
+    tables: &crate::odp_table::TableDefs,
     scale: (f64, f64),
     resolve_image: &mut dyn FnMut(&str) -> Option<String>,
     charts: &std::collections::HashMap<String, crate::engine::chart::ChartData>,
@@ -1738,9 +1748,12 @@ fn parse_pages(
     // Current draw:frame geometry and rotation; taken by the text-box
     // inside it.
     let mut frame: Option<(f64, f64, f64, f64, f64)> = None;
-    // The frame holds a chart object we read: its replacement picture,
+    // The frame holds a chart or table we read: its replacement picture,
     // which Impress writes beside the object, is not a second object.
-    let mut frame_has_chart = false;
+    let mut frame_is_read = false;
+    // The table being read (odp_table); its cells' paragraphs go through
+    // `textbox`, as a text box's do.
+    let mut table: Option<crate::odp_table::TableReader> = None;
     let mut textbox: Option<(Vec<String>, Vec<Run>)> = None; // (lines, runs)
     let mut span_style: Option<RunStyle> = None;
     // The open `text:a`'s address, which the runs inside it link to (#1998).
@@ -1826,6 +1839,48 @@ fn parse_pages(
             Ok(Event::End(_)) => builds.end(),
             _ => {}
         }
+        // A table's structure, before the match: a cell is a text box's
+        // worth of paragraphs, opened and closed here.
+        if let Ok(Event::Start(e)) | Ok(Event::Empty(e)) = &event {
+            let empty = matches!(event, Ok(Event::Empty(_)));
+            let runs = textbox.as_ref().map_or(0, |(_, runs)| runs.len());
+            match (e.name().as_ref(), table.as_mut()) {
+                ("table:table", None) if frame.is_some() && slide.is_some() && !in_notes && !empty => {
+                    table = Some(crate::odp_table::TableReader::new(e));
+                }
+                (tag, Some(t)) if tag.starts_with("table:") => {
+                    if t.start(e, tables) {
+                        textbox = Some((Vec::new(), Vec::new()));
+                        paras.clear();
+                    }
+                }
+                ("text:p", Some(t)) => t.paragraph(attr(e, "text:style-name"), runs),
+                ("text:span", Some(t)) if !empty => t.span(true, attr(e, "text:style-name"), runs),
+                _ => {}
+            }
+        }
+        if let (Ok(Event::End(_)) | Ok(Event::Empty(_)), Some(t)) = (&event, table.as_mut()) {
+            let tag = match &event {
+                Ok(Event::End(e)) => e.name().as_ref().to_string(),
+                Ok(Event::Empty(e)) => e.name().as_ref().to_string(),
+                _ => String::new(),
+            };
+            if t.closes_cell(&tag) {
+                let (lines, runs) = textbox.take().unwrap_or_default();
+                t.end_cell(&lines, runs, std::mem::take(&mut paras));
+            } else if tag == "text:span" && matches!(event, Ok(Event::End(_))) {
+                t.span(false, None, textbox.as_ref().map_or(0, |(_, runs)| runs.len()));
+            }
+            if t.end(&tag) {
+                let done = table.take();
+                if let (Some(t), Some(s), Some((x, y, w, h, rotation))) = (done, slide.as_mut(), frame) {
+                    if let Some(table) = t.finish(tables, text_defs, graphics, (w / scale.0, h / scale.1), scale) {
+                        s.objects.push(SlideObject::Table { x, y, w, h, rotation, table });
+                        frame_is_read = true;
+                    }
+                }
+            }
+        }
         match event {
             Ok(Event::Start(ref e)) => match e.name().as_ref() {
                 tag if tag == page_tag => {
@@ -1862,7 +1917,7 @@ fn parse_pages(
                 "presentation:notes" => in_notes = true,
                 "draw:frame" => {
                     frame = Some(geo(e));
-                    frame_has_chart = false;
+                    frame_is_read = false;
                     // A placeholder frame's style is its presentation style.
                     frame_style = attr(e, "draw:style-name").or_else(|| attr(e, "presentation:style-name"));
                     frame_class = attr(e, "presentation:class");
@@ -1887,7 +1942,7 @@ fn parse_pages(
                 // carry this.
                 "draw:image" => {
                     if let (Some(s2), false, false, Some((x, y, w, h, rotation))) =
-                        (slide.as_mut(), in_notes, frame_has_chart, frame)
+                        (slide.as_mut(), in_notes, frame_is_read, frame)
                     {
                         if let Some(path) =
                             attr(e, "xlink:href").and_then(|href| resolve_image(&href))
@@ -1905,7 +1960,7 @@ fn parse_pages(
                     if let (Some(s2), false, Some((x, y, w, h, rotation))) = (slide.as_mut(), in_notes, frame) {
                         if let Some(chart) = attr(e, "xlink:href").and_then(|h| charts.get(object_key(&h)).cloned()) {
                             s2.objects.push(SlideObject::Chart { x, y, w, h, rotation, chart });
-                            frame_has_chart = true;
+                            frame_is_read = true;
                         }
                     }
                 }
@@ -2013,7 +2068,7 @@ fn parse_pages(
                 // Start arm above for why both are needed.
                 "draw:image" => {
                     if let (Some(s2), false, false, Some((x, y, w, h, rotation))) =
-                        (slide.as_mut(), in_notes, frame_has_chart, frame)
+                        (slide.as_mut(), in_notes, frame_is_read, frame)
                     {
                         if let Some(path) =
                             attr(e, "xlink:href").and_then(|href| resolve_image(&href))
@@ -2032,7 +2087,7 @@ fn parse_pages(
                     if let (Some(s2), false, Some((x, y, w, h, rotation))) = (slide.as_mut(), in_notes, frame) {
                         if let Some(chart) = attr(e, "xlink:href").and_then(|h| charts.get(object_key(&h)).cloned()) {
                             s2.objects.push(SlideObject::Chart { x, y, w, h, rotation, chart });
-                            frame_has_chart = true;
+                            frame_is_read = true;
                         }
                     }
                 }
@@ -2266,6 +2321,9 @@ pub fn read(path: &str) -> Result<Deck, String> {
     let mut graphic_defs = crate::odp_graphics::GraphicDefs::default();
     graphic_defs.read(&styles);
     graphic_defs.read(&content);
+    let mut table_defs = crate::odp_table::TableDefs::default();
+    table_defs.read(&styles);
+    table_defs.read(&content);
 
     // One font for the whole document — see `styles_xml` for why ODF has
     // no per-master one to read. Every master gets it, so a deck saved and
@@ -2292,9 +2350,12 @@ pub fn read(path: &str) -> Result<Deck, String> {
     let mut master_idx_by_name: std::collections::HashMap<String, usize> = Default::default();
     let text = text_scale(&styles, page_pt);
     let ours = styles.contains(PAGE_SIZED_TEXT);
+    if ours {
+        table_defs.written_with(crate::odp_table::DocumentText { font: doc_font.clone(), size_pt: 18.0 * page_pt.0 / 720.0 });
+    }
     let mut master_pages = {
         let mut resolve = |href: &str| extract_picture(href, &mut zip, &mut budget);
-        parse_pages(&styles, "style:master-page", &page_bg, &text_styles, &text_defs, &graphic_defs, scale, &mut resolve, &charts, &mut fresh)?
+        parse_pages(&styles, "style:master-page", &page_bg, &text_styles, &text_defs, &graphic_defs, &table_defs, scale, &mut resolve, &charts, &mut fresh)?
     };
     scale_page_text(&mut master_pages, text, ours);
     // Layouts (odp_layouts): the page layouts, each master's own (or, in a
@@ -2376,7 +2437,7 @@ pub fn read(path: &str) -> Result<Deck, String> {
     let mut deck = Deck { slides: Vec::new(), masters, page_size, themes: Vec::new(), skipped_slides: Vec::new() };
     let mut slide_pages = {
         let mut resolve = |href: &str| extract_picture(href, &mut zip, &mut budget);
-        parse_pages(&content, "draw:page", &page_bg, &text_styles, &text_defs, &graphic_defs, scale, &mut resolve, &charts, &mut fresh)?
+        parse_pages(&content, "draw:page", &page_bg, &text_styles, &text_defs, &graphic_defs, &table_defs, scale, &mut resolve, &charts, &mut fresh)?
     };
     scale_page_text(&mut slide_pages, text, ours);
     // Background pictures: a page style filled with a bitmap names a fill
