@@ -174,6 +174,7 @@ required contexts, and why each other job is optional, is in
 | `gui-tests.yml` → `vlm-audit` | Mondays 06:00 UTC, manual | no | tier 3 + screenshot artifacts |
 | `gui-container.yml` | container file changes, weekly, `gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=build-gui-test-image` | yes (for itself) | builds/verifies/publishes the GUI test image |
 | `feature-verification.yml` | `verify-video` label | yes | records journeys in the container, posts the clips on the PR; without the label no job starts |
+| `print-flatpak.yml` | print or PDF export changes (push/PR), manual | yes | installs the Tables and Decks Flatpaks and prints to PDF through the portal's print dialog (`tests/flatpak/print_portal.py`): page count, page size and text, for a sheet wider and longer than a page and a four-slide deck. No physical printer: that is the end-to-end journey, tuna-os/tuna-desktop#1757 |
 
 On a pull request, `ci.yml` (check, clippy, the Rust and Python tests, the
 interop corpus, the Flatpak builds) and `gui-tests.yml`'s `smoke` journeys run
