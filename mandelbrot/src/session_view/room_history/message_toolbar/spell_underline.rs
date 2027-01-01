@@ -53,9 +53,16 @@ fn checker() -> Option<Arc<ZspellChecker>> {
 
 /// Underline the misspelled words of `buffer`, or remove the underlines if
 /// checking is not `enabled` or there is no dictionary.
-pub(super) fn update(buffer: &gtk::TextBuffer, enabled: bool) {
+///
+/// Returns whether [`load_dictionary`] must run for `language` to check this
+/// text. A dictionary takes tens of megabytes, so one is only loaded once there
+/// is something to check.
+#[must_use]
+pub(super) fn update(buffer: &gtk::TextBuffer, enabled: bool, language: &str) -> bool {
     let checker = checker();
     underline(buffer, checker.as_deref().filter(|_| enabled));
+
+    enabled && buffer.char_count() > 0 && !DICTIONARY.with(|latest| latest.is_loaded(language))
 }
 
 /// The underlined word of a buffer that the suggestions of the menu replace.
@@ -297,6 +304,25 @@ mod tests {
     use futures_util::FutureExt;
 
     use super::*;
+
+    #[gtk::test]
+    fn the_dictionary_is_wanted_only_to_check_text() {
+        let buffer = gtk::TextBuffer::new(None);
+
+        // The composer of a session that only idles stays empty (#3507).
+        assert!(!update(&buffer, true, "wanted"));
+        buffer.set_text("hello");
+        assert!(!update(&buffer, false, "wanted"));
+        assert!(update(&buffer, true, "wanted"));
+
+        let dictionary = DICTIONARY.with(Clone::clone);
+        dictionary.request("wanted", || async { None });
+        dictionary.settle().now_or_never().unwrap();
+
+        assert!(!update(&buffer, true, "wanted"));
+        // Another language was chosen.
+        assert!(update(&buffer, true, "unwanted"));
+    }
 
     #[gtk::test]
     fn underlines_follow_the_text_and_go_when_turned_off() {
