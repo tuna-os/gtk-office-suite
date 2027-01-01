@@ -79,9 +79,11 @@ jobs:
               e2e=false
             fi
           fi
-          echo "mandelbrot=$changed" >> "$GITHUB_OUTPUT"
-          echo "calls=$calls" >> "$GITHUB_OUTPUT"
-          echo "e2e=$e2e" >> "$GITHUB_OUTPUT"
+          {
+            echo "mandelbrot=$changed"
+            echo "calls=$calls"
+            echo "e2e=$e2e"
+          } >> "$GITHUB_OUTPUT"
 
   matrixrtc:
     needs: changes
