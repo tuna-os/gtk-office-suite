@@ -392,6 +392,10 @@
     "B": "green",
     "C": "green"
   },
+  "letters/many-forced-line-breaks": {
+    "A": "green",
+    "B": "green"
+  },
   "letters/mixed-sections": {
     "A": "green",
     "B": "green",
