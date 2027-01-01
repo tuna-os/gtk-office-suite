@@ -47,7 +47,6 @@ ROOMS=${ROOMS:-30}
 WATCH_SECONDS=${WATCH_SECONDS:-60}
 DELAY_MS=${DELAY_MS:-0}
 PROXY=127.0.0.1:8009
-READY_ROOM="ready room" # as in seed_rooms.py
 SWITCHES=(MANDELBROT_MEASURE_NO_PRELOAD
     MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST
     MANDELBROT_MEASURE_NO_MEMBERS_REQUEST)
@@ -76,6 +75,15 @@ if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
     export LOG_DIR GUI_USER ROOMS WATCH_SECONDS DELAY_MS COMPOSE
     trap - EXIT
 fi
+
+# The accessible room rows are named after the numbered rooms from
+# seed_rooms.py. The extra "ready room" is not in the initial room-list view.
+if [ "$ROOMS" -gt 1 ]; then
+    ROOM_LIST_ROW="room $((10#$ROOMS - 2))"
+else
+    ROOM_LIST_ROW="ready room"
+fi
+
 in_dbus_session "$SCRIPT" "$@"
 
 # --- inside the private D-Bus session --------------------------------------
@@ -166,11 +174,13 @@ run_phase() { # first|restart
 
     if [ "$phase" = first ]; then
         drive "$phase" login --homeserver "http://$PROXY" --username "$GUI_USER" \
-            --password testpassword --done-names "$READY_ROOM" ||
-            fail "$phase-login" "see drive-first.log and the a11y/ tree dumps"
+            --password testpassword --done-names "Main Menu" ||
+            fail "$phase-login" "the main view did not appear; see drive-first.log and the a11y/ tree dumps"
+        drive "$phase" wait-name "$ROOM_LIST_ROW" ||
+            fail "$phase-room-list" "the room list did not show; see drive-first.log and the a11y/ tree dumps"
     else
-        drive "$phase" wait-name "$READY_ROOM" ||
-            fail "$phase-room-list" "the room list did not show; see drive-restart.log"
+        drive "$phase" wait-name "$ROOM_LIST_ROW" ||
+            fail "$phase-room-list" "the room list did not show; see drive-restart.log and the a11y/ tree dumps"
     fi
 
     left=$(awk -v s="$started" -v now="$(date +%s.%N)" -v w="$WATCH_SECONDS" \
