@@ -524,8 +524,8 @@ impl<'a> Player<'a> {
         let pts: Vec<(f64, f64)> = logical.into_iter().map(|(x, y)| self.point(x, y)).collect();
         let mut segs = Vec::new();
         let curve = |segs: &mut Vec<Seg>, rest: &[(f64, f64)]| {
-            for c in rest.chunks_exact(3) {
-                segs.push(Seg::Curve(c[0].0, c[0].1, c[1].0, c[1].1, c[2].0, c[2].1));
+            for [a, b, c] in rest.as_chunks::<3>().0 {
+                segs.push(Seg::Curve(a.0, a.1, b.0, b.1, c.0, c.1));
             }
         };
         match kind {
