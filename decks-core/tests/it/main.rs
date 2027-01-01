@@ -55,6 +55,7 @@ mod template_round_trip;
 mod text_columns;
 mod text_frames;
 mod text_links;
+mod text_turn;
 mod text_wrap;
 mod theme_inheritance;
 mod trailing_blank_paragraphs;

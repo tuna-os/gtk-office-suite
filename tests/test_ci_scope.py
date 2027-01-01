@@ -146,6 +146,11 @@ class WhatIsInert(unittest.TestCase):
         # Run by the release workflows; no heavy lane runs or reads them.
         self.assertTrue(ci_scope.is_inert("tools/release/cut_release.py"))
 
+    def test_the_coding_agents_brain_is_inert(self):
+        for path in ("brain/index.md", ".agents/skills/plan/SKILL.md", ".claude/settings.json"):
+            with self.subTest(path=path):
+                self.assertTrue(ci_scope.is_inert(path))
+
     def test_the_real_repository_readme_and_roadmap_are_inert(self):
         # Named only in comments and in vendored crates' own manifests; each
         # edit used to build clippy, nextest, three Flatpaks and the journeys.
