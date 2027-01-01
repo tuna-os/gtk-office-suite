@@ -17,7 +17,10 @@ on:
   # "Pipelines as Code CI / gtk-office-suite-mandelbrot". What stays here
   # needs a privileged container (the Flatpak sandbox), Docker (bridges e2e)
   # or is advisory, so it runs only on the pull requests it can judge.
+  # ready_for_review on top of the default types: a draft runs no job here
+  # (the `changes` job below), so marking it ready has to start the run that does.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'mandelbrot/**'
       - '.github/workflows/mandelbrot.yml'
@@ -56,11 +59,19 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
           set -euo pipefail
           changed=true
           calls=true
-          if [ "$EVENT" = pull_request ]; then
+          # A draft runs nothing here without the `full-ci` label, as in
+          # ci.yml and gui-tests.yml (#3521).
+          if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ] && [ "$FULL_CI" != true ]; then
+            changed=false
+            calls=false
+            echo "A draft pull request skips Mandelbrot's jobs here; mark it ready for review, or add the \`full-ci\` label and push, to run them." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$EVENT" = pull_request ]; then
             files=$(git diff --name-only "$BASE...$HEAD")
             if ! grep -Eq '^(mandelbrot/|\.github/workflows/mandelbrot\.yml$)' <<<"$files"; then
               changed=false

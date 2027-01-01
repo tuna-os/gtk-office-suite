@@ -228,10 +228,10 @@ class TheHeavyStepsAreGated(unittest.TestCase):
             self.assertIn("ci_scope.py --draft", scope["run"], workflow)
 
     def test_marking_a_draft_ready_starts_the_run(self):
-        for workflow in ("ci.yml", "gui-tests.yml"):
+        for workflow in ("ci.yml", "gui-tests.yml", "mandelbrot.yml"):
             with open(REPO_ROOT / ".github" / "workflows" / workflow, encoding="utf-8") as handle:
                 on = yaml.safe_load(handle)[True]  # PyYAML reads `on:` as True
-            self.assertIn("ready_for_review", on["pull_request"]["types"], workflow)
+            self.assertIn("ready_for_review", on["pull_request"].get("types", []), workflow)
             self.assertIn("synchronize", on["pull_request"]["types"], workflow)
 
     def test_the_draft_scope_runs_nothing(self):
@@ -243,6 +243,43 @@ class TheHeavyStepsAreGated(unittest.TestCase):
         for workflow, job in (("ci.yml", "test"), ("ci.yml", "flatpak"), ("gui-tests.yml", "smoke")):
             with open(REPO_ROOT / ".github" / "workflows" / workflow, encoding="utf-8") as handle:
                 self.assertNotIn("if", yaml.safe_load(handle)["jobs"][job], f"{workflow} {job}")
+
+
+class MandelbrotSkipsADraft(unittest.TestCase):
+    """mandelbrot.yml scopes with its own `changes` job, not ci_scope.py, and
+    follows the same draft rule (#3521). The step's script is run as is."""
+
+    def scope(self, event="pull_request", draft="false", full_ci="false"):
+        root = repo_with({"README.md": "base\n"})
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "commit", "-qm", "base"], cwd=root, check=True)
+        (root / "mandelbrot" / "src" / "session" / "call").mkdir(parents=True)
+        (root / "mandelbrot" / "src" / "session" / "call" / "mod.rs").write_text("//\n")
+        subprocess.run([*git, "add", "-A"], cwd=root, check=True)
+        subprocess.run([*git, "commit", "-qm", "head"], cwd=root, check=True)
+        step = next(step for step in steps("mandelbrot.yml", "changes") if step.get("id") == "diff")
+        env = {**os.environ, "EVENT": event, "BASE": "HEAD~1", "HEAD": "HEAD",
+               "DRAFT": draft, "FULL_CI": full_ci,
+               "GITHUB_OUTPUT": str(root / "output"), "GITHUB_STEP_SUMMARY": str(root / "summary")}
+        subprocess.run(["bash", "-c", step["run"]], cwd=root, env=env, check=True, capture_output=True)
+        summary = root / "summary"
+        return (root / "output").read_text().split(), summary.read_text() if summary.exists() else ""
+
+    def test_a_draft_runs_nothing_and_says_how_to_opt_in(self):
+        output, summary = self.scope(draft="true")
+        self.assertEqual(output, ["mandelbrot=false", "calls=false"])
+        self.assertIn("full-ci", summary)
+
+    def test_a_labelled_draft_a_ready_pull_request_and_other_events_run(self):
+        for case in ({"draft": "true", "full_ci": "true"}, {}, {"event": "push", "draft": ""},
+                     {"event": "schedule", "draft": ""}, {"event": "workflow_dispatch", "draft": ""}):
+            with self.subTest(**case):
+                self.assertEqual(self.scope(**case)[0], ["mandelbrot=true", "calls=true"])
+
+    def test_the_step_reads_the_draft_state_and_the_label(self):
+        step = next(step for step in steps("mandelbrot.yml", "changes") if step.get("id") == "diff")
+        self.assertEqual(step["env"]["DRAFT"], "${{ github.event.pull_request.draft }}")
+        self.assertIn("'full-ci'", step["env"]["FULL_CI"])
 
 
 class ANewerPushToMainSupersedesTheOlderOne(unittest.TestCase):
