@@ -7,7 +7,7 @@
 # the exclude, cargo refuses to build it inside this workspace. third_party/
 # holds patched releases, which are dependencies rather than members.
 [workspace]
-exclude = ["hooks/checks", "third_party"]
+exclude = ["hooks/checks", "third_party/aperture"]
 
 [package]
 name = "fractal"

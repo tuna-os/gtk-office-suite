@@ -5,6 +5,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::io::RawFd;
 use std::sync::Once;
 
+use gst::prelude::DeviceExt;
 use gst::prelude::*;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;

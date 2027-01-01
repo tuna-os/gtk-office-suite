@@ -14,11 +14,6 @@
 //! This can be done by calling [`fn@init`] on
 //! [`startup`](fn@gtk::gio::prelude::ApplicationExt::connect_startup).
 
-// A patched release, not Mandelbrot's code. Unlike a registry dependency, a
-// path dependency has its warnings reported, and clippy's `-D warnings` in CI
-// would make errors of upstream's.
-#![allow(warnings, clippy::all)]
-
 use std::sync::{LazyLock, Once, OnceLock};
 
 use gst::prelude::*;

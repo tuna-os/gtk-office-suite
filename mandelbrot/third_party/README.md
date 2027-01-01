@@ -18,13 +18,14 @@ The QR code detector (`src/code_detector.rs`) decodes with
 [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) (Apache-2.0, built from the
 sources bundled in the `zxing-cpp` crate) instead of `rqrr`:
 
-- `rqrr` found the grid of a Matrix sign-in code on a webcam frame and then
+* `rqrr` found the grid of a Matrix sign-in code on a webcam frame and then
   failed to decode it, mostly with sensor noise or the screen's pixel grid.
-- The one second cool down now starts only after a successful decode. It used
+* The one second cool down now starts only after a successful decode. It used
   to start after a failed one too, which allowed one attempt per second.
-- `decode_qr_code` is public, so that Mandelbrot can test the decoder
+* `decode_qr_code` is public, so that Mandelbrot can test the decoder
   (`../src/components/camera/linux/qr_decode_tests.rs`).
-- Warnings are allowed in the crate, because CI's clippy denies them and they
-  are upstream's.
+* `src/device_provider.rs` imports GStreamer's `DeviceExt` by name: unlike a
+  registry dependency, a path dependency has its warnings reported, and CI's
+  clippy denies them.
 
 Drop the patch when an aperture release decodes these.
