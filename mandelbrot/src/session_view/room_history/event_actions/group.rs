@@ -17,7 +17,9 @@ use crate::{
     components::{RoomMemberDestructiveAction, confirm_room_member_destructive_action_dialog},
     hand_off, lifafa,
     prelude::*,
-    session::{Event, Membership, MessageState, Room},
+    session::{
+        Event, Membership, MessageState, Room, can_mark_unread_from_here, mark_unread_opt_in,
+    },
     spawn, spawn_tokio, toast,
 };
 
@@ -350,7 +352,73 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                 .build()]);
         }
 
+        self.add_mark_unread_action(action_group, room, event);
         self.add_message_actions(action_group, room, event);
+    }
+
+    /// Add the action to mark unread from the given event, if the user opted in
+    /// to this prototype.
+    ///
+    /// Only for the live history of the room: not for threads, pinned messages
+    /// or the history around one event.
+    fn add_mark_unread_action(
+        &self,
+        action_group: &gio::SimpleActionGroup,
+        room: &Room,
+        event: &Event,
+    ) where
+        Self: glib::clone::Downgrade,
+        Self::Type: IsA<gtk::Widget>,
+        Self::Weak: 'static,
+        <Self::Weak as glib::clone::Upgrade>::Strong: Deref,
+        <<Self::Weak as glib::clone::Upgrade>::Strong as Deref>::Target: EventActionsGroup,
+        <<<Self::Weak as glib::clone::Upgrade>::Strong as Deref>::Target as ObjectSubclass>::Type:
+            IsA<gtk::Widget>,
+    {
+        let Some(opt_in) = mark_unread_opt_in() else {
+            return;
+        };
+        let Some(event_id) = event.event_id() else {
+            return;
+        };
+        if !room.is_joined()
+            || event.timeline() != room.live_timeline()
+            || room.previous_event_id(&event_id).is_none()
+        {
+            return;
+        }
+        let Some(session) = room.session() else {
+            return;
+        };
+
+        let entry = gio::ActionEntry::builder("mark-unread-from-here")
+            .activate(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_, _, _| {
+                    spawn!(async move {
+                        imp.mark_unread_from_here().await;
+                    });
+                }
+            ))
+            .build();
+
+        // Added once we know that the server supports it.
+        let client = session.client();
+        spawn!(clone!(
+            #[weak]
+            action_group,
+            async move {
+                let handle =
+                    spawn_tokio!(
+                        async move { can_mark_unread_from_here(&client, Some(&opt_in)).await }
+                    );
+
+                if handle.await.expect("task was not aborted") {
+                    action_group.add_action_entries([entry]);
+                }
+            }
+        ));
     }
 
     /// Add actions to the given action group for the given event, if it
@@ -859,6 +927,24 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
 
         if event.room().redact(&[event_id], None).await.is_err() {
             toast!(obj, gettext("Could not remove message"));
+        }
+    }
+
+    /// Mark the messages from the event of this row as unread.
+    async fn mark_unread_from_here(&self)
+    where
+        Self::Type: IsA<gtk::Widget>,
+    {
+        let Some(event) = self.event() else {
+            return;
+        };
+        let Some(event_id) = event.event_id() else {
+            return;
+        };
+        let obj = self.obj();
+
+        if event.room().mark_unread_from(&event_id).await.is_err() {
+            toast!(obj, gettext("Could not mark messages as unread"));
         }
     }
 

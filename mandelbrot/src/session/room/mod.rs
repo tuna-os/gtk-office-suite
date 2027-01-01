@@ -50,6 +50,9 @@ mod category;
 mod highlight_flags;
 mod join_rule;
 mod latest_activity;
+mod mark_unread;
+#[cfg(test)]
+mod mark_unread_tests;
 mod member;
 mod member_list;
 mod message_preview;
@@ -71,6 +74,7 @@ pub(crate) use self::{
     category::{RoomCategory, TargetRoomCategory},
     highlight_flags::HighlightFlags,
     join_rule::{JoinRule, JoinRuleValue},
+    mark_unread::{can_mark_unread_from_here, mark_unread_opt_in},
     member::{Member, Membership},
     member_list::*,
     permissions::*,
@@ -280,6 +284,8 @@ mod imp {
         /// The visibility of the history.
         #[property(get, builder(HistoryVisibilityValue::default()))]
         history_visibility: Cell<HistoryVisibilityValue>,
+        /// Whether the automatic read and fully-read updates are held back.
+        pub(super) holds_read_markers: Cell<bool>,
         /// The version of this room.
         #[property(get = Self::version)]
         version: PhantomData<String>,
@@ -2260,11 +2266,7 @@ impl Room {
     /// Send the given receipt.
     ///
     /// This will also unmark the room as unread.
-    pub(crate) async fn send_receipt(
-        &self,
-        receipt_type: ApiReceiptType,
-        position: ReceiptPosition,
-    ) {
+    async fn send_receipt(&self, receipt_type: ApiReceiptType, position: ReceiptPosition) {
         let Some(session) = self.session() else {
             return;
         };

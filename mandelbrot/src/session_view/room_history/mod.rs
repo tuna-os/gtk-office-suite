@@ -520,6 +520,15 @@ mod imp {
             // When the room history becomes mapped, trigger a read receipt update.
             self.trigger_read_receipts_update();
         }
+
+        fn unmap(&self) {
+            // The user left the room, e.g. for another page of the window.
+            if let Some(room) = self.room() {
+                room.release_read_markers();
+            }
+
+            self.parent_unmap();
+        }
     }
 
     impl BinImpl for RoomHistory {}
@@ -670,6 +679,13 @@ mod imp {
             self.event_to_show
                 .borrow_mut()
                 .take_if(|(event_timeline, _)| timeline.as_ref() != Some(event_timeline));
+
+            // Leaving a room ends the hold of "mark unread from here".
+            if let Some(room) = self.timeline.obj().map(|timeline| timeline.room())
+                && timeline.as_ref().map(Timeline::room).as_ref() != Some(&room)
+            {
+                room.release_read_markers();
+            }
 
             // The thread panel content is only valid for the current room.
             self.close_thread();
@@ -1607,7 +1623,8 @@ mod imp {
                 self,
                 async move {
                     let Some(room) = imp.room() else { return };
-                    room.send_receipt(ReceiptType::Read, position).await;
+                    room.send_automatic_receipt(ReceiptType::Read, position)
+                        .await;
                 }
             ));
         }
@@ -1629,7 +1646,8 @@ mod imp {
                 self,
                 async move {
                     let Some(room) = imp.room() else { return };
-                    room.send_receipt(ReceiptType::FullyRead, position).await;
+                    room.send_automatic_receipt(ReceiptType::FullyRead, position)
+                        .await;
                 }
             ));
         }

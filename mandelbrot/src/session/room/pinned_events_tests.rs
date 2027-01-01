@@ -48,6 +48,13 @@ struct ServerState {
     are_relations_failing: bool,
     /// The number of requests for the events of a thread.
     relations_requests: u32,
+    /// The unstable features that `/versions` advertises.
+    unstable_features: Vec<String>,
+    /// The paths and bodies of the requests that change read markers,
+    /// receipts or the unread flag, in order.
+    read_requests: Vec<(String, JsonValue)>,
+    /// Whether the requests to set the read markers fail.
+    are_read_markers_failing: bool,
 }
 
 /// The homeserver, that other clients can use too.
@@ -70,7 +77,15 @@ impl Server {
     /// The response to the given request, if the homeserver supports it.
     fn respond(&self, method: &str, path: &str, body: &[u8]) -> Option<JsonValue> {
         if path == "/_matrix/client/versions" {
-            return Some(json!({ "versions": ["v1.11"] }));
+            let features = self
+                .0
+                .lock()
+                .unwrap()
+                .unstable_features
+                .iter()
+                .map(|feature| (feature.clone(), JsonValue::Bool(true)))
+                .collect::<serde_json::Map<_, _>>();
+            return Some(json!({ "versions": ["v1.11"], "unstable_features": features }));
         }
         if path == "/_matrix/client/v3/sync" {
             let (pinned, own_power_level, syncs) = {
@@ -99,6 +114,16 @@ impl Server {
                     "timeline": { "events": timeline },
                 } } },
             }));
+        }
+        if path.ends_with("/read_markers")
+            || path.contains("/receipt/")
+            || (path.contains("/rooms/") && path.contains("/account_data/"))
+        {
+            let mut state = self.0.lock().unwrap();
+            let content = serde_json::from_slice(body).unwrap_or_default();
+            state.read_requests.push((path.to_owned(), content));
+            let fails = state.are_read_markers_failing && path.ends_with("/read_markers");
+            return (!fails).then(|| json!({}));
         }
         if path.contains("/state/m.room.pinned_events") {
             let mut state = self.0.lock().unwrap();
@@ -283,6 +308,25 @@ impl Server {
     /// The number of requests for the events of a thread.
     pub(crate) fn relations_requests(&self) -> u32 {
         self.0.lock().unwrap().relations_requests
+    }
+
+    /// Advertise the given unstable feature in `/versions`.
+    pub(super) fn advertise(&self, feature: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .unstable_features
+            .push(feature.to_owned());
+    }
+
+    /// Make the requests to set the read markers fail.
+    pub(super) fn fail_read_markers(&self) {
+        self.0.lock().unwrap().are_read_markers_failing = true;
+    }
+
+    /// The requests that changed read markers, receipts or the unread flag.
+    pub(super) fn read_requests(&self) -> Vec<(String, JsonValue)> {
+        self.0.lock().unwrap().read_requests.clone()
     }
 
     /// The content of the messages that were sent by our own user.

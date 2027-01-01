@@ -37,6 +37,12 @@ incremental = false
 codegen-units = 16
 
 [features]
+default = ["client"]
+# Required by ruma's `request` and `response` macros, for the requests that we
+# define ourselves.
+client = []
+# Only has to exist for those macros: we are not a server.
+server = []
 # Media layer for native calls, using the LiveKit Rust SDK. Off by default
 # to keep local builds light; enabled in the Flatpak manifests.
 calls-media = ["mandelbrot-matrixrtc/livekit"]
