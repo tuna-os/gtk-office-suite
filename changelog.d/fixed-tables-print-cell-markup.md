@@ -1,0 +1,1 @@
+- Tables: cell text prints and exports to PDF exactly as typed. Before, a sheet with an email address, `<...>`, `*`, a lone backtick or `/*` in a cell could not be printed or exported, and other text, such as `snake_case`, `$5` or a leading `-` or `=`, could be changed or break the export (#2839).

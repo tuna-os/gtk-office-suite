@@ -16,7 +16,7 @@ use self::login_dialog::BridgeLoginDialog;
 use crate::{
     Application, Window,
     application::main_window,
-    components::Avatar,
+    components::{Avatar, SETTINGS_KEY_SHOW_NETWORK_BADGES},
     gettext_f,
     session::{Bridge, BridgeHealth, BridgeLogin, BridgeManager, Session, User},
     session_view::CreateDirectChatDialog,
@@ -40,6 +40,8 @@ mod imp {
     pub struct BridgesPage {
         #[template_child]
         bridges_list: TemplateChild<gtk::ListBox>,
+        #[template_child]
+        network_badges_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
         empty_page: TemplateChild<adw::StatusPage>,
         #[template_child]
@@ -78,7 +80,20 @@ mod imp {
     }
 
     #[glib::derived_properties]
-    impl ObjectImpl for BridgesPage {}
+    impl ObjectImpl for BridgesPage {
+        fn constructed(&self) {
+            self.parent_constructed();
+
+            Application::default()
+                .settings()
+                .bind(
+                    SETTINGS_KEY_SHOW_NETWORK_BADGES,
+                    &*self.network_badges_row,
+                    "active",
+                )
+                .build();
+        }
+    }
 
     impl WidgetImpl for BridgesPage {
         fn map(&self) {
@@ -344,6 +359,11 @@ impl BridgesPage {
 
     /// Add the action rows of `bridge` to its expander row.
     fn add_action_rows(&self, row: &adw::ExpanderRow, manager: &BridgeManager, bridge: &Bridge) {
+        // Nothing can be done with a bridge whose bot is not known.
+        if bridge.is_placeholder() {
+            return;
+        }
+
         // Add an account.
         let add_row = adw::ButtonRow::builder()
             .title(gettext("Add Account"))

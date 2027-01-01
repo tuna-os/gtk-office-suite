@@ -69,6 +69,22 @@ template $ContentMessageVisualMedia: Gtk.Widget {
     }
 
     [overlay]
+    Gtk.Image play_badge {
+      visible: false;
+      can-target: false;
+      halign: center;
+      valign: center;
+      icon-name: "media-playback-start-symbolic";
+      accessible-role: presentation;
+
+      styles [
+        "osd",
+        "circular",
+        "overlaid",
+      ]
+    }
+
+    [overlay]
     Gtk.Button hide_preview_button {
       visible: false;
       halign: end;

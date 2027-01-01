@@ -433,6 +433,7 @@ impl AppModel {
                 account_id,
                 text,
                 connectivity,
+                stays,
             } => {
                 // The log gets the whole error (a parser dump included, which
                 // is what diagnoses #226-style replies); the bar gets it
@@ -455,10 +456,15 @@ impl AppModel {
                         &text,
                     );
                 }
-                self.notifications.emit(NotifyInput::Push {
-                    text: format!("{label}: {text}"),
-                    error: true,
-                    connectivity,
+                let text = format!("{label}: {text}");
+                self.notifications.emit(if stays {
+                    NotifyInput::Hold(text)
+                } else {
+                    NotifyInput::Push {
+                        text,
+                        error: true,
+                        connectivity,
+                    }
                 });
             }
 

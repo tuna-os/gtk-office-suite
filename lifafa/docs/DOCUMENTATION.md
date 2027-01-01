@@ -2134,6 +2134,11 @@ here needs a terminal.
 
 - The Flatpak build carries GnuPG and is set up already. A source or RPM
   install needs the `gnupg2` package (on Fedora it is installed by default).
+- The Flatpak uses the computer's gpg-agent when one is running. When none
+  is, it starts its own, which asks for passphrases through GNOME Shell's
+  prompt; on another desktop, run
+  `systemctl --user enable --now gpg-agent.socket` once so the computer's
+  agent is always there.
 - Hylki never stores a decrypted message on disk: an encrypted message is
   decrypted for the reading pane each time you open it, and its body and
   attachments are kept out of the cache.
@@ -2318,8 +2323,18 @@ to GnuPG:
   (`checked-keys.toml`), since gpg cannot sign a key it cannot read. As with
   other keys, the check covers the addresses the key has at the time.
 
-Your own v6 keys are used from Sequoia's key store, the soft keys that
-`sq key import` and `sq key generate` keep in
+Keys that are only in Sequoia's stores are used from there as well, whatever
+their version. `sq` makes v4 keys unless it is given `--profile rfc9580`, and
+neither a key it makes nor a certificate `sq cert import` adds reaches GnuPG.
+Hylki lists them under *Settings → OpenPGP* and treats them as it treats v6
+keys: their signatures are checked, mail to them is encrypted by Hylki, and
+**Trust…** records the check in `checked-keys.toml`. A key GnuPG has too is
+left to GnuPG and listed once. The keys `sq` keeps in the store for its own
+records, its trust root and the authorities it makes for where a key came
+from, are not listed.
+
+Your own keys of either kind are used from Sequoia's key store, the soft keys
+that `sq key import` and `sq key generate` keep in
 `~/.local/share/sequoia/keystore/softkeys` (or under `$SEQUOIA_HOME`):
 
 - They are listed under *Settings → OpenPGP* with your GnuPG keys, marked
@@ -2333,8 +2348,9 @@ Your own v6 keys are used from Sequoia's key store, the soft keys that
   where `sq` finds it too. Deleting the key under *Settings → OpenPGP* takes
   it out of the key store.
 
-Hylki does not create v6 keys: make one with `sq key generate`. GnuPG and the
-programs that use it still do not see v6 keys.
+Hylki does not create v6 keys: make one with
+`sq key generate --own-key --profile rfc9580`. GnuPG and the programs that use
+it still do not see v6 keys, nor the keys that are only in Sequoia's stores.
 
 When an address has more than one key of yours, for instance a GnuPG key and
 a v6 key, turning on **Sign** or **Encrypt** in the composer lists them under
@@ -3583,7 +3599,10 @@ source, or a distribution's own package, never looks.
   offers the restart. An update that needs a new permission cannot be
   installed this way, and the dialog says to use Software or
   `flatpak update` instead. The portal reports builds, not version numbers,
-  so the dialog names none.
+  so its own reports name none. **Check for Updates…** does not wait for
+  the portal: it compares the running build's commit (`/.flatpak-info`)
+  with the one in the repository's summary, and reads the version from the
+  apt repository, which every release publishes alongside the Flatpak.
 - **AppImage:** once a day, Hylki reads the header of its channel's
   `.zsync` file, the same file AppImageUpdate reads, and compares the
   newest AppImage's SHA-1 with its own. **Update** downloads the new
@@ -3598,8 +3617,7 @@ source, or a distribution's own package, never looks.
   `sudo apt update && sudo apt install --only-upgrade hylki`) with
   **Copy Command**. GNOME Software installs it as well.
 
-The burger menu shows **Check for Updates…** (except in the Flatpak,
-where the portal reports updates on its own), and **Update Available…**,
+The burger menu shows **Check for Updates…**, and **Update Available…**,
 **Updating…** or **Restart to Update…** while an update is pending. The
 download's dialog can be hidden, and the button brings it back; when an
 update has installed, the button says **Restart to Update**.

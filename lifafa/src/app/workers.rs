@@ -328,10 +328,15 @@ fn map_event(account_id: u32, event: WorkerEvent) -> AppMsg {
         WorkerEvent::SentFiledHere => AppMsg::SentFiledHere,
         WorkerEvent::Keyring(read) => AppMsg::KeyringRead { account_id, read },
         WorkerEvent::HelperSession { email } => AppMsg::HelperSessionRotated { email },
-        WorkerEvent::Error { text, connectivity } => AppMsg::Error {
+        WorkerEvent::Error {
+            text,
+            connectivity,
+            stays,
+        } => AppMsg::Error {
             account_id,
             text,
             connectivity,
+            stays,
         },
     }
 }

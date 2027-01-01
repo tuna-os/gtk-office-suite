@@ -1,0 +1,1 @@
+- Mandelbrot: the small network icon on the pictures of bridged chats can be turned off in Account Settings → Bridges, and is no longer shown when the bridge gives no icon.
