@@ -27,6 +27,7 @@ HARNESS_LIB = TESTS / "e2e" / "harness-lib.sh"
 HEADLESS_SESSION = TESTS / "gui" / "headless-session.sh"
 LAUNCHER_E2E = TESTS / "e2e" / "run-gui-launcher-entry.sh"
 OPEN_FILE_E2E = TESTS / "e2e" / "run-gui-open-file.sh"
+UNIFIEDPUSH_E2E = TESTS / "e2e" / "run-gui-unifiedpush.sh"
 SHOWING = ("showing", "visible")
 
 
@@ -281,6 +282,59 @@ class OpenWarning(DriverTest):
         drive_app.step_absent(self.driver(FakeNode("mandelbrot", "application")), args)
 
 
+class Push(DriverTest):
+    """Account Settings > Notifications > Push Notifications (#3175)."""
+
+    DISTRIBUTOR = "org.unifiedpush.Distributor.kde"
+    GATEWAY = "https://push.m.localhost/_matrix/push/v1/notify"
+
+    def setUp(self):
+        super().setUp()
+        # Every look at the clock is a second later, so that waits end.
+        clock = mock.Mock(monotonic=mock.Mock(side_effect=range(10000)))
+        patch = mock.patch.object(drive_app, "time", clock)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def page(self, checked=False):
+        states = SHOWING + ("sensitive",) + ("checked",) * checked
+        switch = FakeNode("", "switch", ("toggle",), states=states)
+        switch.on_action = lambda: switch.states.symmetric_difference_update({"checked"})
+        row = FakeNode("Enable Push Notifications", "switch", (), [switch])
+        entry = FakeNode("Push Gateway URL", "text")
+        distributor = FakeNode(self.DISTRIBUTOR, "label", LABEL_ACTIONS)
+        app = FakeNode("mandelbrot", "application", (), [distributor, entry, row])
+        return app, entry, switch
+
+    def args(self, state):
+        return types.SimpleNamespace(
+            state=state, distributor=self.DISTRIBUTOR, gateway=self.GATEWAY, timeout=20
+        )
+
+    def test_turning_push_on_enters_the_gateway_then_flips_the_switch(self):
+        app, entry, switch = self.page()
+        drive_app.step_push(self.driver(app), self.args("on"))
+        self.assertEqual((entry.text, switch.done), (self.GATEWAY, ["toggle"]))
+
+    def test_turning_push_off_leaves_the_locked_gateway_alone(self):
+        app, entry, switch = self.page(checked=True)
+        drive_app.step_push(self.driver(app), self.args("off"))
+        self.assertEqual((entry.text, switch.done), (None, ["toggle"]))
+
+    def test_a_switch_that_is_already_there_fails(self):
+        app, _, switch = self.page(checked=True)
+        with self.assertRaisesRegex(SystemExit, "already on"):
+            drive_app.step_push(self.driver(app), self.args("on"))
+        self.assertEqual(switch.done, [])
+
+    def test_the_settings_are_opened_through_the_account_switcher(self):
+        switcher = button("Switch Accounts")
+        settings, tab = button("Account Settings"), FakeNode("Notifications", "page tab", ("click",))
+        app = FakeNode("mandelbrot", "application", (), [switcher, settings, tab])
+        drive_app.step_open_notifications(self.driver(app), types.SimpleNamespace(timeout=20))
+        self.assertEqual((switcher.done, settings.done, tab.done), (["click"], ["click"], ["click"]))
+
+
 class OpenFileStub(unittest.TestCase):
     """The open-file e2e's default app, and its check of the setup."""
 
@@ -369,6 +423,44 @@ class OpenFileInnerHalf(unittest.TestCase):
         handed_over = (after - before) & read
         self.assertIn("LOG_DIR", handed_over)
         self.assertEqual(handed_over - inner, set())
+
+
+class UnifiedPushInnerHalf(unittest.TestCase):
+    """The UnifiedPush e2e runs itself again in a new bash too (#3175)."""
+
+    # The outer half's setup, with the homeserver and Flatpak stubbed, then what
+    # it set and exported.
+    SCRIPT = r"""set -u
+        cd "$(dirname "$1")"; . ./harness-lib.sh; . ../gui/headless-session.sh
+        register() { echo '{"access_token": "token", "user_id": "@u:hs"}'; }
+        curl() { echo '{"room_id": "!room"}'; }
+        join_room() { :; }; install_bundle() { :; }
+        cd "$2"; BUNDLE=bundle HS=hs COMPOSE=true DISTRIBUTOR_BIN=true
+        compgen -v >before
+        eval "$(sed -n '/^    SUFFIX=/,/^    trap - EXIT$/p' "$1")"
+        compgen -v >after
+        compgen -e >exported"""
+
+    def test_what_the_inner_half_reads_is_exported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log_dir = {"LOG_DIR": directory, "TMPDIR": directory}
+            run = subprocess.run(
+                ["bash", "-c", self.SCRIPT, "test", UNIFIEDPUSH_E2E, directory],
+                env={**os.environ, **log_dir},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            before, after, exported = (
+                set(pathlib.Path(directory, name).read_text().split())
+                for name in ("before", "after", "exported")
+            )
+        _, marker, body = UNIFIEDPUSH_E2E.read_text().partition('\nin_dbus_session "$SELF"')
+        self.assertTrue(marker)
+        read = set(re.findall(r"\$\{?[#!]?([A-Za-z_]\w*)", body))
+        handed_over = (after - before) & read
+        self.assertIn("GUI_TOKEN", handed_over)
+        self.assertEqual(handed_over - exported, set())
 
 
 class OpenFileCleanup(unittest.TestCase):
