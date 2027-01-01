@@ -358,15 +358,22 @@ def app_argv(app, doc):
 # tables/paginated-ods-optimal-height.
 # The paged dump prints at 100%, without the file's print scale or fit to
 # page (paginate::print_unscaled), as lo_render.py prints the reference
-# (unscaled_copy). The app's own print and export keep both.
-# Real documents paged: ukhsa, insolvency and hampshire. render-real decides
-# whether each stays: one whose verdict is worse than in baseline-real.json
-# comes out. hampshire did so once, before the dump printed at 100% (run
-# 52430465733).
+# (unscaled_copy). The app's own print and export keep both. Fixtures:
+# tables/paginated-print-scale and tables/paginated-fit-width.
+# Real documents paged: ukhsa and insolvency. render-real decides whether
+# each stays: one whose verdict is worse than in baseline-real.json comes
+# out. Neither file sets a scale or fit, so the 100% reset does not change
+# their pages.
+# hampshire stays on the single image: paged, its Tier A verdict fell from
+# green to amber in render-real run 52430465733. The print scale is not the
+# cause (the file is already at scale-to 100%), and the cause is not found.
+# It goes back once it is, and a render-real run shows it green paged.
 # Documents tried paged at 100% and left on the single image (#2922). Pages
 # are ours/LibreOffice's; then paged Tier A verdict, SSIM and scale. Each is
 # green on the single image locally unless noted. Local run without the
-# render-lab container, LibreOffice 26.2.7, no render-real run id.
+# render-lab container, LibreOffice 26.2.7, no render-real run id, and no
+# tesseract: the words and lost-line checks were skipped for paged and single
+# image alike, so these verdicts do not compare with baseline-real.json.
 # Page count matches, verdict worse:
 # - schedule-of-musts: 28/28, amber .117 1.043
 # - menb: 19/19, amber .728 1.049
@@ -397,12 +404,13 @@ PAGED_DUMP = {
     "tables/paginated-default-col-width",
     "tables/paginated-manual-breaks",
     "tables/paginated-sheets",
+    "tables/paginated-print-scale",
+    "tables/paginated-fit-width",
     "tables/paginated-ods-header-margin",
     "tables/paginated-ods-optimal-height",
     "tables/paginated-ods-optimal-height-long",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
     "tables/real-insolvency-service-transactions-april-2026",
-    "tables/real-hampshire-public-review-additional-postcodes",
 }
 
 
