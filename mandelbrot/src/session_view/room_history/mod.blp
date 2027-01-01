@@ -4,6 +4,12 @@ using Adw 1;
 menu room-menu-model {
   section {
     item {
+      label: _("Jump to _Date…");
+      action: "room-history.jump-to-date";
+      hidden-when: "action-disabled";
+    }
+
+    item {
       label: _("Room _Details");
       action: "room-history.details";
       hidden-when: "action-disabled";

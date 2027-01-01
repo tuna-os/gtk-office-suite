@@ -48,6 +48,10 @@ struct ServerState {
     are_relations_failing: bool,
     /// The number of requests for the events of a thread.
     relations_requests: u32,
+    /// The response to a request to find an event by timestamp.
+    timestamp_to_event_response: Option<(u16, JsonValue)>,
+    /// The paths of requests to find an event by timestamp.
+    timestamp_to_event_requests: Vec<String>,
     /// The unstable features that `/versions` advertises.
     unstable_features: Vec<String>,
     /// The paths and bodies of the requests that change read markers,
@@ -226,18 +230,42 @@ impl Server {
 
         let mut words = head.split_whitespace();
         let method = words.next()?;
-        let path = words.next()?.split('?').next()?;
+        let request_path = words.next()?;
+        let path = request_path.split('?').next()?;
         if path.contains("/context/") && path.ends_with("slow") {
             // The client never gets an answer.
             std::future::pending::<()>().await;
         }
         self.wait_if_held(path).await;
-        let (status, body) = match self.respond(method, path, &request[body_start..]) {
-            Some(body) => ("200 OK", body),
-            None => (
+        let timestamp_response = if path.ends_with("/timestamp_to_event") {
+            let mut state = self.0.lock().unwrap();
+            state
+                .timestamp_to_event_requests
+                .push(request_path.to_owned());
+            state.timestamp_to_event_response.clone()
+        } else {
+            None
+        };
+        let (status, body) = if let Some((status, body)) = timestamp_response {
+            let status = match status {
+                200 => "200 OK",
+                404 => "404 Not Found",
+                _ => "500 Internal Server Error",
+            };
+            (status, body)
+        } else if path.ends_with("/timestamp_to_event") {
+            (
                 "404 Not Found",
                 json!({ "errcode": "M_NOT_FOUND", "error": "Not found" }),
-            ),
+            )
+        } else {
+            match self.respond(method, path, &request[body_start..]) {
+                Some(body) => ("200 OK", body),
+                None => (
+                    "404 Not Found",
+                    json!({ "errcode": "M_NOT_FOUND", "error": "Not found" }),
+                ),
+            }
         };
         let body = body.to_string();
         let response = format!(
@@ -364,6 +392,16 @@ impl Server {
     /// The number of requests for the events of a thread.
     pub(crate) fn relations_requests(&self) -> u32 {
         self.0.lock().unwrap().relations_requests
+    }
+
+    /// Set the response to a request to find an event by timestamp.
+    pub(crate) fn set_timestamp_to_event_response(&self, status: u16, body: JsonValue) {
+        self.0.lock().unwrap().timestamp_to_event_response = Some((status, body));
+    }
+
+    /// The requests to find an event by timestamp.
+    pub(crate) fn timestamp_to_event_requests(&self) -> Vec<String> {
+        self.0.lock().unwrap().timestamp_to_event_requests.clone()
     }
 
     /// Advertise the given unstable feature in `/versions`.

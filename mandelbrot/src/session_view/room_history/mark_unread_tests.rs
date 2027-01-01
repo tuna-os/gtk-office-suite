@@ -1,4 +1,4 @@
-//! Tests of the widgets of "mark unread from here".
+//! Tests of room history actions.
 
 use std::{ops::ControlFlow, time::Duration};
 
@@ -11,7 +11,7 @@ use super::{EventRow, RoomHistory};
 use crate::{
     config::tests::BUILD_DIR,
     session::{
-        Event, Room, Session, Timeline,
+        DATE_JUMP_OPT_IN_ENV, Event, Room, Session, Timeline, date_jump_opt_in,
         pinned_events_tests::{Server, event_ids, session_and_room, sync, wait_until},
         reply_tests::{application, run_in_own_process},
     },
@@ -209,6 +209,63 @@ async fn the_action_is_not_offered_without_the_opt_in() {
     settle().await;
 
     assert!(!has_action(row.action_group()));
+}
+
+/// Whether this process is only for the given test, with the date-jump
+/// prototype enabled or disabled.
+fn is_date_jump_process(test: &str, opt_in: Option<&str>) -> bool {
+    run_in_own_process(
+        module_path!(),
+        test,
+        false,
+        &[(DATE_JUMP_OPT_IN_ENV, opt_in)],
+    )
+}
+
+#[gtk::test]
+async fn timestamp_to_event_is_not_opted_in_by_default() {
+    if !is_date_jump_process("timestamp_to_event_is_not_opted_in_by_default", None) {
+        return;
+    }
+
+    assert!(!date_jump_opt_in());
+}
+
+#[gtk::test]
+async fn timestamp_to_event_action_opens_the_returned_event() {
+    if !is_date_jump_process(
+        "timestamp_to_event_action_opens_the_returned_event",
+        Some("1"),
+    ) {
+        return;
+    }
+
+    let _app = application();
+    let server = Server::default();
+    let timestamp = ruma::MilliSecondsSinceUnixEpoch::now();
+    server.set_timestamp_to_event_response(
+        200,
+        json!({
+            "event_id": "$date-jump",
+            "origin_server_ts": timestamp.get(),
+        }),
+    );
+    let (_session, room, history) = room_and_history(&server).await;
+    history.set_timeline(Some(room.live_timeline()));
+
+    assert!(date_jump_opt_in());
+    assert!(
+        history
+            .activate_action("room-history.jump-to-date", None)
+            .is_ok()
+    );
+    history.jump_to_timestamp(timestamp);
+    wait_until("the selected event is loaded", || {
+        history.timeline().is_some_and(|timeline| {
+            timeline.is_focused() && event_ids(&timeline).contains(&"$date-jump".to_owned())
+        })
+    })
+    .await;
 }
 
 #[gtk::test]
