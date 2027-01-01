@@ -51,9 +51,16 @@ Never post account credentials or API keys in issues or pull requests.
 
 ## Installation
 
-Mandelbrot is not on [FlatPark](https://flatpark.org) yet; its listing there is planned. TunaOS
-no longer uses its old `tuna-os` Flatpak remote (`tunaos.org/flatpak`). Until the FlatPark
-listing lands, download the `.flatpak` file for your architecture from the newest `mandelbrot-v*`
+Mandelbrot is on [FlatPark](https://flatpark.org), which `flatpak update` follows. TunaOS
+no longer uses its old `tuna-os` Flatpak remote (`tunaos.org/flatpak`).
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak remote-add --user --if-not-exists flatpark https://dl.flatpark.org/flatpark.flatpakrepo
+flatpak install --user flatpark org.tunaos.mandelbrot
+```
+
+To install a file instead, download the `.flatpak` file for your architecture from the newest `mandelbrot-v*`
 release that is not marked **Pre-release** on the
 [Releases page](https://github.com/tuna-os/gtk-office-suite/releases) and install it:
 

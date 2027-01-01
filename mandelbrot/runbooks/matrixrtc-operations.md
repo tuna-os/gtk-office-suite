@@ -208,14 +208,22 @@ Mandelbrot is packaged as Flatpak application `org.tunaos.mandelbrot`.
 
 ### Release Rollback Procedure
 
-Mandelbrot is not on Flathub or FlatPark yet, and no Flatpak index is updated: the TunaOS Flatpak
-remote is retired. A release is downloads on its GitHub Release, so no publish moves users back.
+Mandelbrot is not on Flathub, and the TunaOS Flatpak remote is retired. A release is downloads on
+its GitHub Release, which FlatPark repackages.
 If a release fails post-publish validation or causes critical regressions:
 
-1. Mark the broken GitHub Release as a pre-release (or delete it). Do not re-run the publish
-   workflow on an older tag: that rebuilds it and replaces that release's downloads.
-2. Tell affected users to run `flatpak uninstall org.tunaos.mandelbrot` (their data stays) and
-   install the `.flatpak` from the last good release.
-3. Fix forward with a new tag.
+1. Mark the broken GitHub Release as a pre-release. Do not delete it, and do not re-run the publish
+   workflow on its tag or an older one: FlatPark downloads its pinned release's tarball at install
+   time and checks its sha256.
+2. Installed from FlatPark: FlatPark skips pre-releases, so its next update run (twice daily)
+   proposes the last good release. That pull request waits for a tester: ask on
+   [flatpark/flatpark](https://github.com/flatpark/flatpark) for it to be tested and merged, after
+   which `flatpak update` moves users back. If the broken release's pin update is still unmerged,
+   ask for it to be closed instead.
+3. Installed from the `.flatpak` file, or unable to wait for FlatPark: tell users to run
+   `flatpak uninstall org.tunaos.mandelbrot` (their data stays) and install the `.flatpak` from the
+   last good release. That install does not update itself, so FlatPark users go back to FlatPark
+   once the fix is there.
+4. Fix forward with a new tag.
 
 [RELEASING.md](../RELEASING.md#recovery) has the full recovery procedure.

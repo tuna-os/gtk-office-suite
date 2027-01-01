@@ -9,8 +9,8 @@ built from this soft fork in the suite's `lifafa/` directory. Upstream
 declined both providers, so the fork carries them and follows upstream for
 everything else. It belongs to the suite by name, icon and packaging, and its
 code, issues and releases are in the suite's repository; the standalone
-[tuna-os/lifafa](https://github.com/tuna-os/lifafa) it came from is being
-retired, and keeps only the Pages Flatpak repository (see [Updates](#updates)). It
+[tuna-os/lifafa](https://github.com/tuna-os/lifafa) it came from is
+archived (see [Updates](#updates)). It
 ships as its own app, `org.tunaos.lifafa`, which installs beside upstream
 Hylki and shares none of its state.
 
@@ -150,16 +150,12 @@ Tables and Decks. Tags from before the move, in tuna-os/lifafa, were
 `v<upstream-version>-tuna<N>`. A tag runs `.github/workflows/lifafa-flatpak.yml`,
 which builds Lifafa for x86_64 and aarch64 in Flathub's GNOME builder image.
 `.github/workflows/lifafa-release.yml` then publishes that build, if the tag's
-commit is on `main`. It reaches users three ways:
+commit is on `main`. It reaches users two ways:
 
 - as OCI images on `ghcr.io/tuna-os/lifafa`. They are not indexed in any
   remote: the TunaOS remote (`oci+https://tunaos.org/flatpak`) is retired;
-- into the signed Flatpak repository on GitHub Pages, which existing installs
-  follow (see [Updates](#updates)); the site stays on tuna-os/lifafa's
-  `gh-pages` branch, because every install names that URL;
 - as `.flatpak` bundles, with their `SHA256SUMS`, on the GitHub release for the
-  tag. The bundles are made from the signed commits and name the Pages
-  repository, so they update from it.
+  tag. The bundles name no update repository.
 
 A manual run builds both architectures and keeps the bundles, the OCI images and
 the `/app` tarballs as workflow artifacts. The workflow itself publishes nothing:
@@ -210,62 +206,33 @@ for N of 256 and 512.
 
 ## Updates
 
-Lifafa is published as a signed Flatpak repository on GitHub Pages,
-`https://tuna-os.github.io/lifafa/repo/`. Install it from there, and
-`flatpak update` follows every release:
+Lifafa has no Flatpak repository that gets new releases, so `flatpak update`
+does not bring them. Download the bundle for your architecture from the newest
+`lifafa-v*` release on the
+[Releases page](https://github.com/tuna-os/gtk-office-suite/releases) (the one
+with `-aarch64` in its name is for 64-bit ARM) and install it:
 
 ```sh
-flatpak install --user https://tuna-os.github.io/lifafa/org.tunaos.lifafa.flatpakref
+flatpak install --user ./org.tunaos.lifafa-<version>.flatpak
 ```
 
-or add the repository as a remote first:
+The runtime comes from Flathub.
+
+**Already installed?** That includes installs from the
+`https://tuna-os.github.io/lifafa/` repository, which gets no more releases
+since tuna-os/lifafa was archived, from the old `tuna-os` remote and from older
+bundles. Uninstall first; your
+accounts and settings in `~/.var/app/org.tunaos.lifafa` stay:
 
 ```sh
-flatpak remote-add --user --if-not-exists lifafa \
-    https://tuna-os.github.io/lifafa/org.tunaos.lifafa.flatpakrepo
-flatpak install --user lifafa org.tunaos.lifafa
+flatpak uninstall org.tunaos.lifafa
 ```
 
-Releases are no longer indexed in the old `tuna-os` remote, which TunaOS no
-longer uses or recommends. An install keeps following whichever
-remote it came from (docs/CUTOVER-LIFAFA-MANDELBROT.md); use the signed
-repository above for new installs.
+Then install the bundle as above. Use `--system` instead of `--user` for a
+system-wide install.
 
-The runtime comes from Flathub. Commits and the summary are signed with
-`Lifafa (TunaOS) <noreply@tunaos.org>`, fingerprint
-`F9D8 8C33 D6A7 AC85 29FE  1FD3 61BC 0585 35DF E2CF`, whose public key is
-`fork/flatpak-repo.asc` and is embedded in the `.flatpakrepo` and
-`.flatpakref`. The bundles on the releases from v1.47.1-tuna6 on install the
-same signed commits and update from the same repository.
-
-**Installed from a bundle of v1.47.1-tuna5 or earlier?** Those bundles name
-no repository, so they never update. Switch the installed app over to the
-repository; it keeps its app ID, so your accounts and settings in
-`~/.var/app/org.tunaos.lifafa` stay as they are:
-
-```sh
-flatpak remote-add --user --if-not-exists lifafa \
-    https://tuna-os.github.io/lifafa/org.tunaos.lifafa.flatpakrepo
-flatpak install --user --reinstall lifafa org.tunaos.lifafa
-```
-
-The old bundle's `lifafa-origin` remote goes away by itself once nothing is
-installed from it. Use `--system` instead of `--user` for a system-wide
-install. Two shortcuts do not work: `flatpak install --reinstall` of the
-`.flatpakref` is refused while the app is installed, and reinstalling from a
-newer bundle keeps the old bundle's remote, which does not check signatures.
-
-How the repository is kept, in `fork/flatpak-repo.sh`: each release is
-committed on top of the previous one per arch, signed with the key in the
-`LIFAFA_GPG_PRIVATE_KEY` Actions secret, with static deltas from the previous
-release. The newest commit and the three before it are kept, for
-`flatpak update --commit=` to roll back to; an install on an older commit
-still updates, without a delta. The `gh-pages` branch holds one commit, the
-current site, replaced on every release, and GitHub Pages serves it as is
-(`.nojekyll`). The private key's offline copy is with the maintainers. A new
-key means a new `fork/flatpak-repo.asc` and secret, and every installed
-remote needs `flatpak remote-modify --gpg-import=<key> lifafa` (or to be
-added again from the new `.flatpakrepo`) before it accepts the next release.
+`fork/flatpak-repo.sh` and its public key, `fork/flatpak-repo.asc`, are what
+published that repository; no workflow runs the script now.
 
 ## Moving over from upstream Hylki
 

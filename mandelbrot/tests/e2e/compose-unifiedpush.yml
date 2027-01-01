@@ -1,0 +1,39 @@
+# Override of compose.yml for run-gui-unifiedpush.sh (#3175):
+#   - ntfy     the push server of the distributor on the host (plain HTTP on
+#              127.0.0.1:2586, which is its base URL and so the start of every
+#              endpoint) and, behind nginx, the Matrix push gateway
+#   - nginx    terminates TLS for the gateway at push.m.localhost
+#   - synapse  trusts the test CA of tls/, to push to that gateway
+#
+# Only for this test stack: the app asks for an https gateway and checks it as
+# any other.
+
+services:
+  synapse:
+    environment:
+      # Read by OpenSSL, so by Synapse's outgoing requests, the pushes among
+      # them. It replaces the system's CA list: this stack calls nothing else.
+      - SSL_CERT_FILE=/data/cfg/test-ca.crt
+    volumes:
+      - ./tls/dev_tls_local-ca.crt:/data/cfg/test-ca.crt:Z
+
+  nginx:
+    volumes:
+      - ./nginx/unifiedpush.conf:/etc/nginx/conf.d/unifiedpush.conf:Z
+    depends_on:
+      - ntfy
+    networks:
+      mrtc:
+        aliases:
+          - push.m.localhost
+
+  ntfy:
+    image: docker.io/binwiederhier/ntfy:v2.41.0@sha256:08ef0c00ff7d0d6b2bbd706944fdd3e0da30f317905426ffbc76c3d73d33cb90
+    command: serve
+    environment:
+      - NTFY_BASE_URL=http://127.0.0.1:2586
+      - NTFY_LISTEN_HTTP=:80
+    ports:
+      - "127.0.0.1:2586:80"
+    networks:
+      - mrtc

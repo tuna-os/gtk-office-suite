@@ -42,8 +42,8 @@ suite fits together.
 | App | Released by | Tags | Channel |
 |---|---|---|---|
 | Letters, Tables, Decks | [`publish-flatpak.yml`](.github/workflows/publish-flatpak.yml), after the release evidence, soak and display-matrix gates | `vX.Y.Z`, cut automatically from `main` | [FlatPark](https://flatpark.org), which repackages the release tarballs, and bundles on this repository's [releases](https://github.com/tuna-os/gtk-office-suite/releases) |
-| Mandelbrot | [`publish-mandelbrot.yml`](.github/workflows/publish-mandelbrot.yml), after its CI ([`mandelbrot/RELEASING.md`](mandelbrot/RELEASING.md)) | `mandelbrot-vX.Y.Z` | Bundles on this repository's releases, from which FlatPark packages it once listed (not on FlatPark yet); earlier releases came from [tuna-os/mandelbrot](https://github.com/tuna-os/mandelbrot/releases) |
-| Lifafa | [`lifafa-release.yml`](.github/workflows/lifafa-release.yml), from the build of [`lifafa-flatpak.yml`](.github/workflows/lifafa-flatpak.yml) | `lifafa-vX.Y.Z` | Bundles on this repository's releases from the first `lifafa-v*` tag, from which FlatPark packages it once listed (not on FlatPark yet); until then, and until its signing key moves here, its signed Flatpak repository and bundles come from [tuna-os/lifafa](https://github.com/tuna-os/lifafa) (see [Install](#install)) |
+| Mandelbrot | [`publish-mandelbrot.yml`](.github/workflows/publish-mandelbrot.yml), after its CI ([`mandelbrot/RELEASING.md`](mandelbrot/RELEASING.md)) | `mandelbrot-vX.Y.Z` | [FlatPark](https://flatpark.org), which repackages the release tarballs, and bundles on this repository's releases; earlier releases came from [tuna-os/mandelbrot](https://github.com/tuna-os/mandelbrot/releases) |
+| Lifafa | [`lifafa-release.yml`](.github/workflows/lifafa-release.yml), from the build of [`lifafa-flatpak.yml`](.github/workflows/lifafa-flatpak.yml) | `lifafa-vX.Y.Z` | `.flatpak` bundles on this repository's releases, from which FlatPark packages it once listed (not on FlatPark yet); see [Install](#install) |
 
 Report problems with any of the five apps in
 [this repository's issues](https://github.com/tuna-os/gtk-office-suite/issues).
@@ -126,24 +126,24 @@ Then launch them from your application menu, or:
 flatpak run org.tunaos.letters
 ```
 
-Lifafa and Mandelbrot are not on FlatPark yet. Neither is in the old TunaOS
-remote either.
+Lifafa is not on FlatPark yet, nor in the old TunaOS remote.
 
-Lifafa has a signed Flatpak repository of its own (coming with its first
-release published there, v1.47.1-tuna6), which `flatpak update` follows:
+Download the `.flatpak` bundle for your architecture from the newest
+`lifafa-v*` release on the
+[Releases page](https://github.com/tuna-os/gtk-office-suite/releases)
+(`-aarch64` in the name for 64-bit ARM) and install it with
+`flatpak install --user ./org.tunaos.lifafa-<version>.flatpak` (it needs the
+Flathub remote above for the GNOME runtime). It does not update itself.
+**Installed from the `tuna-os.github.io/lifafa` repository?** That gets no more
+updates: [replace the install](lifafa/fork/README.md#updates).
+
+Mandelbrot is on FlatPark. With both remotes above added:
 
 ```bash
-flatpak install --user https://tuna-os.github.io/lifafa/org.tunaos.lifafa.flatpakref
+flatpak install flatpark org.tunaos.mandelbrot
 ```
 
-Until then, or to install a file, download the bundle from the
-[latest release of tuna-os/lifafa](https://github.com/tuna-os/lifafa/releases/latest)
-and install it with `flatpak install --user org.tunaos.lifafa-<version>.flatpak`.
-The signing key, the bundles and moving an older bundle install over to the
-repository are in
-[Lifafa's install instructions](https://github.com/tuna-os/lifafa#install).
-
-Mandelbrot has no remote to install from yet. Download the `.flatpak` file for
+To install a file instead, download the `.flatpak` file for
 your architecture from the newest `mandelbrot-v*` release that is not marked
 **Pre-release** on the
 [Releases page](https://github.com/tuna-os/gtk-office-suite/releases) and install

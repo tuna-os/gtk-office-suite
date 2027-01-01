@@ -18,7 +18,7 @@ To maintain rapid developer feedback without compromising test coverage or data 
 
 | Event | What runs | A newer one cancels it? |
 |---|---|---|
-| Pull request | The subset the change can reach: `scripts/ci_scope.py` (workspace tests, journeys, Flatpaks), `tests/gui/select_journeys.sh` (which apps' journeys) and `tools/render-lab/real_scope.py` (which apps render). A draft skips the Flatpak builds and journeys without the `full-ci` label, and the render labs without `render-ci`. | Yes |
+| Pull request | The subset the change can reach: `scripts/ci_scope.py` (workspace tests, journeys, Flatpaks), `tests/gui/select_journeys.sh` (which apps' journeys) and `tools/render-lab/real_scope.py` (which apps render). A draft skips the Flatpak builds and journeys (and `mandelbrot.yml`'s jobs, its Flatpak lane among them) without the `full-ci` label, and the render labs without `render-ci`. | Yes |
 | Push to `main` | `ci.yml`, `gui-tests.yml`, `appearance.yml` and `render-parity.yml`, for every app, and the path-filtered lanes (`mandelbrot.yml`, `lifafa.yml`, `collab-*.yml`) when their paths change. | Yes for the first four; the path-filtered lanes finish |
 | Nightly schedule | The same journeys, appearance and render-parity lanes for every app, plus lanes a push to `main` does not start: `render-real.yml`, `nightly.yml` (LibreOffice oracle, fuzzing, coverage), `visual-matrix.yml` and `release-gate.yml`. Some of them skip a commit they already passed on a schedule (see below). | Not by a push |
 

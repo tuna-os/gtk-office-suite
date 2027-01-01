@@ -1,0 +1,1 @@
+- Mandelbrot is on FlatPark (`flatpak install flatpark org.tunaos.mandelbrot`); its release notes and install instructions say so (#2836).
