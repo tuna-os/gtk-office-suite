@@ -71,7 +71,9 @@ pub(crate) fn narrowest_page(widths: &[f64], pages: u32) -> f64 {
     let (mut low, mut high) = (0.0, widths.iter().sum::<f64>());
     for _ in 0..64 {
         let mid = (low + high) / 2.0;
-        if runs(0, widths, &BTreeSet::new(), |_| mid).len() > pages as usize {
+        // Search without the allowance `runs` adds, so that it is still
+        // there for the rounding of this width to a scale and back.
+        if runs(0, widths, &BTreeSet::new(), |_| mid - FIT_SLACK).len() > pages as usize {
             low = mid;
         } else {
             high = mid;
@@ -405,6 +407,36 @@ mod tests {
         s.col_widths[..5].fill(355.0);
         assert_eq!(column_runs(&s, 0, 4), [(0, 2), (3, 4)]);
         assert_eq!(pages(&s).len(), 2);
+    }
+
+    /// The scale found for several pages wide must leave [`FIT_SLACK`] for
+    /// the rounding on the way back to a page width, or the widest run
+    /// splits and the sheet takes a page too many.
+    #[test]
+    fn columns_fitted_to_several_pages_wide_never_spill_by_rounding() {
+        // 0.75 in side margins, openpyxl's default.
+        let runs_and_pages = |sevenths: &[u32], wide: u32| {
+            let setup = PageSetup { margin_left_mm: 19.05, margin_right_mm: 19.05, fit_to_pages: Some((wide, 0)), ..PageSetup::default() };
+            let mut s = sheet(1, sevenths.len(), setup);
+            for (c, &w) in sevenths.iter().enumerate() {
+                s.col_widths[c] = f64::from(w) / 7.0;
+            }
+            (column_runs(&s, 0, sevenths.len() - 1).len(), pages(&s).len())
+        };
+        assert_eq!(runs_and_pages(&[2670, 955, 1028, 345, 1178, 2397, 2643, 1923], 2), (2, 2));
+        // Sheets of 4 to 12 columns, 30 to 430 px wide, from a fixed seed.
+        let mut seed = 1_u32;
+        let mut next = |below: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) % below
+        };
+        for _ in 0..3000 {
+            let sevenths: Vec<u32> = (0..4 + next(9)).map(|_| 210 + next(2800)).collect();
+            for wide in [2, 3] {
+                let (runs, pages) = runs_and_pages(&sevenths, wide);
+                assert!(runs <= wide as usize && pages <= wide as usize, "{wide} wide, {sevenths:?}: {runs} runs, {pages} pages");
+            }
+        }
     }
 
     #[test]
