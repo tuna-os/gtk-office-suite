@@ -393,8 +393,8 @@ class EveryExportAppRunsInCI(unittest.TestCase):
     to none of the three, so its export verdicts were never measured in CI
     and its baseline entries were never enforced (#1194). Derived here so a
     fourth app cannot repeat it. The matrix is now the apps a change reaches
-    (tools/render-lab/real_scope.py), every one of them outside a pull
-    request, so the scope's apps are what must equal the exporting apps.
+    (tools/render-lab/real_scope.py), every one of them on a nightly or
+    requested run, so the scope's apps are what must equal the exporting apps.
     """
 
     WORKFLOW = os.path.join(
