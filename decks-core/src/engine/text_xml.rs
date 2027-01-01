@@ -620,7 +620,10 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
                 let end = p.child("a:endParaRPr");
                 match last {
                     None => Some(None),
-                    Some(br) if br.name == "a:br" && end.is_some() => Some(br.child("a:rPr")),
+                    // A break with no look of its own is the run before it.
+                    Some(br) if br.name == "a:br" && end.is_some() => Some(br.child("a:rPr").or_else(|| {
+                        p.children.iter().rev().find(|c| c.name == "a:r" || c.name == "a:fld").and_then(|r| r.child("a:rPr"))
+                    })),
                     Some(_) => None,
                 }
                 .map(|own| {
@@ -1062,6 +1065,9 @@ mod tests {
         // An end mark that states no size keeps the break's.
         let got = resolve(&sp("", r#"<a:p><a:r><a:rPr sz="2400"/><a:t>a</a:t></a:r><a:br><a:rPr sz="2400"/></a:br><a:endParaRPr lang="en-CA"/></a:p>"#));
         assert_eq!(got[0].paras[0].end_run.as_ref().map(|r| r.font_size_hp), Some(Some(48)));
+        // A break with no look of its own takes the run's before it.
+        let got = resolve(&sp("", r#"<a:p><a:r><a:rPr sz="4400"/><a:t>a</a:t></a:r><a:br/><a:endParaRPr lang="en-CA"/></a:p>"#));
+        assert_eq!(got[0].paras[0].end_run.as_ref().map(|r| r.font_size_hp), Some(Some(88)));
     }
 
     #[test]
