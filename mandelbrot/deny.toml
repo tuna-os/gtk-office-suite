@@ -6,11 +6,6 @@ targets = [
 
 [advisories]
 yanked = "deny"
-ignore = [
-    # chrono is unmaintained (chronotope/chrono#1768); no patched release.
-    # The move to jiff or time is tracked in #2289.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no patched release — migrate to jiff or time (#2289); review by 2027-01-01" },
-]
 
 [bans]
 multiple-versions = "allow"
