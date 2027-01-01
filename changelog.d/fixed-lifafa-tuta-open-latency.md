@@ -1,0 +1,1 @@
+- Lifafa: opening a Tuta message the account had not loaded since start waits seconds, not a minute: resolving its id takes a one-header snapshot instead of a listing page, and the background index fetches 25 headers a step (moved from tuna-os/lifafa #27).

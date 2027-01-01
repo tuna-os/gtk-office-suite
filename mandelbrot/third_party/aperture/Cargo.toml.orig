@@ -1,0 +1,22 @@
+[package]
+authors.workspace = true
+categories = ["multimedia", "os::linux-apis", "gui"]
+description = "GTK Widget for cameras using gstreamer and pipewire"
+edition.workspace = true
+keywords = ["camera", "gtk", "gstreamer"]
+license.workspace = true
+name = "aperture"
+repository = "https://gitlab.gnome.org/GNOME/snapshot"
+documentation = "https://gnome.pages.gitlab.gnome.org/snapshot/aperture"
+version = "0.12.0"
+rust-version.workspace = true
+
+[dependencies]
+futures-channel = { workspace = true }
+gst = { workspace = true }
+gst-base = { workspace = true }
+gst-pbutils = { workspace = true }
+gst-video = { workspace = true }
+gtk = { workspace = true }
+log = { workspace = true }
+zxing-cpp = { version = "0.5.7", features = ["bundled"] }

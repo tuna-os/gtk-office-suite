@@ -20,8 +20,11 @@ use matrix_sdk::{Client, deserialized_responses::EncryptionInfo};
 use ruma::{
     EventId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId,
     events::{
-        StateEventType, call::member::SyncCallMemberEvent, macros::EventContent,
-        room::member::MembershipState, rtc::decline::SyncRtcDeclineEvent,
+        StateEventType,
+        call::member::SyncCallMemberEvent,
+        macros::EventContent,
+        room::member::MembershipState,
+        rtc::decline::{RtcDeclineEventContent, SyncRtcDeclineEvent},
     },
 };
 use serde::{Deserialize, Serialize};
@@ -152,6 +155,10 @@ mod imp {
         pub(super) active_calls: RefCell<HashMap<OwnedRoomId, usize>>,
         /// The ongoing calls we joined or are joining.
         pub(super) calls: RefCell<HashMap<OwnedRoomId, super::ActiveCall>>,
+        /// The calls that we declined, by the event that announced them.
+        pub(super) declined_rings: RefCell<HashSet<OwnedEventId>>,
+        /// The rooms whose ongoing call our user is in, from any device.
+        pub(super) own_calls: RefCell<HashSet<OwnedRoomId>>,
         /// The call states driving the call UI, per room.
         pub(super) states: RefCell<HashMap<OwnedRoomId, CallState>>,
         /// Keeps the computer awake during the calls.
@@ -357,12 +364,55 @@ impl CallManager {
         )
     }
 
-    /// Stop asking for attention for the call in the given room.
-    fn stop_ringing(&self, room_id: &RoomId) {
+    /// Stop asking for attention for the call in the given room, which was
+    /// answered or declined.
+    pub(crate) fn stop_ringing(&self, room_id: &RoomId) {
         if let Some(session) = self.session() {
             Application::default()
                 .launcher_entry()
                 .stop_ringing_in_room(session.session_id(), room_id);
+            session.notifications().withdraw_calls(room_id);
+        }
+    }
+
+    /// Whether the call announced by the given event was answered or declined
+    /// by us, so that it must not ring anymore.
+    pub(crate) fn is_ring_settled(&self, room_id: &RoomId, event_id: &EventId) -> bool {
+        let imp = self.imp();
+        imp.declined_rings.borrow().contains(event_id) || imp.own_calls.borrow().contains(room_id)
+    }
+
+    /// Note that we declined the call announced by the given event, and remove
+    /// its notification.
+    fn settle_declined(&self, room_id: &RoomId, event_id: &EventId) {
+        let event_id = event_id.to_owned();
+        self.imp()
+            .declined_rings
+            .borrow_mut()
+            .insert(event_id.clone());
+
+        if let Some(session) = self.session() {
+            Application::default()
+                .launcher_entry()
+                .stop_ringing_in_room(session.session_id(), room_id);
+            session.notifications().withdraw_call(room_id, &event_id);
+        }
+    }
+
+    /// Decline the call announced by the given event, and tell the others with
+    /// an `m.rtc.decline` event.
+    pub(crate) async fn decline_call(&self, room_id: &RoomId, event_id: &EventId) {
+        self.settle_declined(room_id, event_id);
+
+        let Some(room) = self.client().and_then(|client| client.get_room(room_id)) else {
+            warn!("Could not decline the call: unknown room {room_id}");
+            return;
+        };
+        let content = RtcDeclineEventContent::new(event_id.to_owned());
+        let handle = spawn_tokio!(async move { room.send(content).await });
+
+        if let Err(error) = handle.await.expect("task was not aborted") {
+            warn!("Could not decline the call: {error}");
         }
     }
 
@@ -373,7 +423,7 @@ impl CallManager {
             .session()
             .is_some_and(|session| session.user_id() == sender)
         {
-            self.stop_ringing(room_id);
+            self.settle_declined(room_id, notification_id);
             return;
         }
 
@@ -454,9 +504,19 @@ impl CallManager {
         };
 
         let is_active = member_count > 0;
-        if has_own_user || (was_active && !is_active) {
-            // The call was answered, maybe from another session, or it ended.
+        if has_own_user {
+            // The call was answered, maybe from another session.
+            self.imp().own_calls.borrow_mut().insert(room_id.clone());
             self.stop_ringing(&room_id);
+        } else {
+            self.imp().own_calls.borrow_mut().remove(&room_id);
+        }
+        if was_active && !is_active {
+            // The call ended: whatever still rings was missed.
+            session.notifications().end_rings(&room_id, None);
+            Application::default()
+                .launcher_entry()
+                .stop_ringing_in_room(session.session_id(), &room_id);
         }
         if was_active != is_active {
             debug!(
@@ -961,11 +1021,27 @@ impl CallManager {
         (handle, media_pump, muted_handler)
     }
 
+    /// Leave all the calls that we are in, and return the tasks that end when
+    /// each was left.
+    pub(crate) fn leave_all_calls(&self) -> Vec<glib::JoinHandle<()>> {
+        let room_ids = self
+            .imp()
+            .calls
+            .borrow()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        room_ids
+            .iter()
+            .filter_map(|room_id| self.leave_call(room_id))
+            .collect()
+    }
+
     /// Leave the call in the given room.
-    pub(crate) fn leave_call(&self, room_id: &RoomId) {
-        let Some(call) = self.imp().calls.borrow_mut().remove(room_id) else {
-            return;
-        };
+    ///
+    /// Returns the task that ends when the call was left, if we were in it.
+    pub(crate) fn leave_call(&self, room_id: &RoomId) -> Option<glib::JoinHandle<()>> {
+        let call = self.imp().calls.borrow_mut().remove(room_id)?;
 
         // Close the camera device: the call it was published to is over.
         #[cfg(feature = "calls-media")]
@@ -990,7 +1066,7 @@ impl CallManager {
                 .await
         });
 
-        spawn!(async move {
+        Some(spawn!(async move {
             match handle.await {
                 Ok(true) => debug!("Left call"),
                 Ok(false) => warn!("Leaving the call timed out"),
@@ -1000,7 +1076,7 @@ impl CallManager {
                 state.hang_up();
             }
             drop(hold);
-        });
+        }))
     }
 }
 

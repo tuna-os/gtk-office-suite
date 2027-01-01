@@ -37,6 +37,32 @@ template $NotificationsPage: Adw.PreferencesPage {
     }
   }
 
+  Adw.PreferencesGroup push_group {
+    title: _("Push Notifications");
+    description: _("Push is off by default, with no default gateway. Choose a distributor and enter an HTTPS gateway to enable it. The gateway and your distributor's push server can learn room and event IDs, push timing, network metadata, and other fields such as unread counts, but never message content.");
+
+    Adw.ComboRow push_distributor_row {
+      title: _("Distributor");
+      notify::selected => $push_distributor_changed() swapped;
+    }
+
+    Adw.EntryRow push_gateway_row {
+      title: _("Push Gateway URL");
+      changed => $update_push_controls() swapped;
+      entry-activated => $save_push_settings() swapped;
+
+      Gtk.EventControllerFocus {
+        leave => $save_push_settings() swapped;
+      }
+    }
+
+    $SwitchLoadingRow push_row {
+      title: _("Enable Push Notifications");
+      is-loading: bind template.push-loading;
+      notify::is-active => $set_push_enabled() swapped;
+    }
+  }
+
   Adw.PreferencesGroup global {
     title: _("Global");
     description: _("Which messages trigger notifications in rooms that do not have more specific rules");

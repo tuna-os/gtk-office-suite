@@ -33,8 +33,6 @@ pub(crate) enum EnableError {
 
 /// Enable push for a session, whose data is in `data_dir`. The pusher is set
 /// once the distributor sends the endpoint.
-// Only the tests call this until there is a UI to turn push on (#3175).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn enable(
     connection: &gio::DBusConnection,
     registrations: &RefCell<Registrations>,

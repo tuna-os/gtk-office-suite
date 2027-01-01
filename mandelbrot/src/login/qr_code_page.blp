@@ -74,6 +74,227 @@ template $LoginQrCodePage: Adw.NavigationPage {
                   valign: center;
                   halign: center;
                 }
+
+                Gtk.Button {
+                  can-shrink: true;
+                  label: _("Show a QR Code Instead");
+                  halign: center;
+                  clicked => $choose_server() swapped;
+
+                  styles [
+                    "pill",
+                  ]
+                }
+              };
+            }
+
+            Gtk.StackPage {
+              name: "server";
+
+              child: Gtk.Box {
+                orientation: vertical;
+                spacing: 18;
+                valign: center;
+
+                Gtk.Label {
+                  label: _("Show a QR Code");
+                  wrap: true;
+                  wrap-mode: word_char;
+                  justify: center;
+                  accessible-role: heading;
+
+                  styles [
+                    "title-1",
+                  ]
+
+                  accessibility {
+                    level: 1;
+                  }
+                }
+
+                Gtk.Label {
+                  label: _("Enter your homeserver. This device will show a QR code to scan with a device where you are already signed in.");
+                  wrap: true;
+                  wrap-mode: word_char;
+                  justify: center;
+
+                  styles [
+                    "body",
+                  ]
+                }
+
+                Gtk.ListBox {
+                  selection-mode: none;
+
+                  styles [
+                    "boxed-list",
+                  ]
+
+                  Adw.EntryRow server_row {
+                    title: _("Homeserver");
+                    input-hints: no_spellcheck;
+                    input-purpose: url;
+                    changed => $server_changed() swapped;
+                    entry-activated => $show_code() swapped;
+                  }
+                }
+
+                Gtk.Button show_code_button {
+                  can-shrink: true;
+                  label: _("Show QR Code");
+                  halign: center;
+                  clicked => $show_code() swapped;
+
+                  styles [
+                    "suggested-action",
+                    "pill",
+                  ]
+                }
+
+                Gtk.Button {
+                  can-shrink: true;
+                  label: _("Scan a QR Code Instead");
+                  halign: center;
+                  clicked => $scan_instead() swapped;
+
+                  styles [
+                    "pill",
+                  ]
+                }
+              };
+            }
+
+            Gtk.StackPage {
+              name: "show";
+
+              child: Gtk.Box {
+                orientation: vertical;
+                spacing: 18;
+                valign: center;
+
+                Gtk.Label {
+                  label: _("Scan With Your Other Device");
+                  wrap: true;
+                  wrap-mode: word_char;
+                  justify: center;
+                  accessible-role: heading;
+
+                  styles [
+                    "title-1",
+                  ]
+
+                  accessibility {
+                    level: 1;
+                  }
+                }
+
+                Gtk.Label {
+                  label: _("On a device where you are already signed in, open “Link New Device”, choose to link a computer, and scan this code.");
+                  wrap: true;
+                  wrap-mode: word_char;
+                  justify: center;
+
+                  styles [
+                    "body",
+                  ]
+                }
+
+                $TriQRCode qrcode {
+                  block-size: 5;
+                  halign: center;
+                  valign: center;
+
+                  styles [
+                    "sign-in",
+                  ]
+                }
+
+                Gtk.Button {
+                  can-shrink: true;
+                  label: _("Cancel");
+                  halign: center;
+                  clicked => $cancel_show() swapped;
+
+                  styles [
+                    "pill",
+                  ]
+                }
+              };
+            }
+
+            Gtk.StackPage {
+              name: "enter-code";
+
+              child: Gtk.Box {
+                orientation: vertical;
+                spacing: 18;
+                valign: center;
+
+                Gtk.Label {
+                  label: _("Enter Check Code");
+                  wrap: true;
+                  wrap-mode: word_char;
+                  justify: center;
+                  accessible-role: heading;
+
+                  styles [
+                    "title-1",
+                  ]
+
+                  accessibility {
+                    level: 1;
+                  }
+                }
+
+                Gtk.Label {
+                  label: _("Enter the two-digit code shown on your other device.");
+                  wrap: true;
+                  wrap-mode: word_char;
+                  justify: center;
+
+                  styles [
+                    "body",
+                  ]
+                }
+
+                Gtk.ListBox {
+                  selection-mode: none;
+
+                  styles [
+                    "boxed-list",
+                  ]
+
+                  Adw.EntryRow check_code_row {
+                    title: _("Check Code");
+                    input-purpose: digits;
+                    max-length: 2;
+                    changed => $check_code_changed() swapped;
+                    entry-activated => $send_check_code() swapped;
+                  }
+                }
+
+                Gtk.Button send_code_button {
+                  can-shrink: true;
+                  label: _("Continue");
+                  halign: center;
+                  clicked => $send_check_code() swapped;
+
+                  styles [
+                    "suggested-action",
+                    "pill",
+                  ]
+                }
+
+                Gtk.Button {
+                  can-shrink: true;
+                  label: _("Cancel");
+                  halign: center;
+                  clicked => $cancel_show() swapped;
+
+                  styles [
+                    "pill",
+                  ]
+                }
               };
             }
 
@@ -224,6 +445,18 @@ template $LoginQrCodePage: Adw.NavigationPage {
 
                   styles [
                     "suggested-action",
+                    "pill",
+                  ]
+                }
+
+                // Without a camera this is the only way to sign in with a code.
+                Gtk.Button show_instead_button {
+                  can-shrink: true;
+                  label: _("Show a QR Code Instead");
+                  halign: center;
+                  clicked => $choose_server() swapped;
+
+                  styles [
                     "pill",
                   ]
                 }

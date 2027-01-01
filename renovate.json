@@ -318,7 +318,7 @@
       "groupSlug": "mandelbrot-livekit"
     },
     {
-      "description": "Mandelbrot: no check exercises a call inside the app, so its matrix-sdk/ruma and LiveKit bumps stop for a person (mandelbrot/docs/DEVELOPMENT.md, 'How we know an update works'), and so does anything in its MatrixRTC engine or e2e stack, whose harness is path-filtered and cannot be a required check.",
+      "description": "Mandelbrot: the check that runs a call inside the app (the GUI call journey) is path-filtered and cannot be a required check, so its matrix-sdk/ruma and LiveKit bumps stop for a person (mandelbrot/docs/DEVELOPMENT.md, 'How we know an update works'), and so does anything in its MatrixRTC engine or e2e stack, whose harness is path-filtered and cannot be a required check.",
       "matchFileNames": [
         "mandelbrot/Cargo.toml",
         "mandelbrot/Cargo.lock",
