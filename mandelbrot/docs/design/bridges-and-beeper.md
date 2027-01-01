@@ -351,7 +351,7 @@ assuming they still reproduce unchanged.
 | Area | Result of the first pass | Follow-up |
 |---|---|---|
 | Sign in with Beeper | Works: email code, then `org.matrix.login.jwt` on `matrix.beeper.com`. | Restarting an expired login request is fixed in #2825. |
-| Sliding sync and fallback | The first reading was wrong. Anonymous `/versions` advertises `org.matrix.simplified_msc3575`, `com.beeper.msc4169` and `com.beeper.msc4446`; a signed-in `supported_versions()` does not advertise MSC4186, so classic `/sync` is the right mode, and Beeper's own SDKs use it. | §8.1 (#2855): what Beeper's public code says about `com.beeper.streaming` and `beeper_previews`. matrix-sdk 0.21 can't send either. Previews are left to #2975. The live comparison is still open in #2855. |
+| Sliding sync and fallback | The first reading was wrong. Anonymous `/versions` advertises `org.matrix.simplified_msc3575`, `com.beeper.msc4169` and `com.beeper.msc4446`; a signed-in `supported_versions()` does not advertise MSC4186, so classic `/sync` is the right mode, and Beeper's own SDKs use it. | §8.1 (#2855): what Beeper's public code says about `com.beeper.streaming` and `beeper_previews`. matrix-sdk 0.21 can't send either. Previews are left to #2975. The live comparison is deferred (§8.1, "Deferred live comparison"). |
 | Encryption, key backup and recovery | Recovery and key backup restore work. | #2854: some downloaded backup keys fail to deserialize, leaving their messages undecryptable. See the decision below. |
 | Key requests and UTDs | No explicit live result in the first pass. The app has the SDK UTD hook and a reason per cause (#1968), but that is not proof of Beeper behaviour. | Still to check on a live account: automatic key requests, late decryption, and what the user sees while a key is missing. |
 | Authenticated media | Not exercised, so no live verdict. The SDK media path chooses authenticated media when the server supports it, but that was not checked against Beeper. | Still to check on a live account: images, files, thumbnails and encrypted attachments in bridged rooms. |
@@ -401,8 +401,8 @@ Checked on 2026-12-31 against Beeper's public source and the pinned
 available, so **no authenticated `/sync` response was captured**. What follows
 says what the public code does, not what `matrix.beeper.com` was seen to do.
 
-**Decision:** Mandelbrot implements neither parameter for now. The decision is
-provisional until the live comparison under "Still open" is done.
+**Decision:** Mandelbrot implements neither parameter. Revisit the decision
+when one of the triggers under "Deferred live comparison" occurs.
 
 #### `beeper_previews`
 
@@ -475,10 +475,17 @@ It can do neither, in 0.21.0 and in its `main` branch as of this check:
 Either parameter needs an upstream change first. Mandelbrot does not parse
 sync responses itself.
 
-#### Still open
+#### Deferred live comparison
 
-Issue #2855 stays open for the live comparison, which needs a test account on
-`matrix.beeper.com`:
+No authenticated `/sync` response from `matrix.beeper.com` was captured, and the
+findings above rest on public source only. Run the comparison, with a test
+account on `matrix.beeper.com`, if either:
+
+* matrix-sdk gains a way to send these parameters (and, for previews, to read
+  `com.beeper.inbox.preview`), or
+* #2975 is taken up with a test account available.
+
+The checklist for that run:
 
 * Compare initial and incremental syncs with and without each parameter, and
   record the redacted response shapes.
