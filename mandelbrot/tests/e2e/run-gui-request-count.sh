@@ -99,14 +99,43 @@ stop_proxy() {
 }
 
 # Stop the app and wait until it is gone, so that the next start is a new one.
-quit_app() {
-    flatpak --user kill "$APP_ID" 2>/dev/null
-    stop_app
-    local _
-    for _ in $(seq 1 50); do
+quit_app() { # phase
+    local phase=${1:-cleanup} quit_log _
+    quit_log=$LOG_DIR/quit-$phase.log
+    pgrep -x fractal >/dev/null || return 0
+
+    if ! flatpak --user run --command=gapplication "$APP_ID" action "$APP_ID" quit \
+        >>"$quit_log" 2>&1; then
+        printf 'The graceful quit request failed; checking whether the app exited anyway.\n' \
+            >>"$quit_log"
+    fi
+    for _ in $(seq 1 150); do
         pgrep -x fractal >/dev/null || return 0
         sleep 0.2 # pacing: poll interval
     done
+
+    printf 'The app did not exit after 30 s; falling back to flatpak kill.\n' >>"$quit_log"
+    if ! flatpak kill "$APP_ID" >>"$quit_log" 2>&1; then
+        printf 'flatpak kill failed; continuing with stop_app.\n' >>"$quit_log"
+    fi
+    printf 'Calling stop_app to stop the flatpak run wrapper.\n' >>"$quit_log"
+    stop_app
+
+    local pids pid
+    pids=$(pgrep -x fractal) || pids=""
+    if [ -n "$pids" ]; then
+        printf 'The app is still running; sending SIGKILL to PID(s): %s\n' \
+            "${pids//$'\n'/ }" >>"$quit_log"
+        while IFS= read -r pid; do
+            kill -KILL "$pid" >>"$quit_log" 2>&1 ||
+                printf 'Could not send SIGKILL to PID %s.\n' "$pid" >>"$quit_log"
+        done <<<"$pids"
+    fi
+    for _ in $(seq 1 25); do
+        pgrep -x fractal >/dev/null || return 0
+        sleep 0.2 # pacing: poll interval
+    done
+    printf 'The app is still running after all quit fallbacks.\n' >>"$quit_log"
     return 1
 }
 
@@ -196,7 +225,7 @@ run_phase() { # first|restart
     wait "$WATCHER_PID" 2>/dev/null
     WATCHER_PID=""
     stop_proxy
-    quit_app || fail "$phase-quit" "the app did not stop"
+    quit_app "$phase" || fail "$phase-quit" "the app did not stop; see quit-$phase.log"
 
     [ -s "$ready_file" ] ||
         fail "$phase-sync" "no first sync in $WATCH_SECONDS s; see app-$phase.log"
