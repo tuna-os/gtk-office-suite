@@ -143,6 +143,20 @@ fn refresh_hosts() {
     }
 }
 
+pub(crate) fn path_changed(controller: &Rc<RefCell<WorkbookController>>) {
+    let hosts: Vec<Rc<Host>> = HOSTS.with(|hosts| {
+        hosts
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|host| Rc::ptr_eq(&host.controller, controller))
+            .collect()
+    });
+    for host in hosts {
+        host.refresh();
+    }
+}
+
 fn start(host: &Rc<Host>) {
     stop();
     let Some(path) = host.selected_file() else {
@@ -293,16 +307,13 @@ mod tests {
             let app = suite_common::gtk_test::registered_application();
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().canonicalize().unwrap();
-            let runtime_dir = tempfile::Builder::new()
-                .prefix("mcp")
-                .tempdir_in("/tmp")
-                .unwrap();
+            let runtime_dir = tempfile::tempdir().unwrap();
             let runtime = runtime_dir.path().to_path_buf();
             let path = root.join("budget.xlsx");
             std::fs::write(&path, b"grant target").unwrap();
             let controller = Rc::new(RefCell::new(WorkbookController::new(3, 3).unwrap()));
             controller.borrow_mut().edit_cell(0, 0, "live value");
-            let path_state = Rc::new(RefCell::new(Some(path.clone())));
+            let path_state = Rc::new(RefCell::new(None));
             let chrome = suite_common::SuiteWindow::new(&app, "Tables", Vec::new(), Vec::new());
             let toast = adw::ToastOverlay::new();
             install_in(
@@ -320,6 +331,9 @@ mod tests {
                 .and_downcast::<gio::SimpleAction>()
                 .unwrap();
             assert!(!action.state().and_then(|s| s.get::<bool>()).unwrap());
+            assert!(!action.is_enabled());
+            *path_state.borrow_mut() = Some(path.clone());
+            path_changed(&controller);
             assert!(action.is_enabled());
             let menu = suite_common::menus::primary_menu(chrome.header_bar.upcast_ref()).unwrap();
             let section = menu.item_link(1, "section").unwrap();

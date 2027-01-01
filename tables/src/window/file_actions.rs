@@ -137,6 +137,7 @@ pub(super) fn open_file(
                                         .unwrap_or_default();
                                     w2.set_title(Some(&format!("{name} — Tables")));
                                     *path_state.borrow_mut() = Some(path.clone());
+                                    crate::context_share::path_changed(&ctl);
                                     // The workbook on screen is now the
                                     // file just read: nothing to save.
                                     ctl.borrow_mut().mark_clean();

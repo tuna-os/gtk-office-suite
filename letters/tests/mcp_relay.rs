@@ -35,10 +35,7 @@ fn with_nothing_shared_it_says_so_on_stderr_and_fails() {
 
 #[test]
 fn it_connects_a_client_to_the_shared_document() {
-    let dir = tempfile::Builder::new()
-        .prefix("mcp")
-        .tempdir_in("/tmp")
-        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let file = root.join("a.odt");
     std::fs::write(&file, b"on disk").unwrap();
@@ -54,21 +51,10 @@ fn it_connects_a_client_to_the_shared_document() {
         tables: Vec::new(),
         source_truncated: false,
     };
-    let cfg = Config {
-        enabled: true,
-        ..Config::default()
-    };
-    let _share = Share::start(&socket, cfg, Grant::new(&file).unwrap(), move || {
-        Source(shared.clone())
-    })
-    .unwrap();
+    let cfg = Config { enabled: true, ..Config::default() };
+    let _share = Share::start(&socket, cfg, Grant::new(&file).unwrap(), move || Source(shared.clone())).unwrap();
     let out = relay(&root);
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stdout).contains("shared words"));
 }
 
