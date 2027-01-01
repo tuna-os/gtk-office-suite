@@ -50,6 +50,8 @@ pub struct LiveModel {
     /// Track changes: the author edits are recorded as, or None when
     /// edits apply directly (`letters_core::track`).
     pub tracking: Option<String>,
+    /// Run once when another document replaces this one.
+    replaced: Option<Box<dyn FnOnce()>>,
     /// The session this tab's document is part of, when it is shared
     /// (RFC-0005 P5, feature `collab`).
     #[cfg(feature = "collab")]
@@ -141,12 +143,21 @@ impl LiveModel {
             }
         }
         self.history.clear();
+        if let Some(replaced) = self.replaced.take() {
+            replaced();
+        }
         // A fresh epoch: undo starts here, and so does the revision.
         self.revision = 0;
         self.projecting = true;
         self.starts = crate::bridge::render_to_buffer(&doc, buf);
         self.projecting = false;
         self.doc = doc;
+    }
+
+    /// Run `f` when another document is loaded into this model, which
+    /// restarts the revision. `f` must not borrow the model.
+    pub fn on_replaced(&mut self, f: impl FnOnce() + 'static) {
+        self.replaced = Some(Box::new(f));
     }
 
     /// The current document, its paragraphs' buffer starts, and the

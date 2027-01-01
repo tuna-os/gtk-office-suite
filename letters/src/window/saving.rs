@@ -63,6 +63,8 @@ fn save_page_to_path(page: &adw::TabPage, path: &Path) -> SaveOutcome {
         page.set_title(name);
     }
     page.set_tooltip(&suite_common::locations::remote_uri(path).unwrap_or_else(|| path.to_string_lossy().into_owned()));
+    // A Save As ends a share of this tab (context_share.rs).
+    crate::context_share::saved(page);
     // The recent-files list is stored as UTF-8 strings in GSettings, so a
     // path that is not UTF-8 saves normally and simply does not appear
     // there — better than refusing the save, which is what Letters used to

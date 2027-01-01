@@ -494,6 +494,9 @@ impl LettersWindow {
         // ── Send by Email (mail_ui.rs) ─────────────────────────────
         crate::mail_ui::register(app, &win, &tab_view, &suite_win.header_bar);
 
+        // ── Share with Local Agent (context_share.rs, RFC-0006) ────
+        crate::context_share::install(app, &win, &tab_view, &toast_overlay, &suite_win.header_bar);
+
         // ── Drag and Drop file opening ────────────────────────────
         // A dropped file opens the way one from the file manager does,
         // through GApplication::open: in a new tab (#1316). It used to load

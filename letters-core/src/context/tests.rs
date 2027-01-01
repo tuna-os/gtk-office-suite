@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 use suite_context_mcp::{handle_line, Config, ContextSource, Grant, TableSnapshot};
 
-use super::{LettersContext, OpenDocument};
+use super::{socket_path, LettersContext, OpenDocument};
 use crate::chips::{self, Chip, ChipKind};
 use crate::edit::{self, Op};
 use crate::model::{Document, Run, TableCell};
@@ -214,4 +214,15 @@ fn tracked_deletions_are_not_shared_from_table_cells() {
     let context = context_of(doc, None);
     assert_eq!(context.tables[0].rows[0], vec![String::new(), "B".to_string()]);
     assert_eq!(context.text, "before\n\nB\nC\nD\nafter");
+}
+
+#[test]
+fn the_socket_is_under_the_apps_runtime_directory() {
+    assert_eq!(
+        socket_path(Some("/run/user/1000".into())),
+        Some(PathBuf::from("/run/user/1000/app/org.tunaos.letters/context-mcp/context.sock"))
+    );
+    assert_eq!(socket_path(None), None);
+    assert_eq!(socket_path(Some("".into())), None);
+    assert_eq!(socket_path(Some("relative".into())), None);
 }

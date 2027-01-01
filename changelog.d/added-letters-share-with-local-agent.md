@@ -1,0 +1,1 @@
+- Letters can share the current document, read-only, with a local MCP client: turn on "Share with Local Agent" in the main menu and start the client with `letters --mcp-relay`. It is off at every start and uses no network (#1786).

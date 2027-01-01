@@ -1,8 +1,8 @@
 # RFC-0006: a local, read-only MCP document-context adapter (evaluation)
 
-Status: evaluation with a prototype (#1786). Letters has a `ContextSource`
-(`letters-core/src/context.rs`) and the crate has the client-side relay; no app
-serves them yet.
+Status: evaluation with a prototype (#1786). Letters serves the adapter while
+the user shares a tab ("Share with Local Agent"). No real external MCP client
+has run against it, and agreement with the window is not yet shown.
 
 ## What was evaluated
 
@@ -55,22 +55,42 @@ Three ideas carry over; one does not.
 - **Tools:** `office_get_metadata`, `office_get_context` (selection when there is
   one, otherwise the document), both `readOnlyHint`.
 
+## Sharing from Letters
+
+"Share with Local Agent" (`win.share-with-agent`, `letters/src/context_share.rs`)
+is in the main menu. It is off at every start and never restored, shares the
+tab that is current when it is turned on (one share at a time), and is not
+offered for an untitled document. The share ends when it is turned off, when
+that tab or its window closes, when a document is loaded into the tab, and on
+Save As. The socket is
+`$XDG_RUNTIME_DIR/app/org.tunaos.letters/context-mcp/context.sock`.
+
+A client starts the relay as its stdio MCP server. Natively:
+
+```json
+{"mcpServers": {"letters": {"command": "letters", "args": ["--mcp-relay"]}}}
+```
+
+With the Flatpak:
+
+```json
+{"mcpServers": {"letters": {"command": "flatpak",
+  "args": ["run", "--command=letters", "org.tunaos.letters", "--mcp-relay"]}}}
+```
+
+The relay exits with an error on stderr when nothing is shared, so the user
+turns sharing on before the client starts it, and restarts it after a share
+ends.
+
 ## Not done / open
 
-- No app serves the adapter yet, so the acceptance item "context agrees with
-  the actual GUI document" is **not** shown. It needs the Letters app to feed
-  `LettersContext` from its live model, to create the socket and its directory
-  and close them and their connections on revoke or stop, a user-facing enable
-  and share control (and its wording), and a GUI test that compares the answer
-  with the window. Tables and Decks have no `ContextSource` yet.
-- `relay` is a library function: nothing ships a program a client can start.
+- The acceptance item "context agrees with the actual GUI document" is **not**
+  shown: it needs a GUI test that compares the answer with the window.
+- Tables and Decks have no `ContextSource` and share nothing.
 - Letters' source shares only the selected characters when there is a
   selection (no tables). Footnote texts, text boxes, headers and footers are
   not shared. Neither is text marked as a tracked deletion (tracked insertions
   are). Paragraph breaks are not tracked, so a deletion across one keeps it.
-- Letters' edit counter restarts at 0 when a document is loaded into a tab, so
-  the app wiring must revoke the grant then; otherwise an old
-  `expected_revision` could match the reloaded document.
 - No run against a real external MCP client; the prototype is tested over
   in-memory pipes and a temporary Unix socket with hand-written JSON-RPC.
 - Only the MCP stdio basics are implemented (`initialize`, `ping`,

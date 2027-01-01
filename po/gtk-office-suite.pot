@@ -204,3 +204,12 @@ msgstr ""
 #: tables/src/sheet_actions.rs:145
 msgid "Freeze Rows"
 msgstr ""
+
+#: letters/src/context_share.rs
+msgid "Share with _Local Agent"
+msgstr ""
+
+#: letters/src/context_share.rs
+#, c-format
+msgid "Could not share with a local agent: %s"
+msgstr ""

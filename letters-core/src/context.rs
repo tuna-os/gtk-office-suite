@@ -4,15 +4,25 @@
 //! [`LettersContext`] is the adapter's [`ContextSource`] over an open
 //! document. It asks the app for the live model on every call and never reads
 //! the file, so unsaved edits are seen and the revision is the tab's own edit
-//! counter. Nothing in the app serves it yet.
+//! counter. Letters serves it while the user shares a tab
+//! (`letters/src/context_share.rs`).
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use suite_context_mcp::{ContextSource, DocumentContext, TableSnapshot};
 
 use crate::layout::{is_object, OBJECT};
 use crate::model::{Document, RevisionKind, Run};
+
+/// Where the app listens while a document is shared, and where
+/// `letters --mcp-relay` connects, given `$XDG_RUNTIME_DIR`. `None` when that
+/// names no absolute directory.
+pub fn socket_path(runtime_dir: Option<OsString>) -> Option<PathBuf> {
+    let dir = PathBuf::from(runtime_dir?);
+    dir.is_absolute().then(|| dir.join("app/org.tunaos.letters/context-mcp/context.sock"))
+}
 
 /// What the app holds for one open tab at the moment of a call.
 #[derive(Clone, Debug)]
