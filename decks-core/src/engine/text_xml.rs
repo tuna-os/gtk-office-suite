@@ -274,6 +274,8 @@ struct BodyProps {
     /// `a:normAutofit` (Some) or `a:noAutofit`/`a:spAutoFit` (None), when
     /// stated.
     autofit: Option<Option<Autofit>>,
+    /// `a:spAutoFit` (true) or another fit (false), when stated.
+    grows: Option<bool>,
     /// `numCol` and `spcCol` (EMU), when stated.
     num_col: Option<u8>,
     spc_col: Option<f64>,
@@ -299,6 +301,13 @@ impl BodyProps {
             } else {
                 None
             },
+            grows: if b.child("a:spAutoFit").is_some() {
+                Some(true)
+            } else if b.child("a:normAutofit").is_some() || b.child("a:noAutofit").is_some() {
+                Some(false)
+            } else {
+                None
+            },
             num_col: b.attr("numCol").and_then(|v| v.parse::<u8>().ok()).map(|n| n.clamp(1, 16)),
             spc_col: num("spcCol"),
             no_wrap: b.attr("wrap").map(|w| w == "none"),
@@ -319,6 +328,9 @@ impl BodyProps {
         }
         if top.autofit.is_some() {
             self.autofit = top.autofit;
+        }
+        if top.grows.is_some() {
+            self.grows = top.grows;
         }
         for (a, b) in self.ins.iter_mut().zip(top.ins) {
             if b.is_some() {
@@ -554,7 +566,7 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
             let ins = Insets { left: emu(i(0)), top: i(1) * scale.y, right: emu(i(2)), bottom: i(3) * scale.y };
             (!ins.is_drawingml()).then_some(ins)
         },
-        columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)) }),
+        columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)), grows: body.grows.unwrap_or(false) }),
         no_wrap: body.no_wrap.unwrap_or(false),
         ..SpText::default()
     };
