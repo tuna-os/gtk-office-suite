@@ -775,7 +775,7 @@ impl Event {
     }
 
     /// Whether this event is kept out of the visible timeline: bridges'
-    /// annotations of other events, events bridges exclude, and unparseable
+    /// annotations of other events, events bridges exclude, and unparsable
     /// events that are not displayable room messages.
     pub(crate) fn is_hidden_in_timeline(&self) -> bool {
         let item = self.item();
