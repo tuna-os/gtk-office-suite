@@ -181,6 +181,7 @@ impl DecksWindow {
             let m = masters.clone();
             let gd = guides.clone();
             canvas.set_draw_func(move |area, cr, width, height| {
+                crate::canvas::set_page_size(ctl.page_size.get());
                 let t = ts.borrow();
                 if draw_transition(cr, &t, width as f64, height as f64) {
                     return; // transition is active, skip normal rendering
