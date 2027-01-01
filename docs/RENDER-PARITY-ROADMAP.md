@@ -443,7 +443,8 @@ first.
 Every render run computes it from the captures it already has (`run.sh`
 and the fixture compare step; no extra jobs). On main, `pixel_board.py`
 keeps one pinned `pixel-scoreboard` issue per board (fixtures, and each
-app's real documents) with the full ranking; a pull request's render
+app's real documents) with the full ranking (a push that renders only
+some apps merges their scores into the fixtures board); a pull request's render
 comment and job summary show the same table with each score's change
 against main. The loop: take the top row, open its overlays, find the
 cause, fix it with a reduced fixture and a test, watch it drop.
@@ -459,7 +460,7 @@ development from CI output alone, without anyone looking at screenshots.
 | `summary.json` | report artifact | machine-readable verdicts, metrics and deltas for every fixture |
 | Job summary + sticky PR comment | every PR | what this PR made better or worse, with a link to the side-by-side report |
 | **Ratchet** (`compare.py --baseline tools/render-lab/baseline.json`) | every PR, gating | fails if any fixture's verdict gets worse (**regressed**), or gets better or is new without the baseline being updated in the same PR (**stale**). Every gain is locked in by the PR that made it. |
-| **One issue per non-green fixture** (`sync_issues.py`) | every push to main and nightly | labels `render-parity`, `app:<app>`, and `blocked` when the fixture needs a Phase 1 architecture item. The acceptance criterion is "CI reports this fixture green". Deduplicated by a hidden marker; closes itself when the fixture turns green on main. |
+| **One issue per non-green fixture** (`sync_issues.py`) | nightly (every app); every push to main, for the apps it renders only (none: nothing is synced) | labels `render-parity`, `app:<app>`, and `blocked` when the fixture needs a Phase 1 architecture item. The acceptance criterion is "CI reports this fixture green". Deduplicated by a hidden marker; closes itself when the fixture turns green on main. |
 | Real-document ratchet (`render-real.yml`, `baseline-real.json`) | nightly, by request on main (`gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=render-real`), every PR (an app the change cannot reach passes without rendering, and so does every app on a draft PR without the `render-ci` label) | the same verdicts over about 30 published documents per app; on main one `render-real` issue per document that is not green, closing when it turns green. Each cause is reduced to a single-feature fixture to fix it. |
 | Tier C VM report | nightly, or by request on main (`gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=render-parity -F "client_payload[vm]=true"`) | shipped Flatpak on a real GNOME Wayland session. Non-gating until it has run green for a week. |
 
@@ -530,7 +531,7 @@ The first baseline was Tier A 1 green / 31 amber / 10 red.
       2026-11-20, from three nights of identical verdicts.
 - [x] `render-parity.yml`: Tier A+B on every PR, ratchet, sticky PR
       comment, report artifact, issue sync on main, nightly Tier C (#888).
-      Each app runs as its own parallel job, and every run publishes
+      Each app runs as its own parallel job, and every run that renders publishes
       `baseline.proposed.json` (#946, #955). Tier C has not had a green run.
 - [x] Commit the first `baseline.json`, and let the issue sync open the
       first backlog: 41 `render-parity` issues (#888).

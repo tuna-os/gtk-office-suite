@@ -3,9 +3,10 @@ name: Render parity
 # Compares what the editors draw on screen against LibreOffice's rendering
 # of the same single-feature fixtures (docs/RENDER-PARITY-ROADMAP.md).
 #
-#   Tier A  in-app render dump through GTK's own GSK pipeline (every run)
+#   Tier A  in-app render dump through GTK's own GSK pipeline (every run
+#           that renders)
 #   Tier B  the app under GTK Broadway, screenshotted by headless Chromium
-#           (every run)
+#           (every run that renders)
 #   Tier C  the shipped Flatpak in a GNOME Wayland VM (nightly, or by request on main)
 #
 # Everything an agent or reviewer needs comes out of this workflow, with
@@ -17,7 +18,7 @@ name: Render parity
 #   - on main, every non-green fixture has exactly one `render-parity`
 #     issue with a CI-checkable acceptance criterion (sync_issues.py), and
 #     issues close themselves when their fixture goes green;
-#   - the full side-by-side report is an artifact on every run.
+#   - the full side-by-side report is an artifact on every run that renders.
 
 on:
   # ready_for_review on top of the default types: a draft renders nothing
@@ -360,7 +361,8 @@ jobs:
       # agent or reviewer can take `baseline.proposed.json` from the
       # artifact instead of re-running the lab locally.
       # Main's last pixel scores (pixel_board.py), so the scoreboard shows
-      # what this pull request moved; none yet is fine.
+      # what this pull request moved; none yet is fine. Every run on main
+      # that renders an app keeps that app's scores there current.
       - name: Main's pixel scores
         if: steps.inscope.outputs.any == 'true'
         env:
@@ -522,18 +524,21 @@ jobs:
           path: render-lab-out
 
       # The ranked pixel scoreboard in its pinned issue: the queue to fix
-      # from the top of. Only from main, and only from a run that rendered
-      # every app, so the board is never a partial list.
+      # from the top of. Only from main. A push that rendered only some apps
+      # merges their documents into the published board (--merge), so the
+      # board is never a partial list and stays current.
       - name: Publish the pixel scoreboard
-        if: github.event_name != 'pull_request' && needs.report.outputs.any == 'true' && needs.report.outputs.skipped == '' && hashFiles('render-lab-out/pixel-scores.json') != ''
+        if: github.event_name != 'pull_request' && needs.report.outputs.any == 'true' && hashFiles('render-lab-out/pixel-scores.json') != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          MERGE: ${{ needs.report.outputs.skipped != '' && '--merge' || '' }}
         run: >
           python3 tools/render-lab/pixel_board.py publish
           render-lab-out/pixel-scoreboard.md render-lab-out/pixel-scores.json
           --key fixtures --title "Pixel scoreboard: fixtures"
           --repo "${GITHUB_REPOSITORY}"
           --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          ${MERGE:+"$MERGE"}
 
       - name: Sync render-parity issues
         if: github.event_name != 'pull_request' && needs.lab.result == 'success' && hashFiles('render-lab-out/summary.json') != ''
