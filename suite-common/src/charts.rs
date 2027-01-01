@@ -797,9 +797,10 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
     let legend = if opts.no_legend { Vec::new() } else { legend_in(series, opts) };
     let legend_w = legend.iter().map(|(n, _)| legend_text_w(cr, n) + 30.0).fold(0.0, f64::max);
     // Category labels wrap at spaces to fit 45% of the width, as Calc and
-    // PowerPoint break a long one over lines, or the room left of a plot
-    // placed by hand.
-    let max_w = rect.map_or(w * 0.45, |(x, ..)| (x - 8.0).max(0.0));
+    // PowerPoint break a long one over lines, or the whole room left of a
+    // plot placed by hand: Impress keeps a label on one line that fits
+    // between the chart's edge and the plot, and moves it into the gap.
+    let max_w = rect.map_or(w * 0.45, |(x, ..)| x.max(0.0));
     let wrapped: Vec<Vec<String>> = categories.iter().map(|c| wrap_to(cr, c, max_w)).collect();
     let cat_w = if opts.hide_category_axis { 0.0 } else { wrapped.iter().flatten().map(|l| text_w(cr, l)).fold(0.0, f64::max) };
     let line_h = cr.font_matrix().xx() * 1.15;
@@ -891,7 +892,11 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
         }
         let first = top_y + row as f64 * slot + slot / 2.0 - (lines.len() as f64 - 1.0) * line_h / 2.0 + line_h * 0.3;
         for (j, line) in lines.iter().enumerate().filter(|_| !opts.hide_category_axis) {
-            show(cr, left - 8.0 - text_w(cr, line), first + j as f64 * line_h, line);
+            let tw = text_w(cr, line);
+            // Past the chart's edge only where the label is wider than all
+            // the room: one that fits moves into the gap instead.
+            let x = if left - 8.0 - tw < 0.0 && tw <= left { 0.0 } else { left - 8.0 - tw };
+            show(cr, x, first + j as f64 * line_h, line);
         }
     }
 
@@ -1352,6 +1357,16 @@ mod tests {
         let black = extent(&mut draw_with(&categories, &one, ChartKind::Bar, &inner), (0, 0, 0)).expect("the category's name");
         assert!(black.3 < 200, "the name stays left of the plot: {black:?}");
 
+        // A name that fits the room to the chart's edge, though not with
+        // the gap before the plot, stays on one line from that edge.
+        let mut wide = draw_with(&categories, &one, ChartKind::Bar, &Options { plot: Some([0.9, 0.25, 0.05, 0.5]), ..inner });
+        let line = ink(&mut wide).expect("the name on one line");
+        let room = (line.3 - line.2 + 4) as f64 / 400.0;
+        let mut tight = draw_with(&categories, &one, ChartKind::Bar, &Options { plot: Some([room, 0.25, 0.05, 0.5]), ..inner });
+        let fitted = ink(&mut tight).expect("the name");
+        assert_eq!(fitted.1 - fitted.0, line.1 - line.0, "one line, as with room to spare: {fitted:?} {line:?}");
+        assert!(fitted.2 <= 1, "from the chart's edge: {fitted:?}");
+
         let outer = Options { plot_outer: true, ..inner };
         let mut placed = draw_with(&categories, &one, ChartKind::Bar, &outer);
         let mut usual = draw_with(&categories, &one, ChartKind::Bar, &Options { plot: None, ..outer });
@@ -1604,6 +1619,24 @@ mod tests {
 
     /// The rows and columns `rgb` is drawn in: (first row, last row, first
     /// column, last column, count), or None.
+    /// The rows and columns (top, bottom, left, right) of every dark
+    /// pixel: text's ink, its smoothed edges too.
+    fn ink(s: &mut ImageSurface) -> Option<(usize, usize, usize, usize)> {
+        let (w, h, stride) = (s.width() as usize, s.height() as usize, s.stride() as usize);
+        let px = s.data().unwrap();
+        let mut found: Option<(usize, usize, usize, usize)> = None;
+        for y in 0..h {
+            for x in 0..w {
+                let p = &px[y * stride + x * 4..y * stride + x * 4 + 3];
+                if p.iter().all(|c| *c < 128) {
+                    let f = found.get_or_insert((y, y, x, x));
+                    *f = (f.0.min(y), f.1.max(y), f.2.min(x), f.3.max(x));
+                }
+            }
+        }
+        found
+    }
+
     fn extent(s: &mut ImageSurface, (r, g, b): (u8, u8, u8)) -> Option<(usize, usize, usize, usize, usize)> {
         let (w, h, stride) = (s.width() as usize, s.height() as usize, s.stride() as usize);
         let px = s.data().unwrap();
