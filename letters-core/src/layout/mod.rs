@@ -589,6 +589,7 @@ fn png_size_px(path: &str) -> Option<(u32, u32)> {
 }
 
 /// The run holding char `index` of a paragraph's layout text.
+#[cfg(feature = "render")]
 fn run_at(runs: &[Run], index: usize) -> Option<&Run> {
     let mut at = 0;
     for r in runs {
