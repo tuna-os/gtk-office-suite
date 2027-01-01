@@ -59,6 +59,12 @@ class SelectsTheChangedApps(unittest.TestCase):
     def test_a_core_crate_selects_its_own_app(self):
         self.assertEqual(select("letters-core/src/save.rs")[0], "Letters")
 
+    def test_the_context_adapter_selects_letters(self):
+        # Only letters-core links it, so a change beside another app's must
+        # not leave Letters out.
+        changed = ("suite-context-mcp/src/lib.rs", "tables/src/window.rs")
+        self.assertEqual(select(*changed)[0], "Letters or Tables")
+
     def test_an_apps_own_manifest_selects_only_that_app(self):
         # Anchored: `letters/Cargo.toml` is not the workspace lockfile.
         self.assertEqual(select("letters/Cargo.toml")[0], "Letters")

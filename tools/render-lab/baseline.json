@@ -676,6 +676,10 @@
     "B": "green",
     "C": "green"
   },
+  "tables/paginated-fit-width": {
+    "A": "green",
+    "B": "green"
+  },
   "tables/paginated-letter": {
     "A": "green",
     "B": "green",
@@ -705,6 +709,10 @@
     "A": "green",
     "B": "green",
     "C": "green"
+  },
+  "tables/paginated-print-scale": {
+    "A": "green",
+    "B": "green"
   },
   "tables/paginated-sheets": {
     "A": "green",

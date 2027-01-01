@@ -92,13 +92,27 @@ pub fn print_scale(sheet: &SheetModel) -> f64 {
 /// [`print_scale`] for a `range` other than the sheet's printed one.
 pub fn print_scale_of(sheet: &SheetModel, range: (usize, usize, usize, usize)) -> f64 {
     let (w, h) = printed_size_mm(sheet, range);
-    sheet.page_setup.print_scale_for(w, h)
+    let scale = sheet.page_setup.print_scale_for(w, h);
+    // Whole columns go on a page (#2839), so fitting to several pages wide
+    // can need them smaller than their total width alone does.
+    let Some((wide @ 2.., _)) = sheet.page_setup.fit_to_pages else {
+        return scale;
+    };
+    let widths: Vec<f64> = printed_rows_cols(sheet, range).1.iter().map(|&c| sheet.col_width(c)).collect();
+    let page = crate::paginate::narrowest_page(&widths, wide) * MM_PER_PX;
+    let (area_w, _) = sheet.page_setup.content_area_mm();
+    if page > 0.0 && area_w > 0.0 {
+        scale.min(area_w / page).max(suite_common_core::print::MIN_PRINT_SCALE)
+    } else {
+        scale
+    }
 }
 
 /// Typst source for printing `sheet`, the engine's active sheet: the
 /// printed range with its column widths, text and padding all at the
 /// sheet's print scale, under its page setup. Hidden rows and columns are
-/// left out, as a print leaves them out.
+/// left out, as a print leaves them out. Columns that do not fit across one
+/// page follow on later pages (#2839), down and then across as Calc prints.
 pub fn to_typst_for_sheet(ss: &TablesEngine, sheet: &SheetModel) -> String {
     to_typst_for_sheet_in(ss, sheet, &crate::header_footer::PrintContext::now(&sheet.name))
 }
@@ -122,10 +136,6 @@ pub fn to_typst_for_sheet_in(ss: &TablesEngine, sheet: &SheetModel, ctx: &crate:
     };
     let scale = print_scale(sheet);
     let (rows, cols) = printed_rows_cols(sheet, range);
-    let widths: Vec<String> = cols
-        .iter()
-        .map(|&c| typst_pt(sheet.col_width(c) * PT_PER_PX * scale))
-        .collect();
     // Print title rows (#2922) repeat at the top of every page, as a
     // repeating table header: in their place when the printed rows hold
     // them (Typst repeats a header from where it stands onwards), or
@@ -158,30 +168,44 @@ pub fn to_typst_for_sheet_in(ss: &TablesEngine, sheet: &SheetModel, ctx: &crate:
         ));
         "#context table("
     };
-    out.push_str(&format!("{table}\n  columns: ({},),\n", widths.join(", ")));
-    let row_cells = |r: usize| {
-        let cells: Vec<String> = cols.iter().map(|&c| escape_typst_cell(&ss.cell(r, c))).collect();
-        format!("[{}],", cells.join("], ["))
-    };
-    let header = |rows: &[usize]| {
-        format!("  ..print-titles(({},),\n{}  ),\n", widths.join(", "), rows.iter().map(|&r| format!("    {}\n", row_cells(r))).collect::<String>())
-    };
-    let in_place = !titles.is_empty() && titles.iter().all(|t| rows.contains(t));
-    if !in_place && !titles.is_empty() && titles.iter().all(|&t| t < range.0) {
-        out.push_str(&header(&titles));
-    }
-    for &r in &rows {
-        if in_place && titles.contains(&r) {
-            if r == titles[0] {
-                out.push_str(&header(&titles));
-            }
-            continue;
+    let groups = crate::paginate::column_runs(sheet, range.1, range.3)
+        .into_iter()
+        .map(|(first, last)| cols.iter().copied().filter(|c| (first..=last).contains(c)).collect::<Vec<_>>())
+        // Calc prints no page for a run with nothing in it.
+        .filter(|group| group.iter().any(|&c| rows.iter().any(|&r| !ss.cell(r, c).is_empty())));
+    for (page, cols) in groups.enumerate() {
+        if page > 0 {
+            out.push_str("#pagebreak()\n");
         }
-        out.push_str("  ");
-        out.push_str(&row_cells(r));
-        out.push('\n');
+        let widths: Vec<String> = cols
+            .iter()
+            .map(|&c| typst_pt(sheet.col_width(c) * PT_PER_PX * scale))
+            .collect();
+        out.push_str(&format!("{table}\n  columns: ({},),\n", widths.join(", ")));
+        let row_cells = |r: usize| {
+            let cells: Vec<String> = cols.iter().map(|&c| escape_typst_cell(&ss.cell(r, c))).collect();
+            format!("[{}],", cells.join("], ["))
+        };
+        let header = |rows: &[usize]| {
+            format!("  ..print-titles(({},),\n{}  ),\n", widths.join(", "), rows.iter().map(|&r| format!("    {}\n", row_cells(r))).collect::<String>())
+        };
+        let in_place = !titles.is_empty() && titles.iter().all(|t| rows.contains(t));
+        if !in_place && !titles.is_empty() && titles.iter().all(|&t| t < range.0) {
+            out.push_str(&header(&titles));
+        }
+        for &r in &rows {
+            if in_place && titles.contains(&r) {
+                if r == titles[0] {
+                    out.push_str(&header(&titles));
+                }
+                continue;
+            }
+            out.push_str("  ");
+            out.push_str(&row_cells(r));
+            out.push('\n');
+        }
+        out.push_str(")\n");
     }
-    out.push_str(")\n");
     out
 }
 
@@ -527,6 +551,57 @@ mod tests {
         assert!(scale < 0.62, "fit, not the stored scale: {scale}");
         let out = to_typst_for_sheet(&e, &sheet);
         assert!(out.contains(&format!("columns: ({},", typst_pt(400.0 * 0.75 * scale))), "{out}");
+    }
+
+    /// A sheet wider than the page prints every column, each run of columns
+    /// on pages of its own; fitted to one page wide it stays on one (#2839).
+    /// poppler, an independent reader, does the reading.
+    #[test]
+    fn a_wide_sheet_prints_every_column_across_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.pdf");
+        let pages = |setup: PageSetup, headings: bool| {
+            let mut ss = TablesEngine::new(2, 12).unwrap();
+            for c in 0..12 {
+                ss.set_cell_text(0, c, &format!("col{c:02}")).unwrap();
+            }
+            let mut sheet = SheetModel::new("S", 2, 12, 0);
+            sheet.sync_from_engine(&ss);
+            sheet.col_widths[..12].fill(200.0);
+            sheet.page_setup = setup;
+            sheet.print_headings = headings;
+            to_pdf_for_sheet(&ss, &sheet, path.to_str().unwrap()).unwrap();
+            let out = std::process::Command::new("pdftotext").arg(&path).arg("-").output().ok()?;
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            // pdftotext ends every page with a form feed.
+            Some(text.split_terminator('\u{c}').map(str::to_string).collect::<Vec<_>>())
+        };
+        // A4 portrait holds three 200 px columns across.
+        let Some(got) = pages(PageSetup::default(), false) else { return };
+        assert_eq!(got.len(), 4, "{got:?}");
+        for c in 0..12 {
+            assert!(got[c / 3].contains(&format!("col{c:02}")), "col{c:02}: {got:?}");
+        }
+        // Printed headings are not drawn here, so they take no width.
+        for headings in [false, true] {
+            let fitted = PageSetup { fit_to_pages: Some((1, 0)), ..PageSetup::default() };
+            let got = pages(fitted, headings).unwrap();
+            assert_eq!(got.len(), 1, "headings {headings}: {got:?}");
+            assert!(got[0].contains("col00") && got[0].contains("col11"), "{got:?}");
+        }
+    }
+
+    /// A run of columns with nothing in it takes no page, as Calc prints.
+    #[test]
+    fn a_blank_run_of_columns_takes_no_page() {
+        let mut ss = TablesEngine::new(1, 2).unwrap();
+        ss.set_cell_text(0, 1, "far").unwrap();
+        let mut sheet = SheetModel::new("S", 1, 2, 0);
+        sheet.sync_from_engine(&ss);
+        sheet.col_widths[..2].fill(500.0);
+        let src = to_typst_for_sheet(&ss, &sheet);
+        assert!(src.contains("[far]") && !src.contains("#pagebreak"), "{src}");
+        assert_eq!(src.matches("#table(").count(), 1, "{src}");
     }
 
     #[test]

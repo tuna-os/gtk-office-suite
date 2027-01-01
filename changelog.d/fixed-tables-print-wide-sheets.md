@@ -1,0 +1,1 @@
+- Tables: Print and Export as PDF keep the columns past the page edge, on pages of their own, instead of cutting them off (#2839).

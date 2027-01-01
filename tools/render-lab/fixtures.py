@@ -919,6 +919,31 @@ def tables(img=None):
             ws.cell(r, c, f"R{r}C{c}")
     save(wb, "paginated", "A 120-row, 3-column sheet at 100% on A4 portrait: printed on several pages, one image per page")
 
+    # #2922: LibreOffice's reference prints without the file's print scale
+    # or fit to page (lo_render.py unscaled_copy), so the paged dump must
+    # cut at 100% too (paginate::print_unscaled). Each sheet takes fewer
+    # pages with its setting than without, so a dump that kept it would
+    # have the wrong page count. The two settings are separate fields.
+    for feature, columns, setting, note in (
+        ("paginated-print-scale", 3, "scale", "a 67% print scale (2 pages with it, 3 without)"),
+        ("paginated-fit-width", 6, "fit", "fit to one page wide (1 page with it, 4 without)"),
+    ):
+        wb, ws = book()
+        ws.page_setup.paperSize = ws.PAPERSIZE_A4
+        ws.page_setup.orientation = "portrait"
+        if setting == "scale":
+            ws.page_setup.scale = 67
+        else:
+            ws.page_setup.fitToWidth = 1
+            ws.page_setup.fitToHeight = 0
+            ws.sheet_properties.pageSetUpPr.fitToPage = True
+        rows = 120 if setting == "scale" else 60
+        for c, col in enumerate("ABCDEF"[:columns], start=1):
+            ws.column_dimensions[col].width = 22
+            for r in range(1, rows + 1):
+                ws.cell(r, c, f"Item {col}{r:03d}")
+        save(wb, feature, f"A {rows}-row, {columns}-column sheet with {note}; the paged dump prints it at 100%")
+
     wb, ws = book()
     # Reduced from the Contents sheet of the DPA return (#1330): Calc's
     # printed page is smaller than the editor's unscaled grid. Keep this

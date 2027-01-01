@@ -106,7 +106,8 @@ CRATE_TEST_DIRS = ("tests", "benches", "examples")
 # Where a prose file's path would be written if a heavy lane read it.
 SOURCES = (
     "letters", "letters-core", "tables", "tables-core", "decks", "decks-core",
-    "suite-common", "suite-common-core", "suite-export", "suite-collab", "suite-convert",
+    "suite-common", "suite-common-core", "suite-export", "suite-collab", "suite-context-mcp",
+    "suite-convert",
     "flatpak", "scripts", "tools", "tests/gui", "third_party", "po", "data",
 )
 

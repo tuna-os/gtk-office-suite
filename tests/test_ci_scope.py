@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -154,6 +155,13 @@ class WhatIsInert(unittest.TestCase):
     def test_the_real_repository_keeps_what_rust_includes(self):
         # include_str!("../../docs/FORMATS.md") is in the workspace today.
         self.assertFalse(ci_scope.is_inert("docs/FORMATS.md"))
+
+
+    def test_every_workspace_crate_is_a_source_of_mentions(self):
+        # A crate left out could include_str! a prose file that reads as inert.
+        with open(REPO_ROOT / "Cargo.toml", "rb") as handle:
+            members = tomllib.load(handle)["workspace"]["members"]
+        self.assertEqual(sorted(set(members) - set(ci_scope.SOURCES)), [])
 
 
 class WhichFlatpaksCanChange(unittest.TestCase):

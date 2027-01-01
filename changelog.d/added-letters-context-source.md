@@ -1,0 +1,1 @@
+- `letters-core` can now answer the read-only MCP context adapter (RFC-0006) from an open document: unsaved edits, the tab's edit counter as the revision, tables, and only the selected text when there is a selection. Letters does not serve it yet (#1786).
