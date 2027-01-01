@@ -523,7 +523,7 @@ impl Notifications {
             .borrow_mut()
             .entry(room_id.clone())
             .or_default()
-            .insert(id);
+            .insert(id, super::Tracked::Other);
     }
 }
 

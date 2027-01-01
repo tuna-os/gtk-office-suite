@@ -1,6 +1,7 @@
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, glib, glib::clone};
+use mandelbrot_bridges::floe::FloeContent;
 use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::timeline::{
     EncryptedMessage, MsgLikeKind, TimelineDetails, TimelineEventItemId, TimelineItemContent,
@@ -235,16 +236,32 @@ impl MessageContent {
                     // The quote of a relayed message shows the relayed name as
                     // its sender too, so its fallback prefix goes as well.
                     PROFILE_FALLBACK.replace(
-                        quoted_event.and_then(|quoted| quoted.per_message_fallback_name()),
+                        quoted_event
+                            .as_ref()
+                            .and_then(Event::per_message_fallback_name),
                     );
-                    reply.related_content().build_content(
-                        replied_to_event.content,
-                        ContentFormat::Compact,
-                        &replied_to_sender,
-                        replied_to_detect_at_room,
-                        None,
-                        event.reply_to_id(),
-                    );
+                    if let Some(content) = quoted_event.as_ref().and_then(Event::floe_content) {
+                        reply.related_content().build_floe_content(
+                            content,
+                            ContentFormat::Compact,
+                            &replied_to_sender,
+                            replied_to_sender.can_notify_room(),
+                            MessageCacheKey {
+                                transaction_id: None,
+                                event_id: event.reply_to_id(),
+                                is_edited: false,
+                            },
+                        );
+                    } else {
+                        reply.related_content().build_content(
+                            replied_to_event.content,
+                            ContentFormat::Compact,
+                            &replied_to_sender,
+                            replied_to_detect_at_room,
+                            None,
+                            event.reply_to_id(),
+                        );
+                    }
                     PROFILE_FALLBACK.replace(event.per_message_fallback_name());
                     reply.content().build_content(
                         event.content(),
@@ -266,14 +283,28 @@ impl MessageContent {
         }
 
         PROFILE_FALLBACK.replace(event.per_message_fallback_name());
-        self.build_content(
-            event.content(),
-            format,
-            &event.sender(),
-            detect_at_room,
-            event.transaction_id(),
-            event.event_id(),
-        );
+        if let Some(content) = event.floe_content() {
+            self.build_floe_content(
+                content,
+                format,
+                &event.sender(),
+                event.sender().can_notify_room(),
+                MessageCacheKey {
+                    transaction_id: event.transaction_id(),
+                    event_id: event.event_id(),
+                    is_edited: false,
+                },
+            );
+        } else {
+            self.build_content(
+                event.content(),
+                format,
+                &event.sender(),
+                detect_at_room,
+                event.transaction_id(),
+                event.event_id(),
+            );
+        }
         PROFILE_FALLBACK.take();
 
         self.imp().update_visual_media_widget();
@@ -380,6 +411,40 @@ trait MessageContentContainer: ChildPropertyExt {
                 warn!("Unsupported event content: {content:?}");
                 let child = self.child_or_default::<MessageInfo>();
                 child.set_info(MessageInfoIcon::Warning, &gettext("Unsupported event"));
+            }
+        }
+    }
+
+    /// Build the content widget of a media message that only Mandelbrot can
+    /// read (FLOE) as a child of this widget.
+    fn build_floe_content(
+        &self,
+        content: FloeContent,
+        format: ContentFormat,
+        sender: &Member,
+        detect_at_room: bool,
+        cache_key: MessageCacheKey,
+    ) {
+        match content {
+            FloeContent::Message(content) => {
+                let detect_at_room =
+                    detect_at_room && content.mentions.as_ref().is_none_or(|m| m.room);
+                self.build_message_content(
+                    &content.msgtype,
+                    format,
+                    sender,
+                    detect_at_room,
+                    cache_key,
+                );
+            }
+            FloeContent::Sticker(content) => {
+                self.build_media_message_content(
+                    (*content).into(),
+                    format,
+                    &sender.room(),
+                    detect_at_room,
+                    cache_key,
+                );
             }
         }
     }

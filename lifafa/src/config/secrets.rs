@@ -370,6 +370,13 @@ pub(crate) fn persist_live_session(email: &str) {
     });
 }
 
+/// [`load_oauth_refresh`], with a keyring that could not be read as an
+/// error: at login it can be locked or still starting, which is no reason to
+/// ask for a new sign-in (#790, as #375 for passwords).
+pub(crate) fn read_oauth_refresh(email: &str) -> Result<Option<String>, String> {
+    read_key(&oauth_key(email))
+}
+
 pub(crate) fn store_password(email: &str, password: &str) -> keyring::Result<()> {
     set_secret(email, password)
 }

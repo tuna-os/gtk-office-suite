@@ -1,3 +1,7 @@
+[files]
+# Patched releases (third_party/README.md): upstream's spelling, not ours.
+extend-exclude = ["third_party/"]
+
 [default]
 # A JWK test key in bridges/src/message.rs: base64, not words. And the blocks
 # of the spell-checking tests (#3268), which misspell words on purpose.

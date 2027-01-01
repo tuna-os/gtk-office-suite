@@ -45,6 +45,7 @@ bridge-user  session/room/mod.rs  direct_user_id  .bridge.borrow()  # the named 
 # bridge the user never gave an address for. A wrong one costs the user an
 # action in that room until the state changes; it reaches no other room.
 
+own-send  session/room/mod.rs  call_reaches_anyone  .is_bridged()  # whether a call is offered there; joining an active one is not affected
 own-send  session/room/timeline/event/mod.rs  bridge_allows_edit  bridge_features()  # whether the network still takes an edit of our message
 own-send  session_view/room_history/event_actions/group.rs  add_message_like_actions  bridge_features()  # Remove on our own message; removing others' follows the power levels alone
 own-send  session_view/room_history/event_actions/group.rs  add_message_actions  bridge_features()  # Edit on our own message
@@ -72,6 +73,8 @@ own-send  session/notifications/notifications_settings.rs  sync_bridge_mute  .is
 # --- Display only. ---
 
 shows  session_view/sidebar/room_row.rs  accessible_label  .bridge()  # the network's name in the row's label for screen readers
+shows  session_view/sidebar/pin_tile.rs  update  .bridge()  # the network's name in the pinned tile's label for screen readers
+shows  components/network_badge.rs  update_bridge  .bridge()  # the network's icon and name on the room's picture
 shows  session_view/room_history/mod.rs  update_network_history_banner  .bridge()  # the network's name in the history banner
 shows  session_view/room_history/mod.rs  can_have_network_history  .bridge()  # whether the history view offers or continues loading older messages; the request itself goes through backfill_room, which only asks a managed bridge
 shows  session_view/room_history/mod.rs  load_network_history  .bridge()  # the network's name in a toast

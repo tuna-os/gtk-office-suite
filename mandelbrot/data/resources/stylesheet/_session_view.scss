@@ -118,6 +118,92 @@ sidebar {
     }
   }
 
+  // The grid of pinned chats: large avatars over their names.
+  sidebar-row.pins > pin-grid {
+    margin: 2px 6px 0;
+    padding: 0;
+  }
+
+  sidebar-row.pins:not(.drop-mode) > pin-grid:hover {
+    background: none;
+  }
+
+  pin-grid flowboxchild {
+    padding: 0;
+    border-radius: vendor.$menu_radius;
+
+    @include vendor.focus-ring();
+
+    &:hover {
+      background-color: vendor.$hover_color;
+    }
+
+    &:active {
+      background-color: vendor.$active_color;
+    }
+
+    &.open {
+      background-color: vendor.$selected_color;
+    }
+  }
+
+  sidebar-row.tile {
+    > *:not(popover) {
+      margin: 0;
+      padding: 6px 0;
+    }
+
+    &:not(.drop-mode) > *:not(popover):hover {
+      background: none;
+    }
+  }
+
+  pin-tile {
+    .network-badge {
+      border-radius: 9999px;
+      box-shadow: 0 0 0 1.5px var(--sidebar-bg-color);
+    }
+
+    .badge {
+      font-weight: bold;
+      font-size: 0.8em;
+      min-width: 1em;
+      padding: 2px 5px;
+      border-radius: 9999px;
+      color: var(--sidebar-bg-color);
+      background-color: var(--sidebar-fg-color);
+      box-shadow: 0 0 0 2px var(--sidebar-bg-color);
+
+      // Without text, the line height would make the dot an oval.
+      &.dot {
+        font-size: 1px;
+        min-width: 12px;
+        min-height: 12px;
+        padding: 0;
+      }
+
+      &.highlight {
+        color: var(--accent-fg-color);
+        background-color: var(--accent-bg-color);
+      }
+    }
+
+    .preview {
+      padding: 2px 6px;
+      border-radius: 9px;
+      background-color: var(--popover-bg-color);
+      color: var(--popover-fg-color);
+      box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+    }
+
+    .call-mark {
+      padding: 4px;
+      border-radius: 9999px;
+      color: var(--accent-fg-color);
+      background-color: var(--accent-bg-color);
+    }
+  }
+
   sidebar-row {
     > *:not(popover) {
       margin: 2px 6px 0;

@@ -267,10 +267,11 @@ fn unwrap_shape(shape: Shape, _raw: &[u8], gpg: &Gpg) -> Unwrapped {
             let mut plaintext = out.stdout.clone();
             let mut by_found = false;
             // gpg decrypts mail signed with a key it cannot read (#759) and
-            // then gives up at the signature, printing nothing. Beside a v4
-            // signature it may instead miss a key or call that one bad.
-            // Unwrapped, the signed message inside is read and checked by
-            // Sequoia.
+            // then gives up at the signature, printing nothing; one signed
+            // with a key that is in Sequoia's stores only it reads, and
+            // names the key it lacks. Beside a v4 signature it may instead
+            // miss a key or call that one bad. Unwrapped, the signed message
+            // inside is read and checked by Sequoia.
             let mut by_sequoia = false;
             let unsettled = match &outcome.sig {
                 Some((kind, _, _)) => kind == "BADSIG",

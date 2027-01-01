@@ -111,6 +111,9 @@ pub(crate) struct NotificationCenter {
     transient_text: String,
     transient_error: bool,
     transient_visible: bool,
+    /// The passing message is an error that waits for the user to close it
+    /// rather than going after a few seconds (#802).
+    transient_held: bool,
     /// Current ongoing activity (connecting/syncing). Never auto-shown; only
     /// visible when the user opens the panel.
     status_text: String,
@@ -161,6 +164,11 @@ pub(crate) enum NotifyInput {
         error: bool,
         connectivity: bool,
     },
+    /// An error that keeps the bar down, whole, until the user closes it: a
+    /// send that failed (#802). Also adds a card.
+    Hold(String),
+    /// The bar's X on a held error.
+    CloseHeld,
     /// Updates the ongoing-activity text without auto-showing anything.
     SetStatus(String),
     /// Connectivity restored: drop any connection/sync error cards.
@@ -221,6 +229,7 @@ pub(crate) struct NotificationCenterWidgets {
     clear_btn: gtk::Button,
     export_btn: gtk::Button,
     console_btn: gtk::Button,
+    close_btn: gtk::Button,
     chevron_btn: gtk::Button,
 }
 
@@ -238,9 +247,10 @@ impl NotificationCenterWidgets {
         self.console_revealer.set_reveal_child(model.console_open);
         self.bar_icon.set_icon_name(Some(model.bar_icon()));
         self.bar_label.set_label(&model.bar_label());
-        // The offline explanation is read whole; anything else is one line.
-        self.bar_label.set_wrap(model.showing_offline());
-        self.bar_label.set_ellipsize(if model.showing_offline() {
+        // The offline explanation and a held error are read whole; anything
+        // else is one line.
+        self.bar_label.set_wrap(model.reads_whole());
+        self.bar_label.set_ellipsize(if model.reads_whole() {
             gtk::pango::EllipsizeMode::None
         } else {
             gtk::pango::EllipsizeMode::End
@@ -248,6 +258,7 @@ impl NotificationCenterWidgets {
         self.clear_btn.set_visible(model.panel_open && !model.ids.is_empty());
         self.export_btn.set_visible(model.console_enabled && model.console_open);
         self.console_btn.set_visible(model.console_enabled);
+        self.close_btn.set_visible(model.showing_held());
         self.chevron_btn.set_icon_name(model.chevron());
     }
 }
@@ -346,6 +357,9 @@ fn build_widgets(
     let export_btn = bar_button(sender, BarFace::Icon("document-save-symbolic"), Some(i18n("Export log")), || NotifyInput::ExportLog);
     // Console mode: the verbose live log.
     let console_btn = bar_button(sender, BarFace::Icon("code-symbolic"), Some(i18n("Console")), || NotifyInput::ShowConsole);
+    // A held error goes only when it is closed.
+    let close_btn = bar_button(sender, BarFace::Icon("window-close-symbolic"), Some(i18n("Close")), || NotifyInput::CloseHeld);
+    close_btn.set_valign(gtk::Align::Start);
     // The bar's own toggle, always last.
     let chevron_btn = bar_button(sender, BarFace::Icon("pan-down-symbolic"), Some(i18n("Collapse status bar")), || NotifyInput::TogglePanel);
     let bar_row = gtk::Box::builder().css_classes(["notify-bar"]).spacing(8).build();
@@ -354,6 +368,7 @@ fn build_widgets(
     bar_row.append(&clear_btn);
     bar_row.append(&export_btn);
     bar_row.append(&console_btn);
+    bar_row.append(&close_btn);
     bar_row.append(&chevron_btn);
     let bar = gtk::WindowHandle::new();
     bar.set_child(Some(&bar_row));
@@ -379,6 +394,7 @@ fn build_widgets(
         clear_btn,
         export_btn,
         console_btn,
+        close_btn,
         chevron_btn,
     };
     widgets.apply(model);
@@ -421,6 +437,7 @@ impl SimpleComponent for NotificationCenter {
             transient_text: String::new(),
             transient_error: false,
             transient_visible: false,
+            transient_held: false,
             status_text: String::new(),
             offline: !crate::desktop::power::online(),
             panel_open: false,
@@ -526,7 +543,9 @@ impl NotificationCenter {
                 text,
                 error,
                 connectivity,
-            } => self.on_push(text, error, connectivity, sender),
+            } => self.on_push(text, error, connectivity, false, sender),
+            NotifyInput::Hold(text) => self.on_push(text, true, false, true, sender),
+            NotifyInput::CloseHeld => self.on_close_held(),
             NotifyInput::SetStatus(text) => {
                 self.status_text = text;
             }
@@ -581,6 +600,16 @@ impl NotificationCenter {
         (self.transient_visible && self.transient_error)
             || !self.ids.is_empty()
             || self.showing_offline()
+    }
+
+    /// Whether the bar's line is a held error, waiting to be closed.
+    fn showing_held(&self) -> bool {
+        self.transient_held && self.transient_visible && !self.panel_open
+    }
+
+    /// Whether the bar's line wraps rather than being cut to one line.
+    fn reads_whole(&self) -> bool {
+        self.showing_offline() || self.showing_held()
     }
 
     /// Whether the bar's own line is the offline explanation: the bar was

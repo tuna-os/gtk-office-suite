@@ -65,6 +65,8 @@ mod imp {
         #[template_child]
         spinner: TemplateChild<adw::Spinner>,
         #[template_child]
+        play_badge: TemplateChild<gtk::Image>,
+        #[template_child]
         hide_preview_button: TemplateChild<gtk::Button>,
         #[template_child]
         error: TemplateChild<gtk::Image>,
@@ -303,6 +305,7 @@ mod imp {
                         .should_room_show_media_previews(&room),
             );
             self.error.set_visible(state == LoadingState::Error);
+            self.update_play_badge();
 
             let visible_page = match state {
                 LoadingState::Initial | LoadingState::Loading => {
@@ -318,6 +321,21 @@ mod imp {
             if let Some(visible_page) = visible_page {
                 self.stack.set_visible_child_name(visible_page);
             }
+        }
+
+        /// Show that the media can be played, if we only show the thumbnail of
+        /// a video.
+        fn update_play_badge(&self) {
+            let is_video_thumbnail = self.state.get() == LoadingState::Ready
+                && self.media_child::<gtk::Picture>().is_some()
+                && self
+                    .media_message
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(VisualMediaMessage::has_video_thumbnail);
+
+            self.play_badge
+                .set_visible(is_video_thumbnail && !self.compact.get());
         }
 
         /// Update the state of the animated paintable, if any.
@@ -360,6 +378,7 @@ mod imp {
             self.preview_instructions_icon.set_icon_size(icon_size);
 
             self.update_activation();
+            self.update_play_badge();
             self.obj().notify_compact();
         }
 
@@ -438,6 +457,14 @@ mod imp {
 
         /// The texture of the current image preview, if any.
         fn texture(&self) -> Option<gdk::Texture> {
+            // The thumbnail of a video is not an image that can be copied.
+            if matches!(
+                *self.media_message.borrow(),
+                Some(VisualMediaMessage::Video(_))
+            ) {
+                return None;
+            }
+
             let paintable = self
                 .media_child::<gtk::Picture>()
                 .and_then(|p| p.paintable())?;
@@ -640,12 +667,14 @@ mod imp {
                     self,
                     async move {
                         match &media_message {
-                            VisualMediaMessage::Image(_) | VisualMediaMessage::Sticker(_) => {
-                                imp.build_image(&media_message).await;
-                            }
-                            VisualMediaMessage::Video(_) => {
+                            VisualMediaMessage::Video(_)
+                                if !media_message.has_video_thumbnail() =>
+                            {
                                 imp.build_video(media_message).await;
                             }
+                            // For a video, this shows its thumbnail. The video
+                            // is downloaded when it is opened to be played.
+                            _ => imp.build_image(&media_message).await,
                         }
 
                         imp.update_animated_paintable_state();
@@ -654,7 +683,8 @@ mod imp {
             );
         }
 
-        /// Build the content for the image in the given media message.
+        /// Build the content for the image in the given media message, or for
+        /// the thumbnail of a video.
         async fn build_image(&self, media_message: &VisualMediaMessage) {
             let Some(client) = self
                 .room
@@ -674,7 +704,7 @@ mod imp {
             let settings = ThumbnailSettings {
                 dimensions: FrameDimensions::thumbnail_max_dimensions(scale_factor),
                 method: Method::Scale,
-                animated: true,
+                animated: !matches!(media_message, VisualMediaMessage::Video(_)),
                 prefer_thumbnail: false,
             };
 
@@ -683,7 +713,7 @@ mod imp {
                 .await
             {
                 Ok(Some(image)) => image,
-                Ok(None) => unreachable!("Image messages should always have a fallback"),
+                Ok(None) => unreachable!("Images and video thumbnails should have a source"),
                 Err(error) => {
                     self.set_error(&error.to_string());
                     return;

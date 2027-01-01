@@ -88,7 +88,7 @@ pub(super) fn send_failed(
             "No network connection. The message is in the Outbox and will be sent when the connection is back.",
         )));
     } else {
-        emit(WorkerEvent::error(if queued && refused {
+        emit(WorkerEvent::send_error(if queued && refused {
             // A merge's message the server would not take: retrying will
             // not help unless it is edited, or the server's limit resets.
             i18n_f(
@@ -137,7 +137,7 @@ pub(super) fn send_uncertain(
             c.record_outbox_failure(old, &mark);
         }
     }
-    emit(WorkerEvent::error(why));
+    emit(WorkerEvent::send_error(why));
     if !queued {
         emit(WorkerEvent::Unsent(Box::new(msg.clone())));
     }
@@ -650,10 +650,11 @@ mod tests {
         assert!(events
             .iter()
             .any(|e| matches!(e, WorkerEvent::Unsent(m) if m.subject == "Subject")));
+        // The warning to look in Sent keeps the bar down until closed.
         assert!(
             events
                 .iter()
-                .any(|e| matches!(e, WorkerEvent::Error { .. })),
+                .any(|e| matches!(e, WorkerEvent::Error { stays: true, .. })),
             "{events:?}"
         );
         let items = cache.outbox_items(1);

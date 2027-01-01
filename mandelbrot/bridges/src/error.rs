@@ -74,15 +74,35 @@ impl std::fmt::Display for ApiError {
     }
 }
 
+/// The longest reply of a bridge or of Beeper that is read.
+///
+/// The long answers are lists (contacts, chats, logins); this holds a contact
+/// list of a hundred thousand entries. `reqwest`'s `bytes()` keeps every byte
+/// a server sends, so without a limit the size of a reply is the server's
+/// choice, for as long as the timeout of the request lets it send.
+pub const MAX_REPLY_BYTES: usize = 32 * 1024 * 1024;
+
 /// Turns a response into its decoded body, or an [`Error::Api`].
+///
+/// A reply longer than [`MAX_REPLY_BYTES`] is not read to its end: with an
+/// error status it is an [`Error::Api`] that carries the status and nothing
+/// else, otherwise an [`Error::Decode`].
 pub(crate) async fn decode<T: serde::de::DeserializeOwned>(resp: reqwest::Response) -> Result<T> {
     let status = resp.status();
-    let bytes = resp.bytes().await?;
+    let bytes = read_reply(resp).await?;
     if !status.is_success() {
-        let mut err: ApiError = serde_json::from_slice(&bytes).unwrap_or_default();
+        let mut err: ApiError = bytes
+            .as_deref()
+            .and_then(|bytes| serde_json::from_slice(bytes).ok())
+            .unwrap_or_default();
         err.status = status.as_u16();
         return Err(Error::Api(err));
     }
+    let Some(bytes) = bytes else {
+        return Err(Error::Decode(serde::de::Error::custom(format_args!(
+            "the reply is longer than {MAX_REPLY_BYTES} bytes"
+        ))));
+    };
     // Some endpoints answer 200 with an empty body; treat it as `{}`.
     let body: &[u8] = if bytes.iter().all(u8::is_ascii_whitespace) {
         b"{}"
@@ -90,4 +110,19 @@ pub(crate) async fn decode<T: serde::de::DeserializeOwned>(resp: reqwest::Respon
         &bytes
     };
     Ok(serde_json::from_slice(body)?)
+}
+
+/// Reads a reply up to [`MAX_REPLY_BYTES`]; `None` when it is longer.
+///
+/// Reading stops at the limit, so what a server can make this client hold is
+/// the limit and the piece that crossed it.
+async fn read_reply(mut resp: reqwest::Response) -> Result<Option<Vec<u8>>> {
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if chunk.len() > MAX_REPLY_BYTES.saturating_sub(body.len()) {
+            return Ok(None);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Some(body))
 }
