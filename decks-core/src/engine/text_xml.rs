@@ -611,14 +611,22 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
             // Impress alike: the staffing questionnaire deck's "micro/small
             // organizations" breaks to a 10 pt end mark, a line 10 pt tall
             // where the break's own 20 pt stood the next bullet 16 px low.
-            // A closing break with no end mark keeps its own run's size.
+            // That line's end mark is over the break's own run, not the
+            // level's: the public opinion dashboard's title breaks at 24 pt
+            // to an end mark of no size, and Impress sets its last line at
+            // 24 pt, not the title's 44.
             end_run: {
                 let last = p.children.iter().rev().find(|c| matches!(c.name.as_str(), "a:r" | "a:fld" | "a:br"));
-                let closing_break = last.is_some_and(|c| c.name == "a:br") && p.child("a:endParaRPr").is_some();
-                (last.is_none() || closing_break).then(|| {
+                let end = p.child("a:endParaRPr");
+                match last {
+                    None => Some(None),
+                    Some(br) if br.name == "a:br" && end.is_some() => Some(br.child("a:rPr")),
+                    Some(_) => None,
+                }
+                .map(|own| {
                     let mut run = props.run.clone();
-                    if let Some(end) = p.child("a:endParaRPr") {
-                        run.over(&RunProps::of(end, theme));
+                    for rpr in own.into_iter().chain(end) {
+                        run.over(&RunProps::of(rpr, theme));
                     }
                     run.style()
                 })
@@ -1051,6 +1059,9 @@ mod tests {
         ));
         let ends: Vec<_> = got[0].paras.iter().map(|p| p.end_run.as_ref().map(|r| r.font_size_hp)).collect();
         assert_eq!(ends, [Some(Some(20)), None, None], "closing break with an end mark, without one, and a break inside");
+        // An end mark that states no size keeps the break's.
+        let got = resolve(&sp("", r#"<a:p><a:r><a:rPr sz="2400"/><a:t>a</a:t></a:r><a:br><a:rPr sz="2400"/></a:br><a:endParaRPr lang="en-CA"/></a:p>"#));
+        assert_eq!(got[0].paras[0].end_run.as_ref().map(|r| r.font_size_hp), Some(Some(48)));
     }
 
     #[test]
