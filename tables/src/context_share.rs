@@ -23,7 +23,7 @@ struct Host {
     controller: Rc<RefCell<WorkbookController>>,
     path: Rc<RefCell<Option<PathBuf>>>,
     toasts: adw::ToastOverlay,
-    action: gio::SimpleAction,
+    action: glib::WeakRef<gio::SimpleAction>,
     runtime_dir: Option<OsString>,
 }
 
@@ -94,7 +94,7 @@ fn install_in(
         controller: controller.clone(),
         path: path.clone(),
         toasts: toasts.clone(),
-        action,
+        action: action.downgrade(),
         runtime_dir,
     });
     HOSTS.with(|hosts| {
@@ -104,7 +104,7 @@ fn install_in(
     });
     {
         let h = host.clone();
-        host.action.connect_change_state(move |_, state| {
+        action.connect_change_state(move |_, state| {
             match state.and_then(glib::Variant::get::<bool>) {
                 Some(true) => start(&h),
                 Some(false) => stop_if(|a| Weak::ptr_eq(&a.host, &Rc::downgrade(&h))),
@@ -129,9 +129,10 @@ impl Host {
                 .as_ref()
                 .is_some_and(|a| Weak::ptr_eq(&a.host, &Rc::downgrade(self)))
         });
-        self.action.set_state(&sharing.to_variant());
-        self.action
-            .set_enabled(sharing || self.selected_file().is_some());
+        if let Some(action) = self.action.upgrade() {
+            action.set_state(&sharing.to_variant());
+            action.set_enabled(sharing || self.selected_file().is_some());
+        }
     }
 }
 
@@ -325,6 +326,7 @@ mod tests {
                 &chrome.header_bar,
                 Some(runtime.clone().into()),
             );
+            let host = HOSTS.with(|hosts| hosts.borrow().last().unwrap().clone());
             let action = chrome
                 .window
                 .lookup_action(ACTION)
@@ -380,6 +382,12 @@ mod tests {
             action.change_state(&false.to_variant());
             assert!(!socket.exists());
             chrome.window.destroy();
+            drop(action);
+            drop(chrome);
+            assert!(
+                host.upgrade().is_none(),
+                "closing the window releases its workbook host"
+            );
         });
     }
 }
