@@ -26,6 +26,9 @@ pub struct PageTile {
     pub col_end: usize,
 }
 
+/// Rounding slack, in pixels: a sheet scaled to fit fills its area exactly.
+const FIT_SLACK: f64 = 1e-6;
+
 /// Cut a run of lines (index `first + i`, length `lens[i]`, a hidden line
 /// has length 0) into spans that each fit `limit(start)`, the room a span
 /// starting at line `start` has, also splitting before any index in
@@ -41,7 +44,7 @@ fn runs(
     let mut used = 0.0;
     for (i, &len) in lens.iter().enumerate() {
         let at = first + i;
-        if at > start && (breaks.contains(&at) || used + len > limit(start)) {
+        if at > start && (breaks.contains(&at) || used + len > limit(start) + FIT_SLACK) {
             out.push((start, at - 1));
             start = at;
             used = 0.0;
@@ -103,6 +106,18 @@ pub fn pages(sheet: &SheetModel) -> Vec<PageTile> {
         }
     }
     out
+}
+
+/// The column spans the PDF export puts on pages of their own: as [`pages`]
+/// cuts them, but with no room taken for printed headings, which the export
+/// does not draw. Rows are left to Typst, which breaks its tables itself.
+pub(crate) fn column_runs(sheet: &SheetModel, left: usize, right: usize) -> Vec<(usize, usize)> {
+    let area_w = sheet.page_setup.content_area_mm().0 * PX_PER_MM / print_scale(sheet);
+    let widths: Vec<f64> = (left..=right.max(left))
+        .map(|c| if sheet.is_col_hidden(c) { 0.0 } else { sheet.col_width(c) })
+        .collect();
+    let area_w = if area_w > 0.0 { area_w } else { f64::INFINITY };
+    runs(left, &widths, &sheet.col_breaks, |_| area_w)
 }
 
 /// The pages a workbook prints, in order: each visible sheet's [`pages`],
