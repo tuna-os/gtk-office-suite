@@ -356,55 +356,39 @@ def app_argv(app, doc):
 # text and breaks after 50 rows as Calc does, not after 44; the grid fits
 # wrapped rows on open (fit_rows_to_content). Fixture:
 # tables/paginated-ods-optimal-height.
-# ukhsa is paged and in baseline-real.json. hampshire stays on the single
-# image: tried paged with Calc's ODS refit limit
-# (tables/paginated-ods-optimal-height-long), its Tier A verdict still fell
-# from green to amber in render-real run 52430465733.
-# norfolk stays on the single image: the 4 pages match Calc's 4, but row
-# heights and column widths still differ (words 0.725, 16 lost lines). It
-# goes back once the page model matches Calc's breaks for it and a
-# render-real run shows no verdict worse than baseline-real.json. hmt and
-# insolvency also stay on the single image. So does schedule-of-musts: its
-# print titles are now modelled (paginate::title_rows), but lo_render.py
-# prints the reference without the file's scale or fit to page
-# (unscaled_copy: 28 pages; 9 with them), while paginate::pages keeps them.
-# Single-sheet real documents tried paged and left on the single image
-# (#2922). Page count matches LibreOffice's, but the Tier A verdict falls
-# from green to amber (green needs SSIM 0.75 and scale 1.0 +/- 0.10) because
-# some pages score badly once aligned. Local run, LibreOffice 26.2.7, no
-# render-real run id:
-# - all-reservoir: 5/5 pages, SSIM 0.639
-# - avian-influenza: 78/78, SSIM 0.742
-# - bics: 6/6, scale 1.276
-# - service-reservoir: 6/6, SSIM 0.580, scale 1.245
-# Page count differs: fruit-and-vegetable (16 pages against 12) and
-# supervising (2 against 42). Both are already amber in baseline-real.json,
-# so the ratchet would not report the mismatch.
-# Multi-sheet real documents tried paged and left on the single image
-# (#2922): none passed. Pages are ours/LibreOffice's; scores are paged Tier A
-# verdict, SSIM and scale, then the single-image verdict. Local run,
-# LibreOffice 26.2.7, no render-real run id.
-# Page count matches, verdict worse than baseline-real.json (green):
-# - menb: 19/19, amber .728 1.049; single green
+# The paged dump prints at 100%, without the file's print scale or fit to
+# page (paginate::print_unscaled), as lo_render.py prints the reference
+# (unscaled_copy). The app's own print and export keep both.
+# Real documents paged: ukhsa, insolvency and hampshire. render-real decides
+# whether each stays: one whose verdict is worse than in baseline-real.json
+# comes out. hampshire did so once, before the dump printed at 100% (run
+# 52430465733).
+# Documents tried paged at 100% and left on the single image (#2922). Pages
+# are ours/LibreOffice's; then paged Tier A verdict, SSIM and scale. Each is
+# green on the single image locally unless noted. Local run without the
+# render-lab container, LibreOffice 26.2.7, no render-real run id.
+# Page count matches, verdict worse:
+# - schedule-of-musts: 28/28, amber .117 1.043
+# - menb: 19/19, amber .728 1.049
 # - july-2026: 10/10, amber .216 1.369; single red
-# - otsi: 13/13, amber .413 .973; single green
-# - record-of-non-lethal-actions: 11/11, red .283 1.391; single green
-# - safeguarding: 10/10, amber .243 1.193; single green
-# Page count differs:
-# - draft-schedule-4: 7/8, amber .278 2.261; single green
-# - exceptional-learning-support: 3/13, red .147 11.62; single green
-# - planning-inspectorate: 5/8, red .448 3.919; single green
-# - nbs-chis: 6/19, red .265 10.988; single green
-# - june-2026: 4/5, red .132 1.198; single amber
-# - competition: 10/15, red .332 2.433; single amber
-# - sfi26: 13/14, amber .533 1.090; single green
-# - available-data: 14/7, red .352 1.610; single green
-# Paged run not scored (time limit): air-safety 15/20, dpas 16/39,
-# ewco 17/87, 2020-deep-sea 18/37, mining 19/36; single green except
-# dpas (amber).
-# The commonest cause of a different page count: the file sets a print scale
-# or fit to page (all but planning, draft-schedule-4, sfi26 and
-# available-data), which only the reference drops.
+# - otsi: 13/13, amber .413 .973
+# - record-of-non-lethal-actions: 11/11, red .283 1.391
+# - safeguarding: 10/10, amber .243 1.193
+# - air-safety: 20/20, amber .348 1.892
+# - norfolk: 4/4, amber .176 1.202
+# - hmt: 2/2, amber .330 1.050
+# - all-reservoir: 5/5, amber .639 1.052
+# - bics: 6/6, amber .842 1.276
+# - service-reservoir: 6/6, amber .580 1.245
+# Page count matches, paged verdict not re-scored: 2020-deep-sea (37/37),
+# avian-influenza (78/78; single amber), ewco (87/87), supervising (42/42;
+# single amber).
+# Page count differs, paged verdict not re-scored: draft-schedule-4 (7/8),
+# planning-inspectorate (5/8), exceptional-learning-support (14/13),
+# sfi26 (13/14), available-data (14/7), mining (38/36), nbs-chis (17/19),
+# dpas (37/39; single amber), june-2026 (6/5; single amber),
+# fruit-and-vegetable (16/12; single amber), competition (29/15; single
+# amber).
 PAGED_DUMP = {
     "tables/paginated",
     "tables/paginated-columns",
@@ -417,6 +401,8 @@ PAGED_DUMP = {
     "tables/paginated-ods-optimal-height",
     "tables/paginated-ods-optimal-height-long",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
+    "tables/real-insolvency-service-transactions-april-2026",
+    "tables/real-hampshire-public-review-additional-postcodes",
 }
 
 
