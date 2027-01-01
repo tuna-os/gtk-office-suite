@@ -1,0 +1,1 @@
+- Mandelbrot: far less disk writing and CPU use while the app loads your chats, so it settles down sooner on accounts with many rooms.

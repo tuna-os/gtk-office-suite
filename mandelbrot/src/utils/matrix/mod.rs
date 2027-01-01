@@ -11,6 +11,7 @@ use matrix_sdk::{
         oauth::{OAuthSession, UserSession},
     },
     config::RequestConfig,
+    cross_process_lock::CrossProcessLockConfig,
     deserialized_responses::RawAnySyncOrStrippedTimelineEvent,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
     search_index::SearchIndexStoreKind,
@@ -230,6 +231,10 @@ pub(crate) async fn client_with_stored_session(
         // https://gitlab.gnome.org/World/fractal/-/issues/934
         .request_config(RequestConfig::new().retry_limit(2).force_auth())
         .with_encryption_settings(encryption_settings)
+        // Only this process opens the store, as the application is a single
+        // instance. The default lock between processes renews itself with a
+        // database write all the time.
+        .cross_process_store_config(CrossProcessLockConfig::SingleProcess)
         // Thread subscriptions (MSC4306); the SDK only uses them when the
         // homeserver advertises support, and falls back to plain threads.
         .with_threading_support(ThreadingSupport::Enabled {
