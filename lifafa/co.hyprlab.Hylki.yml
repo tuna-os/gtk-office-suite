@@ -59,6 +59,9 @@ finish-args:
   # the host's gpg-agent (passphrases, pinentry) over its socket.
   - --filesystem=~/.gnupg
   - --filesystem=xdg-run/gnupg
+  # With no agent running on the host, gpg starts one in the sandbox, and
+  # its pinentry asks for the passphrase through GNOME Shell's prompt (#792).
+  - --talk-name=org.gnome.keyring.SystemPrompter
   # Keys gpg cannot hold (OpenPGP v6, #759) go into the certificate store
   # `sq` and `gpg-sq` share.
   - --filesystem=xdg-data/pgp.cert.d:create
@@ -292,8 +295,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/hyprlab/hylki.git
-        tag: v2.1.0
-        commit: 8c92405417ff0f961186820774c9669ce847e874
+        tag: v2.1.3
+        commit: 798d3ec0a036009cde58d8abb88e9b1228523c9d
       # Vendored crate sources for the offline Flatpak build. Generate with:
       #   flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json
       - cargo-sources.json

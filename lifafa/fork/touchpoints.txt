@@ -92,7 +92,10 @@
 # through crate::http. app/updates.rs, app/updates/alert.rs and
 # desktop/updates/flatpak.rs: #[expect(deprecated)] where upstream has
 # #[allow], for the ratchet. desktop/updates/appimage.rs: sha1 0.11's hasher
-# is no io::Write.
+# is no io::Write. lifafa::can_check_now: desktop/updates.rs and
+# app/updates.rs never ask Hylki's repository on demand.
+# ui/message_view/unsent_banner.rs: an Outbox send that may have gone out
+# (SEND_UNCERTAIN_MARK) is not headed "Not sent:".
 .github/workflows/build-appimage.yml
 .github/workflows/build-arm64.yml
 Cargo.lock
@@ -337,6 +340,7 @@ src/ui/message_row/swipe.rs
 src/ui/message_view/component.rs
 src/ui/message_view/faces.rs
 src/ui/message_view/menu.rs
+src/ui/message_view/unsent_banner.rs
 src/ui/message_view/tests/document.rs
 src/ui/message_view/tests/wrapper.rs
 src/ui/message_window/component.rs
