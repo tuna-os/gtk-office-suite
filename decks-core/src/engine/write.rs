@@ -182,7 +182,15 @@ fn write_body_pr<W: std::io::Write>(writer: &mut Writer<W>, body: &TextBody) -> 
         }
     }
     let Some(fit) = body.autofit else {
-        writer.write_event(Event::Empty(b))?;
+        // A box in columns that grows to hold its text says so: its
+        // columns break where the text needs, not at its saved height.
+        if body.columns.is_some_and(|c| c.grows) {
+            writer.write_event(Event::Start(b))?;
+            writer.write_event(Event::Empty(BytesStart::new("a:spAutoFit")))?;
+            writer.write_event(Event::End(BytesEnd::new("a:bodyPr")))?;
+        } else {
+            writer.write_event(Event::Empty(b))?;
+        }
         return Ok(());
     };
     writer.write_event(Event::Start(b))?;

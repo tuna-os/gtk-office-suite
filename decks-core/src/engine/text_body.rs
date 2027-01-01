@@ -639,6 +639,11 @@ pub struct Columns {
     pub count: u8,
     /// The gap between two columns, in model units.
     pub gap: f64,
+    /// The box grows to hold its text (`a:spAutoFit`): its columns are
+    /// as tall as the text needs, where the box as saved would not hold
+    /// it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grows: bool,
 }
 
 /// A text box's own shape: its preset and how it is painted.
@@ -659,16 +664,22 @@ impl TextBody {
     /// whose first sized text is `first_run`. A plain text box's is its own
     /// default, 18 pt, whatever its text states: stepping from a 26 pt first
     /// run tried 74.96% for 75%, which fitted where 75% does not, and drew
-    /// the text two points larger than Impress (#3343). A placeholder is
-    /// stepped from `first_run`, which is not known to be Impress's base.
-    /// Measured on LibreOffice 24.2.7.2 (#3010): a body placeholder of
-    /// 40 pt runs drew the same at 140 box heights whether its master's
-    /// level-1 default was 18, 32, 44 or 60 pt, so Impress does not step
-    /// from that default. Stepping from 32 pt matched LibreOffice's size at
-    /// 128 of those heights against 129 from the first run, and runs of 20
-    /// and 26 pt drew the same from either.
+    /// the text two points larger than Impress (#3343).
+    ///
+    /// A placeholder other than a title steps from 32 pt, Impress's own
+    /// outline size, whatever its master says. Measured on LibreOffice
+    /// 24.2.7.2 (#3010), a body placeholder of 40 pt runs drew the same at
+    /// 140 box heights whether its master's level-1 default was 18, 32, 44
+    /// or 60 pt, and stepping from 32 pt matched 128 of those heights
+    /// against 129 from the first run: a tie. The inclusion committee deck's
+    /// annex breaks it. Its 17, 16 and 13 pt runs are drawn at 14, 14 and
+    /// 11 pt at 90% spacing. From 32 pt the search tries 81.25%, which
+    /// draws those sizes; from the first run's 17 pt it tries 80.59%, which
+    /// draws the 13 pt bullets at 10. A title is still stepped from its
+    /// first run: stepping from 44 pt moved no fixture's verdict.
     pub fn fit_base_pt(&self, first_run: Option<f64>) -> Option<f64> {
-        first_run.map(|pt| if self.is_text_box() { 18.0 } else { pt })
+        let title = matches!(self.placeholder, Some(crate::layouts::Placeholder::Title));
+        first_run.map(|pt| if self.is_text_box() { 18.0 } else if title { pt } else { 32.0 })
     }
 
     /// The whole points the box, shrunk to `font_scale`, draws `pt` point
@@ -1227,6 +1238,35 @@ mod tests {
         let title = TextBody { placeholder: Some(crate::layouts::Placeholder::Title), ..TextBody::default() };
         assert_eq!(title.shrunk_pt(48.0, 38.5 / 48.0), 39.0);
         assert_eq!(title.fit_base_pt(Some(48.0)), Some(48.0));
+    }
+
+    /// The inclusion committee deck's annex (a body placeholder of 17, 16
+    /// and 13 pt runs), as LibreOffice 24.2.7.2 draws it: the 17 pt at 14
+    /// and the 13 pt at 11, at 90% spacing. The search only tries a scale
+    /// that draws both if it steps from 32 pt (81.25%); from the first
+    /// run's 17 pt it tries 80.59%, which draws the 13 pt at 10. Here the
+    /// text fits only at those sizes and spacing, or with room to spare
+    /// once the 17 pt runs are 13 pt, so the tightest fit is Impress's.
+    #[test]
+    fn a_body_placeholder_is_fitted_from_the_outline_size() {
+        let body = TextBody { placeholder: Some(crate::layouts::Placeholder::Body), ..TextBody::default() };
+        assert_eq!(body.fit_base_pt(Some(17.0)), Some(32.0));
+        let mut measure = |a: Autofit| {
+            let (lead, bullet) = (body.shrunk_pt(17.0, a.font_scale), body.shrunk_pt(13.0, a.font_scale));
+            if lead == 14.0 && bullet == 11.0 && a.line_reduction > 0.05 {
+                // Closer still, the lines leave more room.
+                500.0 - 100.0 * (a.line_reduction - 0.1)
+            } else if lead <= 13.0 {
+                470.0 - 20.0 * (13.0 - lead)
+            } else {
+                600.0
+            }
+        };
+        let got = fit_like_impress(508.0, 0.0, body.fit_base_pt(Some(17.0)), None, &mut measure);
+        let drawn = (body.shrunk_pt(17.0, got.font_scale), body.shrunk_pt(13.0, got.font_scale), (got.line_reduction * 10.0).round());
+        assert_eq!(drawn, (14.0, 11.0, 1.0), "{got:?}");
+        let from_first_run = fit_like_impress(508.0, 0.0, Some(17.0), None, &mut measure);
+        assert_eq!(body.shrunk_pt(17.0, from_first_run.font_scale), 13.0, "the first run's steps miss it: {from_first_run:?}");
     }
 
     /// `decks/autofit-stakeholders` (#3343) against LibreOffice 24.2: a
