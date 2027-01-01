@@ -31,7 +31,7 @@ pub fn auto_fit_column(cr: &Context, sheet: &mut SheetModel, col: usize, _scroll
 // here drifted once (50/26 vs the core's values) and put every cell 10 px
 // right of where everything else thought it was.
 use tables_core::sheet::{COL_HEADER_HEIGHT, ROW_HEADER_WIDTH};
-use tables_core::row_fit::{CellTextMeasure, CellTextMetrics};
+use tables_core::row_fit::{calc_wrapped_line_px, has_line_gap, CellTextMeasure, CellTextMetrics};
 const HEADER_BG: (f64, f64, f64) = (0.95, 0.95, 0.95);
 const HEADER_BG_DARK: (f64, f64, f64) = (0.25, 0.25, 0.25);
 const GRID_LINE: (f64, f64, f64) = (0.85, 0.85, 0.85);
@@ -311,7 +311,8 @@ fn draw_text_box(cr: &Context, sheet: &SheetModel, text_box: &tables_core::sheet
     layout.set_width(((w - left - right).max(1.0) * pango::SCALE as f64) as i32);
     layout.set_wrap(pango::WrapMode::WordChar);
     cr.set_source_rgb(r, g, b);
-    cr.move_to(x + left, y + top);
+    let gap = restore_line_gap(&layout);
+    cr.move_to(x + left, y + top + gap);
     pangocairo::functions::show_layout(cr, &layout);
     cr.restore().unwrap();
 }
@@ -380,6 +381,7 @@ fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str,
         HAlign::Right => pango::Alignment::Right,
         _ => pango::Alignment::Left,
     });
+    restore_line_gap(&layout);
     layout
 }
 
@@ -446,9 +448,11 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
             _ => cx + CELL_PAD_LEFT + indent,
         });
     }
-    // The layout's exact logical height, not rounded up to whole pixels.
-    let text_h = layout.size().1 as f64 / pango::SCALE as f64;
-    let y = cell_text_top(style.v_align, cy, rh, text_h);
+    // The layout's exact logical height, not rounded up to whole pixels,
+    // with the first line's gap, which belongs above it.
+    let gap = line_gap_px(&layout);
+    let text_h = layout.size().1 as f64 / pango::SCALE as f64 + gap;
+    let y = cell_text_top(style.v_align, cy, rh, text_h) + gap;
     let x = placed.unwrap_or(if sheet.resolved_h_align(r, c) == HAlign::Right { cx + CELL_PAD_LEFT } else { cx + CELL_PAD_LEFT + indent });
     cr.save().unwrap();
     cr.rectangle(cx + 1.0, cy + 1.0, (cw - 2.0).max(1.0), (rh - 2.0).max(1.0));
@@ -479,37 +483,73 @@ impl CellTextMeasure for PangoMeasure {
     fn measure(&self, sheet: &SheetModel, r: usize, c: usize, text: &str, width: f64) -> CellTextMetrics {
         let layout = cell_layout(&self.cr, sheet, r, c, text, width, None);
         let (size_pt, dpi) = layout_font_metrics(&layout).unwrap_or((0.0, 96.0));
+        let block_px = layout.size().1 as f64 / pango::SCALE as f64;
+        let gap = line_gap_px(&layout);
         CellTextMetrics {
             lines: layout.line_count(),
-            block_px: layout.size().1 as f64 / pango::SCALE as f64,
-            block_whole_px: layout.pixel_size().1 as f64,
-            face_line_px: face_line_px(&layout),
+            block_px: block_px + gap,
+            block_whole_px: if gap > 0.0 { (block_px + gap).ceil() } else { layout.pixel_size().1 as f64 },
+            calc_line_px: face_ems(&layout).map(|(a, d, g)| calc_wrapped_line_px(a, d, g, size_pt, dpi)),
             size_pt,
             dpi,
         }
     }
 
-    fn unwrapped_width(&self, sheet: &SheetModel, r: usize, c: usize, text: &str, width: f64, size_pt: f64) -> f64 {
+    fn wrapped_lines(&self, sheet: &SheetModel, r: usize, c: usize, text: &str, text_px: f64, size_pt: f64) -> i32 {
+        let width = text_px + CELL_PAD_LEFT + CELL_PAD_RIGHT;
         let layout = cell_layout(&self.cr, sheet, r, c, text, width, None);
-        let Some(mut font) = layout.font_description() else { return 0.0 };
-        font.set_size((size_pt * pango::SCALE as f64) as i32);
-        let probe = layout.copy();
-        probe.set_font_description(Some(&font));
-        probe.set_width(-1);
-        probe.pixel_size().0 as f64
+        if let Some(mut font) = layout.font_description() {
+            font.set_size((size_pt * pango::SCALE as f64) as i32);
+            layout.set_font_description(Some(&font));
+        }
+        layout.line_count()
     }
 }
 
-/// The line height in px of the face the layout resolves to, from the face's
-/// own metrics (line gap included), the way Calc measures a line. Some Pango
-/// builds leave the gap out of the layout's lines (Carlito 11 comes out 1.0x),
-/// so the grown row is sized from this and not from the layout.
-fn face_line_px(layout: &pango::Layout) -> Option<f64> {
+/// The ascent, descent and line gap in ems of the face the layout resolves
+/// to, from the face's own metrics, and its size in px.
+fn face_metrics(layout: &pango::Layout) -> Option<((f64, f64, f64), f64)> {
     let ctx = layout.context();
     let desc = layout.font_description().or_else(|| ctx.font_description())?;
+    let (size_pt, dpi) = layout_font_metrics(layout)?;
+    let px = size_pt * dpi / 72.0;
+    if px <= 0.0 {
+        return None;
+    }
     let m = ctx.metrics(Some(&desc), None);
-    let units = if m.height() > 0 { m.height() } else { m.ascent() + m.descent() };
-    (units > 0).then_some(units as f64 / pango::SCALE as f64)
+    let em = |units: i32| f64::from(units) / pango::SCALE as f64 / px;
+    let (ascent, descent) = (em(m.ascent()), em(m.descent()));
+    let gap = (em(m.height()) - ascent - descent).max(0.0);
+    (ascent + descent > 0.0).then_some(((ascent, descent, gap), px))
+}
+
+/// `face_metrics` without the size.
+fn face_ems(layout: &pango::Layout) -> Option<(f64, f64, f64)> {
+    face_metrics(layout).map(|(ems, _)| ems)
+}
+
+/// The part of a line's height in px that Pango leaves out of the lines it
+/// lays out, when the face keeps it in its line gap: 0.22 em in the GNOME
+/// runtime's Carlito, whose lines were drawn 1.0 em apart in the shipped app
+/// where Calc and Excel put them 1.22 em apart. Zero for a face whose gap is
+/// only the usual sliver (Liberation Sans, 0.03 em), which Calc leaves out
+/// too.
+fn line_gap_px(layout: &pango::Layout) -> f64 {
+    match face_metrics(layout) {
+        Some(((ascent, descent, gap), px)) if has_line_gap(ascent, descent, gap) => gap * px,
+        _ => 0.0,
+    }
+}
+
+/// Space the lines of `layout` by the face's whole line height where Pango
+/// leaves part of it out (`line_gap_px`), and return that part: the first
+/// line starts this much below the top of the text.
+fn restore_line_gap(layout: &pango::Layout) -> f64 {
+    let gap = line_gap_px(layout);
+    if gap > 0.0 {
+        layout.set_line_spacing(1.0);
+    }
+    gap
 }
 
 /// The font size in points and the resolution in dpi.
@@ -1317,12 +1357,12 @@ mod tests {
             assert_eq!(got.lines, 2);
             assert_eq!(got.block_whole_px, f64::from(layout.pixel_size().1));
             assert!((got.block_whole_px - got.block_px).abs() < 1.0, "{got:?}");
-            assert!(got.face_line_px.is_some_and(|line| line > 16.0), "{got:?}");
+            assert!(got.calc_line_px.is_some_and(|line| line > 16.0), "{got:?}");
             assert_eq!(got.size_pt, 16.0);
             assert!(got.dpi > 0.0, "{got:?}");
-            let small = measure.unwrapped_width(&sheet, 0, 0, "heading", 400.0, 8.0);
-            let large = measure.unwrapped_width(&sheet, 0, 0, "heading", 400.0, 16.0);
-            assert!(small > 0.0 && large > small * 1.5, "{small} {large}");
+            let heading = "one heading of six short words";
+            assert_eq!(measure.wrapped_lines(&sheet, 0, 0, heading, 200.0, 8.0), 1);
+            assert!(measure.wrapped_lines(&sheet, 0, 0, heading, 200.0, 24.0) > 1);
         });
     }
 
