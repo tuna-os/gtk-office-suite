@@ -97,6 +97,18 @@ fn drop_stops_the_share() {
 }
 
 #[test]
+fn stop_leaves_a_socket_it_did_not_make() {
+    let d = doc();
+    let socket = d.dir.path().join("context.sock");
+    let mut share = start(&d, &socket).unwrap();
+    // Moved, not removed, so its inode cannot be given to the next one.
+    std::fs::rename(&socket, d.dir.path().join("old.sock")).unwrap();
+    let _other = UnixListener::bind(&socket).unwrap();
+    share.stop();
+    assert!(UnixStream::connect(&socket).is_ok());
+}
+
+#[test]
 fn a_stale_socket_is_replaced() {
     let d = doc();
     let socket = d.dir.path().join("context.sock");

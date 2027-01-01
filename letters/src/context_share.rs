@@ -79,13 +79,25 @@ pub(crate) fn install(
     toasts: &adw::ToastOverlay,
     header: &adw::HeaderBar,
 ) {
+    install_in(app, window, tab_view, toasts, header, runtime_dir());
+}
+
+/// [`install`], with `$XDG_RUNTIME_DIR` given, so a test can bring its own.
+fn install_in(
+    app: &adw::Application,
+    window: &adw::ApplicationWindow,
+    tab_view: &adw::TabView,
+    toasts: &adw::ToastOverlay,
+    header: &adw::HeaderBar,
+    runtime_dir: Option<OsString>,
+) {
     if let Some(menu) = suite_common::menus::primary_menu(header.upcast_ref()) {
         // Above the other added sections: the Collaborate journey finds its
         // items by their place from the end of the menu.
         let label = suite_common::i18n("Share with _Local Agent");
         menu.insert_section(1, None, &suite_common::menus::section(&[(&label, "win.share-with-agent")]));
     }
-    register(window.upcast_ref(), window, tab_view, toasts, runtime_dir());
+    register(window.upcast_ref(), window, tab_view, toasts, runtime_dir);
     app.connect_shutdown(|_| stop());
 }
 
