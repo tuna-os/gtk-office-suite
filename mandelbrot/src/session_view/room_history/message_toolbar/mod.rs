@@ -61,7 +61,7 @@ use crate::{
             FileInfo,
             audio_recorder::{AudioRecorder, AudioRecorderError, MAX_RECORDING_DURATION},
             filename_for_mime,
-            image::ImageInfoLoader,
+            image::{ImageInfoLoader, spawn_blocking},
         },
         spell::{DICTIONARY_DIRS, installed_dictionaries},
     },
@@ -287,8 +287,7 @@ mod imp {
                     .build();
 
                 obj.connect_spell_checking_enabled_notify(|obj| obj.imp().check_spelling());
-                obj.connect_spell_checking_language_notify(|obj| obj.imp().load_dictionary());
-                self.load_dictionary();
+                obj.connect_spell_checking_language_notify(|obj| obj.imp().check_spelling());
             }
 
             // Spelling suggestions and languages.
@@ -792,12 +791,18 @@ mod imp {
             ));
         }
 
-        /// Underline the misspelled words of the message entry.
+        /// Underline the misspelled words of the message entry, loading the
+        /// dictionary first if needed.
         fn check_spelling(&self) {
-            spell_underline::update(
+            let needs_dictionary = spell_underline::update(
                 &self.message_entry.buffer(),
                 self.spell_checking_enabled.get(),
+                &self.spell_checking_language.borrow(),
             );
+
+            if needs_dictionary {
+                self.load_dictionary();
+            }
         }
 
         /// Update the displayed related event for the current state.
@@ -1871,7 +1876,9 @@ mod imp {
                 return;
             }
 
-            let bytes = image.save_to_png_bytes();
+            // Encoding a big image takes a while, do not block the UI.
+            let texture = image.clone();
+            let bytes = spawn_blocking(move || texture.save_to_png_bytes()).await;
             let filesize = bytes.len().try_into().ok();
 
             let (mut base_info, thumbnail) = ImageInfoLoader::from(image)

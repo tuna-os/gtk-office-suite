@@ -824,9 +824,13 @@ pub(crate) enum WorkerEvent {
     },
     /// `connectivity` marks connection/sync errors that should auto-clear once
     /// a later connect or sync succeeds.
+    /// `stays` keeps the status bar down until it is closed: the reason a
+    /// send failed is read after the composer has gone, and five seconds
+    /// was not enough for it (#802).
     Error {
         text: String,
         connectivity: bool,
+        stays: bool,
     },
     /// The worker panicked and is gone: nothing it was asked will be
     /// answered (#684).
@@ -839,6 +843,17 @@ impl WorkerEvent {
         WorkerEvent::Error {
             text: text.into(),
             connectivity: false,
+            stays: false,
+        }
+    }
+
+    /// A send that did not go through, which keeps the bar down until it is
+    /// closed (#802).
+    pub(super) fn send_error(text: impl Into<String>) -> Self {
+        WorkerEvent::Error {
+            text: text.into(),
+            connectivity: false,
+            stays: true,
         }
     }
 
@@ -847,6 +862,7 @@ impl WorkerEvent {
         WorkerEvent::Error {
             text: text.into(),
             connectivity: true,
+            stays: false,
         }
     }
 

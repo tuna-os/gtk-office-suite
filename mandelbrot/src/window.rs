@@ -239,6 +239,13 @@ mod imp {
                 return glib::Propagation::Stop;
             }
 
+            // Closing the last window quits the application: leave the calls,
+            // which holds it until that is done.
+            let application = Application::default();
+            if application.windows().len() <= 1 {
+                application.session_list().leave_all_calls();
+            }
+
             glib::Propagation::Proceed
         }
     }

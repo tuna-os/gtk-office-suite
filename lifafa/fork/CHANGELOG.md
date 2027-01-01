@@ -7,6 +7,14 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Fixed: Tuta messages took a minute or more to open.** Opening a
+  message the account had not loaded since Lifafa started listed its whole
+  folder page first, a request per header, and the background index held
+  the account for a minute at a time listing 200 headers per folder just to
+  learn its mail ids. Both now ask for one header, which brings the
+  folder's ids in seconds, and the index fetches missing mail 25 headers a
+  step, so a click waits seconds rather than minutes.
+
 - **Security: Proton mail that should be encrypted is no longer sent in
   cleartext** (#3027). This happened when a contact card pinned the
   recipient's key and said not to encrypt to untrusted keys, and Proton

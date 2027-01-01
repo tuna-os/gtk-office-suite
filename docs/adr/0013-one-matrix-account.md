@@ -74,3 +74,18 @@ Mandelbrot publishes the hint as the state of two read-only application
 actions, `matrix-account` (user id) and `matrix-homeserver` (homeserver URL),
 both empty when nobody is signed in. A client reads them with
 `org.gtk.Actions.Describe`; no token or key is in either.
+
+## Addendum: the accounts portal (#2775)
+
+Where Tuna's accounts portal (`org.tunaos.portal.Accounts`) is present,
+Mandelbrot's own sign-in takes the hint from it. The homeserver page offers
+"Use My Online Account", which calls `GetIdentity` and fills in the homeserver.
+The browser sign-in is then opened with `SignIn`, which adds the user ID as the
+`login_hint` of Mandelbrot's own OAuth request. Only that button calls
+`GetIdentity`, so nobody is asked for consent without asking for their account.
+
+The decision above does not change: Mandelbrot signs in itself, as its own
+device with its own keys, and no token crosses. Without the portal, or when
+consent is denied, signing in works as before. The `matrix-account` and
+`matrix-homeserver` actions stay, because they say which account Mandelbrot is
+signed in to, which the other suite apps read.

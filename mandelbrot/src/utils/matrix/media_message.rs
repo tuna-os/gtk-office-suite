@@ -3,7 +3,11 @@ use std::path::PathBuf;
 use adw::prelude::{AlertDialogExt, AlertDialogExtManual};
 use gettextrs::gettext;
 use gtk::{gio, glib, prelude::*};
-use matrix_sdk::Client;
+use mandelbrot_bridges::floe;
+use matrix_sdk::{
+    Client, Media,
+    media::{MediaFormat, MediaRequestParameters},
+};
 use ruma::{
     MxcUri,
     events::{
@@ -56,6 +60,36 @@ macro_rules! filename {
             filename
         }
     }};
+}
+
+/// Download the media of a request, using the cache, and decrypt it.
+///
+/// This is `Media::get_media_content()`, which does not know the encryption of
+/// Beeper's bridges (FLOE): those files are fetched as they are and decrypted
+/// here.
+pub(crate) async fn media_content(
+    media: &Media,
+    request: &MediaRequestParameters,
+) -> Result<Vec<u8>, matrix_sdk::Error> {
+    let CommonMediaSource::Encrypted(file) = &request.source else {
+        return media.get_media_content(request, true).await;
+    };
+    if !floe::is_floe(file) {
+        return media.get_media_content(request, true).await;
+    }
+
+    let data = media
+        .get_media_content(
+            &MediaRequestParameters {
+                source: CommonMediaSource::Plain(file.url.clone()),
+                format: MediaFormat::File,
+            },
+            true,
+        )
+        .await?;
+
+    floe::decrypt_file(file, &data)
+        .map_err(|error| matrix_sdk::Error::UnknownError(Box::new(error)))
 }
 
 /// A media message.
@@ -183,18 +217,23 @@ impl MediaMessage {
     ///
     /// Returns an error if something occurred while fetching the content.
     pub(crate) async fn into_content(self, client: &Client) -> Result<Vec<u8>, matrix_sdk::Error> {
+        // Only here: it has a `thumbnail_source` of its own, as
+        // `FileMessageExt` does.
+        use matrix_sdk::media::MediaEventContent as _;
+
         let media = client.media();
 
         macro_rules! content {
             ($event_content:expr) => {{
-                Ok(
-                    $crate::spawn_tokio!(
-                        async move { media.get_file(&$event_content, true).await }
-                    )
+                let request = MediaRequestParameters {
+                    source: $event_content
+                        .source()
+                        .expect("All media message types have a file"),
+                    format: MediaFormat::File,
+                };
+                $crate::spawn_tokio!(async move { media_content(&media, &request).await })
                     .await
-                    .unwrap()?
-                    .expect("All media message types have a file"),
-                )
+                    .unwrap()
             }};
         }
 
@@ -279,13 +318,16 @@ impl MediaMessage {
             .await
         {
             Ok(file) => {
-                if let Err(error) = file.replace_contents(
-                    &data,
-                    None,
-                    false,
-                    gio::FileCreateFlags::REPLACE_DESTINATION,
-                    gio::Cancellable::NONE,
-                ) {
+                // The file can be big or on a slow disk, do not block the UI.
+                if let Err((_, error)) = file
+                    .replace_contents_future(
+                        data,
+                        None,
+                        false,
+                        gio::FileCreateFlags::REPLACE_DESTINATION,
+                    )
+                    .await
+                {
                     error!("Could not save file: {error}");
                     toast!(parent, gettext("Could not save file"));
                 }
@@ -442,6 +484,24 @@ impl VisualMediaMessage {
             Self::Sticker(c) => (c.info.width, c.info.height),
         };
         FrameDimensions::from_options(width, height)
+    }
+
+    /// Whether this is a video with a thumbnail that can be shown without
+    /// downloading the video.
+    ///
+    /// Returns `false` if the source of the thumbnail is the video itself.
+    pub(crate) fn has_video_thumbnail(&self) -> bool {
+        let Self::Video(content) = self else {
+            return false;
+        };
+
+        content
+            .info
+            .as_ref()
+            .and_then(|info| info.thumbnail_source.as_ref())
+            .is_some_and(|thumbnail| {
+                media_source_uri(thumbnail) != media_source_uri(&content.source)
+            })
     }
 
     /// The type of the media.
@@ -707,6 +767,36 @@ mod tests {
             MessageType::File(content) => content,
             msgtype => panic!("unexpected message type: {msgtype:?}"),
         }
+    }
+
+    /// Construct an `m.video` message with the given info.
+    fn video_message(info: &JsonValue) -> VisualMediaMessage {
+        let content = json!({
+            "msgtype": "m.video",
+            "body": "clip.webm",
+            "url": "mxc://localhost/video",
+            "info": info,
+        });
+        let msgtype = serde_json::from_value(content).expect("content should be valid");
+
+        VisualMediaMessage::from_message(&msgtype).expect("message should be visual media")
+    }
+
+    #[test]
+    fn video_thumbnail() {
+        let message = video_message(&json!({ "thumbnail_url": "mxc://localhost/thumbnail" }));
+        assert!(message.has_video_thumbnail());
+
+        let message = video_message(&json!({
+            "thumbnail_file": encrypted_file("mxc://localhost/thumbnail"),
+        }));
+        assert!(message.has_video_thumbnail());
+
+        let message = video_message(&json!({ "size": 1024 }));
+        assert!(!message.has_video_thumbnail());
+
+        let message = video_message(&json!({ "thumbnail_url": "mxc://localhost/video" }));
+        assert!(!message.has_video_thumbnail());
     }
 
     #[test]

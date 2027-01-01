@@ -4,7 +4,7 @@ Design note for #1966 (part of #1962; feeds B4/B5 in
 `docs/INTEGRATION-PLAN.md`). It records the "check first" comparison, what
 `NotificationClient` gives us, the E2EE limits, and what a UnifiedPush wake-up
 path needs. Steps 1–3 below are implemented, and so is the core of UnifiedPush
-(step 4, #3175). Push cannot be turned on yet.
+(step 4, #3175), including its account settings controls.
 
 ## Today
 
@@ -148,7 +148,7 @@ separate notification process) needs a cross-process store lock and is only
 worth it if the wake-up runs as its own binary. Do not choose it for a
 `--gapplication-service` background instance.
 
-## E2EE limits (to publish in `PRIVACY.md` once built)
+## E2EE limits
 
 * A notification for an encrypted room is only readable when the room key is
   already in the store or arrives within the client's decryption deadline
@@ -158,9 +158,10 @@ worth it if the wake-up runs as its own binary. Do not choose it for a
 * Keys are fetched through the encryption sync, which needs the device to be
   online and the session verified/backed up. A session that has lost its keys
   cannot preview old messages.
-* The push gateway sees only room id and event id if the push format is
-  `event_id_only`. Registering the pusher must use that format, or message
-  text would reach the gateway.
+* The Matrix Push Gateway API requires an `event_id_only` notification to
+  include `event_id`, `room_id`, `counts`, and `devices`. It does not include
+  event content. Gateways and distributor push servers can still learn those
+  fields, push timing, and network metadata.
 
 ## Background portal (B5)
 
@@ -212,14 +213,20 @@ names an event activates `app.push-notification`. It also has the calls to a
 distributor (`org.unifiedpush.Distributor1`), the validation of the gateway URL
 and the pusher.
 
-The registration lifecycle (`src/unified_push/lifecycle.rs`) has functions to
-enable and disable push for a session. No UI calls the first one yet, so push
-cannot be turned on.
+The registration lifecycle (`src/unified_push/lifecycle.rs`) enables and
+disables push for a session. **Account Settings → Notifications → Push
+Notifications** lists the distributors available on the session bus, keeps
+the gateway empty by default, and only enables the switch for a selected
+distributor and a valid HTTPS gateway. While enabled, the distributor and
+gateway controls are locked; turn push off before changing either. The page
+restores the saved distributor, gateway, and enabled state when reopened. The
+user's distributor and gateway choices are kept in the session settings even
+when push is off.
 
-* The token, endpoint, distributor and gateway URL of a session are saved in
-  `push.json` in its data directory, readable only by its owner (0600), and
-  removed with that directory on logout. The token and endpoint are
-  capabilities, so they are in neither GSettings nor the logs.
+* The token and endpoint of an enabled registration are saved in `push.json`
+  in its data directory, readable only by its owner (0600), and removed with
+  that directory on logout. The token and endpoint are capabilities, so they
+  are in neither GSettings nor the logs.
 * The saved registrations are loaded before the connector is exported, so a
   distributor that starts the app finds its token. Each is registered again with
   the same token at every start. With none, nothing is called.
@@ -237,6 +244,16 @@ cannot be turned on.
   session. A pusher that could not be deleted by then is left to the homeserver,
   which drops the pushers of a logged out device.
 
+`data/meson.build` installs `org.tunaos.mandelbrot.service` under
+`datadir/dbus-1/services`, with the same application ID used by the app. This
+is the standard D-Bus service location included in the Flatpak export, so the
+distributor can activate Mandelbrot without another service-file change.
+
+The Flatpak grants only `--talk-name=org.unifiedpush.Distributor.*` so the app
+can call the selected distributor's D-Bus API. The Matrix Push Gateway API
+specifies that `event_id_only` requests include `event_id`, `room_id`, `counts`,
+and `devices`; no event content is required or sent by this format.
+
 This is version 1 of the interfaces, with the signatures of the introspection
 files of `KUnifiedPush`. The current specification also has version 2
 (`Connector2`, `Distributor2`), which is not implemented. Neither side was
@@ -244,21 +261,8 @@ tried against a real distributor.
 
 ### What remains
 
-* A settings UI to pick the distributor and enter the gateway URL, off by
-  default.
-
-* The `--talk-name` for distributors in the Flatpak manifest, explained in the
-  pull request. Check also that the Flatpak exports the D-Bus service file, so
-  that a distributor can start the app.
-
-* Trying it against a real distributor, and deciding whether to add version 2.
-
-* The `PRIVACY.md` section, added with the feature, saying:
-
-  > Push notifications are off by default. There is no default gateway. The
-  > push gateway you choose and your distributor's push server learn room and
-  > event IDs, the timing of pushes and network metadata, never message
-  > content. Your homeserver stores the pusher.
+* Trying it against a real distributor.
+* Deciding whether to add version 2.
 
 ## Status and manual verification
 
@@ -272,8 +276,9 @@ tried against a real distributor.
    resolves `(room_id, event_id)` through `NotificationClient` with
    `NotificationProcessSetup::SingleProcess { sync_service }` and the
    event-ID deduplication rule above. E2EE limits are documented in `PRIVACY.md`.
-4. In part: the core and registration lifecycle of UnifiedPush (see above); it
-   cannot be turned on yet.
+4. Done for version 1: the core, registration lifecycle, and settings controls
+   of UnifiedPush (see above). A real-distributor trial and the version 2
+   decision remain open.
 
 Step 2 and the sync-driven notification path (which shares the
 resolve/dedup rule with step 3, but does not call `app.push-notification`) are checked end to end by

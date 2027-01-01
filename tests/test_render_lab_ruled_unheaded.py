@@ -87,12 +87,25 @@ class RuledUnheadedTest(unittest.TestCase):
 
     def test_words_place_the_page_when_they_can(self):
         # A window a little off our first ink, as row heights that differ
-        # leave it: it is what gets compared, at the scale the words give.
+        # leave it, or tesseract's boxes: it is cut where the words put it,
+        # at their scale, then registered onto the page by whole pixels.
+        # Its first two rows were above the window, so they stay white.
         ref, ours, scale, calls = self.paged((100.0, 42.0, 290.0, 142.0, 1.0))
-        np.testing.assert_array_equal(ours[8:-8, 8:-8], cells(400)[2:102, :190])
+        np.testing.assert_array_equal(ours[10:-8, 8:-8], ref[10:-8, 8:-8])
+        self.assertTrue((ours[8:10, 8:-8] == 255).all())
         self.assertEqual(ref.shape, ours.shape)
         self.assertEqual(scale, 1.0)
         self.assertEqual(calls, 1)
+
+    def test_a_window_the_words_place_far_off_is_not_moved_far(self):
+        import compare
+
+        # Registration moves a window at most WINDOW_REFINE_PX: further off
+        # than that, it goes that far and no further.
+        most = compare.WINDOW_REFINE_PX
+        off = most + 3
+        _, ours, _, _ = self.paged((100.0, 40.0 + off, 290.0, 140.0 + off, 1.0))
+        np.testing.assert_array_equal(ours[8 + most : 50, 8:-8], cells(400)[off : off + 42 - most, :190])
 
     def test_later_pages_rows_do_not_count_against_this_page(self):
         ref, ours, scale, calls = self.paged(None)
