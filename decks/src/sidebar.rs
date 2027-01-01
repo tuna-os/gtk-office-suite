@@ -14,29 +14,35 @@ pub(crate) fn slide_thumbnail(
     masters: &[MasterSlide],
     index: usize,
 ) -> Option<gtk::Picture> {
-    render_thumbnail(slides, masters, index, THUMB_W, THUMB_H, None)
+    // The slide alone, at twice its size in the strip so it stays sharp.
+    // Drawn with the editor's surroundings, each thumbnail was a small
+    // slide on a grey card.
+    let pic = render_thumbnail(slides, masters, index, THUMB_W * 2, THUMB_H * 2, crate::canvas::Chrome::Preview)?;
+    pic.set_size_request(THUMB_W, THUMB_H);
+    Some(pic)
 }
 
 /// Slide `index` drawn by the canvas's own renderer at `w`×`h`, as a
-/// picture: the strip's thumbnails (the editor's chrome, `chrome` None)
-/// and the template chooser's previews (`Chrome::Preview`: the slide alone).
+/// picture: the strip's thumbnails and the template chooser's previews.
 pub fn render_thumbnail(
     slides: &[Slide],
     masters: &[MasterSlide],
     index: usize,
     w: i32,
     h: i32,
-    chrome: Option<crate::canvas::Chrome>,
+    chrome: crate::canvas::Chrome,
 ) -> Option<gtk::Picture> {
     let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).ok()?;
     {
+        // Drawn at twice the size and scaled down: at a thumbnail's text
+        // size (6 px and less) Cairo cuts the tops off some glyphs.
+        let large = cairo::ImageSurface::create(cairo::Format::ARgb32, w * 2, h * 2).ok()?;
+        crate::canvas::draw_slide_in(&cairo::Context::new(&large).ok()?, f64::from(w * 2), f64::from(h * 2), slides, index, masters, chrome);
         let cr = cairo::Context::new(&surface).ok()?;
-        if let Some(chrome) = chrome {
-            crate::canvas::draw_slide_in(&cr, w as f64, h as f64, slides, index, masters, chrome);
-        } else {
-            // Thumbnails never show selection, so the accent is unused.
-            crate::canvas::draw_slide(&cr, w as f64, h as f64, slides, index, None, masters, (0.0, 0.5, 1.0));
-        }
+        cr.scale(0.5, 0.5);
+        cr.set_source_surface(&large, 0.0, 0.0).ok()?;
+        cr.source().set_filter(cairo::Filter::Good);
+        cr.paint().ok()?;
     }
     surface.flush();
     let stride = surface.stride() as usize;
@@ -167,7 +173,7 @@ pub fn rebuild_slide_list(
     let lazy = source(list).is_some();
     for (i, _slide) in slides.iter().enumerate() {
         let row = gtk::ListBoxRow::new();
-        let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 6);
         column.set_margin_start(8);
         column.set_margin_end(8);
         column.set_margin_top(6);
@@ -186,6 +192,8 @@ pub fn rebuild_slide_list(
             // white background as two lobes beside the picture.
             pic.set_halign(gtk::Align::Center);
             pic.add_css_class("card");
+            // Clip the slide to the card's rounded corners.
+            pic.set_overflow(gtk::Overflow::Hidden);
             column.append(&pic);
         }
         let label = gtk::Label::new(Some(&format!("Slide {}", i + 1)));
@@ -268,7 +276,7 @@ mod tests {
             let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 720).unwrap();
             measure("canvas frame of one slide in a 300-slide deck", Duration::from_millis(100), &mut || {
                 let cr = cairo::Context::new(&surface).unwrap();
-                crate::canvas::draw_slide(&cr, 1280.0, 720.0, &slides, 299, None, &masters, (0.0, 0.5, 1.0));
+                crate::canvas::draw_slide_in(&cr, 1280.0, 720.0, &slides, 299, &masters, crate::canvas::Chrome::Editor);
             });
         });
     }

@@ -334,6 +334,10 @@ msgstr "Παράθυρο ανάγνωσης"
 msgid "Day Panel"
 msgstr ""
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "Λίστα εργασιών"
+
 msgid "Focus Mode"
 msgstr "Λειτουργία συγκέντρωσης"
 
@@ -2241,18 +2245,21 @@ msgid "The list’s unsubscribe page is open in your browser."
 msgstr ""
 "Η σελίδα διαγραφής από τη λίστα είναι ανοιχτή στο πρόγραμμα περιήγησής σας."
 
-msgid "Hylki {new} is available. You have {old}."
+msgid "Hylki {version} Is Available"
 msgstr ""
+
+msgid "You have {old}."
+msgstr ""
+
+#, fuzzy
+msgid "Update Available"
+msgstr "Δεν υπάρχει διαθέσιμος φάκελος {v1}"
 
 msgid "A newer version of Hylki is available."
 msgstr ""
 
 msgid "Install it with Software, or in a terminal:"
 msgstr ""
-
-#, fuzzy
-msgid "Update Available"
-msgstr "Δεν υπάρχει διαθέσιμος φάκελος {v1}"
 
 msgid "Skip This Version"
 msgstr ""
@@ -2265,14 +2272,27 @@ msgid "Update"
 msgstr "Ενημέρωση"
 
 #, fuzzy
+msgid "Updating to {version}"
+msgstr "Κλειδιά OpenPGP"
+
+#, fuzzy
 msgid "Updating Hylki"
 msgstr "Επανεκκίνηση Hylki"
 
 msgid "Hide"
 msgstr ""
 
-msgid "Hylki {new} is installed. Restart to use it."
-msgstr ""
+#, fuzzy
+msgid "Updated to {version}"
+msgstr "Κλειδιά OpenPGP"
+
+#, fuzzy
+msgid "Restart to use it."
+msgstr "Επανεκκίνηση τώρα"
+
+#, fuzzy
+msgid "Restart to Update"
+msgstr "Επανεκκίνηση τώρα"
 
 msgid "A newer version of Hylki is installed. Restart to use it."
 msgstr ""
@@ -2280,10 +2300,6 @@ msgstr ""
 #, fuzzy
 msgid "Close the messages you are writing first."
 msgstr "Αποστολή του μηνύματος που συντάσσετε"
-
-#, fuzzy
-msgid "Restart to Update"
-msgstr "Επανεκκίνηση τώρα"
 
 msgid "Hylki Is Up to Date"
 msgstr ""
@@ -2361,6 +2377,10 @@ msgstr "Αναζήτηση μηνυμάτων (Ctrl+F)"
 
 msgid "Search, filters and sort"
 msgstr "Αναζήτηση, φίλτρα και ταξινόμηση"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Προεπισκόπηση εκτύπωσης (Ctrl+Shift+P)"
 
 #, fuzzy
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -2536,6 +2556,35 @@ msgid "The file has no rows below its first."
 msgstr "Το αρχείο δεν περιέχει γραμμές μετά την πρώτη."
 
 msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot start its agent and your secret keys cannot be used. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot start its agent "
+"and your secret keys cannot be used. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid "certifies"
+msgstr ""
+
+msgid "signs"
+msgstr ""
+
+#, fuzzy
+msgid "encrypts"
+msgstr "Κρυπτογραφημένο"
+
+msgid "authenticates"
+msgstr ""
+
+#, fuzzy
+msgid "No usage set"
+msgstr "Δεν έχει επιλεγεί μήνυμα"
+
+msgid ""
 "The signing key is not for {addr}, the address this message is from, so the "
 "signature does not show who sent it."
 msgstr ""
@@ -2584,6 +2633,10 @@ msgstr "Έμπιστο"
 
 msgid "Your own key"
 msgstr "Το δικό σας κλειδί"
+
+#, fuzzy
+msgid "OpenPGP v{version}"
+msgstr "Κλειδιά OpenPGP"
 
 msgid "{uid} ({id}, Sequoia)"
 msgstr ""
@@ -3982,8 +4035,8 @@ msgstr "Το κλειδί εισήχθη"
 
 #, fuzzy
 msgid ""
-"The key is in your keyring now. Trust it under Settings → OpenPGP, once you "
-"have checked its fingerprint with its owner."
+"The key is in your keyring now. Trust it under Settings → Encryption, once "
+"you have checked its fingerprint with its owner."
 msgstr ""
 "Το κλειδί βρίσκεται πλέον στην κλειδοθήκη σας. Αφού επαληθεύσετε το "
 "αποτύπωμά του με τον κάτοχό του, ορίστε το ως έμπιστο στις Ρυθμίσεις, στην "
@@ -4313,6 +4366,10 @@ msgstr ""
 msgid "Store Unencrypted"
 msgstr "Δεν έχει αποκρυπτογραφηθεί"
 
+#, fuzzy
+msgid "Edit Task"
+msgstr "Επεξεργασία ετικέτας"
+
 msgid "New Event"
 msgstr "Νέο συμβάν"
 
@@ -4480,6 +4537,17 @@ msgstr ""
 
 msgid "Repeats"
 msgstr "Επαναλαμβάνεται"
+
+#, fuzzy
+msgid "Mark as Not Completed"
+msgstr "Έχει επισημανθεί ως μη αξιόπιστο"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "Σήμανση ως αναγνωσμένο"
+
+msgid "Overdue"
+msgstr ""
 
 #, fuzzy
 msgid "Loading the calendar list"
@@ -4745,6 +4813,18 @@ msgstr "Διαγραφή του «{name}»;"
 msgid "The calendar and every event in it are deleted from this computer."
 msgstr ""
 
+msgid "{name} Cannot Be Deleted"
+msgstr ""
+
+msgid ""
+"Evolution Data Server will not allow this to be deleted. You can instead "
+"switch it off in Settings."
+msgstr ""
+
+#, fuzzy
+msgid "Open Settings"
+msgstr "Ρυθμίσεις"
+
 #, fuzzy
 msgid "Could not read the file: {e}"
 msgstr "Δεν ήταν δυνατή η δημιουργία φακέλου: {e}"
@@ -4971,6 +5051,32 @@ msgstr "Ανανέωση"
 msgid "Delete Calendar…"
 msgstr "Διαγραφή φακέλου…"
 
+#, fuzzy
+msgid "Overdue since {date}"
+msgstr "Από {date}"
+
+#, fuzzy
+msgid "Due {date}"
+msgstr "Ημερομηνία: {date}"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "Σήμερα"
+
+msgid "Due Tomorrow"
+msgstr ""
+
+msgid "Due in a Week"
+msgstr ""
+
+#, fuzzy
+msgid "No Due Date"
+msgstr "Ημερομηνία λήξης"
+
+#, fuzzy
+msgid "New Task Here"
+msgstr "Νέα εργασία"
+
 msgid "Go to today (T)"
 msgstr ""
 
@@ -5037,6 +5143,27 @@ msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] "πριν από {n} λεπτά"
 msgstr[1] "πριν από {n} λεπτά"
+
+#, fuzzy
+msgid "Tasks"
+msgstr "Νέα εργασία"
+
+#, fuzzy
+msgid "Show tasks in the calendar"
+msgstr "Ημερολόγιο"
+
+msgid "Each task with a due date, on its day beside the events."
+msgstr ""
+
+#, fuzzy
+msgid "Show completed tasks"
+msgstr "Εμφάνιση παρατιθέμενου κειμένου"
+
+msgid "Show overdue tasks on today"
+msgstr ""
+
+msgid "Disabled when tasks are not shown in the calendar"
+msgstr ""
 
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
@@ -5751,7 +5878,7 @@ msgstr "Επιλογή αρχείου CSV…"
 #, fuzzy
 msgid ""
 "There is no OpenPGP key of your own for {addr}. Generate one under Settings "
-"→ OpenPGP, or choose a key in the account’s settings."
+"→ Encryption, or choose a key in the account’s settings."
 msgstr ""
 "Δεν υπάρχει δικό σας κλειδί OpenPGP για τη διεύθυνση {addr}. Δημιουργήστε "
 "ένα στις Ρυθμίσεις, OpenPGP ή επιλέξτε κλειδί στις ρυθμίσεις του λογαριασμού."
@@ -5759,7 +5886,7 @@ msgstr ""
 #, fuzzy
 msgid ""
 "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch "
-"it under Settings → OpenPGP."
+"it under Settings → Encryption."
 msgstr ""
 "Δεν υπάρχει κλειδί OpenPGP για τη διεύθυνση {addr}. Ζητήστε το δημόσιο "
 "κλειδί ή ανακτήστε το στις Ρυθμίσεις, OpenPGP."
@@ -5771,12 +5898,15 @@ msgid ""
 "Nothing confirms that the keys for {addresses} belong to them. If one is "
 "someone else’s, that person can read this message and the recipient cannot. "
 "To check a key, compare its fingerprint with its owner and trust it under "
-"Settings → OpenPGP. Send Anyway does not ask about these keys again."
+"Settings → Encryption. Send Anyway does not ask about these keys again."
 msgstr ""
 
 #, fuzzy
 msgid "OpenPGP Key"
 msgstr "Κλειδιά OpenPGP"
+
+msgid "In Sequoia’s key store"
+msgstr ""
 
 msgid "Send later"
 msgstr "Αποστολή αργότερα"
@@ -7441,8 +7571,8 @@ msgstr "Το κλειδί ορίστηκε ως έμπιστο."
 
 #, fuzzy
 msgid ""
-"Generate a key of your own first (Settings → OpenPGP): trusting a key means "
-"signing it with yours."
+"Generate a key of your own first (Settings → Encryption): trusting a key "
+"means signing it with yours."
 msgstr ""
 "Δημιουργήστε πρώτα δικό σας κλειδί (Ρυθμίσεις, OpenPGP): η εμπιστοσύνη ενός "
 "κλειδιού σημαίνει ότι το υπογράφετε με το δικό σας."
@@ -7630,18 +7760,15 @@ msgstr "Το αρχείο είναι κενό."
 msgid "The fingerprints do not match. Do not trust this key."
 msgstr ""
 
+msgid "Primary key"
+msgstr ""
+
+msgid "Subkey"
+msgstr ""
+
 #, fuzzy
-msgid "Ask Again"
-msgstr "Δοκιμή ξανά"
-
-msgid "All keys"
-msgstr "Όλα τα κλειδιά"
-
-msgid "Not trusted"
-msgstr "Μη έμπιστο"
-
-msgid "Expired or revoked"
-msgstr "Έχει λήξει ή ανακληθεί"
+msgid "created {date}"
+msgstr "Ημερομηνία: {date}"
 
 msgid "expires {date}"
 msgstr "λήγει στις {date}"
@@ -7649,31 +7776,62 @@ msgstr "λήγει στις {date}"
 msgid "expired {date}"
 msgstr "έληξε στις {date}"
 
-msgid "signs and encrypts"
-msgstr "υπογράφει και κρυπτογραφεί"
+#, fuzzy
+msgid "Not valid"
+msgstr "Δεν είναι εγκατεστημένο"
 
-msgid "signs only: no encryption subkey"
-msgstr "μόνο υπογραφή: χωρίς δευτερεύον κλειδί κρυπτογράφησης"
+#, fuzzy
+msgid "secret key available"
+msgstr "Δεν υπάρχει διαθέσιμος φάκελος {v1}"
 
-msgid "in Sequoia’s key store"
+msgid "Fingerprint"
 msgstr ""
 
-msgid "{n} more address"
-msgid_plural "{n} more addresses"
-msgstr[0] "{n} ακόμη διεύθυνση"
-msgstr[1] "{n} ακόμη διευθύνσεις"
+msgid "Copy Fingerprint"
+msgstr ""
 
-msgid "Export public key…"
-msgstr "Εξαγωγή δημόσιου κλειδιού…"
+msgid "Version"
+msgstr ""
 
-msgid "Delete this key"
-msgstr "Διαγραφή αυτού του κλειδιού"
+msgid "Sequoia’s key store"
+msgstr ""
 
-msgid "Trust…"
-msgstr "Ορισμός ως έμπιστου…"
+msgid "Sequoia’s certificate store"
+msgstr ""
 
-msgid "Remove this key"
-msgstr "Αφαίρεση αυτού του κλειδιού"
+msgid "GnuPG"
+msgstr "GnuPG"
+
+msgid "Kept by"
+msgstr ""
+
+msgid "User IDs"
+msgstr ""
+
+msgid "Keys"
+msgstr ""
+
+#, fuzzy
+msgid "Key Details"
+msgstr "Λεπτομέρειες"
+
+#, fuzzy
+msgid "issued by {issuer}"
+msgstr "Υπογεγραμμένο από {signer}"
+
+#, fuzzy
+msgid "gpgsm {version} found."
+msgstr "Βρέθηκε το GnuPG {version}."
+
+msgid "gpgsm was not found. Install it to sign mail with S/MIME."
+msgstr ""
+
+#, fuzzy
+msgid "No certificate of your own"
+msgstr "Κουμπιά ειδοποιήσεων"
+
+msgid "Import one with gpgsm --import."
+msgstr ""
 
 msgid "2 years"
 msgstr "2 έτη"
@@ -7683,93 +7841,6 @@ msgstr "1 έτος"
 
 msgid "5 years"
 msgstr "5 έτη"
-
-msgid "GnuPG"
-msgstr "GnuPG"
-
-#, fuzzy
-msgid "Look up recipients’ keys"
-msgstr "Αναζήτηση παραληπτών σε αυτόν τον κατάλογο"
-
-msgid "Each recipient’s domain (WKD) learns that you write to them."
-msgstr ""
-
-msgid "Also ask a keyserver"
-msgstr ""
-
-msgid "keys.openpgp.org learns who you write to."
-msgstr ""
-
-#, fuzzy
-msgid "Finding keys"
-msgstr "Εύρεση στο μήνυμα"
-
-msgid "Keys found here are kept apart from your keyring."
-msgstr ""
-
-msgid "Your keys"
-msgstr "Τα κλειδιά σας"
-
-msgid ""
-"Your key signs what you send and opens what is encrypted to you. Share its "
-"public half with people who write to you."
-msgstr ""
-"Το κλειδί σας υπογράφει όσα στέλνετε και ανοίγει όσα είναι κρυπτογραφημένα "
-"για εσάς. Μοιραστείτε το δημόσιο μέρος του με όσους σας γράφουν."
-
-msgid "Import…"
-msgstr "Εισαγωγή…"
-
-msgid "Generate…"
-msgstr "Δημιουργία…"
-
-msgid "Search by name, address or key ID"
-msgstr "Αναζήτηση κατά όνομα, διεύθυνση ή αναγνωριστικό κλειδιού"
-
-msgid "Other people’s keys"
-msgstr "Κλειδιά άλλων ατόμων"
-
-msgid ""
-"Keys you encrypt to and check signatures with. Check a fingerprint with its "
-"owner before trusting it."
-msgstr ""
-"Κλειδιά για κρυπτογράφηση και επαλήθευση υπογραφών. Ελέγξτε το αποτύπωμα με "
-"τον κάτοχό τους πριν τα εμπιστευτείτε."
-
-msgid "Fetch by address…"
-msgstr "Ανάκτηση κατά διεύθυνση…"
-
-msgid "Unchecked keys you encrypt to"
-msgstr ""
-
-msgid "Send Anyway stopped the warning for these keys."
-msgstr ""
-
-msgid "No keys from other people yet."
-msgstr "Δεν υπάρχουν ακόμη κλειδιά άλλων ατόμων."
-
-msgid "GnuPG {version} found."
-msgstr "Βρέθηκε το GnuPG {version}."
-
-msgid ""
-"GnuPG was not found. Install the gnupg package to read encrypted mail and "
-"check signatures."
-msgstr ""
-"Δεν βρέθηκε το GnuPG. Εγκαταστήστε το πακέτο gnupg για ανάγνωση "
-"κρυπτογραφημένης αλληλογραφίας και έλεγχο υπογραφών."
-
-msgid "No key of your own yet. Generate one for your address."
-msgstr ""
-"Δεν έχετε ακόμη δικό σας κλειδί. Δημιουργήστε ένα για τη διεύθυνσή σας."
-
-msgid "Your key is ready."
-msgstr "Το κλειδί σας είναι έτοιμο."
-
-msgid "Could not generate the key: {e}"
-msgstr "Δεν ήταν δυνατή η δημιουργία του κλειδιού: {e}"
-
-msgid "No key found: {e}"
-msgstr "Δεν βρέθηκε κλειδί: {e}"
 
 msgid "Generate a Key"
 msgstr "Δημιουργία κλειδιού"
@@ -7801,6 +7872,127 @@ msgstr "Πληκτρολογήστε την ίδια φράση πρόσβαση
 
 msgid "Generating the key…"
 msgstr "Δημιουργία κλειδιού…"
+
+#, fuzzy
+msgid "Ask Again"
+msgstr "Δοκιμή ξανά"
+
+msgid "All keys"
+msgstr "Όλα τα κλειδιά"
+
+msgid "Not trusted"
+msgstr "Μη έμπιστο"
+
+msgid "Expired or revoked"
+msgstr "Έχει λήξει ή ανακληθεί"
+
+msgid "signs and encrypts"
+msgstr "υπογράφει και κρυπτογραφεί"
+
+msgid "signs only: no encryption subkey"
+msgstr "μόνο υπογραφή: χωρίς δευτερεύον κλειδί κρυπτογράφησης"
+
+msgid "in Sequoia’s key store"
+msgstr ""
+
+msgid "{n} more address"
+msgid_plural "{n} more addresses"
+msgstr[0] "{n} ακόμη διεύθυνση"
+msgstr[1] "{n} ακόμη διευθύνσεις"
+
+msgid "Export public key…"
+msgstr "Εξαγωγή δημόσιου κλειδιού…"
+
+msgid "Delete this key"
+msgstr "Διαγραφή αυτού του κλειδιού"
+
+msgid "Trust…"
+msgstr "Ορισμός ως έμπιστου…"
+
+msgid "Remove this key"
+msgstr "Αφαίρεση αυτού του κλειδιού"
+
+msgid ""
+"Each account chooses its key and whether it signs and encrypts by default."
+msgstr ""
+
+#, fuzzy
+msgid "Look up recipients’ keys"
+msgstr "Αναζήτηση παραληπτών σε αυτόν τον κατάλογο"
+
+msgid "Each recipient’s domain (WKD) learns that you write to them."
+msgstr ""
+
+msgid "Also ask a keyserver"
+msgstr ""
+
+msgid "keys.openpgp.org learns who you write to."
+msgstr ""
+
+#, fuzzy
+msgid "Finding keys"
+msgstr "Εύρεση στο μήνυμα"
+
+msgid "Keys found here are kept apart from your keyring."
+msgstr ""
+
+msgid "Your keys"
+msgstr "Τα κλειδιά σας"
+
+msgid "Import…"
+msgstr "Εισαγωγή…"
+
+msgid "Generate…"
+msgstr "Δημιουργία…"
+
+msgid "Search by name, address or key ID"
+msgstr "Αναζήτηση κατά όνομα, διεύθυνση ή αναγνωριστικό κλειδιού"
+
+msgid "Other people’s keys"
+msgstr "Κλειδιά άλλων ατόμων"
+
+msgid "Fetch by address…"
+msgstr "Ανάκτηση κατά διεύθυνση…"
+
+msgid "Unchecked keys you encrypt to"
+msgstr ""
+
+msgid "Send Anyway stopped the warning for these keys."
+msgstr ""
+
+msgid "S/MIME"
+msgstr ""
+
+msgid ""
+"Your certificates, kept by gpgsm. Each account turns on S/MIME signing in "
+"its settings."
+msgstr ""
+
+msgid "No keys from other people yet."
+msgstr "Δεν υπάρχουν ακόμη κλειδιά άλλων ατόμων."
+
+msgid "GnuPG {version} found."
+msgstr "Βρέθηκε το GnuPG {version}."
+
+msgid ""
+"GnuPG was not found. Install the gnupg package to read encrypted mail and "
+"check signatures."
+msgstr ""
+"Δεν βρέθηκε το GnuPG. Εγκαταστήστε το πακέτο gnupg για ανάγνωση "
+"κρυπτογραφημένης αλληλογραφίας και έλεγχο υπογραφών."
+
+msgid "No key of your own yet. Generate one for your address."
+msgstr ""
+"Δεν έχετε ακόμη δικό σας κλειδί. Δημιουργήστε ένα για τη διεύθυνσή σας."
+
+msgid "Your key is ready."
+msgstr "Το κλειδί σας είναι έτοιμο."
+
+msgid "Could not generate the key: {e}"
+msgstr "Δεν ήταν δυνατή η δημιουργία του κλειδιού: {e}"
+
+msgid "No key found: {e}"
+msgstr "Δεν βρέθηκε κλειδί: {e}"
 
 msgid "Import Key"
 msgstr "Εισαγωγή κλειδιού"
@@ -8845,6 +9037,13 @@ msgstr "Εμφάνιση στο μήνυμα"
 msgid "Refresh button position"
 msgstr "Θέση επεξεργαστή απάντησης"
 
+#, fuzzy
+msgid "Show folders on long press in rail"
+msgstr "Εμφάνιση λογοτύπων αποστολέων"
+
+msgid "Disabled when sidebar is expanded"
+msgstr ""
+
 msgid "Open at startup"
 msgstr "Άνοιγμα κατά την εκκίνηση"
 
@@ -8948,6 +9147,12 @@ msgid "The items below start folded up in the rail. Long-press to open one."
 msgstr ""
 "Τα παρακάτω στοιχεία ξεκινούν συμπτυγμένα στη λωρίδα. Πατήστε παρατεταμένα "
 "για να ανοίξετε ένα."
+
+msgid "Disabled when classic layout is enabled"
+msgstr ""
+
+msgid "Disabled when standard layout is enabled"
+msgstr ""
 
 #, fuzzy
 msgid ""
@@ -9173,6 +9378,89 @@ msgstr "Εισαγωγή συνδέσμου"
 
 msgid "Insert"
 msgstr "Εισαγωγή"
+
+#, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "Δεν ήταν δυνατή η προσθήκη της εργασίας: {e}"
+
+#. Never narrower than All Tasks: the panel is held wide enough for it
+#. and every button beside it, and a longer name shortens instead.
+#, fuzzy
+msgid "All Tasks"
+msgstr "Όλα τα κλειδιά"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "λήγει στις {date}"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "Λίστα εργασιών"
+
+#, fuzzy
+msgid "Task moved"
+msgstr "Λίστα εργασιών"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "Λίστα εργασιών"
+
+#, fuzzy
+msgid "Task Lists"
+msgstr "Λίστα εργασιών"
+
+#, fuzzy
+msgid "Show Only This List"
+msgstr "Εμφάνιση μόνο αυτού του τύπου"
+
+#, fuzzy
+msgid "Task Lists: {n} hidden"
+msgid_plural "Task Lists: {n} hidden"
+msgstr[0] "Ημερολόγιο"
+msgstr[1] "Ημερολόγιο"
+
+#, fuzzy
+msgid "This Week"
+msgstr "Αυτός ο φάκελος"
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "Προσθήκη ψευδωνύμου"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "Λίστα εργασιών"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"Η σύνδεση Google και Microsoft 365 γίνεται μέσω των Διαδικτυακών λογαριασμών "
+"GNOME. Προσθέστε εκεί τον λογαριασμό με ενεργές τις Επαφές και θα εμφανιστεί "
+"εδώ."
+
+msgid "Every Task List Hidden"
+msgstr ""
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "Νέα εργασία"
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "Διαγραφή του «{name}»;"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
 
 #, fuzzy
 msgid "Show or hide favorites"
@@ -9565,7 +9853,7 @@ msgstr "Δεν ήταν δυνατό το άνοιγμα του αρχείου"
 
 #, fuzzy
 msgid ""
-"no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
+"no OpenPGP key of your own for {addr}; generate one in Settings → Encryption"
 msgstr ""
 "δεν υπάρχει δικό σας κλειδί OpenPGP για τη διεύθυνση {addr}· δημιουργήστε "
 "ένα στις Ρυθμίσεις, OpenPGP"
@@ -10338,7 +10626,8 @@ msgid "Run every filter over the mail already in your inboxes"
 msgstr ""
 "Εφαρμογή κάθε κανόνα στην αλληλογραφία που βρίσκεται ήδη στα εισερχόμενά σας"
 
-msgid "Keys are managed under OpenPGP in the sidebar."
+#, fuzzy
+msgid "Keys are managed under Encryption in the sidebar."
 msgstr ""
 "Η διαχείριση των κλειδιών γίνεται στην ενότητα OpenPGP της πλευρικής στήλης."
 
@@ -10374,11 +10663,10 @@ msgstr "Ανάπτυξη συζητήσεων από προεπιλογή"
 msgid "Mail to people who ask for the same is encrypted."
 msgstr ""
 
-msgid "S/MIME"
+#, fuzzy
+msgid "Certificates are listed under Encryption in the sidebar."
 msgstr ""
-
-msgid "Certificates are managed with gpgsm."
-msgstr ""
+"Η διαχείριση των κλειδιών γίνεται στην ενότητα OpenPGP της πλευρικής στήλης."
 
 #, fuzzy
 msgid "The Send menu turns it off for one message."
@@ -10758,6 +11046,13 @@ msgstr ""
 "διαθέσιμος σε αυτό το σύστημα."
 
 #, fuzzy
+msgid "Kept on this computer"
+msgstr "Φάκελοι σε αυτόν τον υπολογιστή"
+
+msgid "Switched off, a calendar is gone from the calendar's list too."
+msgstr ""
+
+#, fuzzy
 msgid "Add Account"
 msgstr "Προσθήκη λογαριασμού"
 
@@ -10814,6 +11109,10 @@ msgstr "Το μήνυμα δεν έχει φορτωθεί ακόμη."
 
 #, fuzzy
 msgid "Show its calendars"
+msgstr "Ημερολόγιο"
+
+#, fuzzy
+msgid "Show its calendars and task lists"
 msgstr "Ημερολόγιο"
 
 #, fuzzy
@@ -11493,6 +11792,29 @@ msgstr "Τα ενοποιημένα εισερχόμενα σε φωτεινή �
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#, fuzzy
+#~ msgid ""
+#~ "Evolution Data Server keeps it. Its switch under On This Computer in "
+#~ "Settings leaves it out here instead."
+#~ msgstr ""
+#~ "Ο Evolution Data Server, ο οποίος διαχειρίζεται τους καταλόγους, δεν "
+#~ "είναι διαθέσιμος σε αυτό το σύστημα."
+
+#~ msgid ""
+#~ "Your key signs what you send and opens what is encrypted to you. Share "
+#~ "its public half with people who write to you."
+#~ msgstr ""
+#~ "Το κλειδί σας υπογράφει όσα στέλνετε και ανοίγει όσα είναι "
+#~ "κρυπτογραφημένα για εσάς. Μοιραστείτε το δημόσιο μέρος του με όσους σας "
+#~ "γράφουν."
+
+#~ msgid ""
+#~ "Keys you encrypt to and check signatures with. Check a fingerprint with "
+#~ "its owner before trusting it."
+#~ msgstr ""
+#~ "Κλειδιά για κρυπτογράφηση και επαλήθευση υπογραφών. Ελέγξτε το αποτύπωμα "
+#~ "με τον κάτοχό τους πριν τα εμπιστευτείτε."
 
 #, fuzzy
 #~ msgid "{account}: {count} message"

@@ -38,7 +38,8 @@ Three ideas carry over; one does not.
 - **Explicit grant:** the agent never supplies a path. The user's action
   ("share this document with my agent") builds a `Grant` from the path the
   app already holds. `Grant::new` refuses symlinks (including symlinked parent
-  directories) and non-files; every call re-validates it, so revoking,
+  directories) and non-files, apart from the two system links named under
+  "Sharing from Letters", which the app resolves first; every call re-validates it, so revoking,
   replacing the file with a link, or closing/switching the document fails
   closed (`selection_revoked`, `selection_invalid`, `document_not_open`).
 - **Live model, not the file:** content comes from `ContextSource`, implemented
@@ -64,6 +65,16 @@ offered for an untitled document. The share ends when it is turned off, when
 that tab or its window closes, when a document is loaded into the tab, and on
 Save As. The socket is
 `$XDG_RUNTIME_DIR/app/org.tunaos.letters/context-mcp/context.sock`.
+
+Two directories on the way to a document can be links that the system made and
+the user cannot avoid. Letters resolves these two before it builds the grant
+(`letters_core::context::grant_path`):
+
+- `$XDG_RUNTIME_DIR/doc`: in the Flatpak, a file chosen outside the folders the
+  app may read appears there, through the document portal.
+- `/home`: a link to `var/home` on Fedora Atomic and other bootc systems.
+
+A document reached through any other link is refused, also below these two.
 
 A client starts the relay as its stdio MCP server. Natively:
 

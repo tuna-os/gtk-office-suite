@@ -11,6 +11,7 @@ use gtk4::{self as gtk, gio, glib};
 use libadwaita as adw;
 use letters_core::context::{LettersContext, OpenDocument};
 use std::cell::{Cell, RefCell};
+use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
@@ -30,7 +31,8 @@ struct Host {
     tab_view: adw::TabView,
     toasts: adw::ToastOverlay,
     action: gio::SimpleAction,
-    socket: Option<PathBuf>,
+    /// `$XDG_RUNTIME_DIR`, which places the socket and the portal's files.
+    runtime_dir: Option<OsString>,
 }
 
 /// The one share there is.
@@ -48,14 +50,14 @@ thread_local! {
     static LAST_ID: Cell<u64> = const { Cell::new(0) };
 }
 
-fn socket() -> Option<PathBuf> {
-    letters_core::context::socket_path(std::env::var_os("XDG_RUNTIME_DIR"))
+fn runtime_dir() -> Option<OsString> {
+    std::env::var_os("XDG_RUNTIME_DIR")
 }
 
 /// `letters --mcp-relay`: the program an MCP client starts. It copies the
 /// client's stdio to the running app's socket, and needs no display.
 pub(crate) fn run_relay() -> ! {
-    let result = match socket() {
+    let result = match letters_core::context::socket_path(runtime_dir()) {
         Some(path) => suite_context_mcp::relay(&path, std::io::stdin(), std::io::stdout().lock()),
         None => Err(std::io::Error::other("no document is being shared: XDG_RUNTIME_DIR is not set")),
     };
@@ -83,7 +85,7 @@ pub(crate) fn install(
         let label = suite_common::i18n("Share with _Local Agent");
         menu.insert_section(1, None, &suite_common::menus::section(&[(&label, "win.share-with-agent")]));
     }
-    register(window.upcast_ref(), window, tab_view, toasts, socket());
+    register(window.upcast_ref(), window, tab_view, toasts, runtime_dir());
     app.connect_shutdown(|_| stop());
 }
 
@@ -92,11 +94,11 @@ fn register(
     actions: &impl IsA<gio::ActionMap>,
     tab_view: &adw::TabView,
     toasts: &adw::ToastOverlay,
-    socket: Option<PathBuf>,
+    runtime_dir: Option<OsString>,
 ) {
     let action = gio::SimpleAction::new_stateful(ACTION, None, &false.to_variant());
     actions.add_action(&action);
-    let host = Rc::new(Host { tab_view: tab_view.clone(), toasts: toasts.clone(), action, socket });
+    let host = Rc::new(Host { tab_view: tab_view.clone(), toasts: toasts.clone(), action, runtime_dir });
     HOSTS.with(|hosts| {
         let mut hosts = hosts.borrow_mut();
         hosts.retain(|h| h.strong_count() > 0);
@@ -145,13 +147,14 @@ fn file_of(page: &adw::TabPage) -> Option<PathBuf> {
 
 fn start(host: &Rc<Host>) {
     stop();
-    let (Some((page, path)), Some(socket)) = (host.selected_file(), host.socket.clone()) else { return };
+    let (Some((page, path)), Some(socket)) = (host.selected_file(), letters_core::context::socket_path(host.runtime_dir.clone())) else { return };
     let Some(live) = crate::page_container::buffer_of(&page.child()).and_then(|b| crate::live::of(&b)) else { return };
     let id = LAST_ID.with(|last| {
         last.set(last.get() + 1);
         last.get()
     });
-    let started = Grant::new(&path).map_err(refusal).and_then(|grant| {
+    let granted = letters_core::context::grant_path(&path, host.runtime_dir.clone());
+    let started = Grant::new(&granted).map_err(refusal).and_then(|grant| {
         let cfg = Config { enabled: true, ..Config::default() };
         Share::start(&socket, cfg, grant, move || {
             LettersContext(move || ask_main_thread(move || read(id), ANSWER_TIMEOUT).flatten())
@@ -253,4 +256,4 @@ fn ask_main_thread<T: Send + 'static>(ask: impl FnOnce() -> T + Send + 'static, 
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

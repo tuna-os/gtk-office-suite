@@ -940,7 +940,8 @@ class MandelbrotStackImages(MandelbrotGuiScripts):
             if name.startswith("compose") and name.endswith(".yml"):
                 with open(os.path.join(e2e, name), encoding="utf-8") as handle:
                     found += [(name, image) for image in re.findall(r"^\s*image:\s*(\S+)", handle.read(), re.M)]
-        self.assertEqual({name for name, _ in found}, {"compose.yml", "compose-federated.yml"})
+        self.assertEqual({name for name, _ in found},
+                         {"compose.yml", "compose-federated.yml", "compose-unifiedpush.yml"})
         return found
 
     def test_every_compose_image_names_a_version_and_its_digest(self):
@@ -949,7 +950,7 @@ class MandelbrotStackImages(MandelbrotGuiScripts):
                 self.assertRegex(image, self.PINNED)
 
     def test_renovate_reads_the_pins_it_is_to_update(self):
-        # The org preset's config:recommended ignores "**/tests/**", where both
+        # The org preset's config:recommended ignores "**/tests/**", where the
         # compose files are. An `ignorePaths` here replaces that list.
         with open(os.path.join(ROOT, "renovate.json"), encoding="utf-8") as handle:
             ignored = json.load(handle).get("ignorePaths")

@@ -4,7 +4,13 @@ Some imported tables fill their `graphicFrame` in Impress and others stop
 short of it. This records what the render lab's reference images show, which
 rules were tried, and why Decks' layout remains a heuristic.
 
-**Result.** No single rule tried fits every table. The tables that fill
+**Result (update).** Every table measured is explained by one rule: in
+LibreOffice 24.2.7.2 an imported table fills its frame exactly when a text
+box that grows to hold its text (`a:spAutoFit`) comes before it in the
+slide's shape tree. See The rule below. Decks lays tables out by it
+(`TableData::fills_frame`). The account that follows is how it was found.
+
+**Result (as first written).** No single rule tried fits every table. The tables that fill
 their frame are not scaled to it: their rows are as tall as their text at
 1.2 × the type size (C below). The tables that stop short have rows as tall
 as their text at the font's own pitch (A). What makes Impress use one or
@@ -134,28 +140,21 @@ is not filled.
 
 ## What Decks does
 
-Decks does not always leave the rest of the frame empty, as the issue says.
-`TableData::laid_out_rows` (`decks-core/src/engine/table.rs`) starts from A
-and then:
+`TableData::laid_out_rows` (`decks-core/src/engine/table.rs`) grows each row
+to its text (A), and then:
 
-- if every row grew by nearly the same amount (the full range is at most 5%
-  of the mean growth), it keeps their natural heights;
-- otherwise, if rows grew for their text and the frame is up to 1.2 times
-  (`FRAME_OVERSHOOT`) the rows' sum, it scales the rows to the frame, as B;
-- if non-uniformly grown rows overshoot a frame taller than the stated rows by up to the same
-  factor, it scales them down to it;
-- otherwise it leaves the rows alone.
+- if the table `fills_frame` (the slide reader sets it when a text box with
+  `a:spAutoFit` comes before the table), and the frame is up to 1.2 times
+  (`FRAME_OVERSHOOT`) the rows' sum, it scales the rows alike to the frame,
+  as B;
+- if rows that grew by noticeably different amounts overshoot a frame
+  taller than the stated rows by up to the same factor, it scales them down
+  to it (our text measuring a little taller than PowerPoint's);
+- otherwise it leaves the rows at their own heights.
 
-This is a heuristic, not a rule established by LibreOffice. The measured
-Vanguard annex tables and real-copy slide 5 have varied row heights; the
-synthetic sweeps have almost uniform growth and stop short in the CI images
-from LibreOffice 24.2. LibreOffice 26.2 fills those sweeps, so the result is
-version- or context-dependent. The measurements above are LibreOffice output,
-not proof that Decks matches those real documents. The unit tests use
-synthetic row requirements; render-lab must confirm the editor's output and
-baseline. By the numbers above, the non-uniform fit heuristic should make HRC
-4, 6 and 13 and Monthly 12 too tall (an inference from the rule; Decks' own
-images were not measured).
+Before `fills_frame`, Decks scaled rows to the frame whenever they grew by
+different amounts, which made HRC 4, 6 and 13 and Monthly 11 and 12 too
+tall: Monthly 12's table ran 36 px past LibreOffice's, to its frame.
 
 ## The sweep
 
@@ -515,3 +514,50 @@ the footer's id (7) or name is what is left to test.
 
 This is a measurement in LibreOffice 24.2.7.2 only. Decks' layout is unchanged
 and no rule is implemented.
+
+## The rule
+
+Slides 17 and 18 of `table-height-real-copy` were measured in the render
+lab's LibreOffice 24.2.7.2 references (`lo-version.log`: `LibreOffice
+24.2.7.2 420(Build:2)`, 1281 × 720 px), down the column at x = 100 px. The
+header row's bottom rule is at 230 px where the table fills and 225 px where
+it stops short; the controls match the runs above (1 and 7 at 230, 2, 8 and
+11 at 225).
+
+| Slide | Change | Header's bottom rule (px) | Frame |
+|---|---|---|---|
+| 17 | The footer unchanged, before the table | 230 | fills |
+| 18 | The footer at the other box's place, before the table | 230 | fills |
+
+So the footer fills too when it comes first: the order of the shape tree
+decides, not the shape.
+
+What the boxes before a table have in common is their fit. Both text boxes
+of the copy state `a:spAutoFit`; its title states `a:noAutofit`. Across the
+real decks, listing each shape before each measured table with the fit it
+states:
+
+| Table | Shapes before the table | Frame |
+|---|---|---|
+| Vanguard 4, 5 | title (spAutoFit) | fills |
+| Vanguard 7 | connector, title (spAutoFit) | fills |
+| Vanguard 8, upper | text box (spAutoFit), title (none stated), two text boxes (spAutoFit) | fills |
+| Reporting 9 | title (spAutoFit), text box (spAutoFit) | fills |
+| Reporting 5 | title (spAutoFit), connector | fills |
+| Monthly 15, 16 | title (noAutofit), text box (spAutoFit) | fills |
+| Backlog 2024-09-05, slide 5 | title (noAutofit), picture, three text boxes (spAutoFit) | fills |
+| Reporting 2 | title (normAutofit) | stops short |
+| Monthly 11, 12 | title (noAutofit) | stops short |
+| HRC 4, 6, 10, 11, 13, 14, 15, 16 | title (none stated; its layout's noAutofit) | stops short |
+| HRC 17 | title (none stated), text placeholder (normAutofit) | stops short |
+| Backlog 2024-09-05, slide 3 | title (noAutofit) | stops short |
+
+All 22 tables, and the 17 sweep tables (no other shapes), follow the rule.
+A title counts when it grows (Vanguard, Reporting 9 and 5), so the earlier
+"a title does not count" was its `noAutofit`. That a growing shape makes the
+difference fits the source reading above: a shape that resizes itself to
+its text during import is a plausible trigger for the later
+`NbcSetLogicRect` that lays the table out with `bFit` true. That path was
+not traced, and whether a growing shape inside a group counts was not
+measured.
+

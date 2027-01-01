@@ -136,3 +136,39 @@ fn rows_in_a_taller_frame_save_at_their_own_heights() {
     assert_eq!(rows.len(), 1);
     assert!((rows[0] - 100.0).abs() < 0.01, "{rows:?}");
 }
+
+/// A table after a text box that grows to hold its text (`a:spAutoFit`)
+/// fills its frame, as LibreOffice 24.2.7.2 lays it out; one before that
+/// box, or on a slide with none, does not. The order of the shape tree is
+/// read back from a save.
+#[test]
+fn a_growing_box_before_a_table_makes_it_fill_its_frame() {
+    use decks_core::engine::TextBody;
+    let box_of = |grows| SlideObject::TextBox {
+        text: "Risk Severity Matrix".into(),
+        x: 20.0,
+        y: 20.0,
+        w: 300.0,
+        h: 30.0,
+        rotation: 0.0,
+        runs: vec![Run::plain("Risk Severity Matrix")],
+        body: TextBody { grows, ..Default::default() },
+    };
+    let fills = |objects: Vec<SlideObject>| {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fill.pptx");
+        let mut d = deck();
+        d.slides[0].objects = objects;
+        write_pptx(path.to_str().unwrap(), &d).unwrap();
+        let back = read_pptx(path.to_str().unwrap()).unwrap();
+        back.slides[0].objects.iter().find_map(|o| match o {
+            SlideObject::Table { table, .. } => Some(table.fills_frame),
+            _ => None,
+        })
+    };
+    let table = deck().slides[0].objects[0].clone();
+    assert_eq!(fills(vec![box_of(true), table.clone()]), Some(true));
+    assert_eq!(fills(vec![table.clone(), box_of(true)]), Some(false));
+    assert_eq!(fills(vec![box_of(false), table.clone()]), Some(false));
+    assert_eq!(fills(vec![table]), Some(false));
+}

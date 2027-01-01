@@ -188,3 +188,10 @@ stop_app() {
 fatal_log_lines() { # log_file
     grep -nE "panicked|CRITICAL|ERROR.*fractal::" "$1" || true
 }
+
+# The same in a log that the app shares with other processes, such as the
+# session bus's output for an app that the bus starts. Only what the app wrote
+# counts: the portals and other services log critical messages of their own.
+fatal_app_lines() { # log_file
+    grep -anE "panicked|ERROR.*fractal::|\(fractal:[0-9]+\).*CRITICAL" "$1" || true
+}

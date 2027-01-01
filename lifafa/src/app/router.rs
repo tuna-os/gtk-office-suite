@@ -84,12 +84,12 @@ impl AppModel {
             msg @ (AppMsg::ShowCalendar
             | AppMsg::ImportCalendarFile(..)
             | AppMsg::NewEventWith(..)
-            | AppMsg::Calendar(..)
-            | AppMsg::ToggleDayPanel
-            | AppMsg::DayPanelFloat(..)
-            | AppMsg::DayPanelDismissed) => {
-                self.on_calendar(msg, sender)
-            }
+            | AppMsg::Calendar(..)) => self.on_calendar(msg, sender),
+            msg @ (AppMsg::ToggleDayPanel
+            | AppMsg::ToggleTaskPanel
+            | AppMsg::SidePanelFloat(..)
+            | AppMsg::SidePanelDismissed
+            | AppMsg::Tasks(..)) => self.on_side_panel(msg),
             msg @ (AppMsg::ShowAttachments
             | AppMsg::GalleryFetch { .. }
             | AppMsg::AttachmentsScanned { .. }
@@ -343,6 +343,7 @@ impl AppModel {
             | AppMsg::DraftSaved { .. }) => self.on_drafts(msg, sender),
             msg @ (AppMsg::ShowSettingsPage(..)
             | AppMsg::AddCalendarAccount
+            | AppMsg::ShowLocalCalendars
             | AppMsg::OpenSettings
             | AppMsg::SettingsPageShown(..)
             | AppMsg::OpenPreferences
@@ -495,6 +496,7 @@ impl AppModel {
             | PrefOutput::SetComposeButton(..)
             | PrefOutput::SetRailDots(..)
             | PrefOutput::SetRefreshBottom(..)
+            | PrefOutput::SetRailHoldLists(..)
             | PrefOutput::SetRailFold(..)
             | PrefOutput::SetShowUnified(..)
             | PrefOutput::SetUnifiedEnabled(..)

@@ -26,6 +26,8 @@ Steps:
   answer-warning  press Cancel or "Open Anyway" in the warning before a file
               is opened
   absent      fail if something with the given name is showing
+  open-notifications  open Account Settings on its Notifications page
+  push        turn UnifiedPush on or off on that page
   choose-app  choose an app in the portal's app chooser, if it is showing
               (exit status 3 if it is not)
 """
@@ -623,6 +625,68 @@ def step_choose_app(driver, args):
     return 3
 
 
+def step_open_notifications(driver, args):
+    for name, roles in (
+        ("Switch Accounts", BUTTON),
+        ("Account Settings", BUTTON),
+        ("Notifications", (*BUTTON, "page tab", "radio button")),
+    ):
+        is_wanted = named(name, roles=roles)
+        node = driver.wait_for(
+            name,
+            lambda node: is_wanted(node) and bool(action_names(node)),
+            args.timeout,
+        )
+        driver.press(node, name)
+
+
+def check_distributor(driver, name, timeout):
+    """Fail unless the Distributor row shows `name`.
+
+    The page chooses the only distributor itself. Another could not be chosen
+    from here: AdwComboRow has no AT-SPI action that opens its list.
+    """
+    shows = name_contains(name)
+    if not becomes(lambda: bool(driver.find_all(shows)), timeout):
+        driver.dump("missing-distributor")
+        raise SystemExit(f"the Distributor row does not show {name!r}")
+
+
+def step_push(driver, args):
+    on = args.state == "on"
+    # Off: the distributor and the gateway are locked while push is on.
+    if on:
+        check_distributor(driver, args.distributor, args.timeout)
+        entry = wait_editable(driver, ("Push Gateway URL",), args.timeout)
+        driver.fill(entry, args.gateway, "push gateway")
+
+    title = "Enable Push Notifications"
+    row = driver.wait_for("push-row", named(title), args.timeout)
+
+    # The row has no action of its own: the switch in it does.
+    def switch():
+        return next(
+            (
+                node
+                for node, _ in walk(row)
+                if "toggle" in action_names(node) and is_sensitive(node)
+            ),
+            None,
+        )
+
+    if not becomes(lambda: switch() is not None, args.timeout):
+        driver.dump("push-switch-insensitive")
+        raise SystemExit(f"the {title!r} switch stays insensitive")
+    node = switch()
+    if is_checked(node) == on:
+        driver.dump("push-switch-state")
+        raise SystemExit(f"push is already {args.state}")
+    driver.press(node, title)
+    if not becomes(lambda: is_checked(node) == on, args.timeout):
+        driver.dump("push-switch-unchanged")
+        raise SystemExit(f"push did not turn {args.state}")
+
+
 def select_row(driver, node):
     """Select the list row that holds `node`; False if no row does.
 
@@ -681,6 +745,11 @@ def main():
     answer_warning.add_argument("answer", choices=("cancel", "open"))
     absent = sub.add_parser("absent")
     absent.add_argument("name")
+    sub.add_parser("open-notifications")
+    push = sub.add_parser("push")
+    push.add_argument("state", choices=("on", "off"))
+    push.add_argument("--distributor", default="")
+    push.add_argument("--gateway", default="")
     choose_app = sub.add_parser("choose-app")
     choose_app.add_argument("name")
     sub.add_parser("dump")
@@ -713,6 +782,10 @@ def main():
         step_answer_warning(driver, args)
     elif args.step == "absent":
         step_absent(driver, args)
+    elif args.step == "open-notifications":
+        step_open_notifications(driver, args)
+    elif args.step == "push":
+        step_push(driver, args)
     elif args.step == "choose-app":
         return step_choose_app(driver, args)
     elif args.step == "dump":

@@ -35,9 +35,9 @@ pub(super) fn build_stack(grid: &Grid) -> gtk4::Stack {
     stack.set_transition_duration(200);
     let empty_page = suite_common::make_empty_state(
         "Tables",
-        "Create a new spreadsheet or open an existing one",
+        "Create a spreadsheet or open an existing one",
         "x-office-spreadsheet-symbolic",
-        "Open File\u{2026}",
+        &suite_common::i18n("_New Spreadsheet"),
     );
     stack.add_titled(&empty_page, Some("empty"), "Empty");
     stack.add_titled(&scroll_grid, Some("editor"), "Editor");

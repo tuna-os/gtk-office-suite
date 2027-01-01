@@ -2,27 +2,29 @@ use super::*;
 use crate::doc_tab::{make_doc_widget, tab_data_set, TabData};
 use suite_common::gtk_test::run as gtk_test;
 
-struct Fixture {
-    dir: tempfile::TempDir,
-    tabs: adw::TabView,
-    actions: gio::SimpleActionGroup,
+pub(crate) struct Fixture {
+    pub(crate) dir: tempfile::TempDir,
+    pub(crate) tabs: adw::TabView,
+    pub(crate) actions: gio::SimpleActionGroup,
     window: gtk::Window,
-    socket: PathBuf,
+    runtime: PathBuf,
+    pub(crate) socket: PathBuf,
     toasts: adw::ToastOverlay,
 }
 
 impl Fixture {
-    fn new() -> Fixture {
+    pub(crate) fn new() -> Fixture {
         let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("context-mcp/context.sock");
+        let runtime = dir.path().canonicalize().unwrap().join("run");
+        let socket = letters_core::context::socket_path(Some(runtime.clone().into())).unwrap();
         let (tabs, actions, window) = (adw::TabView::new(), gio::SimpleActionGroup::new(), gtk::Window::new());
         let toasts = adw::ToastOverlay::new();
-        register(window.upcast_ref(), &actions, &tabs, &toasts, Some(socket.clone()));
-        Fixture { dir, tabs, actions, window, socket, toasts }
+        register(window.upcast_ref(), &actions, &tabs, &toasts, Some(runtime.clone().into()));
+        Fixture { dir, tabs, actions, window, runtime, socket, toasts }
     }
 
     /// A tab holding `text`, backed by a file named `name` unless untitled.
-    fn tab(&self, text: &str, name: Option<&str>) -> (adw::TabPage, gtk::TextBuffer) {
+    pub(crate) fn tab(&self, text: &str, name: Option<&str>) -> (adw::TabPage, gtk::TextBuffer) {
         let (container, buf) = make_doc_widget(None);
         crate::bridge::load_document(&letters_core::Document::from_plain_text(text), &buf);
         let data = TabData::new();
@@ -61,11 +63,11 @@ impl Fixture {
         assert_eq!(self.messages(), [format!("Could not share with a local agent: {why}")]);
     }
 
-    fn share(&self, on: bool) {
+    pub(crate) fn share(&self, on: bool) {
         self.actions.change_action_state(ACTION, &on.to_variant());
     }
 
-    fn sharing(&self) -> bool {
+    pub(crate) fn sharing(&self) -> bool {
         self.actions.action_state(ACTION).and_then(|s| s.get::<bool>()).unwrap()
     }
 
@@ -208,14 +210,107 @@ fn a_socket_that_cannot_be_set_up_is_refused_in_words() {
     gtk_test(|| {
         let f = Fixture::new();
         f.tab("one", Some("a.odt"));
-        std::fs::create_dir(f.socket.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(f.socket.parent().unwrap()).unwrap();
         let other = std::os::unix::net::UnixListener::bind(&f.socket).unwrap();
         f.assert_refused("another document is already being shared");
         drop(other);
 
         let f = Fixture::new();
         f.tab("two", Some("b.odt"));
-        std::fs::write(f.socket.parent().unwrap(), b"in the way").unwrap();
+        let dir = f.socket.parent().unwrap();
+        std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        std::fs::write(dir, b"in the way").unwrap();
         f.assert_refused("the connection for the agent could not be set up");
+    });
+}
+
+/// Flatpak makes `$XDG_RUNTIME_DIR/doc`, where a file chosen outside the
+/// sandbox's own folders appears, a link to another directory.
+#[test]
+fn a_document_portal_file_can_be_shared() {
+    gtk_test(|| {
+        let f = Fixture::new();
+        let (page, _) = f.tab("from the chooser", Some("a.odt"));
+        let dir = f.dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(dir.join("flatpak-doc/id")).unwrap();
+        std::fs::write(dir.join("flatpak-doc/id/a.odt"), b"on disk").unwrap();
+        std::fs::create_dir_all(&f.runtime).unwrap();
+        std::os::unix::fs::symlink("../flatpak-doc", f.runtime.join("doc")).unwrap();
+        let data = tab_data_get(&page.child()).unwrap();
+        data.0.borrow_mut().file = Some(f.runtime.join("doc/id/a.odt"));
+        f.share(true);
+        assert!(f.sharing(), "{:?}", f.messages());
+        assert_eq!(f.call()["text"], "from the chooser");
+        f.share(false);
+
+        // A link below that one is still a link.
+        std::os::unix::fs::symlink("id", dir.join("flatpak-doc/other")).unwrap();
+        data.0.borrow_mut().file = Some(f.runtime.join("doc/other/a.odt"));
+        f.assert_refused("the file is reached through a symbolic link");
+        assert!(!f.socket.exists());
+    });
+}
+
+#[test]
+fn the_item_follows_the_current_tab() {
+    gtk_test(|| {
+        let f = Fixture::new();
+        let (saved, _) = f.tab("one", Some("a.odt"));
+        f.tab("draft", None);
+        assert!(!f.actions.is_action_enabled(ACTION));
+        f.tabs.set_selected_page(&saved);
+        assert!(f.actions.is_action_enabled(ACTION));
+    });
+}
+
+#[test]
+fn sharing_from_another_window_ends_the_first_share() {
+    gtk_test(|| {
+        let first = Fixture::new();
+        let second = Fixture::new();
+        first.tab("one", Some("a.odt"));
+        second.tab("two", Some("b.odt"));
+        first.share(true);
+        second.share(true);
+        assert!(!first.sharing());
+        assert!(!first.socket.exists());
+        assert_eq!(second.call()["text"], "two");
+        second.share(false);
+    });
+}
+
+#[test]
+fn a_call_the_main_loop_never_answers_times_out() {
+    gtk_test(|| {
+        // This thread owns the main loop and does not run it.
+        let asked = std::thread::spawn(|| ask_main_thread(|| 1, Duration::from_millis(20)));
+        assert_eq!(asked.join().unwrap(), None);
+        while glib::MainContext::default().iteration(false) {}
+    });
+}
+
+#[test]
+fn install_adds_the_menu_item_and_quitting_ends_the_share() {
+    gtk_test(|| {
+        let app = adw::Application::builder().flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().canonicalize().unwrap().join("a.odt");
+        std::fs::write(&file, b"on disk").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let found = seen.clone();
+        app.connect_activate(move |app| {
+            let chrome = suite_common::SuiteWindow::new(app, "Letters", Vec::new(), Vec::new());
+            let (window, tabs, toasts) = (chrome.window, adw::TabView::new(), adw::ToastOverlay::new());
+            install(app, &window, &tabs, &toasts, &chrome.header_bar);
+            let menu = suite_common::menus::primary_menu(chrome.header_bar.upcast_ref()).unwrap();
+            let section = menu.item_link(1, "section").unwrap();
+            let action = section.item_attribute_value(0, "action", None).and_then(|v| v.get::<String>());
+            found.borrow_mut().push(action);
+            found.borrow_mut().push(window.lookup_action(ACTION).map(|a| a.name().to_string()));
+            window.destroy();
+            app.quit();
+        });
+        app.run_with_args::<&str>(&[]);
+        assert_eq!(*seen.borrow(), [Some("win.share-with-agent".to_string()), Some(ACTION.to_string())]);
     });
 }

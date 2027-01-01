@@ -1,5 +1,148 @@
 # Changelog
 
+## Unreleased
+
+- **New: tasks in the calendar** (#783, requested by davidgmccall).
+  **Settings → Calendars → Tasks → Show tasks in the calendar**, off by
+  default, puts each task with a due date in the Day, Week, Month and List
+  views and the day panel, beside the events: in the all-day row and the
+  month's cells on the day it is due, and on the hour grid where it is due at
+  a time. A task has a round check in its list's color where an event has
+  its stripe or dot. The check completes it, with Undo; a click shows its
+  list, due date and note, with Delete, Mark as Completed and Edit; a double
+  click or Edit opens the task dialog; dragging it moves the due date, or the
+  due time on the hour grid, its start along with it. Its right-click menu
+  sets the due date, completes and deletes it, and the menu on an empty day
+  has **New Task Here**. An open task whose day has gone by shows on today
+  with a red check (**Show overdue tasks on today**, on by default); off, it
+  stays on its own day. **Show completed tasks**, off by default, keeps
+  completed ones, faded and struck through. Lists hidden in the task panel
+  are hidden here too, and a search finds tasks as well. The task panel
+  reads and writes the tasks for both, so a change in either shows in the
+  other at once. Stored as `calendar_tasks`, `calendar_done_tasks` and
+  `overdue_today` in `calendar.toml`.
+
+- **Greyed-out sidebar settings say why.** In Settings → Sidebar, a setting
+  the layout in use has no use for shows "Disabled when classic layout is
+  enabled" or "Disabled when standard layout is enabled" under the pointer:
+  Refresh button position and Show folders on long press in rail in the
+  classic layout, Fold accounts with one click and the Icon rail group in
+  the standard one.
+
+- **New: folders under the collapsed account rail's circles.** **Settings →
+  Sidebar → Show folders on long press in rail**, off by default,
+  brings back what a long press did in the collapsed classic sidebar: held, an account's
+  circle lists its folders under it, the account's own folders behind a
+  Folders row, and the Inboxes button lists each inbox. Another long press
+  folds the list. On a touch screen a hold opens the list in place of the
+  account's menu. Only in the collapsed strip. Stored as `rail_hold_lists`
+  in `privacy.toml`.
+
+- **New: the calendars on this computer can be left out** (#800, requested
+  by andreamoro). Settings → Accounts → Calendars lists **On This
+  Computer** first, with the Personal calendar and task list that
+  Evolution Data Server makes and that cannot be deleted. Switched off, its
+  calendars and task lists are gone from the calendar's list, the views,
+  the task panel and New Events → Calendar, and new events go to another
+  calendar. Its page has a switch for each. Stored as `left_out` in
+  `calendar.toml`. **Delete Calendar…** on the Personal calendar, which
+  failed without a word, now says it cannot be deleted and opens that page.
+
+- **New: the task panel** (#783, requested by davidgmccall). The task lists
+  of Google Tasks, Microsoft To Do, CalDAV servers and this computer, which
+  Evolution Data Server keeps in step with their servers, down the right of
+  the window in the day panel's place, beside the mail, Contacts or the
+  calendar. A tasks button in the reader's toolbar and the calendar's
+  header, Main Menu → Layout → Task Panel and Ctrl+Shift+O show it. Tasks
+  are grouped by when they are due, subtasks under their task, completed
+  ones folded at the end. A line typed at the top adds a task, a day in it
+  setting the due date; the circle completes one, with Undo; a click opens
+  it to change its title, list, due date or note. A repeating task moves on
+  to its next due day when completed, except on Microsoft 365 and Exchange,
+  which do that themselves. Stored as `task_panel` and `task_list` in
+  `calendar.toml`.
+
+- **New: task lists can be hidden** (#783, requested by davidgmccall). A
+  Task Lists button in the task panel's header shows and hides each list,
+  or every list of an account at once, with Show All and Show Only This
+  List. Hidden lists are left out of All Tasks, the list picker and the
+  task dialog. An account's switch in Settings → Calendar hides its task
+  lists along with its calendars, and the account's page lists a switch
+  for each. Stored as `hidden_tasks` in `calendar.toml`. The task panel is
+  no narrower than its header with every button showing.
+
+- **Fix: the day and task panels cut off the window's controls** (#783). In
+  a window too narrow for the panel beside the panes, the panel stayed
+  docked and pushed the window's controls and its own buttons past the
+  right edge, instead of floating over the panes. Dragging the panel wider
+  did the same. The panel now floats as soon as it does not fit, and its
+  edge stops where the window has no more room.
+
+- **Fix: a read-only ~/.gnupg failed as a missing key** (#792, reported by
+  BlauerHunger). FlatPark repackages Hylki's .deb as a Flatpak of its own
+  that mounts `~/.gnupg` read-only, and an override can do the same. With
+  no gpg-agent on the host, the sandbox's gpg cannot start one there, so
+  decryption failed with "not in your keyring" and your own keys were
+  listed among other people's. Hylki now says so in the message's OpenPGP
+  details, under Settings → Encryption and in a signing or encryption
+  error, names FlatPark when the build is theirs, and gives the
+  `flatpak override --user --filesystem=~/.gnupg` command that lifts it,
+  with a Copy button.
+
+- **New: keys `sq` authenticates are trusted** (#759). A key in Sequoia's
+  certificate store that you linked with `sq pki link add`, or that a key
+  you linked as an authority vouches for, is trusted in Hylki for the
+  addresses `sq` authenticates, without a second check under Settings →
+  Encryption. The certifications are read with Sequoia's web of trust
+  (`sequoia-wot`), as `sq pki authenticate` reads them, so a retracted
+  link stops counting. A check made with Trust… in Hylki still stands by
+  itself.
+
+- **New: key details** (#759, requested by andrzejczerniak). Clicking a key
+  under Settings → Encryption, one of your own or someone else's, shows
+  what `sq inspect --cert` prints: the fingerprint with a copy button, the
+  OpenPGP version, the trust and whether GnuPG or Sequoia keeps it, each
+  user ID with its trust, and the primary key and every subkey with its
+  algorithm, usage, dates, fingerprint and, for your own, whether its
+  secret half is at hand. gpg's keys are read from `--with-colons
+  --with-subkey-fingerprint`, Sequoia's from the certificate.
+
+- **New: the composer's key list says which key is which** (#759). With
+  more than one key for the From address, the list under Sign and Encrypt
+  shows each key's first user ID with its whole fingerprint under it, and
+  on hover its OpenPGP version, algorithms, whether Sequoia's key store
+  keeps it, and its other user IDs. Menu entries can carry a second line
+  for this (`MenuEntry::subtitle_markup`), shown as the subtitle on the
+  phone's sheet.
+
+- **New: Settings → Encryption** (#759). The OpenPGP page is now
+  Encryption. It lists every account first, each opening its editor at its
+  OpenPGP and S/MIME groups, and ends with an S/MIME group that says whether
+  gpgsm was found and lists the certificates it has a private key for
+  (`gpgsm --with-colons --list-secret-keys`): name and address, issuer,
+  fingerprint and expiry. The messages that pointed to Settings → OpenPGP
+  point here.
+
+- **New: Coming Up on its own** (#791, requested by CDrummond). With
+  Settings → Calendars → Show the day's hours off, the day panel is named
+  Coming Up, lists from now on without the day buttons or a second Coming
+  Up heading, and each day in the list has its own Open in Calendar button
+  that opens the calendar on that day. The header's button stays only
+  while the list is empty.
+
+- **Fix: task dates moved by the panel's time zone** (PR #796 by inryoku).
+  Moving a task's due date earlier could leave it starting after it was
+  due when the start was in another time zone, and across a change to or
+  from summer time the deadline could land on the day before or after the
+  one picked. Completing an overdue repeating task stored in UTC could
+  skip today's occurrence when the panel was ahead of UTC. The due date now
+  stays on the day picked in the panel, the start is moved to the latest
+  day that keeps its own time and zone, and the next occurrence is found
+  from the panel's midnight.
+
+- **Translations:** Japanese (PRs #794 and #798 by inryoku), 2974 of 2987
+  strings translated.
+
 ## 2.1.3 — 2026-12-13
 
 A patch release with one fix: Outlook and Microsoft 365 accounts after a

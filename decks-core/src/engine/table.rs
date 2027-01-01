@@ -103,6 +103,11 @@ pub struct TableData {
     /// `a:tblPr firstCol`: the first column is drawn as the header is.
     #[serde(default)]
     pub first_col: bool,
+    /// Impress fits the rows to the table's frame: a text box that grows
+    /// to hold its text (`a:spAutoFit`) comes before the table on its
+    /// slide. See `laid_out_rows`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fills_frame: bool,
     /// The accent colour the table style is built from (the theme's
     /// accent 1 for the default style).
     pub accent: Option<Color>,
@@ -358,18 +363,19 @@ impl TableData {
     /// fit what wraps. They are not first stretched to the frame:
     /// PowerPoint stores the frame at the size its rows grew to, so
     /// stretching the stated heights to it and then growing them again
-    /// for their text doubled a header row (#1409). Nor are rows that need
-    /// less than the frame stretched to it when none grew: Impress sizes
-    /// an imported table by its rows and ignores the frame's height
-    /// (LibreOffice's tdf#90403), so the status report's guideline tables,
-    /// whose frames stand 20 pt taller than their rows, keep their stated
-    /// rows. When rows grew by noticeably different amounts and the frame is
-    /// close to their natural height, the rows are scaled alike to the frame.
-    /// A table made taller here has its rows scaled with it (`scale_rows`).
+    /// for their text doubled a header row (#1409).
     ///
-    /// The scaling is an approximation, and makes some tables too tall:
-    /// `docs/DECKS-TABLE-ROW-HEIGHTS.md` has the measured rows and the
-    /// rules that were tried (#3085).
+    /// Impress sizes an imported table by its rows and ignores the frame's
+    /// height (LibreOffice's tdf#90403), unless the table `fills_frame`:
+    /// a text box before it on the slide grows to hold its text, and the
+    /// rows are then scaled alike to the frame. That split every table
+    /// measured in LibreOffice 24.2.7.2, 9 that fill and 13 that stop
+    /// short (`docs/DECKS-TABLE-ROW-HEIGHTS.md`, #3085): the status
+    /// report's guideline tables have only their title before them and
+    /// stop short, 20 pt above their frames. A frame more than
+    /// `FRAME_OVERSHOOT` past the rows is out of date and is not filled.
+    /// A table made taller here has its rows scaled with it
+    /// (`scale_rows`).
     pub fn laid_out_rows(&self, w: f64, h: f64, mut needed: impl FnMut(usize, usize, f64) -> Option<f64>) -> Vec<f64> {
         let (cols, _) = self.fitted(w, h);
         let stated = self.stated_rows(w, h);
@@ -391,19 +397,14 @@ impl TableData {
         }
         let natural: f64 = rows.iter().sum();
         let growth: Vec<f64> = rows.iter().zip(&stated).map(|(r, s)| r - s).collect();
-        let grew = growth.iter().any(|g| *g > 1e-6);
-        let all_grew = growth.iter().all(|g| *g > 1e-6);
-        let uniform_growth = if all_grew && growth.len() > 1 {
+        let uniform_growth = growth.len() > 1 && growth.iter().all(|g| *g > 1e-6) && {
             let min = growth.iter().copied().fold(f64::INFINITY, f64::min);
             let max = growth.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             max - min <= growth.iter().sum::<f64>() / growth.len() as f64 * UNIFORM_GROWTH_SPREAD
-        } else {
-            false
         };
-        if grew && !uniform_growth && natural < h && h <= natural * FRAME_OVERSHOOT {
-            // PowerPoint stored some frames at the height their rows grew
-            // to, and Impress fits the rows to them (the PMC Vanguard deck's
-            // annex tables). A frame far past the rows is out of date.
+        if self.fills_frame && natural < h && h <= natural * FRAME_OVERSHOOT {
+            // The PMC Vanguard deck's annex tables, whose frames PowerPoint
+            // stored at the height their rows grew to.
             let k = h / natural;
             for row_h in &mut rows {
                 *row_h *= k;
@@ -463,6 +464,7 @@ mod tests {
             first_row,
             band_row,
             first_col: false,
+            fills_frame: false,
             accent: Some(Color(0x4F, 0x81, 0xBD)),
             cell_margins: None,
             style_id: None,
@@ -552,9 +554,13 @@ mod tests {
         let rows = t.laid_out_rows(100.0, 40.0, |r, _, _| (r == 0).then_some(26.0));
         assert_eq!(rows, vec![26.0, 20.0]);
         t.row_heights = vec![10.0, 10.0];
-        // A frame a little taller than rows that grew (40 in 44) fits
-        // them, each scaled alike; one far taller (40 in 60) is out of
+        // A frame a little taller than rows that grew (40 in 44) leaves
+        // the rest empty, unless the table fills its frame: then the rows
+        // are each scaled alike to it. One far taller (40 in 60) is out of
         // date and leaves the rest empty, as rows that fit as stated do.
+        let rows = t.laid_out_rows(100.0, 44.0, |r, _, _| (r == 0).then_some(30.0));
+        assert_eq!(rows, vec![30.0, 10.0]);
+        t.fills_frame = true;
         let rows = t.laid_out_rows(100.0, 44.0, |r, _, _| (r == 0).then_some(30.0));
         assert!((rows[0] - 33.0).abs() < 1e-9 && (rows[1] - 11.0).abs() < 1e-9, "{rows:?}");
         let rows = t.laid_out_rows(100.0, 60.0, |r, _, _| (r == 0).then_some(30.0));
@@ -579,9 +585,12 @@ mod tests {
         }
     }
 
+    /// `decks/table-height-real-copy` slide 5: a growing text box comes
+    /// before the table, which fills its frame in LibreOffice 24.2.7.2.
     #[test]
     fn unevenly_grown_real_copy_rows_fit_a_nearby_frame() {
         let mut t = table(false, false);
+        t.fills_frame = true;
         t.col_widths = vec![1.0];
         t.row_heights = vec![20.0; 6];
         t.rows = vec![vec![TableCell::default()]; 6];
@@ -594,9 +603,12 @@ mod tests {
         assert!((rows.iter().sum::<f64>() - 208.8).abs() < 1e-9, "{rows:?}");
     }
 
+    /// The PMC Vanguard deck's annex tables follow growing titles, and
+    /// fill their frames.
     #[test]
     fn unevenly_grown_rows_fit_a_vanguard_sized_frame() {
         let mut t = table(false, false);
+        t.fills_frame = true;
         t.col_widths = vec![1.0];
         t.row_heights = vec![20.0; 4];
         t.rows = vec![vec![TableCell::default()]; 4];
@@ -608,6 +620,20 @@ mod tests {
         for (row, need) in rows.iter().zip(needs) {
             assert!((row - need * scale).abs() < 1e-9, "{rows:?}");
         }
+    }
+
+    /// The status report's guideline tables (Monthly 11 and 12) have only
+    /// a title that does not grow before them: LibreOffice 24.2.7.2 draws
+    /// their rows at their own heights, 20 pt and more above the frame.
+    #[test]
+    fn a_table_after_no_growing_box_stops_short_of_its_frame() {
+        let mut t = table(false, false);
+        t.col_widths = vec![1.0];
+        t.row_heights = vec![105.0, 322.0];
+        t.rows = vec![vec![TableCell::default()]; 2];
+        let needs = [105.0, 345.0];
+        let rows = t.laid_out_rows(1.0, 476.9, |r, _, _| Some(needs[r]));
+        assert_eq!(rows, needs.to_vec());
     }
 
     #[test]

@@ -305,6 +305,10 @@ msgstr "Панель чтения"
 msgid "Day Panel"
 msgstr ""
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "Список задач"
+
 msgid "Focus Mode"
 msgstr "Режим фокусировки"
 
@@ -2238,18 +2242,21 @@ msgstr "Вы отписались от «{name}»."
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr "Страница отписки этого списка рассылки открыта в вашем браузере."
 
-msgid "Hylki {new} is available. You have {old}."
+msgid "Hylki {version} Is Available"
 msgstr ""
+
+msgid "You have {old}."
+msgstr ""
+
+#, fuzzy
+msgid "Update Available"
+msgstr "Предварительный просмотр недоступен"
 
 msgid "A newer version of Hylki is available."
 msgstr ""
 
 msgid "Install it with Software, or in a terminal:"
 msgstr ""
-
-#, fuzzy
-msgid "Update Available"
-msgstr "Предварительный просмотр недоступен"
 
 msgid "Skip This Version"
 msgstr ""
@@ -2262,14 +2269,27 @@ msgid "Update"
 msgstr "Обновить"
 
 #, fuzzy
+msgid "Updating to {version}"
+msgstr "Ключи OpenPGP"
+
+#, fuzzy
 msgid "Updating Hylki"
 msgstr "Перезапуск Hylki"
 
 msgid "Hide"
 msgstr ""
 
-msgid "Hylki {new} is installed. Restart to use it."
-msgstr ""
+#, fuzzy
+msgid "Updated to {version}"
+msgstr "Ключи OpenPGP"
+
+#, fuzzy
+msgid "Restart to use it."
+msgstr "Перезапустить сейчас"
+
+#, fuzzy
+msgid "Restart to Update"
+msgstr "Перезапустить сейчас"
 
 msgid "A newer version of Hylki is installed. Restart to use it."
 msgstr ""
@@ -2277,10 +2297,6 @@ msgstr ""
 #, fuzzy
 msgid "Close the messages you are writing first."
 msgstr "Отправить создаваемое сообщение"
-
-#, fuzzy
-msgid "Restart to Update"
-msgstr "Перезапустить сейчас"
 
 msgid "Hylki Is Up to Date"
 msgstr ""
@@ -2358,6 +2374,10 @@ msgstr "Поиск сообщений (Ctrl+F)"
 
 msgid "Search, filters and sort"
 msgstr "Поиск, фильтры и сортировка"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Предпросмотр печати (Ctrl+Shift+P)"
 
 #, fuzzy
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -2534,6 +2554,35 @@ msgid "The file has no rows below its first."
 msgstr "В файле нет строк ниже первой."
 
 msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot start its agent and your secret keys cannot be used. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot start its agent "
+"and your secret keys cannot be used. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid "certifies"
+msgstr ""
+
+msgid "signs"
+msgstr ""
+
+#, fuzzy
+msgid "encrypts"
+msgstr "Зашифровать"
+
+msgid "authenticates"
+msgstr ""
+
+#, fuzzy
+msgid "No usage set"
+msgstr "Сообщение не выбрано"
+
+msgid ""
 "The signing key is not for {addr}, the address this message is from, so the "
 "signature does not show who sent it."
 msgstr ""
@@ -2580,6 +2629,10 @@ msgstr "Доверенный"
 
 msgid "Your own key"
 msgstr "Ваш собственный ключ"
+
+#, fuzzy
+msgid "OpenPGP v{version}"
+msgstr "Ключи OpenPGP"
 
 msgid "{uid} ({id}, Sequoia)"
 msgstr ""
@@ -3961,8 +4014,8 @@ msgstr "Ключ импортирован"
 
 #, fuzzy
 msgid ""
-"The key is in your keyring now. Trust it under Settings → OpenPGP, once you "
-"have checked its fingerprint with its owner."
+"The key is in your keyring now. Trust it under Settings → Encryption, once "
+"you have checked its fingerprint with its owner."
 msgstr ""
 "Ключ теперь находится в вашей связке ключей. Отметьте его как доверенный в "
 "разделе «Настройки» → «OpenPGP» после того, как сверите его отпечаток с "
@@ -4315,6 +4368,10 @@ msgstr "Хранить почту в незашифрованном виде?"
 msgid "Store Unencrypted"
 msgstr "Хранить без шифрования"
 
+#, fuzzy
+msgid "Edit Task"
+msgstr "Редактировать тег"
+
 msgid "New Event"
 msgstr "Новое событие"
 
@@ -4487,6 +4544,17 @@ msgstr "завтра"
 
 msgid "Repeats"
 msgstr "Повторяется"
+
+#, fuzzy
+msgid "Mark as Not Completed"
+msgstr "Кэш почты не преобразован"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "Отметить как прочитанное"
+
+msgid "Overdue"
+msgstr ""
 
 #, fuzzy
 msgid "Loading the calendar list"
@@ -4755,6 +4823,22 @@ msgid "The calendar and every event in it are deleted from this computer."
 msgstr ""
 
 #, fuzzy
+msgid "{name} Cannot Be Deleted"
+msgstr "Не удаётся разблокировать кэш почты"
+
+#, fuzzy
+msgid ""
+"Evolution Data Server will not allow this to be deleted. You can instead "
+"switch it off in Settings."
+msgstr ""
+"Сообщение в этом обсуждении будет удалено. Это предупреждение можно "
+"отключить в разделе «Параметры»."
+
+#, fuzzy
+msgid "Open Settings"
+msgstr "Настройки"
+
+#, fuzzy
 msgid "Could not read the file: {e}"
 msgstr "Не удалось создать папку: {e}"
 
@@ -4993,6 +5077,33 @@ msgstr "Обновить"
 msgid "Delete Calendar…"
 msgstr "Удалить папку…"
 
+#, fuzzy
+msgid "Overdue since {date}"
+msgstr "С {date}"
+
+#, fuzzy
+msgid "Due {date}"
+msgstr "Дата: {date}"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "Сегодня"
+
+#, fuzzy
+msgid "Due Tomorrow"
+msgstr "завтра"
+
+msgid "Due in a Week"
+msgstr ""
+
+#, fuzzy
+msgid "No Due Date"
+msgstr "Срок исполнения"
+
+#, fuzzy
+msgid "New Task Here"
+msgstr "Новая задача"
+
 msgid "Go to today (T)"
 msgstr ""
 
@@ -5061,6 +5172,27 @@ msgid_plural "{n} minutes"
 msgstr[0] "{n} минут назад"
 msgstr[1] "{n} минут назад"
 msgstr[2] "{n} минут назад"
+
+#, fuzzy
+msgid "Tasks"
+msgstr "Новая задача"
+
+#, fuzzy
+msgid "Show tasks in the calendar"
+msgstr "Календарь"
+
+msgid "Each task with a due date, on its day beside the events."
+msgstr ""
+
+#, fuzzy
+msgid "Show completed tasks"
+msgstr "Показать цитируемый текст"
+
+msgid "Show overdue tasks on today"
+msgstr ""
+
+msgid "Disabled when tasks are not shown in the calendar"
+msgstr ""
 
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
@@ -5748,7 +5880,7 @@ msgstr "Выберите CSV-файл…"
 #, fuzzy
 msgid ""
 "There is no OpenPGP key of your own for {addr}. Generate one under Settings "
-"→ OpenPGP, or choose a key in the account’s settings."
+"→ Encryption, or choose a key in the account’s settings."
 msgstr ""
 "У вас нет собственного ключа OpenPGP для {addr}. Сгенерируйте его в разделе "
 "«Настройки» → «OpenPGP» или выберите ключ в настройках учётной записи."
@@ -5756,7 +5888,7 @@ msgstr ""
 #, fuzzy
 msgid ""
 "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch "
-"it under Settings → OpenPGP."
+"it under Settings → Encryption."
 msgstr ""
 "Отсутствует ключ OpenPGP для {addr}. Запросите у адресата его открытый ключ "
 "или получите его в разделе «Настройки» → «OpenPGP»."
@@ -5769,7 +5901,7 @@ msgid ""
 "Nothing confirms that the keys for {addresses} belong to them. If one is "
 "someone else’s, that person can read this message and the recipient cannot. "
 "To check a key, compare its fingerprint with its owner and trust it under "
-"Settings → OpenPGP. Send Anyway does not ask about these keys again."
+"Settings → Encryption. Send Anyway does not ask about these keys again."
 msgstr ""
 "Ничто не подтверждает, что ключи для {addresses} принадлежат их владельцам. "
 "Если один из них принадлежит кому-то другому, этот человек сможет прочитать "
@@ -5781,6 +5913,9 @@ msgstr ""
 #, fuzzy
 msgid "OpenPGP Key"
 msgstr "Ключи OpenPGP"
+
+msgid "In Sequoia’s key store"
+msgstr ""
 
 msgid "Send later"
 msgstr "Отправить позже"
@@ -7447,8 +7582,8 @@ msgstr "Ключ отмечен как доверенный."
 
 #, fuzzy
 msgid ""
-"Generate a key of your own first (Settings → OpenPGP): trusting a key means "
-"signing it with yours."
+"Generate a key of your own first (Settings → Encryption): trusting a key "
+"means signing it with yours."
 msgstr ""
 "Сначала сгенерируйте собственный ключ («Настройки» → «OpenPGP»): доверие "
 "ключу означает его подписание вашим ключом."
@@ -7634,17 +7769,15 @@ msgstr "Файл пуст."
 msgid "The fingerprints do not match. Do not trust this key."
 msgstr ""
 
-msgid "Ask Again"
-msgstr "Спросить ещё раз"
+msgid "Primary key"
+msgstr ""
 
-msgid "All keys"
-msgstr "Все ключи"
+msgid "Subkey"
+msgstr ""
 
-msgid "Not trusted"
-msgstr "Не доверяю"
-
-msgid "Expired or revoked"
-msgstr "Срок действия истек или аннулирован"
+#, fuzzy
+msgid "created {date}"
+msgstr "Дата: {date}"
 
 msgid "expires {date}"
 msgstr "срок действия истекает {date}"
@@ -7652,32 +7785,62 @@ msgstr "срок действия истекает {date}"
 msgid "expired {date}"
 msgstr "срок действия истёк {date}"
 
-msgid "signs and encrypts"
-msgstr "подписывает и шифрует"
+#, fuzzy
+msgid "Not valid"
+msgstr "Не установлено"
 
-msgid "signs only: no encryption subkey"
-msgstr "только подписывает: нет подключа шифрования"
+#, fuzzy
+msgid "secret key available"
+msgstr "Предварительный просмотр недоступен"
 
-msgid "in Sequoia’s key store"
+msgid "Fingerprint"
 msgstr ""
 
-msgid "{n} more address"
-msgid_plural "{n} more addresses"
-msgstr[0] "ещё {n} адрес"
-msgstr[1] "ещё {n} адреса"
-msgstr[2] "ещё {n} адресов"
+msgid "Copy Fingerprint"
+msgstr ""
 
-msgid "Export public key…"
-msgstr "Экспортировать открытый ключ…"
+msgid "Version"
+msgstr ""
 
-msgid "Delete this key"
-msgstr "Удалить этот ключ"
+msgid "Sequoia’s key store"
+msgstr ""
 
-msgid "Trust…"
-msgstr "Доверять…"
+msgid "Sequoia’s certificate store"
+msgstr ""
 
-msgid "Remove this key"
-msgstr "Удалить этот ключ"
+msgid "GnuPG"
+msgstr "GnuPG"
+
+msgid "Kept by"
+msgstr ""
+
+msgid "User IDs"
+msgstr ""
+
+msgid "Keys"
+msgstr ""
+
+#, fuzzy
+msgid "Key Details"
+msgstr "Подробности"
+
+#, fuzzy
+msgid "issued by {issuer}"
+msgstr "Подписано {signer}"
+
+#, fuzzy
+msgid "gpgsm {version} found."
+msgstr "GnuPG {version} найдена."
+
+msgid "gpgsm was not found. Install it to sign mail with S/MIME."
+msgstr ""
+
+#, fuzzy
+msgid "No certificate of your own"
+msgstr "Кнопки в уведомлениях"
+
+msgid "Import one with gpgsm --import."
+msgstr ""
 
 msgid "2 years"
 msgstr "2 года"
@@ -7687,90 +7850,6 @@ msgstr "1 год"
 
 msgid "5 years"
 msgstr "5 лет"
-
-msgid "GnuPG"
-msgstr "GnuPG"
-
-msgid "Look up recipients’ keys"
-msgstr "Искать ключи получателей"
-
-msgid "Each recipient’s domain (WKD) learns that you write to them."
-msgstr "Почтовый домен каждого получателя (WKD) узнает, что вы ему пишете."
-
-msgid "Also ask a keyserver"
-msgstr "Также запрашивать на сервере ключей"
-
-msgid "keys.openpgp.org learns who you write to."
-msgstr "Сервер keys.openpgp.org узнает, кому вы пишете."
-
-msgid "Finding keys"
-msgstr "Поиск ключей"
-
-msgid "Keys found here are kept apart from your keyring."
-msgstr "Найденные здесь ключи хранятся отдельно от вашей связки ключей."
-
-msgid "Your keys"
-msgstr "Ваши ключи"
-
-msgid ""
-"Your key signs what you send and opens what is encrypted to you. Share its "
-"public half with people who write to you."
-msgstr ""
-"Ваш ключ подписывает то, что вы отправляете, и открывает вам то, что "
-"зашифровано. Поделитесь его публичной половиной с людьми, которые вам пишут."
-
-msgid "Import…"
-msgstr "Импортировать…"
-
-msgid "Generate…"
-msgstr "Сгенерировать…"
-
-msgid "Search by name, address or key ID"
-msgstr "Поиск по имени, адресу или идентификатору ключа"
-
-msgid "Other people’s keys"
-msgstr "Ключи других людей"
-
-msgid ""
-"Keys you encrypt to and check signatures with. Check a fingerprint with its "
-"owner before trusting it."
-msgstr ""
-"Ключи, с помощью которых вы шифруете и проверяете подписи. Проверьте "
-"отпечаток пальца у его владельца, прежде чем доверять ему."
-
-msgid "Fetch by address…"
-msgstr "Получить по адресу…"
-
-msgid "Unchecked keys you encrypt to"
-msgstr "Непроверенные ключи, для которых вы шифруете"
-
-msgid "Send Anyway stopped the warning for these keys."
-msgstr "«Отправить в любом случае» отключило предупреждение для этих ключей."
-
-msgid "No keys from other people yet."
-msgstr "Ключей других людей пока нет."
-
-msgid "GnuPG {version} found."
-msgstr "GnuPG {version} найдена."
-
-msgid ""
-"GnuPG was not found. Install the gnupg package to read encrypted mail and "
-"check signatures."
-msgstr ""
-"GnuPG не найден. Установите пакет gnupg для чтения зашифрованной почты и "
-"проверки подписей."
-
-msgid "No key of your own yet. Generate one for your address."
-msgstr "У вас пока нет собственного ключа. Сгенерируйте его для вашего адреса."
-
-msgid "Your key is ready."
-msgstr "Ваш ключ готов."
-
-msgid "Could not generate the key: {e}"
-msgstr "Не удалось сгенерировать ключ: {e}"
-
-msgid "No key found: {e}"
-msgstr "Ключ не найден: {e}"
 
 msgid "Generate a Key"
 msgstr "Сгенерировать ключ"
@@ -7802,6 +7881,124 @@ msgstr "Введите одну и ту же парольную фразу дв�
 
 msgid "Generating the key…"
 msgstr "Генерация ключа…"
+
+msgid "Ask Again"
+msgstr "Спросить ещё раз"
+
+msgid "All keys"
+msgstr "Все ключи"
+
+msgid "Not trusted"
+msgstr "Не доверяю"
+
+msgid "Expired or revoked"
+msgstr "Срок действия истек или аннулирован"
+
+msgid "signs and encrypts"
+msgstr "подписывает и шифрует"
+
+msgid "signs only: no encryption subkey"
+msgstr "только подписывает: нет подключа шифрования"
+
+msgid "in Sequoia’s key store"
+msgstr ""
+
+msgid "{n} more address"
+msgid_plural "{n} more addresses"
+msgstr[0] "ещё {n} адрес"
+msgstr[1] "ещё {n} адреса"
+msgstr[2] "ещё {n} адресов"
+
+msgid "Export public key…"
+msgstr "Экспортировать открытый ключ…"
+
+msgid "Delete this key"
+msgstr "Удалить этот ключ"
+
+msgid "Trust…"
+msgstr "Доверять…"
+
+msgid "Remove this key"
+msgstr "Удалить этот ключ"
+
+msgid ""
+"Each account chooses its key and whether it signs and encrypts by default."
+msgstr ""
+
+msgid "Look up recipients’ keys"
+msgstr "Искать ключи получателей"
+
+msgid "Each recipient’s domain (WKD) learns that you write to them."
+msgstr "Почтовый домен каждого получателя (WKD) узнает, что вы ему пишете."
+
+msgid "Also ask a keyserver"
+msgstr "Также запрашивать на сервере ключей"
+
+msgid "keys.openpgp.org learns who you write to."
+msgstr "Сервер keys.openpgp.org узнает, кому вы пишете."
+
+msgid "Finding keys"
+msgstr "Поиск ключей"
+
+msgid "Keys found here are kept apart from your keyring."
+msgstr "Найденные здесь ключи хранятся отдельно от вашей связки ключей."
+
+msgid "Your keys"
+msgstr "Ваши ключи"
+
+msgid "Import…"
+msgstr "Импортировать…"
+
+msgid "Generate…"
+msgstr "Сгенерировать…"
+
+msgid "Search by name, address or key ID"
+msgstr "Поиск по имени, адресу или идентификатору ключа"
+
+msgid "Other people’s keys"
+msgstr "Ключи других людей"
+
+msgid "Fetch by address…"
+msgstr "Получить по адресу…"
+
+msgid "Unchecked keys you encrypt to"
+msgstr "Непроверенные ключи, для которых вы шифруете"
+
+msgid "Send Anyway stopped the warning for these keys."
+msgstr "«Отправить в любом случае» отключило предупреждение для этих ключей."
+
+msgid "S/MIME"
+msgstr ""
+
+msgid ""
+"Your certificates, kept by gpgsm. Each account turns on S/MIME signing in "
+"its settings."
+msgstr ""
+
+msgid "No keys from other people yet."
+msgstr "Ключей других людей пока нет."
+
+msgid "GnuPG {version} found."
+msgstr "GnuPG {version} найдена."
+
+msgid ""
+"GnuPG was not found. Install the gnupg package to read encrypted mail and "
+"check signatures."
+msgstr ""
+"GnuPG не найден. Установите пакет gnupg для чтения зашифрованной почты и "
+"проверки подписей."
+
+msgid "No key of your own yet. Generate one for your address."
+msgstr "У вас пока нет собственного ключа. Сгенерируйте его для вашего адреса."
+
+msgid "Your key is ready."
+msgstr "Ваш ключ готов."
+
+msgid "Could not generate the key: {e}"
+msgstr "Не удалось сгенерировать ключ: {e}"
+
+msgid "No key found: {e}"
+msgstr "Ключ не найден: {e}"
 
 msgid "Import Key"
 msgstr "Импортировать ключ"
@@ -8839,6 +9036,13 @@ msgstr "Показать сообщение"
 msgid "Refresh button position"
 msgstr "Позиция редактора ответа"
 
+#, fuzzy
+msgid "Show folders on long press in rail"
+msgstr "Показывать логотипы отправителей"
+
+msgid "Disabled when sidebar is expanded"
+msgstr ""
+
 msgid "Open at startup"
 msgstr "Открывать при запуске"
 
@@ -8944,6 +9148,12 @@ msgid "The items below start folded up in the rail. Long-press to open one."
 msgstr ""
 "Элементы ниже изначально свёрнуты на боковой панели. Нажмите и удерживайте "
 "элемент, чтобы открыть его."
+
+msgid "Disabled when classic layout is enabled"
+msgstr ""
+
+msgid "Disabled when standard layout is enabled"
+msgstr ""
 
 #, fuzzy
 msgid ""
@@ -9168,6 +9378,91 @@ msgstr "Вставить ссылку"
 
 msgid "Insert"
 msgstr "Вставить"
+
+#, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "Не удалось добавить задачу: {e}"
+
+#. Never narrower than All Tasks: the panel is held wide enough for it
+#. and every button beside it, and a longer name shortens instead.
+#, fuzzy
+msgid "All Tasks"
+msgstr "Все ключи"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "срок действия истекает {date}"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "Список задач"
+
+#, fuzzy
+msgid "Task moved"
+msgstr "Список задач"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "Список задач"
+
+#, fuzzy
+msgid "Task Lists"
+msgstr "Список задач"
+
+#, fuzzy
+msgid "Show Only This List"
+msgstr "Показывать только этот тип"
+
+#, fuzzy
+msgid "Task Lists: {n} hidden"
+msgid_plural "Task Lists: {n} hidden"
+msgstr[0] "Календарь"
+msgstr[1] "Календарь"
+msgstr[2] "Календарь"
+
+#, fuzzy
+msgid "This Week"
+msgstr "Эта папка"
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "Добавить псевдоним"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "Список задач"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"Вход в Google и Microsoft 365 выполняется через «Сетевые учётные записи "
+"GNOME». Добавьте там учётную запись с включёнными контактами, и она появится "
+"здесь."
+
+msgid "Every Task List Hidden"
+msgstr ""
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "Новая задача"
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "Удалить «{name}»?"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 #, fuzzy
 msgid "Show or hide favorites"
@@ -9551,7 +9846,7 @@ msgstr "Не удалось расшифровать черновик."
 
 #, fuzzy
 msgid ""
-"no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
+"no OpenPGP key of your own for {addr}; generate one in Settings → Encryption"
 msgstr ""
 "отсутствует собственный ключ OpenPGP для {addr}; создайте его в разделе "
 "Параметры → OpenPGP"
@@ -10323,7 +10618,8 @@ msgstr "Добавить фильтр…"
 msgid "Run every filter over the mail already in your inboxes"
 msgstr "Применить все правила к почте, уже находящейся в папках «Входящие»"
 
-msgid "Keys are managed under OpenPGP in the sidebar."
+#, fuzzy
+msgid "Keys are managed under Encryption in the sidebar."
 msgstr "Ключи управляются в OpenPGP на боковой панели."
 
 msgid "Automatic uses the key whose address matches."
@@ -10356,11 +10652,9 @@ msgstr "Шифровать по умолчанию"
 msgid "Mail to people who ask for the same is encrypted."
 msgstr "Письма получателям с аналогичной настройкой будут шифроваться."
 
-msgid "S/MIME"
-msgstr ""
-
-msgid "Certificates are managed with gpgsm."
-msgstr ""
+#, fuzzy
+msgid "Certificates are listed under Encryption in the sidebar."
+msgstr "Ключи управляются в OpenPGP на боковой панели."
 
 #, fuzzy
 msgid "The Send menu turns it off for one message."
@@ -10729,6 +11023,13 @@ msgstr ""
 "Служба Evolution Data Server, хранящая каталоги, недоступна в этой системе."
 
 #, fuzzy
+msgid "Kept on this computer"
+msgstr "Папки на этом компьютере"
+
+msgid "Switched off, a calendar is gone from the calendar's list too."
+msgstr ""
+
+#, fuzzy
 msgid "Add Account"
 msgstr "Добавить учётную запись"
 
@@ -10786,6 +11087,10 @@ msgstr "Сообщение ещё не загружено."
 
 #, fuzzy
 msgid "Show its calendars"
+msgstr "Календарь"
+
+#, fuzzy
+msgid "Show its calendars and task lists"
 msgstr "Календарь"
 
 #, fuzzy
@@ -11445,6 +11750,29 @@ msgstr "Общие входящие в светлом режиме"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#, fuzzy
+#~ msgid ""
+#~ "Evolution Data Server keeps it. Its switch under On This Computer in "
+#~ "Settings leaves it out here instead."
+#~ msgstr ""
+#~ "Служба Evolution Data Server, хранящая каталоги, недоступна в этой "
+#~ "системе."
+
+#~ msgid ""
+#~ "Your key signs what you send and opens what is encrypted to you. Share "
+#~ "its public half with people who write to you."
+#~ msgstr ""
+#~ "Ваш ключ подписывает то, что вы отправляете, и открывает вам то, что "
+#~ "зашифровано. Поделитесь его публичной половиной с людьми, которые вам "
+#~ "пишут."
+
+#~ msgid ""
+#~ "Keys you encrypt to and check signatures with. Check a fingerprint with "
+#~ "its owner before trusting it."
+#~ msgstr ""
+#~ "Ключи, с помощью которых вы шифруете и проверяете подписи. Проверьте "
+#~ "отпечаток пальца у его владельца, прежде чем доверять ему."
 
 #, fuzzy
 #~ msgid "{account}: {count} message"

@@ -1,22 +1,23 @@
 //! The day panel (#715): one day's hours down the right of the window,
 //! beside the mail, Contacts or the attachments, with what is coming up
-//! underneath. Settings hides the hours, leaving the list (#773). It is the calendar's own Day view, made
-//! narrow: events are made, moved, opened and answered there the same way.
-//! The app shows it anywhere but over the calendar itself.
+//! underneath. It is the calendar's own Day view, made narrow: events are
+//! made, moved, opened and answered there the same way. The app shows it
+//! anywhere but over the calendar itself.
+//!
+//! Settings hides the hours (#773), leaving a list of what is coming up from
+//! now on: the panel is then named for it and has no day to step through,
+//! and each day in the list opens the calendar on that day (#791).
 
 use adw::prelude::*;
 use chrono::{Duration, NaiveDate};
 use relm4::prelude::*;
 
-use super::agenda::Agenda;
+use super::agenda::{Agenda, OpenDay};
 use super::ctx::{long_day, Shared};
 use super::grid::TimeGrid;
 use super::{CalendarInput, CalendarOutput, CalendarPage};
 use crate::i18n::{i18n, ni18n_f};
 
-/// The narrowest and widest the panel is dragged to.
-const MIN_WIDTH: i32 = 260;
-const MAX_WIDTH: i32 = 640;
 /// How often the panel looks for events that have ended, in seconds.
 const TICK: u32 = 30;
 
@@ -25,23 +26,20 @@ pub(crate) struct DayPanel {
     pub(crate) root: gtk::Box,
     header: adw::HeaderBar,
     title: gtk::Label,
+    nav: gtk::Box,
     today: gtk::Button,
+    open: gtk::Button,
+    /// The list's own heading, under the hours.
+    coming: gtk::Label,
     pub(super) grid: TimeGrid,
     pub(super) agenda: Agenda,
+    /// For each day's heading in the list while the hours are hidden.
+    open_day: OpenDay,
 }
 
 impl DayPanel {
     pub(super) fn new(ctx: Shared, hour_h: f64, sender: &ComponentSender<CalendarPage>) -> DayPanel {
-        let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        root.add_css_class("calendar-day-panel");
-        // The left edge is a handle: dragged, it makes the panel wider or
-        // narrower, as the mail panes' dividers do.
-        let edge = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        edge.add_css_class("calendar-day-panel-edge");
-        edge.set_cursor_from_name(Some("col-resize"));
-        edge.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-        root.append(&edge);
-
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let header = adw::HeaderBar::new();
         header.add_css_class("flat");
         header.set_show_start_title_buttons(false);
@@ -91,6 +89,10 @@ impl DayPanel {
         // The header's title names the day already.
         grid.hide_days();
         let agenda = Agenda::compact(ctx);
+        let s = sender.input_sender().clone();
+        let open_day: OpenDay = std::rc::Rc::new(move |day| {
+            let _ = s.send(CalendarInput::PanelOpenOn(day));
+        });
         let coming = gtk::Label::new(Some(&i18n("Coming Up")));
         coming.add_css_class("heading");
         coming.set_xalign(0.0);
@@ -108,39 +110,6 @@ impl DayPanel {
         // Most of it to the hours, the rest to what is coming up.
         split.set_position(520);
 
-        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        column.set_width_request(
-            crate::calendar::prefs::CalendarPrefs::load()
-                .day_panel_width
-                .clamp(MIN_WIDTH, MAX_WIDTH),
-        );
-        // Measured on the window's surface, not on the edge: the edge moves
-        // as the panel widens, and offsets taken from it would chase their
-        // own tail.
-        let drag = gtk::GestureDrag::new();
-        let start = std::rc::Rc::new(std::cell::Cell::new((0, 0.0)));
-        let surface_x = |g: &gtk::GestureDrag| g.current_event().and_then(|e| e.position()).map(|(x, _)| x);
-        let (c, st) = (column.clone(), start.clone());
-        drag.connect_drag_begin(move |g, _, _| {
-            if let Some(x) = surface_x(g) {
-                st.set((c.width(), x));
-            }
-        });
-        let (c, st) = (column.clone(), start.clone());
-        drag.connect_drag_update(move |g, _, _| {
-            let Some(x) = surface_x(g) else {
-                return;
-            };
-            let (width, from) = st.get();
-            c.set_width_request((width + (from - x) as i32).clamp(MIN_WIDTH, MAX_WIDTH));
-        });
-        let c = column.clone();
-        drag.connect_drag_end(move |_, _, _| {
-            let mut p = crate::calendar::prefs::CalendarPrefs::load();
-            p.day_panel_width = c.width_request();
-            p.save();
-        });
-        edge.add_controller(drag);
         // Only while the panel is on screen: hidden, it is refilled when it
         // comes back.
         let weak = root.downgrade();
@@ -154,20 +123,34 @@ impl DayPanel {
             }
             None => gtk::glib::ControlFlow::Break,
         });
-        column.append(&header);
-        column.append(&split);
-        root.append(&column);
+        root.append(&header);
+        root.append(&split);
         DayPanel {
             root,
             header,
             title,
+            nav,
             today,
+            open,
+            coming,
             grid,
             agenda,
+            open_day,
         }
     }
 
-    pub(super) fn set_title(&self, day: NaiveDate) {
+    /// The header for `day`, or, with the hours hidden, for the list alone:
+    /// it is named for the list, which needs no day stepping and no second
+    /// heading of its own.
+    pub(super) fn set_title(&self, day: NaiveDate, hours: bool) {
+        self.nav.set_visible(hours);
+        self.today.set_visible(hours);
+        self.coming.set_visible(hours);
+        if !hours {
+            self.title.set_label(&i18n("Coming Up"));
+            self.title.set_tooltip_text(None);
+            return;
+        }
         let today = chrono::Local::now().date_naive();
         let text = if day == today {
             i18n("Today")
@@ -252,6 +235,11 @@ impl CalendarPage {
         self.parts.side_search.clone().upcast()
     }
 
+    /// Whether the task panel shows beside the calendar, for its button.
+    pub(crate) fn set_tasks_shown(&self, on: bool) {
+        self.parts.tasks_btn.set_active(on);
+    }
+
     /// The panel's widget, for the app to place on the window's right.
     pub(crate) fn panel_widget(&self) -> gtk::Widget {
         self.parts.panel.root.clone().upcast()
@@ -259,23 +247,24 @@ impl CalendarPage {
 
     /// Fill the panel for its day: the hours, and what is coming up.
     /// Today's list starts now, so it holds only what is still to come;
-    /// another day's starts after it while the hours above show it, and
-    /// with it while they are hidden.
+    /// another day's starts after it, which the hours above show. With the
+    /// hours hidden the panel is always on today.
     pub(super) fn refresh_panel(&mut self) {
-        let day = self.panel_day;
         let hours = self.prefs.day_panel_hours;
+        let today = chrono::Local::now().date_naive();
+        if !hours {
+            self.panel_day = today;
+        }
+        let day = self.panel_day;
         let ahead = i64::from(self.prefs.coming_up_days);
         let from = crate::calendar::time::day_start(day);
         let to = crate::calendar::time::day_start(day + Duration::days(1));
         let occs = std::rc::Rc::new(self.occurrences(from, to));
         let now = crate::datefmt::now();
-        let today = chrono::Local::now().date_naive();
         let (first, list_from) = if day == today {
             (day, now)
-        } else if hours {
-            (day + Duration::days(1), to)
         } else {
-            (day, from)
+            (day + Duration::days(1), to)
         };
         let end = day + Duration::days(1 + ahead);
         let mut list = self.occurrences(list_from, crate::calendar::time::day_start(end));
@@ -287,7 +276,7 @@ impl CalendarPage {
         let mut both = (*occs).clone();
         both.extend(list.iter().cloned());
         self.panel_shown = std::rc::Rc::new(both);
-        self.parts.panel.set_title(day);
+        self.parts.panel.set_title(day, hours);
         self.parts.panel.grid.root.set_visible(hours);
         self.parts.panel.grid.set(vec![day], occs, self.prefs.default_minutes);
         let nothing = if ahead == 7 {
@@ -301,12 +290,17 @@ impl CalendarPage {
                 &[("n", &n.to_string())],
             )
         };
-        self.parts.panel.agenda.set(
+        let panel = &self.parts.panel;
+        let any = panel.agenda.set(
             &list,
             first,
             (end - first).num_days(),
             (&i18n("Nothing Coming Up"), &nothing),
+            (!hours).then_some(&panel.open_day),
         );
+        // Each day in the list opens the calendar itself; an empty list
+        // leaves the header's button as the way there.
+        panel.open.set_visible(hours || !any);
     }
 
     /// A minute has passed: refill the panel if an event in its list has
@@ -322,13 +316,14 @@ impl CalendarPage {
         if self.listed_at.is_none() {
             self.list(sender, false);
         }
+        self.want_tasks(sender);
         self.refresh_panel();
         self.parts.panel.grid.scroll_to_start(true);
     }
 
-    /// Open the calendar on the panel's day.
-    pub(super) fn panel_open(&mut self, sender: &ComponentSender<Self>) {
-        self.anchor = self.panel_day;
+    /// Open the calendar on `day`: the panel's, or one in its list.
+    pub(super) fn panel_open(&mut self, day: NaiveDate, sender: &ComponentSender<Self>) {
+        self.anchor = day;
         self.refresh();
         let _ = sender.output(CalendarOutput::Open);
     }

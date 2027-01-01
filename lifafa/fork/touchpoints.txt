@@ -341,7 +341,6 @@ src/ui/message_view/component.rs
 src/ui/message_view/faces.rs
 src/ui/message_view/menu.rs
 src/ui/message_view/unsent_banner.rs
-src/ui/message_view/tests/document.rs
 src/ui/message_view/tests/wrapper.rs
 src/ui/message_window/component.rs
 src/ui/notifications.rs
@@ -428,3 +427,6 @@ src/worker/tls.rs
 tools/build-appimage.sh
 tools/build-packages.sh
 tools/local-manifest.sh
+# Hylki 2.2 (#3387): signal_subscribe is deprecated at the gio the fork is on,
+# and the ratchet counts #[allow], so the exception is an #[expect].
+src/calendar/store.rs

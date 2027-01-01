@@ -69,7 +69,9 @@ fn save_page_to_path(page: &adw::TabPage, path: &Path) -> SaveOutcome {
     // path that is not UTF-8 saves normally and simply does not appear
     // there — better than refusing the save, which is what Letters used to
     // do for any such name.
-    if let Some(path_str) = path.to_str() {
+    // GSettings aborts on a schema that is not installed, as in unit tests.
+    let installed = gio::SettingsSchemaSource::default().and_then(|source| source.lookup("org.tunaos.letters", true));
+    if let (Some(path_str), Some(_)) = (path.to_str(), installed) {
         suite_common::push_recent_file(&gio::Settings::new("org.tunaos.letters"), path_str);
     }
     if let Some(warning) = commit.recovery_warning {
@@ -388,4 +390,37 @@ pub(super) fn close_all_dirty_pages(
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context_share::tests::Fixture;
+    use suite_common::gtk_test::run as gtk_test;
+
+    #[test]
+    fn saving_tells_the_share() {
+        gtk_test(|| {
+            let f = Fixture::new();
+            let dir = f.dir.path().canonicalize().unwrap();
+
+            // A first save offers the item.
+            let (page, _) = f.tab("draft", None);
+            assert!(!f.actions.is_action_enabled("share-with-agent"));
+            assert_eq!(save_page_to_path(&page, &dir.join("first.odt")), SaveOutcome::Saved);
+            assert!(f.actions.is_action_enabled("share-with-agent"));
+
+            // A plain save keeps the share; Save As ends it.
+            f.share(true);
+            assert!(f.sharing());
+            let outcome = Rc::new(std::cell::RefCell::new(None));
+            let done = outcome.clone();
+            save_with_prompt(&page, false, move |o| *done.borrow_mut() = Some(o));
+            assert_eq!(outcome.borrow_mut().take(), Some(SaveOutcome::Saved));
+            assert!(f.sharing() && f.socket.exists());
+            assert_eq!(save_page_to_path(&page, &dir.join("second.odt")), SaveOutcome::Saved);
+            assert!(!f.sharing());
+            assert!(!f.socket.exists());
+        });
+    }
 }

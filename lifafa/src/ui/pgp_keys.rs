@@ -1,7 +1,8 @@
-//! The OpenPGP page of the settings window (#133, key management): the
-//! user's own keys and everyone else's, with the actions that otherwise
-//! need a terminal — generate, import, export, fetch by address, trust,
-//! remove. Every action is the user's own gpg on the user's own keyring
+//! The Encryption page of the settings window (#133, key management): the
+//! user's own OpenPGP keys and everyone else's, with the actions that
+//! otherwise need a terminal — generate, import, export, fetch by address,
+//! trust, remove — and, around them, each account's own encryption settings
+//! and S/MIME (#759). Every action is the user's own gpg on the user's own keyring
 //! (see `crate::mail::pgp`); passphrases for a new key travel down a pipe to
 //! gpg and are not kept.
 
@@ -11,6 +12,9 @@ use crate::relm::prelude::*;
 use crate::i18n::{i18n, i18n_f, ni18n_f};
 use crate::mail::pgp::{self, Gpg, ImportSummary, KeyInfo};
 
+mod details;
+pub(crate) mod encryption;
+mod generate;
 mod rows;
 
 use rows::{accepted_row, key_row, KeyShow};
@@ -34,6 +38,11 @@ pub(super) struct PgpKeys {
     accepted_list: gtk::ListBox,
     /// Shown only while a Send Anyway can be taken back.
     accepted_group: Option<adw::PreferencesGroup>,
+    /// Each account, the way to its encryption settings; hidden with none.
+    accounts_list: gtk::ListBox,
+    accounts_group: Option<adw::PreferencesGroup>,
+    /// gpgsm and the user's S/MIME certificates.
+    smime_list: gtk::ListBox,
     toasts: Option<adw::ToastOverlay>,
     /// A background action (generate, fetch) is running.
     busy: bool,
@@ -76,6 +85,10 @@ pub(super) enum PgpKeysInput {
     TrustConfirmed(String),
     /// Take back a Send Anyway, so Send asks about the key again.
     AskAgain(crate::config::AcceptedKey),
+    /// Show everything in a key, by its fingerprint.
+    Details(String),
+    /// Open an account's encryption settings, by its address.
+    EditAccount(String),
     /// The identities keys can be made for, changed since the page was
     /// built: an account or alias saved, a JMAP server's own (#742).
     SetIdentities(Vec<(String, String)>),
@@ -92,16 +105,17 @@ pub(super) enum PgpKeysCmd {
         own: Vec<KeyInfo>,
         others: Vec<KeyInfo>,
         accepted: Vec<crate::config::AcceptedKey>,
+        extra: encryption::Extra,
     },
+    Details(Option<pgp::KeyDetails>),
 }
 
-/// The expiry choices offered when generating a key, in combo order.
-const EXPIRIES: &[(&str, &str)] = &[
-    (crate::i18n::i18n_noop("2 years"), "2y"),
-    (crate::i18n::i18n_noop("1 year"), "1y"),
-    (crate::i18n::i18n_noop("5 years"), "5y"),
-    (crate::i18n::i18n_noop("Never"), "never"),
-];
+#[derive(Debug)]
+pub(crate) enum PgpKeysOutput {
+    /// Open this account's editor at its encryption settings.
+    EditAccount(String),
+}
+
 
 /// The widgets `init` reads back out of the page it builds. Nothing in the
 /// page follows the model on its own (the lists are rebuilt as keys load),
@@ -109,32 +123,41 @@ const EXPIRIES: &[(&str, &str)] = &[
 /// `view!` block used to generate.
 pub(crate) struct PgpKeysWidgets {
     toasts: adw::ToastOverlay,
+    page_bin: adw::BreakpointBin,
+    accounts_group: adw::PreferencesGroup,
+    status_group: adw::PreferencesGroup,
     status_row: adw::ActionRow,
     own_group: adw::PreferencesGroup,
+    own_buttons: gtk::Box,
     others_group: adw::PreferencesGroup,
+    others_buttons: gtk::Box,
     accepted_group: adw::PreferencesGroup,
 }
 
-/// A button in a group's header: the same 130 pixels wide as its neighbours.
-fn action_button(sender: &ComponentSender<PgpKeys>, label: String, message: fn() -> PgpKeysInput) -> gtk::Button {
-    let button = gtk::Button::builder().label(label).width_request(130).build();
+/// A button in a group's header.
+fn action_button(
+    sender: &ComponentSender<PgpKeys>,
+    label: String,
+    message: fn() -> PgpKeysInput,
+) -> gtk::Button {
+    let button = gtk::Button::with_label(&label);
     let sender = sender.clone();
     button.connect_clicked(move |_| sender.input(message()));
     button
 }
 
-/// The column of buttons across from a group's heading.
-fn header_buttons(top: gtk::Button, bottom: gtk::Button) -> gtk::Box {
-    let column = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(12)
-        .valign(gtk::Align::Start)
+/// The buttons across from a group's heading, side by side until the page is
+/// narrow (see the breakpoint added in `init`).
+fn header_buttons(first: gtk::Button, second: gtk::Button) -> gtk::Box {
+    let buttons = gtk::Box::builder()
+        .spacing(6)
+        .valign(gtk::Align::Center)
         .halign(gtk::Align::End)
         .margin_start(24)
         .build();
-    column.append(&top);
-    column.append(&bottom);
-    column
+    buttons.append(&first);
+    buttons.append(&second);
+    buttons
 }
 
 fn build_widgets(
@@ -143,11 +166,28 @@ fn build_widgets(
     own_list: &gtk::ListBox,
     others_list: &gtk::ListBox,
     accepted_list: &gtk::ListBox,
+    accounts_list: &gtk::ListBox,
+    smime_list: &gtk::ListBox,
 ) -> PgpKeysWidgets {
+    // Each account has its own key and its own say on signing and encrypting:
+    // the way there from here (#759).
+    accounts_list.add_css_class("boxed-list");
+    accounts_list.set_selection_mode(gtk::SelectionMode::None);
+    let accounts_group = adw::PreferencesGroup::builder()
+        .title(i18n("Accounts"))
+        .description(i18n(
+            "Each account chooses its key and whether it signs and encrypts by default.",
+        ))
+        .visible(false)
+        .build();
+    accounts_group.add(accounts_list);
+
     let status_row = adw::ActionRow::builder()
         .title(i18n("GnuPG"))
         .build();
-    let status_group = adw::PreferencesGroup::builder().title(i18n("GnuPG")).build();
+    let status_group = adw::PreferencesGroup::builder()
+        .title(i18n("OpenPGP"))
+        .build();
     status_group.add(&status_row);
 
     // Automatic key discovery while composing, off until asked for: each
@@ -181,13 +221,13 @@ fn build_widgets(
 
     own_list.add_css_class("boxed-list");
     own_list.set_selection_mode(gtk::SelectionMode::None);
+    let own_buttons = header_buttons(
+        action_button(sender, i18n("Import…"), || PgpKeysInput::Import),
+        action_button(sender, i18n("Generate…"), || PgpKeysInput::Generate),
+    );
     let own_group = adw::PreferencesGroup::builder()
         .title(i18n("Your keys"))
-        .description(i18n("Your key signs what you send and opens what is encrypted to you. Share its public half with people who write to you."))
-        .header_suffix(&header_buttons(
-            action_button(sender, i18n("Import…"), || PgpKeysInput::Import),
-            action_button(sender, i18n("Generate…"), || PgpKeysInput::Generate),
-        ))
+        .header_suffix(&own_buttons)
         .build();
     own_group.add(own_list);
 
@@ -212,13 +252,13 @@ fn build_widgets(
     filters.append(&show);
     others_list.add_css_class("boxed-list");
     others_list.set_selection_mode(gtk::SelectionMode::None);
+    let others_buttons = header_buttons(
+        action_button(sender, i18n("Import…"), || PgpKeysInput::Import),
+        action_button(sender, i18n("Fetch by address…"), || PgpKeysInput::Fetch),
+    );
     let others_group = adw::PreferencesGroup::builder()
         .title(i18n("Other people’s keys"))
-        .description(i18n("Keys you encrypt to and check signatures with. Check a fingerprint with its owner before trusting it."))
-        .header_suffix(&header_buttons(
-            action_button(sender, i18n("Import…"), || PgpKeysInput::Import),
-            action_button(sender, i18n("Fetch by address…"), || PgpKeysInput::Fetch),
-        ))
+        .header_suffix(&others_buttons)
         .build();
     others_group.add(&filters);
     others_group.add(others_list);
@@ -234,21 +274,49 @@ fn build_widgets(
     accepted_group.add_css_class(crate::ui::preferences::NOT_SEARCHED);
     accepted_group.add(accepted_list);
 
+    // S/MIME signs through gpgsm (#478); its certificates are listed here,
+    // and each account turns it on.
+    smime_list.add_css_class("boxed-list");
+    smime_list.set_selection_mode(gtk::SelectionMode::None);
+    let smime_group = adw::PreferencesGroup::builder()
+        .title(i18n("S/MIME"))
+        .description(i18n("Your certificates, kept by gpgsm. Each account turns on S/MIME signing in its settings."))
+        .build();
+    smime_group.add(smime_list);
+
     let page = adw::PreferencesPage::new();
+    page.add(&accounts_group);
     page.add(&status_group);
     page.add(&finding_group);
     page.add(&own_group);
     page.add(&others_group);
     page.add(&accepted_group);
-    root.set_child(Some(&page));
+    page.add(&smime_group);
+    // Narrow, the key groups stack their buttons beside the title instead of
+    // squeezing it.
+    let page_bin = adw::BreakpointBin::new();
+    page_bin.set_size_request(280, 200);
+    page_bin.set_child(Some(&page));
+    root.set_child(Some(&page_bin));
 
-    PgpKeysWidgets { toasts: root.clone(), status_row, own_group, others_group, accepted_group }
+    PgpKeysWidgets {
+        toasts: root.clone(),
+        page_bin,
+        accounts_group,
+        status_group,
+        status_row,
+        own_group,
+        own_buttons,
+        others_group,
+        others_buttons,
+        accepted_group,
+    }
 }
 
 impl Component for PgpKeys {
     type Init = PgpKeysInit;
     type Input = PgpKeysInput;
-    type Output = ();
+    type Output = PgpKeysOutput;
     type CommandOutput = PgpKeysCmd;
     type Root = adw::ToastOverlay;
     type Widgets = PgpKeysWidgets;
@@ -265,6 +333,8 @@ impl Component for PgpKeys {
         let own_list = gtk::ListBox::new();
         let others_list = gtk::ListBox::new();
         let accepted_list = gtk::ListBox::new();
+        let accounts_list = gtk::ListBox::new();
+        let smime_list = gtk::ListBox::new();
         let empty_others = gtk::Label::new(Some(&i18n("No keys from other people yet.")));
         let mut model = PgpKeys {
             identities: init.identities,
@@ -277,13 +347,40 @@ impl Component for PgpKeys {
             others_show: KeyShow::All,
             accepted_list: accepted_list.clone(),
             accepted_group: None,
+            accounts_list: accounts_list.clone(),
+            accounts_group: None,
+            smime_list: smime_list.clone(),
             toasts: None,
             busy: false,
             reload_generation: 0,
         };
-        let widgets = build_widgets(&root, &sender, &own_list, &others_list, &accepted_list);
+        let widgets = build_widgets(
+            &root,
+            &sender,
+            &own_list,
+            &others_list,
+            &accepted_list,
+            &accounts_list,
+            &smime_list,
+        );
         model.toasts = Some(widgets.toasts.clone());
         model.accepted_group = Some(widgets.accepted_group.clone());
+        model.accounts_group = Some(widgets.accounts_group.clone());
+        // Side by side, the two buttons beside a group's title leave it no
+        // room in a phone-wide window: there they stack.
+        {
+            let narrow = adw::Breakpoint::new(
+                adw::BreakpointCondition::parse("max-width: 520sp").expect("a valid condition"),
+            );
+            for buttons in [&widgets.own_buttons, &widgets.others_buttons] {
+                narrow.add_setter(
+                    buttons,
+                    "orientation",
+                    Some(&gtk::Orientation::Vertical.to_value()),
+                );
+            }
+            widgets.page_bin.add_breakpoint(narrow);
+        }
 
         // The composer and the reader change what this page lists while the
         // Settings window sits hidden, so each visit reads it again.
@@ -296,6 +393,7 @@ impl Component for PgpKeys {
         // up rather than before it can appear.
         {
             let status_row = widgets.status_row.clone();
+            let status_group = widgets.status_group.clone();
             let own_group = widgets.own_group.clone();
             let others_group = widgets.others_group.clone();
             let s = sender.clone();
@@ -305,6 +403,15 @@ impl Component for PgpKeys {
                     let version = gpg_version().unwrap_or_default();
                     status_row
                         .set_subtitle(&i18n_f("GnuPG {version} found.", &[("version", &version)]));
+                    // Own keys show up as other people's when the sandbox
+                    // keeps gpg from its agent (#792); say why, and how.
+                    if let Some(b) = pgp::agent_blocked(&pgp::Gpg::system()) {
+                        status_row.set_subtitle(&gtk::glib::markup_escape_text(&b.message));
+                        status_row.add_css_class("warning");
+                        let command = crate::ui::carry_over::command_row(&b.command);
+                        command.set_margin_top(12);
+                        status_group.add(&command);
+                    }
                 } else {
                     status_row.set_subtitle(&i18n(
                         "GnuPG was not found. Install the gnupg package to read encrypted mail and check signatures.",
@@ -389,6 +496,19 @@ impl Component for PgpKeys {
                 crate::config::retain_accepted_keys(|k| *k != key);
                 self.reload(&sender);
             }
+            PgpKeysInput::Details(fpr) => {
+                sender.oneshot_command(async move {
+                    let details =
+                        tokio::task::spawn_blocking(move || pgp::key_details(&Gpg::system(), &fpr))
+                            .await
+                            .ok()
+                            .flatten();
+                    PgpKeysCmd::Details(details)
+                });
+            }
+            PgpKeysInput::EditAccount(email) => {
+                let _ = sender.output(PgpKeysOutput::EditAccount(email));
+            }
         }
     }
 
@@ -404,11 +524,23 @@ impl Component for PgpKeys {
                 own,
                 others,
                 accepted,
+                extra,
             } => {
                 if generation == self.reload_generation {
                     self.show_keys(own, others, &sender);
                     self.show_accepted(accepted, &sender);
+                    self.show_extra(extra, &sender);
                 }
+                return;
+            }
+            PgpKeysCmd::Details(Some(details)) => {
+                if let Some(t) = &self.toasts {
+                    details::present(t, &details);
+                }
+                return;
+            }
+            PgpKeysCmd::Details(None) => {
+                self.toast(&i18n("That key is not in your keyring."));
                 return;
             }
             PgpKeysCmd::Generated(Ok(_)) => self.toast(&i18n("Your key is ready.")),
@@ -445,7 +577,7 @@ impl PgpKeys {
         self.reload_generation += 1;
         let generation = self.reload_generation;
         sender.oneshot_command(async move {
-            let (own, others, accepted) = tokio::task::spawn_blocking(|| {
+            let (own, others, accepted, extra) = tokio::task::spawn_blocking(|| {
                 let gpg = Gpg::system();
                 let own = pgp::list_keys(&gpg, true);
                 let all = pgp::list_keys(&gpg, false);
@@ -460,7 +592,7 @@ impl PgpKeys {
                     .into_iter()
                     .filter(|k| !own.iter().any(|o| o.fingerprint == k.fingerprint))
                     .collect();
-                (own, others, accepted)
+                (own, others, accepted, encryption::Extra::load())
             })
             .await
             .unwrap_or_default();
@@ -469,6 +601,7 @@ impl PgpKeys {
                 own,
                 others,
                 accepted,
+                extra,
             }
         });
     }
@@ -531,122 +664,6 @@ impl PgpKeys {
             i18n("No keys from other people yet.")
         } else {
             i18n("No matches")
-        });
-    }
-
-    /// The form for a new key: which identity, how long it lasts, and the
-    /// passphrase that protects it.
-    #[allow(deprecated)] // adw::MessageDialog: AlertDialog would change how it looks
-    fn generate_dialog(&self, sender: &ComponentSender<Self>) {
-        let parent = crate::relm::main_application().active_window();
-        let dialog = crate::ui::dialog::message_dialog(
-            parent.as_ref(),
-            Some(&i18n("Generate a Key")),
-            Some(&i18n("This will be kept in the GnuPG keyring. The passphrase is asked for when the key is used.")),
-        );
-        dialog.add_response("cancel", &i18n("Cancel"));
-        dialog.add_response("generate", &i18n("Generate"));
-        dialog.set_response_appearance("generate", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("generate"));
-
-        let form = gtk::ListBox::new();
-        form.add_css_class("boxed-list");
-        form.set_selection_mode(gtk::SelectionMode::None);
-
-        let name_row = adw::EntryRow::new();
-        name_row.set_title(&i18n("Name"));
-        let email_row = adw::ComboRow::new();
-        email_row.set_title(&i18n("Address"));
-        let emails: Vec<String> = self.identities.iter().map(|(_, e)| e.clone()).collect();
-        let email_refs: Vec<&str> = emails.iter().map(String::as_str).collect();
-        email_row.set_model(Some(&gtk::StringList::new(&email_refs)));
-        if let Some((name, _)) = self.identities.first() {
-            name_row.set_text(name);
-        }
-        {
-            let identities = self.identities.clone();
-            let name_row = name_row.clone();
-            email_row.connect_selected_notify(move |row| {
-                if let Some((name, _)) = identities.get(row.selected() as usize) {
-                    name_row.set_text(name);
-                }
-            });
-        }
-        let expiry_row = adw::ComboRow::new();
-        expiry_row.set_title(&i18n("Expires"));
-        let labels: Vec<String> = EXPIRIES.iter().map(|(l, _)| i18n(l)).collect();
-        let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-        expiry_row.set_model(Some(&gtk::StringList::new(&label_refs)));
-        let pass_row = adw::PasswordEntryRow::new();
-        pass_row.set_title(&i18n("Passphrase"));
-        let confirm_row = adw::PasswordEntryRow::new();
-        confirm_row.set_title(&i18n("Confirm passphrase"));
-        for row in [
-            name_row.clone().upcast::<gtk::Widget>(),
-            email_row.clone().upcast(),
-            expiry_row.clone().upcast(),
-            pass_row.clone().upcast(),
-            confirm_row.clone().upcast(),
-        ] {
-            form.append(&row);
-        }
-        dialog.set_extra_child(Some(&form));
-
-        let s = sender.clone();
-        let identities = self.identities.clone();
-        dialog.connect_response(None, move |dialog, resp| {
-            if resp != "generate" {
-                return;
-            }
-            let email = identities
-                .get(email_row.selected() as usize)
-                .map(|(_, e)| e.clone())
-                .unwrap_or_default();
-            let pass = pass_row.text().to_string();
-            if pass != confirm_row.text() {
-                let parent = dialog.transient_for();
-                crate::ui::dialog::alert(
-                    parent.as_ref(),
-                    &i18n("The Passphrases Differ"),
-                    &i18n("Type the same passphrase twice."),
-                );
-                return;
-            }
-            let expire = EXPIRIES
-                .get(expiry_row.selected() as usize)
-                .map(|(_, v)| v.to_string())
-                .unwrap_or_else(|| "2y".into());
-            s.input(PgpKeysInput::GenerateConfirmed {
-                name: name_row.text().to_string(),
-                email,
-                expire,
-                passphrase: pass,
-            });
-        });
-        dialog.present();
-    }
-
-    /// Make a key pair off the main thread.
-    fn on_generate_confirmed(
-        &mut self,
-        name: String,
-        email: String,
-        expire: String,
-        passphrase: String,
-        sender: &ComponentSender<Self>,
-    ) {
-        if self.busy {
-            return;
-        }
-        self.busy = true;
-        self.toast(&i18n("Generating the key…"));
-        sender.oneshot_command(async move {
-            let r = tokio::task::spawn_blocking(move || {
-                pgp::generate_key(&Gpg::system(), &name, &email, &expire, &passphrase)
-            })
-            .await
-            .unwrap_or_else(|_| Err("task failed".into()));
-            PgpKeysCmd::Generated(r)
         });
     }
 

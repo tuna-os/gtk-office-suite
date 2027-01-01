@@ -131,6 +131,7 @@ mod settings_store;
 mod settings_window;
 mod shortcuts;
 mod showcase;
+mod side_panel;
 mod source;
 mod sidebar;
 mod sidebar_contents;
@@ -176,6 +177,7 @@ use attachments::schedule_download_prune;
 use boot::{build_main_menu, Boot};
 use children::Children;
 use consts::READER_MIN_WIDTH;
+use crate::calendar::prefs::SidePanel;
 use contacts::start_contacts_sync;
 use diagnostics::start_heap_trim;
 use palette::palette_key;
@@ -207,6 +209,7 @@ pub(crate) struct AppModelWidgets {
     day_split: adw::OverlaySplitView,
     list_overlay: gtk::Overlay,
     day_panel_btn: gtk::ToggleButton,
+    task_panel_btn: gtk::ToggleButton,
     lh_buttons: gtk::Box,
     lh_compose: gtk::Revealer,
     lh_compose_btn: gtk::Button,
@@ -273,12 +276,13 @@ impl AppModelWidgets {
 
         self.list_overlay.set_visible(model.list_pane_shown());
         self.list_header.set_show_end_title_buttons(
-            (model.controls_in_list() || model.phone.on) && !model.day_panel_shown(),
+            (model.controls_in_list() || model.phone.on) && model.side_panel_shown().is_none(),
         );
         self.lh_compose
             .set_reveal_child(model.rail_active || model.sidebar_peek || !model.compose_button);
-        self.day_split.set_collapsed(model.day_panel_float);
-        self.day_split.set_show_sidebar(model.day_panel_shown());
+        self.day_split.set_collapsed(model.side_panel_float);
+        self.day_split
+            .set_show_sidebar(model.side_panel_shown().is_some());
         self.list_sidebar_btn
             .set_tooltip_text(Some(&if model.rail_active {
                 i18n("Expand sidebar")
@@ -291,11 +295,16 @@ impl AppModelWidgets {
 
         self.reader_bin.set_visible(model.reader_pane_shown());
         self.reader_header.set_show_end_title_buttons(
-            !model.controls_in_list() && !model.day_panel_shown(),
+            !model.controls_in_list() && model.side_panel_shown().is_none(),
         );
+        self.task_panel_btn
+            .set_visible(model.show_calendar && !model.phone.on);
+        self.task_panel_btn
+            .set_active(model.side_panel_shown() == Some(SidePanel::Tasks));
         self.day_panel_btn
             .set_visible(model.show_calendar && !model.phone.on);
-        self.day_panel_btn.set_active(model.day_panel_shown());
+        self.day_panel_btn
+            .set_active(model.side_panel_shown() == Some(SidePanel::Day));
 
         let outbox = model.showing_outbox && model.reader_compose.is_none();
         let has_current = model.current.is_some();
@@ -570,12 +579,15 @@ fn build_widgets(
     sidebar_view.set_content(Some(model.sidebar.widget()));
     sidebar_split.set_sidebar(Some(&sidebar_view));
 
-    // The calendar's day panel (#715) on the right of whatever shows, never
-    // over the calendar itself. Docked where the panes keep their floors
-    // beside it; in a narrower window it floats over them, as the sidebar's
-    // peek does over the rail, rather than push the window into the phone
-    // layout.
-    let day_panel = model.calendar_page.model().panel_widget();
+    // The calendar's day panel (#715) or the task panel (#783) on the right
+    // of whatever shows. Docked where the panes keep their floors beside it;
+    // in a narrower window it floats over them, as the sidebar's peek does
+    // over the rail, rather than push the window into the phone layout.
+    let (side_panel, panels) = side_panel::build(
+        &model.calendar_page.model().panel_widget(),
+        model.task_panel.widget().upcast_ref(),
+    );
+    let _ = model.side_panel_stack.set(panels);
     let day_split = adw::OverlaySplitView::new();
     day_split.add_css_class("day-panel-split");
     day_split.set_sidebar_position(gtk::PackType::End);
@@ -587,16 +599,24 @@ fn build_widgets(
     day_split.set_min_sidebar_width(0.0);
     day_split.set_max_sidebar_width(0.0);
     day_split.set_sidebar_width_fraction(0.0);
-    day_split.set_sidebar(Some(&day_panel));
+    day_split.set_sidebar(Some(&side_panel));
     // A click beside the floating panel, Escape or a swipe puts it away.
     {
         let tx = sender.input_sender().clone();
         day_split.connect_show_sidebar_notify(move |split| {
             if !split.shows_sidebar() {
-                tx.emit(AppMsg::DayPanelDismissed);
+                tx.emit(AppMsg::SidePanelDismissed);
             }
         });
     }
+    // Floating, its shadow is its edge (see styles.css).
+    day_split.connect_collapsed_notify(|split| {
+        if split.is_collapsed() {
+            split.add_css_class("floating");
+        } else {
+            split.remove_css_class("floating");
+        }
+    });
     sidebar_split.set_content(Some(&day_split));
 
     let content_stack = gtk::Stack::new();
@@ -734,8 +754,17 @@ fn build_widgets(
     let reader_view = adw::ToolbarView::new();
     reader_bin.set_child(Some(&reader_view));
     let reader_header = adw::HeaderBar::new();
-    // Rightmost, beside the day panel it opens and closes (#715), while the
-    // calendar is on.
+    // Rightmost, beside the panel they open and close (#715, #783), while
+    // the calendar is on.
+    let task_panel_btn = gtk::ToggleButton::new();
+    task_panel_btn.set_icon_name("hylki-tasks-symbolic");
+    task_panel_btn.set_tooltip_text(Some(&i18n("Task Panel (Ctrl+Shift+O)")));
+    task_panel_btn.add_css_class("flat");
+    {
+        let tx = sender.input_sender().clone();
+        task_panel_btn.connect_clicked(move |_| tx.emit(AppMsg::ToggleTaskPanel));
+    }
+    reader_header.pack_end(&task_panel_btn);
     let day_panel_btn = gtk::ToggleButton::new();
     day_panel_btn.set_icon_name("x-office-calendar-symbolic");
     day_panel_btn.set_tooltip_text(Some(&i18n("Day Panel (Ctrl+Shift+D)")));
@@ -917,6 +946,7 @@ fn build_widgets(
         day_split,
         list_overlay,
         day_panel_btn,
+        task_panel_btn,
         lh_buttons,
         lh_compose,
         lh_compose_btn,
@@ -1013,11 +1043,7 @@ impl SimpleComponent for AppModel {
             model.start_tray(&sender);
         }
         start_contacts_sync(&sender);
-        if model.day_panel_shown() {
-            model
-                .calendar_page
-                .emit(crate::ui::calendar_page::CalendarInput::PanelShown);
-        }
+        model.fill_side_panel();
         if model.contact_names {
             model.read_contact_names(&sender);
         }
@@ -1105,7 +1131,7 @@ impl SimpleComponent for AppModel {
     fn update(&mut self, msg: Self::Input, sender: ComponentSender<Self>) {
         self.route(msg, sender);
         self.sync_sidebar_menu_item();
-        self.sync_window_controls();
+        self.sync_side_panel();
         self.sync_phone_chrome();
     }
 }

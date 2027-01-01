@@ -4,6 +4,7 @@ suite-common/src/lib.rs
 suite-common/src/chat_share.rs
 suite-common/src/new_document.rs
 suite-common/src/print_file.rs
+suite-common/src/toolbar.rs
 letters/src/chips_ui.rs
 letters/src/collab_actions.rs
 letters/src/collab_dialogs.rs

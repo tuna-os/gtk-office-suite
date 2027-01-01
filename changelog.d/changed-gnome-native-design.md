@@ -1,0 +1,4 @@
+- Letters, Tables, Decks: a cleaner, more GNOME-native window. Toolbar buttons are flat and grouped, the header bar shows just the document's name, and the area around pages and slides follows the light or dark style.
+- Letters, Tables, Decks: the start page fills the window with New and Open File… buttons, and editing toolbars appear only once a document is open.
+- Tables: renaming, moving and deleting a sheet are in one Sheet Options menu beside the sheet switcher.
+- Decks: the slide counter is in a bar under the slide instead of floating over it.

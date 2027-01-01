@@ -77,6 +77,7 @@ pub fn table(rows: usize, cols: usize) -> SlideObject {
             first_row: true,
             band_row: true,
             first_col: false,
+            fills_frame: false,
             accent: None,
             cell_margins: None,
             style_id: None,
