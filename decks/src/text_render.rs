@@ -839,10 +839,7 @@ fn place_inner(
         set_indent_and_tabs(&layout, st, body.text_factor, scale.x, &g, g.first_indent);
         // The paragraph's own line spacing is set below, once the line's
         // own height is known.
-        let fraction = match st.line_spacing {
-            Some(decks_core::engine::Spacing::Lines(f)) => Some(f),
-            _ => None,
-        };
+        let fraction = if let Some(decks_core::engine::Spacing::Lines(f)) = st.line_spacing { Some(f) } else { None };
         match st.align {
             ParaAlign::Left => layout.set_alignment(pango::Alignment::Left),
             ParaAlign::Center => layout.set_alignment(pango::Alignment::Center),
