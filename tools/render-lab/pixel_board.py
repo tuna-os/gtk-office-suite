@@ -7,10 +7,15 @@ ranking is published here, so there is always one current list to fix
 from the top of, and a pull request's run reads it back to show what its
 change moved.
 
-  publish  BOARD.md SCORES.json --key KEY --title TITLE [--run-url URL]
+  publish  BOARD.md SCORES.json --key KEY --title TITLE [--run-url URL] [--merge]
            Create or update the board's issue (label `pixel-scoreboard`,
            found by a hidden marker, never by title). The scores ride in
-           the body as hidden JSON for `previous`.
+           the body as hidden JSON for `previous`. With --merge the run
+           rendered only some apps: its documents replace theirs in the
+           published board, every other document keeps its last entry, and
+           the ranking is rebuilt. With no readable board to merge into,
+           nothing is published, so the board is never a partial list. A
+           removed fixture stays until a run without --merge.
   previous --key KEY
            Print the scores the board last published (`{}` if none), the
            file `pixel_diff.py --previous` reads.
@@ -23,6 +28,8 @@ import json
 import re
 import subprocess
 import sys
+
+from scoreboard import rows, scoreboard
 
 LABEL = "pixel-scoreboard"
 MARK = "<!-- pixel-scoreboard:{} -->"
@@ -50,11 +57,29 @@ def body(board, scores, key, run_url):
     run = f"\n\nMeasured by [this run]({run_url}). " if run_url else "\n\n"
     return (
         f"{MARK.format(key)}\n{board.rstrip()}{run}"
-        "Updated on every run on main; a pull request's render comment shows what it moves. "
+        "Updated by runs on main (one that renders only some apps keeps the other documents' last scores); "
+        "a pull request's render comment shows what it moves. "
         "Reproduce locally with `tools/render-lab/pixel_diff.py OUT --scoreboard board.md --overlay` "
         "(red in `pixel-N.png`: ink only LibreOffice has; blue: only ours).\n\n"
         f"<!-- pixel-scores\n{json.dumps(scores, sort_keys=True)}\n-->\n"
     )
+
+
+def merge(board, scores, published, title):
+    """This run's board and scores over the published body's: (board, scores),
+    or None when that body does not list every document it has a score for."""
+    m = SCORES.search(published)
+    if not m:
+        return None
+    previous = json.loads(m.group(1))
+    old, new = rows(published), rows(board)
+    if set(previous) - set(old) - set(new):
+        return None
+    report = {**{k: v for k, v in old.items() if k in previous}, **new}
+    merged = {**previous, **scores}
+    for name, score in merged.items():
+        report[name]["score"] = score
+    return scoreboard(report, title, previous), merged
 
 
 def publish(a, repo):
@@ -65,8 +90,14 @@ def publish(a, repo):
     if not scores:
         print("no pixel scores in this run; keeping the last published board", file=sys.stderr)
         return
-    text = body(board, scores, a.key, a.run_url)
     found = find(a.key, repo)
+    if a.merge:
+        merged = merge(board, scores, found[1], a.title) if found else None
+        if merged is None:
+            print("no published board to merge this partial run into; leaving it to a full run", file=sys.stderr)
+            return
+        board, scores = merged
+    text = body(board, scores, a.key, a.run_url)
     if found:
         gh("issue", "edit", str(found[0]), "--body-file", "-", *repo, input=text)
         print(f"updated #{found[0]}")
@@ -98,6 +129,7 @@ def main(argv=None):
     p.add_argument("--title", required=True)
     p.add_argument("--run-url")
     p.add_argument("--repo")
+    p.add_argument("--merge", action="store_true", help="the run rendered only some apps")
     q = sub.add_parser("previous")
     q.add_argument("--key", required=True)
     q.add_argument("--repo")

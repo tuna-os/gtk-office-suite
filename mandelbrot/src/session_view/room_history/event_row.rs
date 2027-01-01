@@ -29,7 +29,7 @@ mod imp {
         #[property(get, set = Self::set_event, explicit_notify, nullable)]
         event: BoundObject<Event>,
         /// The event action group of this row.
-        action_group: RefCell<Option<gio::SimpleActionGroup>>,
+        pub(super) action_group: RefCell<Option<gio::SimpleActionGroup>>,
         shortcut_controller: RefCell<Option<gtk::ShortcutController>>,
         permissions_handler: RefCell<Option<glib::SignalHandlerId>>,
         target_user_handler: RefCell<Option<glib::SignalHandlerId>>,
@@ -84,11 +84,12 @@ mod imp {
                 obj.set_popover(None);
                 return;
             };
-            if self.action_group.borrow().is_none() {
+            let Some(action_group) = self.action_group.borrow().clone() else {
                 // There are no possible actions.
                 obj.set_popover(None);
                 return;
-            }
+            };
+            self.update_mark_unread_action(&action_group, &event.room(), &event);
 
             let menu = room_history.event_context_menu();
 
@@ -424,6 +425,14 @@ impl EventRow {
         glib::Object::builder()
             .property("room-history", room_history)
             .build()
+    }
+}
+
+#[cfg(test)]
+impl EventRow {
+    /// The actions of this row.
+    pub(super) fn action_group(&self) -> Option<gio::SimpleActionGroup> {
+        self.imp().action_group.borrow().clone()
     }
 }
 

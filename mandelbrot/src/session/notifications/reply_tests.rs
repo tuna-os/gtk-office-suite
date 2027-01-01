@@ -618,16 +618,23 @@ const OWN_PROCESS_TIMEOUT: Duration = Duration::from_secs(180);
 /// - The default application would change what the other tests do.
 /// - The process has no session bus, settings or data of the user.
 fn is_own_process(test: &str) -> bool {
-    run_in_own_process(test, false)
+    run_in_own_process(module_path!(), test, false, &[])
 }
 
 /// Like [`is_own_process()`], but the process has a private session bus, for a
 /// [`FakeDesktop`].
 fn is_own_process_with_bus(test: &str) -> bool {
-    run_in_own_process(test, true)
+    run_in_own_process(module_path!(), test, true, &[])
 }
 
-fn run_in_own_process(test: &str, with_bus: bool) -> bool {
+/// [`is_own_process()`] for a test of the module with the given path. The
+/// process has the given variables set, or removed if they have no value.
+pub(crate) fn run_in_own_process(
+    module: &str,
+    test: &str,
+    with_bus: bool,
+    envs: &[(&str, Option<&str>)],
+) -> bool {
     let started = format!("{test} has its own process");
 
     if env::var_os(OWN_PROCESS_ENV).is_some_and(|value| value == test) {
@@ -661,8 +668,15 @@ fn run_in_own_process(test: &str, with_bus: bool) -> bool {
     // It must live until the process of the test ends.
     let bus = with_bus.then(|| SessionBus::start(dir.path()));
 
-    let (_, module) = module_path!().split_once("::").unwrap();
-    let output = Command::new(env::current_exe().unwrap())
+    let (_, module) = module.split_once("::").unwrap();
+    let mut command = Command::new(env::current_exe().unwrap());
+    for (key, value) in envs {
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+    }
+    let output = command
         .args(["--exact", &format!("{module}::{test}"), "--nocapture"])
         .env(OWN_PROCESS_ENV, test)
         .env("GSETTINGS_SCHEMA_DIR", dir.path())
@@ -692,7 +706,7 @@ fn run_in_own_process(test: &str, with_bus: bool) -> bool {
 }
 
 /// The application, with its resources, for a test in its own process.
-fn application() -> Application {
+pub(crate) fn application() -> Application {
     for resources in [
         "data/resources/resources.gresource",
         "src/ui-resources.gresource",
