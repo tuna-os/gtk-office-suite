@@ -171,6 +171,15 @@ pub fn title_rows(sheet: &SheetModel, row_start: usize) -> Option<(usize, usize)
     sheet.print_title_rows.filter(|&(_, last)| last < row_start)
 }
 
+/// Set `sheet` to print at 100%, dropping its print scale and fit to
+/// page and nothing else. For the render lab's paged dump only, whose
+/// LibreOffice reference is printed that way (lo_render.py's
+/// `unscaled_copy`, #2922); the app's print and export keep both.
+pub fn print_unscaled(sheet: &mut SheetModel) {
+    sheet.page_setup.scale = 1.0;
+    sheet.page_setup.fit_to_pages = None;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,6 +226,36 @@ mod tests {
         let sheets = [SheetModel::new("Empty", 5, 4, 0), sheet(3, 2, PageSetup::default())];
         let order: Vec<usize> = workbook_pages(&sheets, &[false; 2]).iter().map(|&(s, _)| s).collect();
         assert_eq!(order, [1]);
+    }
+
+    #[test]
+    fn print_unscaled_drops_only_the_scale_and_fit_to_page() {
+        // #2922: the lab's LibreOffice reference prints at 100%
+        // (lo_render.py's unscaled_copy), so the paged dump must too.
+        let plain = PageSetup {
+            size: suite_common_core::print::PageSize::Letter,
+            orientation: suite_common_core::print::Orientation::Landscape,
+            margin_top_mm: 19.0,
+            margin_bottom_mm: 18.0,
+            margin_left_mm: 7.0,
+            margin_right_mm: 6.0,
+            ..PageSetup::default()
+        };
+        let mut unscaled = sheet(130, 20, plain.clone());
+        unscaled.row_breaks.insert(5);
+        unscaled.col_breaks.insert(3);
+        unscaled.print_title_rows = Some((3, 3));
+        let want = pages(&unscaled);
+        for (scale, fit_to_pages) in [(0.67, None), (1.0, Some((1, 0)))] {
+            let mut s = unscaled.clone();
+            s.page_setup = PageSetup { scale, fit_to_pages, ..plain.clone() };
+            assert_ne!(pages(&s), want, "the file's setting changes the pages");
+            print_unscaled(&mut s);
+            assert_eq!(pages(&s), want);
+            assert_eq!(s.page_setup, plain);
+            assert_eq!((&s.row_breaks, &s.col_breaks), (&unscaled.row_breaks, &unscaled.col_breaks));
+            assert_eq!(s.print_title_rows, Some((3, 3)));
+        }
     }
 
     #[test]
