@@ -450,6 +450,36 @@ def clear_bottom_gridline(ours, ox, oy):
     ours.paste(blank, (ox, ours.height - 1, ours.width - 1, ours.height))
 
 
+# Calc prints its row and column heading boxes at a fixed size, about 38 x
+# 17 px at 100%. A first band wider or taller than this is a column or row.
+HEADING_BOX_MAX = (60, 30)
+# How far a capture of one printed page may differ in size from its cells.
+SAME_PAGE = 0.05
+
+
+def unheaded_grid(ref):
+    """Whether lo_cell_box(ref) would take a sheet's own borders for a
+    heading frame: three long rules each way, as a heading frame has, but a
+    first column or row too large to be one (#2922: Schedule of musts)."""
+    dark = np.asarray(ref.convert("L")) < 128
+    rows, cols = long_lines(dark, axis=1), long_lines(dark, axis=0)
+    if len(rows) < 3 or len(cols) < 3:
+        return False
+    return cols[1][1] - cols[0][0] > HEADING_BOX_MAX[0] or rows[1][1] - rows[0][0] > HEADING_BOX_MAX[1]
+
+
+def page_cells(ref, cells):
+    """`cells` (our capture less its headings) cut to its ink, when that is
+    the size of the printed page `ref`; else None."""
+    ys, xs = np.nonzero(ink_mask(np.asarray(cells)))
+    if not len(xs):
+        return None
+    cut = cells.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
+    if abs(cut.width / ref.width - 1) > SAME_PAGE or abs(cut.height / ref.height - 1) > SAME_PAGE:
+        return None
+    return cut
+
+
 def align(app, lo_path, ours_path, page_window=False):
     """Put both renderings in one coordinate space; returns (ref, ours,
     scale) where scale is our size / LibreOffice's for the same content
@@ -484,11 +514,18 @@ def align(app, lo_path, ours_path, page_window=False):
     # the end of our header bands, resampled onto LibreOffice's.
     box = lo_cell_box(ref)
     ox, oy = our_cell_origin(ours)
-    found = None
+    found = page = None
     # Set where ours is cut at the paper's edge by the rows' scale, which,
     # as a page window's words do, can leave it a pixel or two off the page.
     paper_cut = False
-    if box and 0 < ox < ours.width and 0 < oy < ours.height:
+    if box and unheaded_grid(ref) and 0 < ox < ours.width and 0 < oy < ours.height:
+        # Neither side has headings to cut but ours. Only for a capture of
+        # the one page; a longer capture keeps the path below.
+        page = page_cells(ref, ours.crop((ox, oy, ours.width, ours.height)))
+    if page:
+        ours, page_window = page, False
+        scale = (ours.width / ref.width + ours.height / ref.height) / 2
+    elif box and 0 < ox < ours.width and 0 < oy < ours.height:
         ref = ref.crop(box)
         ours = ours.crop((ox, oy, ours.width, ours.height))
     elif box is None and 0 < ox < ours.width and 0 < oy < ours.height:

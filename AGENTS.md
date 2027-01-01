@@ -181,3 +181,23 @@ running a parallel one. Canonical guidance:
 - Security-sensitive work (auth, crypto, canonicalisation,
   account-recovery, sec-check findings) stays human-gated: shape the
   issue, flag the risk, and stop.
+
+## Brain
+
+The `brain/` directory is an Obsidian vault: persistent memory across
+sessions, from [brainmaxxing](https://github.com/poteto/brainmaxxing).
+
+- **Read first.** Read brain files relevant to your task before acting
+  (`brain/index.md` lists them).
+- **Write** after mistakes, corrections, or notable codebase learnings.
+- **Structure:** One topic per file. Directories with `[[wikilink]]`
+  indexes, no inlined content.
+- **Maintain:** Delete outdated notes and stale artifacts.
+
+The rest of this file wins where a brain note or principle disagrees with
+it, including what stays human-gated. `brain/` is public, like everything
+here: no credentials or private details.
+
+The skills (`brain`, `reflect`, `ruminate`, `meditate`, `plan`, `review`)
+live in `.agents/skills/`. Claude Code only loads `.claude/skills/`, so each
+has a symlink there; add one for any new skill.
