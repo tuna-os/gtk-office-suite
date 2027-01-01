@@ -259,10 +259,39 @@ files of `KUnifiedPush`. The current specification also has version 2
 (`Connector2`, `Distributor2`), which is not implemented. Neither side was
 tried against a real distributor.
 
+Version 2 is deferred, on purpose: version 1 stays until a trial with a real
+distributor, or a distributor that users need, shows that version 2 is
+required.
+
+### End-to-end test against a real distributor
+
+`tests/e2e/run-gui-unifiedpush.sh` runs the Flatpak bundle with KUnifiedPush's
+distributor, unmodified, from the host's `kunifiedpush` package. A local ntfy
+is its push server and the Matrix gateway, behind nginx with the test CA, which
+only the test stack's Synapse trusts (`tests/e2e/compose-unifiedpush.yml`). It
+turns push on in Account Settings, checks the `event_id_only` pusher, quits the
+app, has a bot send a DM, checks that the distributor starts the app and that
+there is exactly one notification, then turns push off and checks that the
+pusher is gone. The non-gating `gui-unifiedpush` job in `mandelbrot.yml` runs
+it.
+
+```sh
+cd tests/e2e
+./run-gui-unifiedpush.sh path/to/Mandelbrot.flatpak
+```
+
+The whole script has not passed yet. Without the app (no Flatpak bundle could
+be built), the rest was tried once: KUnifiedPush's distributor 26.12 from
+Fedora, ntfy 2.41.0 and Synapse 1.167.1, with a small D-Bus connector in the
+app's place. The distributor registered it, Synapse pushed to ntfy over https,
+and the distributor started the stopped connector over D-Bus and delivered the
+`event_id_only` payload. That says nothing about the app's side.
+
 ### What remains
 
-* Trying it against a real distributor.
-* Deciding whether to add version 2.
+* A passing run of `run-gui-unifiedpush.sh`: the app has not yet been tried
+  against a real distributor.
+* Version 2, only once a trial or a needed distributor shows it is required.
 
 ## Status and manual verification
 
@@ -277,8 +306,9 @@ tried against a real distributor.
    `NotificationProcessSetup::SingleProcess { sync_service }` and the
    event-ID deduplication rule above. E2EE limits are documented in `PRIVACY.md`.
 4. Done for version 1: the core, registration lifecycle, and settings controls
-   of UnifiedPush (see above). A real-distributor trial and the version 2
-   decision remain open.
+   of UnifiedPush (see above). The real-distributor e2e exists but has not
+   passed yet. Version 2 is deferred until a trial or a needed distributor
+   shows it is required.
 
 Step 2 and the sync-driven notification path (which shares the
 resolve/dedup rule with step 3, but does not call `app.push-notification`) are checked end to end by
