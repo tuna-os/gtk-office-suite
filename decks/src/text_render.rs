@@ -1096,28 +1096,117 @@ pub fn text_body_height(
     place_inner(cr, text, runs, body, (0.0, 0.0, w, 0.0), scale, desc, None, Pitch::Row).1 + t + b
 }
 
-/// Draw `layout` at `(x, y)`, its highlights painted here. Pango's own
-/// background fills a line's whole pitch, so spaced lines ran into one
-/// block where Impress paints each as tall as its font.
+/// Draw `layout` at `(x, y)`, its highlights and underlines painted here.
+/// Pango's own background fills a line's whole pitch, so spaced lines ran
+/// into one block where Impress paints each as tall as its font. Pango's
+/// own underline sits where the font says (`impress_underline`).
 fn show_highlighted(cr: &cairo::Context, layout: &pango::Layout, x: f64, y: f64) {
     cr.move_to(x, y);
     let Some(attrs) = layout.attributes().and_then(|a| a.copy()) else {
         return pangocairo::functions::show_layout(cr, layout);
     };
-    let Some(backgrounds) = attrs.filter(|a| a.type_() == pango::AttrType::Background) else {
+    let backgrounds = attrs.filter(|a| a.type_() == pango::AttrType::Background);
+    let underlines = attrs.filter(|a| a.type_() == pango::AttrType::Underline);
+    if backgrounds.is_none() && underlines.is_none() {
         return pangocairo::functions::show_layout(cr, layout);
-    };
-    let _ = cr.save();
-    for ((bx, by, bw, bh), c) in highlight_rects(layout, &backgrounds.attributes()) {
-        cr.set_source_rgb(f64::from(c.red()) / 65535.0, f64::from(c.green()) / 65535.0, f64::from(c.blue()) / 65535.0);
-        cr.rectangle(x + bx, y + by, bw, bh);
-        let _ = cr.fill();
     }
-    let _ = cr.restore();
+    if let Some(backgrounds) = backgrounds {
+        let _ = cr.save();
+        for ((bx, by, bw, bh), c) in highlight_rects(layout, &backgrounds.attributes()) {
+            cr.set_source_rgb(f64::from(c.red()) / 65535.0, f64::from(c.green()) / 65535.0, f64::from(c.blue()) / 65535.0);
+            cr.rectangle(x + bx, y + by, bw, bh);
+            let _ = cr.fill();
+        }
+        let _ = cr.restore();
+    }
     let plain = layout.copy();
     plain.set_attributes(Some(&attrs));
     cr.move_to(x, y);
     pangocairo::functions::show_layout(cr, &plain);
+    if underlines.is_some() {
+        draw_underlines(cr, layout, x, y);
+    }
+}
+
+/// Where Impress draws a single underline, from the run font's ascent and
+/// descent: (centre below the baseline, thickness), in their units. VCL
+/// ignores the font's own underline position and goes by its descent
+/// (`ImplFontMetricData::ImplInitTextLineSize`; Letters' `writer_underline`
+/// follows it for Writer). Measured in LibreOffice 24.2.7.2, Arial from 11
+/// to 32 pt, bold and regular alike: the centre 0.11 em below the
+/// baseline, 0.055 em thick, where Liberation Sans's descent (0.212 em)
+/// gives 0.106 and 0.053. Liberation Sans Bold puts its own underline on
+/// the baseline (-0.001 em), so Pango's ran through an underlined bold
+/// line's descenders, and OCR could no longer read the line.
+fn impress_underline(ascent: f64, descent: f64) -> (f64, f64) {
+    let d = if descent > 0.0 { descent } else { ascent / 10.0 };
+    let under = if 3.0 * d > ascent { ascent / 3.0 } else { d };
+    (d / 2.0, under / 4.0)
+}
+
+/// Fill the underline of each underlined run of `layout`, drawn at
+/// `(x, y)`: `impress_underline` about the run's (raised or lowered)
+/// baseline, in the run's colour, else the current source.
+fn draw_underlines(cr: &cairo::Context, layout: &pango::Layout, x: f64, y: f64) {
+    use pango::prelude::FontExt;
+    let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+    let mut iter = layout.iter();
+    loop {
+        if let Some(line) = iter.line_readonly() {
+            let baseline = y + px(iter.baseline());
+            let mut run_x = x + px(iter.line_extents().1.x());
+            for run in line.runs() {
+                let width = px(run.glyph_string().width());
+                let item = run.item();
+                let attrs = item.analysis().extra_attrs();
+                let int = |t: pango::AttrType| {
+                    attrs.iter().filter_map(move |a| a.downcast_ref::<pango::AttrInt>().filter(|i| i.type_() == t)).map(|i| i.value())
+                };
+                if int(pango::AttrType::Underline).next_back().is_some_and(|u| u != 0) {
+                    let metrics = item.analysis().font().metrics(None);
+                    let (centre, thickness) = impress_underline(px(metrics.ascent()), px(metrics.descent()));
+                    let rise: f64 = int(pango::AttrType::Rise).map(px).sum();
+                    // The last foreground wins, as Pango applies them.
+                    let colour = attrs
+                        .iter()
+                        .rev()
+                        .find_map(|a| a.downcast_ref::<pango::AttrColor>().filter(|c| c.type_() == pango::AttrType::Foreground))
+                        .map(|c| c.color());
+                    let _ = cr.save();
+                    if let Some(c) = colour {
+                        cr.set_source_rgb(f64::from(c.red()) / 65535.0, f64::from(c.green()) / 65535.0, f64::from(c.blue()) / 65535.0);
+                    }
+                    cr.new_path();
+                    let (top, height) = snap_rule(cr, baseline - rise + centre - thickness / 2.0, thickness);
+                    cr.rectangle(run_x, top, width, height);
+                    let _ = cr.fill();
+                    let _ = cr.restore();
+                }
+                run_x += width;
+            }
+        }
+        if !iter.next_line() {
+            break;
+        }
+    }
+}
+
+/// A horizontal rule `thickness` tall at `top`, put on whole device pixels
+/// when drawn to pixels, as VCL puts an underline: (top, height) in user
+/// space. A thin rule left between two pixel rows would be drawn as two
+/// pale ones. PDF and other vector targets keep the exact position.
+fn snap_rule(cr: &cairo::Context, top: f64, thickness: f64) -> (f64, f64) {
+    let raster = matches!(cr.target().type_(), cairo::SurfaceType::Image | cairo::SurfaceType::Recording);
+    let ((_, y0), (_, y1)) = (cr.user_to_device(0.0, top), cr.user_to_device(0.0, top + thickness));
+    if !raster || !(y0.is_finite() && y1.is_finite()) || y1 <= y0 {
+        return (top, thickness);
+    }
+    let d0 = y0.round();
+    let d1 = y1.round().max(d0 + 1.0);
+    match (cr.device_to_user(0.0, d0), cr.device_to_user(0.0, d1)) {
+        (Ok((_, u0)), Ok((_, u1))) => (u0, u1 - u0),
+        _ => (top, thickness),
+    }
 }
 
 /// The bands `backgrounds` paint on `layout`, relative to its origin: one
@@ -1339,6 +1428,50 @@ mod tests {
 
     fn runs(text: &str) -> Vec<Run> {
         vec![Run { text: text.into(), style: RunStyle::default() }]
+    }
+
+    /// VCL's underline: centred half the descent below the baseline, a
+    /// quarter of it thick, whatever the font's own underline says.
+    #[test]
+    fn an_underline_goes_by_the_fonts_descent() {
+        assert_eq!(impress_underline(10.0, 2.0), (1.0, 0.5));
+        // A descent over a third of the ascent is thinned to that third.
+        let (centre, thickness) = impress_underline(9.0, 4.0);
+        assert!((centre - 2.0).abs() < 1e-9 && (thickness - 0.75).abs() < 1e-9, "{centre} {thickness}");
+    }
+
+    /// An underlined run is drawn with one rule, in its own colour, on the
+    /// whole pixel rows `impress_underline` puts it on below its baseline,
+    /// and on no other row: Pango draws no underline of its own.
+    #[test]
+    fn an_underlined_run_is_ruled_where_vcl_puts_it() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 300, 100).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let mut d = desc();
+        d.set_absolute_size(40.0 * pango::SCALE as f64);
+        layout.set_font_description(Some(&d));
+        // A space: nothing but its underline is drawn.
+        layout.set_text(" ");
+        let attrs = pango::AttrList::new();
+        attrs.insert(pango::AttrInt::new_underline(pango::Underline::Single));
+        attrs.insert(pango::AttrColor::new_foreground(65535, 0, 0));
+        layout.set_attributes(Some(&attrs));
+        show_highlighted(&cr, &layout, 10.0, 10.0);
+        drop(cr);
+        let (metrics, baseline) = {
+            use pango::prelude::FontExt;
+            let line = layout.line_readonly(0).unwrap();
+            let run = line.runs().into_iter().next().unwrap();
+            (run.item().analysis().font().metrics(None), 10.0 + f64::from(layout.baseline()) / f64::from(pango::SCALE))
+        };
+        let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+        let (centre, thickness) = impress_underline(px(metrics.ascent()), px(metrics.descent()));
+        let (top, bottom) = ((baseline + centre - thickness / 2.0).round() as usize, (baseline + centre + thickness / 2.0).round() as usize);
+        let stride = surface.stride() as usize;
+        let data = surface.take_data().unwrap();
+        let red_rows: Vec<usize> = (0..100).filter(|y| data[y * stride + 4 * 12 + 2] > 128).collect();
+        assert_eq!(red_rows, (top..bottom.max(top + 1)).collect::<Vec<_>>());
     }
 
 
