@@ -4,15 +4,14 @@ use crate::worker::WorkerEvent;
 
 use super::msg::AppMsg;
 
-/// Whether what a replaced worker said is still taken: the end of a send or
-/// a bulk change the person is waiting on, a message coming back to them,
-/// a file they asked for. The rest is about the mail of an account id that
-/// may now be another account's, and its new worker says it again.
+/// Whether what a replaced worker said is still taken. Messages tied to an
+/// account slot are dropped unless they carry the origin account's address.
 pub(super) fn outlives_worker(msg: &AppMsg) -> bool {
     matches!(
         msg,
         AppMsg::SendDone { .. }
             | AppMsg::Unsent { .. }
+            | AppMsg::SentFiledHere
             | AppMsg::BulkComplete
             | AppMsg::CopyProgress { .. }
             | AppMsg::RawExported { .. }
@@ -23,7 +22,23 @@ pub(super) fn outlives_worker(msg: &AppMsg) -> bool {
     )
 }
 
-pub(super) fn map_event(account_id: u32, event: WorkerEvent) -> AppMsg {
+/// Find the current slot for a worker's account after settings may have
+/// reordered or removed accounts.
+pub(super) fn account_id_for_email<'a>(
+    account_emails: impl IntoIterator<Item = &'a str>,
+    email: &str,
+) -> Option<u32> {
+    account_emails
+        .into_iter()
+        .position(|candidate| candidate.eq_ignore_ascii_case(email))
+        .map(|index| index as u32 + 1)
+}
+
+pub(super) fn map_event(
+    account_id: u32,
+    event: WorkerEvent,
+    account_email: Option<&str>,
+) -> AppMsg {
     match event {
         WorkerEvent::AttachmentsScanned {
             folder_path,
@@ -311,7 +326,7 @@ pub(super) fn map_event(account_id: u32, event: WorkerEvent) -> AppMsg {
         WorkerEvent::SendDone { ticket, sent } => AppMsg::SendDone { ticket, sent },
         WorkerEvent::Stopped => AppMsg::WorkerStopped { account_id },
         WorkerEvent::Unsent(message) => AppMsg::Unsent {
-            account_id,
+            account_email: account_email.map(str::to_owned),
             message,
         },
         WorkerEvent::EditQueued { id } => AppMsg::EditQueuedOutbox { account_id, id },
@@ -360,17 +375,40 @@ mod tests {
                 path: "INBOX".into(),
                 body: "<p>a's mail</p>".into(),
             },
+            None,
         );
         assert!(!outlives_worker(&body));
-        assert!(!outlives_worker(&map_event(1, WorkerEvent::Stopped)));
+        assert!(!outlives_worker(&map_event(1, WorkerEvent::Stopped, None)));
         assert!(outlives_worker(&map_event(
             1,
             WorkerEvent::SendDone {
                 ticket: 4,
                 sent: false
-            }
+            },
+            None,
         )));
-        assert!(outlives_worker(&map_event(1, WorkerEvent::BulkComplete)));
+        assert!(outlives_worker(&map_event(
+            1,
+            WorkerEvent::BulkComplete,
+            None
+        )));
+        assert!(outlives_worker(&map_event(
+            1,
+            WorkerEvent::SentFiledHere,
+            None
+        )));
+    }
+
+    #[test]
+    fn a_replaced_workers_unsent_message_resolves_by_origin_after_account_changes() {
+        let reordered = ["other@example.com", "origin@example.com"];
+        assert_eq!(
+            account_id_for_email(reordered, "ORIGIN@example.com"),
+            Some(2)
+        );
+
+        let removed = ["other@example.com"];
+        assert_eq!(account_id_for_email(removed, "origin@example.com"), None);
     }
 
     /// A helper's rotated session is kept by address, not account id, and the
@@ -380,6 +418,6 @@ mod tests {
         let rotated = WorkerEvent::HelperSession {
             email: "a@x".into(),
         };
-        assert!(outlives_worker(&map_event(1, rotated)));
+        assert!(outlives_worker(&map_event(1, rotated, None)));
     }
 }

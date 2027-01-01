@@ -349,10 +349,11 @@ impl AppModel {
     ) -> UnboundedSender<MailRequest> {
         let input = sender.input_sender().clone();
         let generation = self.worker_generation;
+        let account_email = account.as_ref().map(|account| account.email.clone());
         worker::spawn(account_id, account, move |event| {
             let _ = input.send(AppMsg::FromWorker {
                 generation,
-                msg: Box::new(map_event(account_id, event)),
+                msg: Box::new(map_event(account_id, event, account_email.as_deref())),
             });
         })
     }
@@ -685,7 +686,7 @@ mod tests {
             })
         );
         assert_eq!(
-            dbg(map_event(3, WorkerEvent::BulkComplete)),
+            dbg(map_event(3, WorkerEvent::BulkComplete, None)),
             dbg(AppMsg::BulkComplete)
         );
         assert_eq!(
@@ -695,7 +696,8 @@ mod tests {
                     folder_path: "INBOX".into(),
                     added: 1,
                     remaining: 2
-                }
+                },
+                None,
             )),
             dbg(AppMsg::AttachmentsScanned {
                 account_id: 3,

@@ -1331,7 +1331,8 @@ pub(crate) enum AppMsg {
     },
     /// A message nothing could keep, back for a composer (#340).
     Unsent {
-        account_id: u32,
+        /// The worker's account address, which stays stable when its slot moves.
+        account_email: Option<String>,
         message: Box<crate::worker::OutgoingMessage>,
     },
 
