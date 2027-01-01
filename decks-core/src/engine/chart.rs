@@ -140,6 +140,12 @@ pub struct ChartData {
     /// staffing deck lifts its stacked chart's labels over the columns.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub label_offsets: Vec<Option<[f64; 2]>>,
+    /// A data label's own colour as RGB, for the first series' points by
+    /// category (`c:dLbl/c:txPr`), where the file colours one apart from
+    /// the chart's text: the staffing deck's response rates each match
+    /// their column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub label_colors: Vec<Option<[u8; 3]>>,
 }
 
 /// A chart's title: its text and the look of its first run.
@@ -205,6 +211,7 @@ impl ChartData {
             plot_outer: false,
             unlabelled: Vec::new(),
             label_offsets: Vec::new(),
+            label_colors: Vec::new(),
         }
     }
 
@@ -267,6 +274,7 @@ impl ChartData {
             || self.title.is_some()
             || self.label_texts.iter().any(Option::is_some)
             || self.label_offsets.iter().any(Option::is_some)
+            || self.label_colors.iter().any(Option::is_some)
             || self.legend_color.is_some()
             || self.legend_below
             || self.plot.is_some()
@@ -520,14 +528,17 @@ pub fn chart_space_xml(chart: &ChartData) -> String {
     };
     // The first series' own label texts, in its own `c:dLbls`, which comes
     // before its categories in every series the writer writes.
-    let own_dlbls = if chart.labels && (chart.label_texts.iter().any(Option::is_some) || chart.label_offsets.iter().any(Option::is_some)) {
+    let own_dlbls = if chart.labels
+        && (chart.label_texts.iter().any(Option::is_some) || chart.label_offsets.iter().any(Option::is_some) || chart.label_colors.iter().any(Option::is_some))
+    {
         let shows = "<c:showLegendKey val=\"0\"/><c:showVal val=\"1\"/><c:showCatName val=\"0\"/>\
                      <c:showSerName val=\"0\"/><c:showPercent val=\"0\"/><c:showBubbleSize val=\"0\"/>";
-        let points: String = (0..chart.label_texts.len().max(chart.label_offsets.len()))
+        let points: String = (0..chart.label_texts.len().max(chart.label_offsets.len()).max(chart.label_colors.len()))
             .filter_map(|i| {
                 let text = chart.label_texts.get(i).cloned().flatten();
                 let offset = chart.label_offsets.get(i).copied().flatten();
-                if text.is_none() && offset.is_none() {
+                let color = chart.label_colors.get(i).copied().flatten();
+                if text.is_none() && offset.is_none() && color.is_none() {
                     return None;
                 }
                 let layout = offset
@@ -539,7 +550,15 @@ pub fn chart_space_xml(chart: &ChartData) -> String {
                         format!("<c:tx><c:rich><a:bodyPr/><a:lstStyle/>{paras}</c:rich></c:tx>")
                     })
                     .unwrap_or_default();
-                Some(format!("<c:dLbl><c:idx val=\"{i}\"/>{layout}{tx}{shows}</c:dLbl>"))
+                let tx_pr = color
+                    .map(|[r, g, b]| {
+                        format!(
+                            "<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr><a:solidFill><a:srgbClr val=\"{r:02X}{g:02X}{b:02X}\"/>\
+                             </a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang=\"en-US\"/></a:p></c:txPr>"
+                        )
+                    })
+                    .unwrap_or_default();
+                Some(format!("<c:dLbl><c:idx val=\"{i}\"/>{layout}{tx}{tx_pr}{shows}</c:dLbl>"))
             })
             .collect();
         format!("<c:dLbls>{points}{}{shows}</c:dLbls>", if chart.percent { "<c:numFmt formatCode=\"0%\" sourceLinked=\"0\"/>" } else { "" })
@@ -1084,6 +1103,7 @@ pub fn parse_chart_space(xml: &str) -> Option<ChartData> {
             if labels && off.iter().any(|d| *d) { off } else { Vec::new() }
         },
         label_offsets: if labels { own_label_offsets(&[group.child("dLbls"), ser.child("dLbls")], n) } else { Vec::new() },
+        label_colors: if labels { own_label_colors(&[group.child("dLbls"), ser.child("dLbls")], n) } else { Vec::new() },
     };
     c.no_legend = !has_legend && c.has_default_legend();
     c.title = chart_el.and_then(chart_title);
@@ -1491,6 +1511,7 @@ pub fn parse_odf_chart(xml: &str) -> Option<ChartData> {
         plot_outer: false,
         unlabelled: Vec::new(),
         label_offsets: Vec::new(),
+        label_colors: Vec::new(),
     };
     c.no_legend = !has_legend && c.has_default_legend();
     Some(c)
@@ -1575,6 +1596,29 @@ fn own_label_offsets(dlbls: &[Option<&El>], n: usize) -> Vec<Option<[f64; 2]>> {
                     let (x, y) = (num("x").unwrap_or(0.0), num("y").unwrap_or(0.0));
                     out[i] = (x != 0.0 || y != 0.0).then_some([x, y]);
                 }
+            }
+        }
+    }
+    if out.iter().any(Option::is_some) { out } else { Vec::new() }
+}
+
+/// Each of `n` points' own label colour (`c:dLbl/c:txPr`'s first run
+/// colour, an RGB one), by `c:idx`, a series' own label overriding the
+/// chart group's; empty when no label has one.
+fn own_label_colors(dlbls: &[Option<&El>], n: usize) -> Vec<Option<[u8; 3]>> {
+    let mut out: Vec<Option<[u8; 3]>> = vec![None; n.min(10_000)];
+    for d in dlbls.iter().flatten() {
+        for l in d.children.iter().filter(|c| c.local == "dLbl") {
+            let idx = l.child("idx").and_then(|i| i.attr("val")).and_then(|v| v.parse::<usize>().ok());
+            let color = l
+                .child("txPr")
+                .and_then(|t| t.find("defRPr"))
+                .and_then(|r| r.child("solidFill"))
+                .and_then(|f| f.child("srgbClr"))
+                .and_then(|c| c.attr("val"))
+                .and_then(hex_rgb);
+            if let (Some(i), Some(color)) = (idx.filter(|i| *i < out.len()), color) {
+                out[i] = Some(color);
             }
         }
     }
@@ -1844,6 +1888,22 @@ mod tests {
         let mut all = stacked_pair();
         all.unlabelled = Vec::new();
         assert_eq!(parse_chart_space(&chart_space_xml(&all)).map(|c| c.unlabelled), Some(Vec::new()));
+    }
+
+    /// A label's own colour reads, and keeps through a save.
+    #[test]
+    fn a_labels_own_colour_reads_and_saves() {
+        let xml = "<c:chartSpace><c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>\
+            <c:ser><c:idx val=\"0\"/><c:tx><c:v>A</c:v></c:tx><c:dLbls><c:dLbl><c:idx val=\"1\"/><c:txPr><a:bodyPr/><a:lstStyle/>\
+            <a:p><a:pPr><a:defRPr sz=\"1197\" b=\"1\"><a:solidFill><a:srgbClr val=\"C2D500\"/></a:solidFill></a:defRPr></a:pPr>\
+            <a:endParaRPr lang=\"en-US\"/></a:p></c:txPr><c:showVal val=\"1\"/></c:dLbl><c:showVal val=\"1\"/></c:dLbls>\
+            <c:cat><c:strLit><c:pt idx=\"0\"><c:v>2017</c:v></c:pt><c:pt idx=\"1\"><c:v>2018</c:v></c:pt></c:strLit></c:cat>\
+            <c:val><c:numLit><c:pt idx=\"0\"><c:v>0.6</c:v></c:pt><c:pt idx=\"1\"><c:v>0.75</c:v></c:pt></c:numLit></c:val></c:ser>\
+            </c:barChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>";
+        let c = parse_chart_space(xml).unwrap();
+        assert_eq!(c.label_colors, vec![None, Some([0xC2, 0xD5, 0x00])]);
+        let saved = chart_space_xml(&c);
+        assert_eq!(parse_chart_space(&saved), Some(c.clone()), "{saved}");
     }
 
     /// A label moved by hand keeps its offset, and an inner plot placed by
