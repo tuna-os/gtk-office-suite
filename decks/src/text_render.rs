@@ -791,7 +791,6 @@ fn place_inner(
     let (count, gap) = body.columns.map_or((1usize, 0.0), |c| (c.count.max(1) as usize, c.gap * scale.x));
     let inner_w = ((box_w - gap * (count - 1) as f64) / count as f64).max(8.0);
     let column_h = column_height(body, inner_h);
-    let (mut column, mut tallest) = (0usize, 0.0f64);
     let paras: Vec<Vec<Run>> = if runs.is_empty() {
         text.split('\n').map(|p| vec![Run { text: p.to_string(), style: Default::default() }]).collect()
     } else {
@@ -823,7 +822,7 @@ fn place_inner(
     let desc = &desc;
 
     let mut placed = Vec::new();
-    let mut y = 0.0;
+    let mut sizes = Vec::new();
     for (i, (para, st)) in paras.iter().zip(&styles).enumerate() {
         let para_text: String = para.iter().map(|r| r.text.as_str()).collect();
         let g = st.geometry(inner_w, scale.x, marks[i].is_some());
@@ -946,10 +945,7 @@ fn place_inner(
         // spacing scale alone closes it, so a box shrunk to a quarter keeps
         // that 7.2 pt at 90% where taking it of the shrunk line left 2 pt
         // and drew 9 pt type where Impress fits 6 (#3010).
-        if i > 0 {
-            let before = st.space_before.resolve(size_px / font_k / scale.x) * scale.x * spacing_k;
-            y += before;
-        }
+        let before = if i > 0 { st.space_before.resolve(size_px / font_k / scale.x) * scale.x * spacing_k } else { 0.0 };
         // The marker takes the first run's font, size and colour unless it
         // has its own, and sits on the first line's baseline.
         let marker = marks[i].as_ref().zip(g.marker_x).map(|(label, mx)| {
@@ -999,20 +995,25 @@ fn place_inner(
         } else {
             unrounded_height(&layout, first_h, first_h + layout.pixel_size().1 as f64 - line_h)
         };
-        if column + 1 < count && y > 0.0 && y + h > column_h {
-            (tallest, column, y) = (tallest.max(y), column + 1, 0.0);
-        }
-        let col_x = column as f64 * (inner_w + gap);
-        let marker = marker.map(|m| Marker { x: m.x + col_x - overhang, ..m });
+        let marker = marker.map(|m| Marker { x: m.x - overhang, ..m });
         // The last paragraph's space after is not the text's: Impress
         // counts a paragraph's lower spacing "not in the last" (editeng's
         // `CalcHeight`), so a box's text ends at its last line, where it
         // fits a shrunk box and anchors a centred or bottom one.
         let after = if i + 1 < paras.len() { st.space_after.resolve(size_px / font_k / scale.x) * scale.x * spacing_k } else { 0.0 };
-        placed.push(Placed { layout, marker, x: g.text_x + col_x - overhang, y: y + top });
-        y += h + after;
+        placed.push(Placed { layout, marker, x: g.text_x - overhang, y: top });
+        sizes.push((before, h, after));
     }
-    let content_h = y.max(tallest);
+    let grows = body.columns.is_some_and(|c| c.grows);
+    let (slots, content_h) = column_slots(&sizes, count, column_h, grows);
+    for (p, (column, y)) in placed.iter_mut().zip(slots) {
+        let col_x = column as f64 * (inner_w + gap);
+        p.x += col_x;
+        p.y += y;
+        if let Some(m) = p.marker.as_mut() {
+            m.x += col_x;
+        }
+    }
     let dy = body.anchor.offset(inner_h, content_h);
     for p in &mut placed {
         p.x += bx + l;
@@ -1022,6 +1023,61 @@ fn place_inner(
         }
     }
     (placed, content_h)
+}
+
+/// Where each paragraph of `sizes` (its space before, its height, then
+/// its space after) goes in `count` columns `column_h` tall: its column
+/// and its top in it, then how far down the tallest column runs. A
+/// paragraph moves whole to the next column when it would run past the
+/// column's foot, unless it heads its column or the column is the last,
+/// and heading a column it drops its space before.
+///
+/// A box that grows to hold its text (`a:spAutoFit`) grows its columns
+/// too: where its last column would run past its foot, the columns are
+/// the shortest that hold the text. PowerPoint saves such a box at the
+/// height its text fits, so its columns break there; breaking them at
+/// the box as saved sent the monthly HR and pay report's sixth-slide
+/// paragraph on to the second column, whose last line then ran 15 px out
+/// of the box, where PowerPoint and Impress keep it in the first.
+fn column_slots(sizes: &[(f64, f64, f64)], count: usize, column_h: f64, grows: bool) -> (Vec<(usize, f64)>, f64) {
+    let fill = |limit: f64| {
+        let (mut column, mut y, mut tallest) = (0usize, 0.0f64, 0.0f64);
+        let mut slots = Vec::with_capacity(sizes.len());
+        for &(before, h, after) in sizes {
+            y += before;
+            if column + 1 < count && y > 0.0 && y + h > limit {
+                (tallest, column, y) = (tallest.max(y), column + 1, 0.0);
+            }
+            slots.push((column, y));
+            y += h + after;
+        }
+        (slots, y.max(tallest), y)
+    };
+    let (slots, content_h, last) = fill(column_h);
+    if !grows || count < 2 || last <= column_h + 1e-6 {
+        return (slots, content_h);
+    }
+    // A column's foot can only fall at the end of a run of paragraphs:
+    // try each such height, shortest first.
+    let mut heights: Vec<f64> = Vec::new();
+    for i in 0..sizes.len() {
+        let mut run = 0.0;
+        for (k, &(before, h, after)) in sizes[i..].iter().enumerate() {
+            if k > 0 {
+                run += before;
+            }
+            if run + h > column_h {
+                heights.push(run + h);
+            }
+            run += h + after;
+        }
+    }
+    heights.sort_by(f64::total_cmp);
+    heights
+        .into_iter()
+        .map(|limit| (limit, fill(limit)))
+        .find(|(limit, (_, _, last))| *last <= limit + 1e-6)
+        .map_or((slots, content_h), |(_, (s, c, _))| (s, c))
 }
 
 /// The height a text body needs laid out `w` canvas pixels wide, its
@@ -2216,7 +2272,7 @@ mod tests {
         let body = TextBody {
             anchor: Anchor::Middle,
             insets: Some(Insets { left: 3.93 * kx, top: 1.966 * ky, right: 3.93 * kx, bottom: 1.966 * ky }),
-            columns: Some(Columns { count: 3, gap: 0.0 }),
+            columns: Some(Columns { count: 3, gap: 0.0, grows: false }),
             ..Default::default()
         };
         (text, body)
@@ -2231,6 +2287,28 @@ mod tests {
         xs.dedup();
         let per_column = xs.iter().map(|x| placed.iter().filter(|p| p.x.round() == *x).count()).collect();
         (per_column, placed.iter().map(|p| p.y).collect())
+    }
+
+    /// The monthly HR and pay report's sixth slide: two columns of
+    /// paragraphs whose first holds its eighth paragraph only a little
+    /// taller than the box as saved. A box that grows to hold its text
+    /// keeps it there, where the second column would otherwise run out of
+    /// the box; a box of fixed size moves it on, as before.
+    #[test]
+    fn a_growing_box_grows_its_columns_to_hold_its_text() {
+        // Before, height, after: column one's eight paragraphs come to
+        // 593.6 in a 591.4 column.
+        let col_one = [2.0, 3.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0];
+        let col_two = [3.0, 2.0, 3.0, 2.0, 3.0, 4.0, 2.0];
+        let sizes: Vec<(f64, f64, f64)> = col_one.iter().chain(&col_two).map(|lines| (0.0, lines * 25.6, 8.0)).collect();
+        let column_of = |grows| column_slots(&sizes, 2, 591.4, grows).0.iter().map(|s| s.0).collect::<Vec<_>>();
+        let grown = column_of(true);
+        assert_eq!(grown.iter().filter(|c| **c == 0).count(), 8, "{grown:?}");
+        let fixed = column_of(false);
+        assert_eq!(fixed.iter().filter(|c| **c == 0).count(), 7, "{fixed:?}");
+        // Text that fits keeps the saved height's breaks.
+        let short: Vec<_> = sizes[..10].to_vec();
+        assert_eq!(column_slots(&short, 2, 591.4, true).0, column_slots(&short, 2, 591.4, false).0);
     }
 
     /// A box set in columns that just holds its lines fills each column
@@ -2286,7 +2364,7 @@ mod tests {
             let text = vec!["Item"; items].join("\n");
             let body = TextBody {
                 insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: FOOT }),
-                columns: Some(Columns { count: 2, gap: 0.0 }),
+                columns: Some(Columns { count: 2, gap: 0.0, grows: false }),
                 autofit: Some(Autofit { font_scale: 1.0, line_reduction: 0.0 }),
                 text_factor: FileTextFactor { type_size: None, stretch },
                 ..Default::default()
@@ -2328,7 +2406,7 @@ mod tests {
             let body = TextBody {
                 anchor,
                 insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
-                columns: Some(Columns { count: 2, gap: 0.0 }),
+                columns: Some(Columns { count: 2, gap: 0.0, grows: false }),
                 autofit: shrinks.then_some(Autofit { font_scale: 1.0, line_reduction: 0.0 }),
                 text_factor: FileTextFactor { type_size: None, stretch },
                 ..Default::default()
@@ -2374,7 +2452,7 @@ mod tests {
         let text = ["I"; 12].join("\n");
         let body = TextBody {
             insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
-            columns: Some(Columns { count: 2, gap: 0.0 }),
+            columns: Some(Columns { count: 2, gap: 0.0, grows: false }),
             text_factor: FileTextFactor { type_size: None, stretch: Some(1150) },
             frame: Some(Frame { kind: ShapeKind::Ellipse, style: ShapeStyle::default() }),
             ..Default::default()
