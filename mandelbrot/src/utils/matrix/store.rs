@@ -201,23 +201,27 @@ mod tests {
         }
     }
 
-    /// Times 50 cached avatar reads and counts their `fdatasync` calls. Run it
-    /// with `build-aux/media-sync-probe.sh`, which does the counting.
+    /// Reads 50 cached avatars with each setting of the media database.
+    ///
+    /// `build-aux/media-sync-probe.sh` runs it as a measurement: it counts the
+    /// `fdatasync` calls and takes the median time of 5 runs.
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "a measurement, run by build-aux/media-sync-probe.sh"]
     async fn media_sync_probe() {
         const AVATARS: usize = 50;
-        const RUNS: usize = 5;
 
-        let log = std::env::var_os("FDATASYNC_LOG").expect("run build-aux/media-sync-probe.sh");
+        let log = std::env::var_os("FDATASYNC_LOG");
+        let runs = if log.is_some() { 5 } else { 1 };
         // One byte for each call.
-        let syncs = || fs::metadata(&log).map_or(0, |metadata| metadata.len());
+        let syncs = || {
+            log.as_ref()
+                .map(|log| fs::metadata(log).map_or(0, |metadata| metadata.len()))
+        };
 
         for media_sync_normal in [false, true] {
             let mut times = Vec::new();
             let mut counts = Vec::new();
 
-            for _ in 0..RUNS {
+            for _ in 0..runs {
                 // Next to the build output, not in `/tmp`, which may be a
                 // `tmpfs` where syncing costs nothing.
                 let exe = std::env::current_exe().expect("test binary path");
@@ -230,14 +234,14 @@ mod tests {
                     read_avatar(&client, index).await;
                 }
                 times.push(start.elapsed());
-                counts.push(syncs() - before);
+                counts.push(syncs().zip(before).map(|(after, before)| after - before));
             }
 
             times.sort();
             println!(
-                "media synchronous={}: {AVATARS} reads, median of {RUNS} runs {:?}, fdatasync per run {counts:?}",
+                "media synchronous={}: {AVATARS} reads, median of {runs} runs {:?}, fdatasync per run {counts:?}",
                 if media_sync_normal { "NORMAL" } else { "FULL" },
-                times[RUNS / 2],
+                times[runs / 2],
             );
         }
     }

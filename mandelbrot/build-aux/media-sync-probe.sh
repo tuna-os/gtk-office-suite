@@ -10,4 +10,4 @@ trap 'rm -rf "$tmp"' EXIT
 cc -shared -fPIC -O2 -Wall -Wextra -o "$tmp/count.so" build-aux/fdatasync-count.c -ldl
 
 FDATASYNC_LOG="$tmp/syncs" LD_PRELOAD="$tmp/count.so" \
-    cargo test "$@" media_sync_probe -- --ignored --nocapture
+    cargo test "$@" media_sync_probe -- --nocapture
