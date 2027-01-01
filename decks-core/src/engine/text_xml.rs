@@ -281,6 +281,8 @@ struct BodyProps {
     spc_col: Option<f64>,
     /// `wrap`: `Some(true)` for "none", `Some(false)` for "square".
     no_wrap: Option<bool>,
+    /// `vert`, when stated and drawn (`Turn::from_drawingml`).
+    turn: Option<Option<super::text_body::Turn>>,
 }
 
 impl BodyProps {
@@ -311,9 +313,13 @@ impl BodyProps {
             num_col: b.attr("numCol").and_then(|v| v.parse::<u8>().ok()).map(|n| n.clamp(1, 16)),
             spc_col: num("spcCol"),
             no_wrap: b.attr("wrap").map(|w| w == "none"),
+            turn: b.attr("vert").and_then(super::text_body::Turn::from_drawingml),
         }
     }
     fn over(&mut self, top: &BodyProps) {
+        if top.turn.is_some() {
+            self.turn = top.turn;
+        }
         if top.no_wrap.is_some() {
             self.no_wrap = top.no_wrap;
         }
@@ -452,6 +458,7 @@ pub(crate) struct SpText {
     pub autofit: Option<Autofit>,
     pub no_wrap: bool,
     pub grows: bool,
+    pub turn: Option<super::text_body::Turn>,
 }
 
 impl SpText {
@@ -472,6 +479,7 @@ impl SpText {
             text_factor: Default::default(),
             no_wrap: self.no_wrap,
             grows: self.grows,
+            turn: self.turn,
         }
     }
 }
@@ -571,6 +579,7 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
         columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)) }),
         no_wrap: body.no_wrap.unwrap_or(false),
         grows: body.grows.unwrap_or(false),
+        turn: body.turn.flatten(),
         ..SpText::default()
     };
     let Some(tx) = tx else { return out };

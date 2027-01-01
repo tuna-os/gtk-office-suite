@@ -787,6 +787,16 @@ pub fn draw_grid(
     for &(r, cy) in &vis_rows {
         if (r < sheet.frozen_rows) != frozen_r { continue; }
         let rh = sheet.row_height(r);
+        // Text of a cell left of the window runs on into it.
+        let first = vis_cols.iter().map(|&(c, _)| c).find(|&c| c >= sheet.frozen_cols);
+        if let Some((first, c)) = first.filter(|_| !frozen_c)
+            .and_then(|first| Some((first, sheet.overflow_source(r, first, sheet.frozen_cols)?)))
+        {
+            let last = vis_cols.last().map_or(first, |&(last, _)| last);
+            let end = c + sheet.overflow_span(r, c, last - c);
+            let w: f64 = (c..=end).filter(|&k| !sheet.is_col_hidden(k)).map(|k| sheet.col_width(k)).sum();
+            spilled.push((r, c, (tables_core::sheet::col_x(c, scroll_x, sheet), cy, w, rh)));
+        }
         for &(c, cx) in &vis_cols {
             if (c < sheet.frozen_cols) != frozen_c { continue; }
             let cw = sheet.col_width(c);
@@ -1078,17 +1088,17 @@ pub fn draw_grid(
 /// The last row and column a print or the render-dump takes in: the used
 /// range, and the empty columns its text overflows into, measured in the
 /// font the cell is drawn in (`tables/hyperlink-overflow-unheaded`, #1620).
-/// A cell the view at (`scroll_x`, `scroll_y`) has scrolled under a frozen
-/// pane is not drawn, so it widens nothing.
-pub fn printed_extent(sheet: &SheetModel, scroll_x: f64, scroll_y: f64) -> Option<(usize, usize)> {
-    use tables_core::sheet::{col_x, row_y, scrolled_left, scrolled_top};
+/// A row the view at `scroll_y` has scrolled under the frozen rows is not
+/// drawn, so its text widens nothing. A cell scrolled off to the left still
+/// does: [`draw_grid`] draws the end of its text where it runs into the view.
+pub fn printed_extent(sheet: &SheetModel, scroll_y: f64) -> Option<(usize, usize)> {
+    use tables_core::sheet::{row_y, scrolled_top};
     let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).ok()?;
     let cr = Context::new(&surface).ok()?;
     suite_common::use_ui_font_rendering(&cr);
     sheet.extent_with_overflow(|r, c| {
-        let under_cols = c >= sheet.frozen_cols && col_x(c, scroll_x, sheet) + sheet.col_width(c) <= scrolled_left(sheet);
         let under_rows = r >= sheet.frozen_rows && row_y(r, scroll_y, sheet) + sheet.row_height(r) <= scrolled_top(sheet);
-        if under_cols || under_rows {
+        if under_rows {
             return 0.0;
         }
         let formatted = sheet.formats[r][c].format(sheet.cell(r, c));
@@ -1118,7 +1128,7 @@ pub fn render_sheet_pdf(
     let (w, h, scale) = {
         let st = state.borrow();
         let sheet = st.sheet();
-        let Some((r, c)) = printed_extent(&sheet, scroll_x, scroll_y) else {
+        let Some((r, c)) = printed_extent(&sheet, scroll_y) else {
             return Err("no cells to export".to_string());
         };
         let far_w = tables_core::sheet::col_x(c, scroll_x, &sheet) + sheet.col_width(c);
@@ -1659,16 +1669,92 @@ mod tests {
         });
     }
 
-    /// A cell the view has scrolled under the frozen pane draws nothing.
+    /// Text of a cell scrolled left of the view still runs into it, so the
+    /// export holds that end too (#2922).
     #[test]
-    fn a_scrolled_away_cell_widens_nothing() {
+    fn the_pdf_export_takes_in_text_overflowing_from_a_scrolled_away_cell() {
         suite_common::gtk_test::run(|| {
-            let scroll = 2.0 * tables_core::sheet::COL_WIDTH;
-            let (w, _) = export_size((1, 1), &"overflowing text ".repeat(20), scroll, 5000.0, |s| {
-                s.frozen_cols = 1;
-                *s.cell_mut(0, 3) = "x".into();
-            });
-            assert!((w - columns_pt(2)).abs() < 0.01, "page width {w} widened for text that is not drawn");
+            let (w, _) = scrolled_export(|_| {});
+            assert!(w > columns_pt(5), "page width {w} cuts the text drawn into it");
+        });
+    }
+
+    /// A scrolled-away cell whose text stops before the view, or is hidden,
+    /// draws nothing there.
+    #[test]
+    fn a_scrolled_away_cell_whose_text_is_not_drawn_widens_nothing() {
+        suite_common::gtk_test::run(|| {
+            let (w, _) = scrolled_export(|s| *s.cell_mut(1, 2) = "stop".into());
+            assert!((w - columns_pt(2)).abs() < 0.01, "page width {w} widened past a filled neighbour");
+            let (w, _) = scrolled_export(|s| { s.hidden_cols.insert(1); });
+            assert!((w - columns_pt(1)).abs() < 0.01, "page width {w} widened for hidden text");
+            // Scrolled under the frozen rows.
+            let mut sheet = SheetModel::new("s", 10, 40, 0);
+            *sheet.cell_mut(1, 1) = "overflowing text ".repeat(20);
+            *sheet.cell_mut(0, 3) = "x".into();
+            sheet.frozen_rows = 1;
+            let scroll_y = 2.0 * sheet.row_height(1);
+            assert_eq!(printed_extent(&sheet, scroll_y), Some((1, 3)));
+        });
+    }
+
+    /// The export of long text in B2 and `x` in D1, column A frozen and the
+    /// view two columns along.
+    fn scrolled_export(set: impl FnOnce(&mut SheetModel)) -> (f64, f64) {
+        let scroll = 2.0 * tables_core::sheet::COL_WIDTH;
+        export_size((1, 1), &"overflowing text ".repeat(20), scroll, 5000.0, |s| {
+            s.frozen_cols = 1;
+            *s.cell_mut(0, 3) = "x".into();
+            set(s);
+        })
+    }
+
+    /// Whether drawing `state` three columns wide puts text in row 1.
+    fn row_one_has_text(state: &Rc<RefCell<crate::window::AppState>>, scroll_x: f64) -> bool {
+        let col = tables_core::sheet::COL_WIDTH;
+        let (w, h) = ((ROW_HEADER_WIDTH + 3.0 * col) as i32, 60);
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
+        {
+            let cr = Context::new(&surface).unwrap();
+            draw_grid(&cr, state, w.into(), h.into(), scroll_x, 0.0, false, &[], (0.2, 0.4, 0.8));
+        }
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        let top = COL_HEADER_HEIGHT as usize;
+        (top + 2..top + 18)
+            .any(|y| (ROW_HEADER_WIDTH as usize + 4..w as usize - 4).any(|x| data[y * stride + x * 4] < 100))
+    }
+
+    /// A long label in A1, clear of the selection outline.
+    fn long_label_in_a1() -> Rc<RefCell<crate::window::AppState>> {
+        let state = export_state();
+        {
+            let st = state.borrow();
+            let mut sheet = st.sheet_mut();
+            *sheet.cell_mut(0, 0) = "MMMM".repeat(20);
+            sheet.selected_row = 5;
+            sheet.sel_end_row = 5;
+        }
+        state
+    }
+
+    /// A window that starts past a cell still draws the end of its text, as
+    /// LibreOffice prints it on the next page of columns (#2922).
+    #[test]
+    fn overflowing_text_is_drawn_from_a_cell_left_of_the_window() {
+        suite_common::gtk_test::run(|| {
+            let state = long_label_in_a1();
+            assert!(row_one_has_text(&state, 2.0 * tables_core::sheet::COL_WIDTH), "the text's end is not drawn");
+        });
+    }
+
+    /// A hidden column's text does not run on into the columns shown.
+    #[test]
+    fn a_hidden_columns_text_is_not_drawn_in_its_neighbours() {
+        suite_common::gtk_test::run(|| {
+            let state = long_label_in_a1();
+            state.borrow().sheet_mut().hidden_cols.insert(0);
+            assert!(!row_one_has_text(&state, 0.0), "hidden text is drawn");
         });
     }
 

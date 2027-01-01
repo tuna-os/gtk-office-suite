@@ -183,7 +183,15 @@ pub fn to_typst_for_sheet_in(ss: &TablesEngine, sheet: &SheetModel, ctx: &crate:
             .collect();
         out.push_str(&format!("{table}\n  columns: ({},),\n", widths.join(", ")));
         let row_cells = |r: usize| {
-            let cells: Vec<String> = cols.iter().map(|&c| escape_typst_cell(&ss.cell(r, c))).collect();
+            // Each value as the grid shows it, in the cell's format (#3650).
+            let shown = |c: usize| {
+                let value = ss.cell(r, c);
+                match sheet.formats.get(r).and_then(|row| row.get(c)) {
+                    Some(format) => format.format(&value),
+                    None => value,
+                }
+            };
+            let cells: Vec<String> = cols.iter().map(|&c| escape_typst_cell(&shown(c))).collect();
             format!("[{}],", cells.join("], ["))
         };
         let header = |rows: &[usize]| {
@@ -623,6 +631,25 @@ mod tests {
         let pdf = suite_export::compile_pdf(&to_typst_for_sheet(&TablesEngine::new(1, 1).unwrap(), &empty))
             .expect("empty sheet compiles");
         assert!(pdf.starts_with(b"%PDF-"));
+    }
+
+    /// A typed `$5` is money, as in Calc: the grid and the PDF (which is
+    /// also what prints) show the sheet's format, not the bare value
+    /// (#3650). poppler does the reading.
+    #[test]
+    fn a_typed_currency_amount_prints_as_currency() {
+        let mut wc = crate::controller::WorkbookController::new(4, 1).unwrap();
+        for (r, input) in ["$5", "-$12.5", "7"].iter().enumerate() {
+            wc.edit_cell(r, 0, *input);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("money.pdf");
+        let state = wc.state.borrow();
+        to_pdf_for_sheet(&state.engine, &state.sheet(), path.to_str().unwrap()).unwrap();
+        let Ok(out) = std::process::Command::new("pdftotext").arg(&path).arg("-").output() else { return };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let lines: Vec<&str> = text.split_whitespace().collect();
+        assert_eq!(lines, ["$5.00", "-$12.50", "7"]);
     }
 
     /// Cell text is text, never Typst markup (#2839): each of these either
