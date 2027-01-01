@@ -9,8 +9,8 @@ Verifies that:
 - Mandelbrot takes its scheme persistence from `suite-common` (#2972);
 - Letters' page selection reads `suite_common::accent_rgb` instead of a
   hardcoded blue;
-- `.github/workflows/appearance.yml` runs the journey in CI, and skips it for a
-  pull request that touches no app path.
+- `.github/workflows/appearance.yml` runs the journey on every push to main, and
+  on a pull request only for shared app code, the journey itself or `full-ci`.
 """
 
 from __future__ import annotations
@@ -208,7 +208,7 @@ class AppearanceJourneyWiring(unittest.TestCase):
         self.assertEqual(env.get("CARGO_PROFILE_RELEASE_DEBUG"), "false")
         self.assertEqual(env.get("CARGO_PROFILE_RELEASE_CODEGEN_UNITS"), "16")
 
-    def _scope_of_pull_request(self, changed: str) -> str:
+    def _scope_of_pull_request(self, changed: str, full_ci: str = "false") -> str:
         """What the workflow's own 'Trust the checkout' and scope scripts write
         to GITHUB_OUTPUT on the merge commit of a pull request changing `changed`."""
         workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
@@ -227,6 +227,7 @@ class AppearanceJourneyWiring(unittest.TestCase):
                 "GITHUB_OUTPUT": str(output),
                 "GITHUB_STEP_SUMMARY": str(Path(tmp, "summary")),
                 "EVENT_NAME": "pull_request",
+                "FULL_CI": full_ci,
             }
 
             def run(*cmd):
@@ -249,16 +250,24 @@ class AppearanceJourneyWiring(unittest.TestCase):
                 run("bash", "-e", "-c", step["run"])
             return output.read_text(encoding="utf-8").strip()
 
-    def test_ci_scope_skips_a_pull_request_that_touches_no_app_path(self):
-        for changed in ("docs/TESTING.md", ".github/workflows/ci.yml", "tests/test_ci_scope.py"):
+    def test_ci_scope_leaves_other_pull_requests_to_the_push_to_main(self):
+        for changed in ("docs/TESTING.md", ".github/workflows/ci.yml", "tests/test_ci_scope.py",
+                        "letters/src/main.rs", "mandelbrot/src/main.rs", "Cargo.lock"):
             with self.subTest(changed=changed):
                 self.assertEqual(self._scope_of_pull_request(changed), "run=false")
 
-    def test_ci_scope_runs_for_a_pull_request_that_touches_an_app_path(self):
-        for changed in ("letters/src/main.rs", "tests/gui/test_appearance.py", "Cargo.lock",
-                        ".github/workflows/appearance.yml"):
+    def test_ci_scope_runs_for_a_pull_request_that_touches_shared_code_or_the_journey(self):
+        for changed in ("suite-common/src/lib.rs", "suite-common-core/src/ops.rs",
+                        "tests/gui/test_appearance.py", ".github/workflows/appearance.yml"):
             with self.subTest(changed=changed):
                 self.assertEqual(self._scope_of_pull_request(changed), "run=true")
+
+    def test_full_ci_label_runs_the_journey(self):
+        self.assertEqual(self._scope_of_pull_request("letters/src/main.rs", full_ci="true"), "run=true")
+
+    def test_ci_scope_runs_every_push_to_main(self):
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        self.assertEqual(workflow[True]["push"]["branches"], ["main"])
 
 
 if __name__ == "__main__":

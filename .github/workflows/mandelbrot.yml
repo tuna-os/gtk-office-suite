@@ -46,6 +46,8 @@ jobs:
       mandelbrot: ${{ steps.diff.outputs.mandelbrot }}
       # What a call depends on, for the gui-call job.
       calls: ${{ steps.diff.outputs.calls }}
+      # Whether to run the end-to-end jobs the gate does not need.
+      e2e: ${{ steps.diff.outputs.e2e }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -56,10 +58,12 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
           set -euo pipefail
           changed=true
           calls=true
+          e2e=true
           if [ "$EVENT" = pull_request ]; then
             files=$(git diff --name-only "$BASE...$HEAD")
             if ! grep -Eq '^(mandelbrot/|\.github/workflows/mandelbrot\.yml$)' <<<"$files"; then
@@ -68,9 +72,16 @@ jobs:
             if ! grep -Eq '^(mandelbrot/(src/session/call/|src/session_view/call/|matrixrtc/|tests/e2e/|tests/gui/|Cargo\.toml$|Cargo\.lock$|org\.tunaos\.mandelbrot\.json$)|\.github/workflows/mandelbrot\.yml$)' <<<"$files"; then
               calls=false
             fi
+            # The e2e jobs outside the gate run on the push to main. A pull
+            # request runs them when it changes them or the bridges crate, or
+            # carries the `full-ci` label (takes effect on the next push).
+            if [ "$FULL_CI" != true ] && ! grep -Eq '^(mandelbrot/(tests/(e2e|gui)|bridges)/|\.github/workflows/mandelbrot\.yml$)' <<<"$files"; then
+              e2e=false
+            fi
           fi
           echo "mandelbrot=$changed" >> "$GITHUB_OUTPUT"
           echo "calls=$calls" >> "$GITHUB_OUTPUT"
+          echo "e2e=$e2e" >> "$GITHUB_OUTPUT"
 
   matrixrtc:
     needs: changes
@@ -244,7 +255,7 @@ jobs:
   # of the gate yet; it builds the bridge from source, which is slower.
   bridges-e2e:
     needs: changes
-    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
+    if: needs.changes.outputs.mandelbrot == 'true' && needs.changes.outputs.e2e == 'true' && github.event_name != 'schedule'
     name: Mandelbrot bridges e2e (dummybridge)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -391,7 +402,7 @@ jobs:
   # record of stable runs.
   gui-call:
     needs: [changes, flatpak]
-    if: needs.changes.outputs.calls == 'true' && github.event_name != 'schedule'
+    if: needs.changes.outputs.calls == 'true' && needs.changes.outputs.e2e == 'true' && github.event_name != 'schedule'
     name: Mandelbrot GUI call journey
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -462,7 +473,8 @@ jobs:
 
   # Done-when check for #1966; non-gating until it has been stable.
   gui-background-notification:
-    needs: flatpak
+    needs: [changes, flatpak]
+    if: needs.changes.outputs.e2e == 'true'
     name: Mandelbrot background-notification e2e
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -505,7 +517,8 @@ jobs:
   # Not one of the gate's `needs` yet. The same runner and packages as the
   # smoke job, for the same reasons, plus what drives the UI and listens.
   launcher-entry-e2e:
-    needs: flatpak
+    needs: [changes, flatpak]
+    if: needs.changes.outputs.e2e == 'true'
     name: Mandelbrot dock icon e2e (calls, uploads)
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -544,7 +557,8 @@ jobs:
   # (tests/e2e/compose.yml) and opens them through the portal in a stub default
   # app. Not one of the gate's `needs` yet.
   open-file-e2e:
-    needs: flatpak
+    needs: [changes, flatpak]
+    if: needs.changes.outputs.e2e == 'true'
     name: Mandelbrot open-file e2e
     runs-on: ubuntu-26.04
     timeout-minutes: 30
