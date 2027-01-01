@@ -203,7 +203,7 @@ on screen while you work, are catching up, and are now measured:
 | App | Single-feature fixtures, Tiers A and B | Real documents | Shipped Flatpak (Tier C) | Status |
 |---|---|---|---|---|
 | **Letters** | 53 / 53 green | 30 / 30 green | 76 / 83 green | Not yet usable for everyday documents |
-| **Tables** | 61 / 62 green; not green: `tables/wrap-wide-default-font` | 29 / 30 green | 80 / 92 green | Not yet usable for everyday documents |
+| **Tables** | 61 / 62 green; not green: `tables/wrap-wide-default-font` | 30 / 30 green | 87 / 92 green | Not yet usable for everyday documents |
 | **Decks** | 59 / 61 green; not green: `decks/autofit-over-columns`, `decks/table-height-sweep-tall-slide` | 20 / 30 green | 28 / 91 green | Not yet usable for everyday documents |
 <!-- render-status:end -->
 
