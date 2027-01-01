@@ -1132,28 +1132,135 @@ pub fn text_body_height(
     place_inner(cr, text, runs, body, (0.0, 0.0, w, 0.0), scale, desc, None, Pitch::Row).1 + t + b
 }
 
-/// Draw `layout` at `(x, y)`, its highlights painted here. Pango's own
-/// background fills a line's whole pitch, so spaced lines ran into one
-/// block where Impress paints each as tall as its font.
+/// Draw `layout` at `(x, y)`, its highlights and underlines painted here.
+/// Pango's own background fills a line's whole pitch, so spaced lines ran
+/// into one block where Impress paints each as tall as its font. The
+/// underlines are drawn here too, where Impress draws them (`underline`).
 fn show_highlighted(cr: &cairo::Context, layout: &pango::Layout, x: f64, y: f64) {
     cr.move_to(x, y);
     let Some(attrs) = layout.attributes().and_then(|a| a.copy()) else {
         return pangocairo::functions::show_layout(cr, layout);
     };
-    let Some(backgrounds) = attrs.filter(|a| a.type_() == pango::AttrType::Background) else {
+    let backgrounds = attrs.filter(|a| a.type_() == pango::AttrType::Background);
+    let underlines = attrs.filter(|a| a.type_() == pango::AttrType::Underline);
+    if backgrounds.is_none() && underlines.is_none() {
         return pangocairo::functions::show_layout(cr, layout);
-    };
-    let _ = cr.save();
-    for ((bx, by, bw, bh), c) in highlight_rects(layout, &backgrounds.attributes()) {
-        cr.set_source_rgb(f64::from(c.red()) / 65535.0, f64::from(c.green()) / 65535.0, f64::from(c.blue()) / 65535.0);
-        cr.rectangle(x + bx, y + by, bw, bh);
-        let _ = cr.fill();
     }
-    let _ = cr.restore();
+    if let Some(backgrounds) = backgrounds {
+        let _ = cr.save();
+        for ((bx, by, bw, bh), c) in highlight_rects(layout, &backgrounds.attributes()) {
+            cr.set_source_rgb(f64::from(c.red()) / 65535.0, f64::from(c.green()) / 65535.0, f64::from(c.blue()) / 65535.0);
+            cr.rectangle(x + bx, y + by, bw, bh);
+            let _ = cr.fill();
+        }
+        let _ = cr.restore();
+    }
     let plain = layout.copy();
     plain.set_attributes(Some(&attrs));
     cr.move_to(x, y);
     pangocairo::functions::show_layout(cr, &plain);
+    if underlines.is_some() {
+        draw_underlines(cr, layout, x, y);
+    }
+}
+
+/// The fonts whose own underline Impress ignores: VCL's
+/// `FontsDontUseUnderlineMetrics` in LibreOffice 24.2 (tdf#152267,
+/// tdf#154235), the faces standing in for Arial, Times New Roman and
+/// Courier New.
+const FONTS_WITHOUT_UNDERLINE_METRICS: [&str; 3] = ["Liberation Serif", "Liberation Sans", "Liberation Mono"];
+
+/// Where Impress draws a run's single underline: (top below the baseline,
+/// thickness, whether it is put on whole pixels), in the font's units.
+///
+/// VCL takes a font's own underline position and thickness (`post`, as
+/// Pango does), except for `FONTS_WITHOUT_UNDERLINE_METRICS`: for those it
+/// centres the rule half the font's descent below the baseline and makes
+/// it a quarter of the descent thick, a descent over a third of the
+/// ascent counting as that third (`ImplFontMetricData::
+/// ImplInitTextLineSize`, the rule Letters follows for Writer in
+/// `writer_underline`). Measured in LibreOffice 24.2.7.2, Arial (Liberation
+/// Sans) from 11 to 32 pt, bold and regular alike: centred 0.11 em below
+/// the baseline, 0.055 em thick, where its descent (0.212 em) gives 0.106
+/// and 0.053. Liberation Sans Bold's own underline is on the baseline
+/// (-0.001 em), so Pango's ran through an underlined bold line's
+/// descenders, and OCR could no longer read the line.
+fn underline(family: &str, metrics: &pango::FontMetrics) -> (f64, f64, bool) {
+    let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+    if !FONTS_WITHOUT_UNDERLINE_METRICS.contains(&family) {
+        return (-px(metrics.underline_position()), px(metrics.underline_thickness()), false);
+    }
+    let (ascent, descent) = (px(metrics.ascent()), px(metrics.descent()));
+    let d = if descent > 0.0 { descent } else { ascent / 10.0 };
+    let thickness = (if 3.0 * d > ascent { ascent / 3.0 } else { d }) / 4.0;
+    (d / 2.0 - thickness / 2.0, thickness, true)
+}
+
+/// Fill the underline of each underlined run of `layout`, drawn at
+/// `(x, y)`: where `underline` puts it about the run's (raised or lowered)
+/// baseline, in the run's colour, else the current source.
+fn draw_underlines(cr: &cairo::Context, layout: &pango::Layout, x: f64, y: f64) {
+    use pango::prelude::FontExt;
+    let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+    let mut iter = layout.iter();
+    loop {
+        if let Some(line) = iter.line_readonly() {
+            let baseline = y + px(iter.baseline());
+            let mut run_x = x + px(iter.line_extents().1.x());
+            for run in line.runs() {
+                let width = px(run.glyph_string().width());
+                let item = run.item();
+                let attrs = item.analysis().extra_attrs();
+                let int = |t: pango::AttrType| {
+                    attrs.iter().filter_map(move |a| a.downcast_ref::<pango::AttrInt>().filter(|i| i.type_() == t)).map(|i| i.value())
+                };
+                if int(pango::AttrType::Underline).next_back().is_some_and(|u| u != 0) {
+                    let font = item.analysis().font();
+                    let family = font.describe().family().map(|f| f.to_string()).unwrap_or_default();
+                    let (below, thickness, snapped) = underline(&family, &font.metrics(None));
+                    let rise: f64 = int(pango::AttrType::Rise).map(px).sum();
+                    // The last foreground wins, as Pango applies them.
+                    let colour = attrs
+                        .iter()
+                        .rev()
+                        .find_map(|a| a.downcast_ref::<pango::AttrColor>().filter(|c| c.type_() == pango::AttrType::Foreground))
+                        .map(|c| c.color());
+                    let _ = cr.save();
+                    if let Some(c) = colour {
+                        cr.set_source_rgb(f64::from(c.red()) / 65535.0, f64::from(c.green()) / 65535.0, f64::from(c.blue()) / 65535.0);
+                    }
+                    cr.new_path();
+                    let top = baseline - rise + below;
+                    let (top, height) = if snapped { snap_rule(cr, top, thickness) } else { (top, thickness) };
+                    cr.rectangle(run_x, top, width, height);
+                    let _ = cr.fill();
+                    let _ = cr.restore();
+                }
+                run_x += width;
+            }
+        }
+        if !iter.next_line() {
+            break;
+        }
+    }
+}
+
+/// A horizontal rule `thickness` tall at `top`, put on whole device pixels
+/// when drawn to pixels, as VCL puts an underline: (top, height) in user
+/// space. A thin rule left between two pixel rows would be drawn as two
+/// pale ones. PDF and other vector targets keep the exact position.
+fn snap_rule(cr: &cairo::Context, top: f64, thickness: f64) -> (f64, f64) {
+    let raster = matches!(cr.target().type_(), cairo::SurfaceType::Image | cairo::SurfaceType::Recording);
+    let ((_, y0), (_, y1)) = (cr.user_to_device(0.0, top), cr.user_to_device(0.0, top + thickness));
+    if !raster || !(y0.is_finite() && y1.is_finite()) || y1 <= y0 {
+        return (top, thickness);
+    }
+    let d0 = y0.round();
+    let d1 = y1.round().max(d0 + 1.0);
+    match (cr.device_to_user(0.0, d0), cr.device_to_user(0.0, d1)) {
+        (Ok((_, u0)), Ok((_, u1))) => (u0, u1 - u0),
+        _ => (top, thickness),
+    }
 }
 
 /// The bands `backgrounds` paint on `layout`, relative to its origin: one
@@ -1390,6 +1497,62 @@ mod tests {
 
     fn runs(text: &str) -> Vec<Run> {
         vec![Run { text: text.into(), style: RunStyle::default() }]
+    }
+
+    /// A space underlined in red in `family` at 40 px, drawn at (10, 10):
+    /// the pixel rows the rule covers, and the run's font's family,
+    /// metrics and baseline.
+    fn underlined_space(family: &str) -> (Vec<usize>, String, pango::FontMetrics, f64) {
+        use pango::prelude::FontExt;
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 300, 100).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let mut d = pango::FontDescription::from_string(family);
+        d.set_absolute_size(40.0 * pango::SCALE as f64);
+        layout.set_font_description(Some(&d));
+        layout.set_text(" ");
+        let attrs = pango::AttrList::new();
+        attrs.insert(pango::AttrInt::new_underline(pango::Underline::Single));
+        attrs.insert(pango::AttrColor::new_foreground(65535, 0, 0));
+        layout.set_attributes(Some(&attrs));
+        show_highlighted(&cr, &layout, 10.0, 10.0);
+        drop(cr);
+        let font = layout.line_readonly(0).unwrap().runs()[0].item().analysis().font();
+        let family = font.describe().family().map(|f| f.to_string()).unwrap_or_default();
+        let baseline = 10.0 + f64::from(layout.baseline()) / f64::from(pango::SCALE);
+        let stride = surface.stride() as usize;
+        let data = surface.take_data().unwrap();
+        let rows = (0..100).filter(|y| data[y * stride + 4 * 12 + 2] > 64).collect();
+        (rows, family, font.metrics(None), baseline)
+    }
+
+    /// Liberation Sans, Impress's Arial, is underlined by its descent, on
+    /// whole pixel rows, half its descent below the baseline: not on the
+    /// baseline, where its bold face's own underline is.
+    #[test]
+    fn a_liberation_face_is_underlined_by_its_descent() {
+        let (rows, family, metrics, baseline) = underlined_space("Liberation Sans Bold");
+        assert_eq!(family, "Liberation Sans");
+        let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+        let (below, thickness, snapped) = underline(&family, &metrics);
+        assert!(snapped);
+        let d = px(metrics.descent());
+        assert!((below + thickness / 2.0 - d / 2.0).abs() < 1e-9 && (thickness - d / 4.0).abs() < 1e-9, "{below} {thickness} {d}");
+        assert!(below > 2.0 * -px(metrics.underline_position()).max(0.1), "{below} vs the font's own");
+        let top = (baseline + below).round() as usize;
+        let bottom = ((baseline + below + thickness).round() as usize).max(top + 1);
+        assert_eq!(rows, (top..bottom).collect::<Vec<_>>());
+    }
+
+    /// Any other face is underlined where it says, as Pango would.
+    #[test]
+    fn another_face_is_underlined_where_it_says() {
+        let (rows, family, metrics, baseline) = underlined_space("DejaVu Sans");
+        assert_eq!(family, "DejaVu Sans");
+        let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+        assert_eq!(underline(&family, &metrics), (-px(metrics.underline_position()), px(metrics.underline_thickness()), false));
+        let (top, bottom) = (baseline - px(metrics.underline_position()), baseline - px(metrics.underline_position()) + px(metrics.underline_thickness()));
+        assert!(!rows.is_empty() && rows.iter().all(|&y| y as f64 + 1.0 > top && (y as f64) < bottom), "{rows:?} in {top}..{bottom}");
     }
 
     /// Text on its side runs along the box's height, turned the way it
