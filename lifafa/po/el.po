@@ -1353,54 +1353,8 @@ msgstr "Αποστολή μηνύματος…"
 msgid "Sending “{subject}”…"
 msgstr "Αποστολή «{subject}»…"
 
-msgid "Move around"
-msgstr "Μετακίνηση"
-
-msgid "Next message"
-msgstr "Επόμενο μήνυμα"
-
-msgid "Previous message"
-msgstr "Προηγούμενο μήνυμα"
-
-msgid "Open the selected message"
-msgstr "Άνοιγμα επιλεγμένου μηνύματος"
-
-msgid "Back to the message list"
-msgstr "Επιστροφή στη λίστα μηνυμάτων"
-
 msgid "Open or fold a conversation in the list"
 msgstr "Άνοιγμα ή σύμπτυξη συζήτησης στη λίστα"
-
-msgid "Next message in the conversation"
-msgstr "Επόμενο μήνυμα στη συνομιλία"
-
-msgid "Previous message in the conversation"
-msgstr "Προηγούμενο μήνυμα στη συνομιλία"
-
-msgid "Search"
-msgstr "Αναζήτηση"
-
-msgid "Act on a message"
-msgstr "Ενέργεια σε μήνυμα"
-
-msgid "Reply to all"
-msgstr "Απάντηση σε όλους"
-
-msgid "Delete permanently, without going to Trash"
-msgstr "Οριστική διαγραφή χωρίς μεταφορά στον Κάδο"
-
-msgid "Mark as spam"
-msgstr "Σήμανση ως ανεπιθύμητο"
-
-#, fuzzy
-msgid "Star or remove star"
-msgstr "Προσθήκη ή αφαίρεση αστεριού"
-
-msgid "Mark as read or unread"
-msgstr "Σήμανση ως αναγνωσμένο ή μη αναγνωσμένο"
-
-msgid "Select this row (for a bulk action)"
-msgstr "Επιλογή αυτής της σειράς (για μαζική ενέργεια)"
 
 msgid "Add or remove a tag (the first nine, in Settings order)"
 msgstr ""
@@ -1421,12 +1375,6 @@ msgstr "Εκτύπωση του μηνύματος που διαβάζετε"
 
 msgid "Preview before printing"
 msgstr ""
-
-msgid "Writing"
-msgstr "Σύνταξη"
-
-msgid "Compose"
-msgstr "Σύνταξη"
 
 msgid "New message from a template"
 msgstr "Νέο μήνυμα από πρότυπο"
@@ -1458,25 +1406,6 @@ msgstr ""
 msgid "Bold, italic, underline"
 msgstr "Έντονα, πλάγια, υπογραμμισμένα"
 
-msgid "Attachments"
-msgstr "Συνημμένα"
-
-msgid "Preview the highlighted attachment"
-msgstr "Προεπισκόπηση του επιλεγμένου συνημμένου"
-
-#, fuzzy
-msgid "Open the highlighted attachment"
-msgstr "Προεπισκόπηση του επιλεγμένου συνημμένου"
-
-msgid "Previous or next in the gallery’s preview"
-msgstr "Προηγούμενο ή επόμενο στην προεπισκόπηση της συλλογής"
-
-msgid "Close the gallery’s preview"
-msgstr "Κλείσιμο της προεπισκόπησης της συλλογής"
-
-msgid "Everything else"
-msgstr "Όλα τα υπόλοιπα"
-
 msgid "Undo the last action, or the last edit while you are writing"
 msgstr ""
 "Αναίρεση της τελευταίας ενέργειας ή της τελευταίας επεξεργασίας κατά τη "
@@ -1492,9 +1421,6 @@ msgstr ""
 
 msgid "Show or hide the accounts in the sidebar"
 msgstr "Εμφάνιση ή απόκρυψη λογαριασμών στην πλευρική στήλη"
-
-msgid "Check for new mail"
-msgstr "Έλεγχος για νέα μηνύματα"
 
 #, fuzzy
 msgid "Collapse or expand the sidebar"
@@ -1546,27 +1472,18 @@ msgstr "Παλέτα εντολών: αναζήτηση ενεργειών, φα
 msgid "Command palette, actions only"
 msgstr "Παλέτα εντολών, μόνο ενέργειες"
 
-msgid "This list"
-msgstr "Αυτή η λίστα"
+msgid "Preview the highlighted attachment"
+msgstr "Προεπισκόπηση του επιλεγμένου συνημμένου"
 
-msgid ""
-"Move down or up the list without opening; while reading, open the next or "
-"previous conversation"
-msgstr ""
-"Μετακίνηση προς τα πάνω ή κάτω στη λίστα χωρίς άνοιγμα· κατά την ανάγνωση, "
-"άνοιγμα της επόμενης ή προηγούμενης συνομιλίας"
+#, fuzzy
+msgid "Open the highlighted attachment"
+msgstr "Προεπισκόπηση του επιλεγμένου συνημμένου"
 
-msgid "Open the message the cursor is on"
-msgstr "Άνοιγμα του μηνύματος στο οποίο βρίσκεται ο δρομέας"
+msgid "Previous or next in the gallery’s preview"
+msgstr "Προηγούμενο ή επόμενο στην προεπισκόπηση της συλλογής"
 
-msgid "Close the conversation, back to the list"
-msgstr "Κλείσιμο συζήτησης και επιστροφή στη λίστα"
-
-msgid "Next or previous message in the conversation"
-msgstr "Επόμενο ή προηγούμενο μήνυμα στη συνομιλία"
-
-msgid "Expand or collapse every message of the conversation"
-msgstr "Ανάπτυξη ή σύμπτυξη όλων των μηνυμάτων της συνομιλίας"
+msgid "Close the gallery’s preview"
+msgstr "Κλείσιμο της προεπισκόπησης της συλλογής"
 
 msgid "Go to Inbox"
 msgstr "Μετάβαση στα Εισερχόμενα"
@@ -1586,27 +1503,6 @@ msgstr "Μετάβαση στο Αρχείο"
 msgid "Go to Contacts"
 msgstr "Μετάβαση στις Επαφές"
 
-msgid "Archive the conversation"
-msgstr "Αρχειοθέτηση της συνομιλίας"
-
-msgid "Archive the conversation and open the older one"
-msgstr "Αρχειοθέτηση της συζήτησης και άνοιγμα της παλαιότερης"
-
-msgid "Archive the conversation and open the newer one"
-msgstr "Αρχειοθέτηση της συζήτησης και άνοιγμα της νεότερης"
-
-msgid "Mark the conversation as read"
-msgstr "Σήμανση της συνομιλίας ως αναγνωσμένης"
-
-msgid "Mark the conversation as unread and close it"
-msgstr "Σήμανση της συζήτησης ως μη αναγνωσμένης και κλείσιμο"
-
-msgid "Mark as unread from this message on and close it"
-msgstr "Σήμανση ως μη αναγνωσμένων από αυτό το μήνυμα και μετά και κλείσιμο"
-
-msgid "Select this row without opening it"
-msgstr "Επιλογή αυτής της γραμμής χωρίς άνοιγμα"
-
 msgid "Select every row, or none"
 msgstr "Επιλογή όλων των γραμμών ή καμίας"
 
@@ -1616,20 +1512,8 @@ msgstr "Επιλογή των αναγνωσμένων ή μη αναγνωσμ�
 msgid "Select the starred or the unstarred conversations"
 msgstr "Επιλογή των συζητήσεων με ή χωρίς αστέρι"
 
-msgid "Move to a folder"
-msgstr "Μετακίνηση σε φάκελο"
-
-msgid "Undo the last action"
-msgstr "Αναίρεση της τελευταίας ενέργειας"
-
-msgid "Reply, or reply to all, in a window"
-msgstr "Απάντηση ή απάντηση σε όλους σε νέο παράθυρο"
-
-msgid "Forward in a window"
-msgstr "Προώθηση σε νέο παράθυρο"
-
-msgid "Compose in a window"
-msgstr "Σύνταξη σε νέο παράθυρο"
+msgid "Attachments"
+msgstr "Συνημμένα"
 
 msgid "Action"
 msgstr "Ενέργεια"
@@ -1726,6 +1610,14 @@ msgstr ""
 
 msgid "Your tags"
 msgstr "Οι ετικέτες σας"
+
+#, fuzzy
+msgid "Customize…"
+msgstr "Προσαρμοσμένο…"
+
+#, fuzzy
+msgid "Customize Shortcuts"
+msgstr "Προσαρμογή στηλών…"
 
 msgid "Hide Status Bar"
 msgstr "Απόκρυψη γραμμής κατάστασης"
@@ -1966,6 +1858,22 @@ msgstr "Δεν υπάρχει φάκελος Εισερχομένων για α�
 
 msgid "No {v1} folder available for some messages"
 msgstr "Δεν υπάρχει διαθέσιμος φάκελος {v1} για ορισμένα μηνύματα"
+
+#, fuzzy
+msgid "Fetching the message to save…"
+msgstr "Αναζήτηση στον διακομιστή…"
+
+#, fuzzy
+msgid "Fetching {n} message to save…"
+msgid_plural "Fetching {n} messages to save…"
+msgstr[0] "Αποστολή {n} μηνύματος…"
+msgstr[1] "Αποστολή {n} μηνυμάτων…"
+
+#, fuzzy
+msgid "Fetched {n} of {total} message…"
+msgid_plural "Fetched {n} of {total} messages…"
+msgstr[0] "Εισαγωγή {done} από {total} μηνύματα…"
+msgstr[1] "Εισαγωγή {done} από {total} μηνύματα…"
 
 msgid "Remove Account?"
 msgstr "Αφαίρεση λογαριασμού;"
@@ -2245,7 +2153,7 @@ msgid "The list’s unsubscribe page is open in your browser."
 msgstr ""
 "Η σελίδα διαγραφής από τη λίστα είναι ανοιχτή στο πρόγραμμα περιήγησής σας."
 
-msgid "Hylki {version} Is Available"
+msgid "Hylki {version} is available"
 msgstr ""
 
 msgid "You have {old}."
@@ -2364,6 +2272,9 @@ msgstr ""
 msgid ""
 "The connection to {account} keeps stopping after an internal error. Restart "
 "Hylki to connect again."
+msgstr ""
+
+msgid "Cached mail is not shown: it could not be matched to the accounts"
 msgstr ""
 
 msgid "Collapse sidebar"
@@ -2567,6 +2478,17 @@ msgid ""
 "restart Hylki:"
 msgstr ""
 
+msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot save the key. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot save the key. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
 msgid "certifies"
 msgstr ""
 
@@ -2596,6 +2518,10 @@ msgstr ""
 
 msgid "Decrypted with your key."
 msgstr "Αποκρυπτογραφήθηκε με το κλειδί σας."
+
+msgid ""
+"The passphrase prompt was cancelled. Open the message again to decrypt it."
+msgstr ""
 
 msgid "Encrypted to key {id}, which is not in your keyring."
 msgstr ""
@@ -3247,6 +3173,7 @@ msgstr "Αφαίρεση ενέργειας"
 msgid "Addresses, separated by commas"
 msgstr "Διευθύνσεις χωρισμένες με κόμματα"
 
+#. Mail and folders.
 msgid "Folder"
 msgstr "Φάκελος"
 
@@ -3367,10 +3294,6 @@ msgstr "Και όπου"
 msgid "Automatic"
 msgstr "Αυτόματα"
 
-#. "Disabled", not "Automatic": the rows around it auto-detect a folder
-#. from the server's markings, and this one detects nothing. It is an
-#. override that is either set or not, and unset means the Sent folder
-#. above keeps taking the copies as it always has.
 msgid "Disabled"
 msgstr "Απενεργοποιημένο"
 
@@ -4382,6 +4305,7 @@ msgstr "Άνοιγμα στο Ημερολόγιο"
 msgid "Title"
 msgstr "Τίτλος"
 
+#. Time.
 msgid "Calendar"
 msgstr "Ημερολόγιο"
 
@@ -4566,6 +4490,10 @@ msgstr[1] "Βρέθηκαν {n} κατάλογοι διευθύνσεων για
 #, fuzzy
 msgid "Could not save the change to {calendar}: {e}"
 msgstr "Δεν ήταν δυνατή η αποθήκευση του μηνύματος: {e}"
+
+#, fuzzy
+msgid "Could not delete “{title}”: {calendar} kept it"
+msgstr "Δεν ήταν δυνατή η προσθήκη του συμβάντος: {e}"
 
 #, fuzzy
 msgid "{n} minutes after"
@@ -4795,6 +4723,8 @@ msgstr "Δεν ήταν δυνατή η μετάφραση: {why}"
 msgid "Calendar files"
 msgstr "Ημερολόγιο"
 
+#. The file's name says which one is being imported: a file opened
+#. from Files or a browser arrives with no chooser before it.
 #, fuzzy
 msgid "Import Events"
 msgstr "Εισαγωγή υπογραφής"
@@ -6350,6 +6280,9 @@ msgstr "Θύρα"
 msgid "Search base, such as dc=example,dc=com"
 msgstr "Βάση αναζήτησης, όπως dc=example,dc=com"
 
+msgid "Search"
+msgstr "Αναζήτηση"
+
 msgid "Whole tree"
 msgstr "Ολόκληρο το δέντρο"
 
@@ -7022,6 +6955,10 @@ msgstr[0] "Έναρξη μηνύματος με σύνδεσμο λήψης"
 msgstr[1] "Έναρξη μηνύματος με σύνδεσμο λήψης"
 
 #, fuzzy
+msgid "One Color"
+msgstr "Χρώμα"
+
+#, fuzzy
 msgid "One message"
 msgid_plural "{n} messages"
 msgstr[0] "Νέο μήνυμα"
@@ -7041,11 +6978,168 @@ msgstr "Δεν βρέθηκαν αποτελέσματα"
 msgid "{sender}, {subject}, {date}"
 msgstr ""
 
+#, fuzzy
+msgid "Icon"
+msgstr "Γραμμή εικονιδίων"
+
+#, fuzzy
+msgid "In place of the folder icon."
+msgstr "Συμπερίληψη άλλων φακέλων"
+
+#, fuzzy
+msgid "Emoji…"
+msgstr "Emoji"
+
+#, fuzzy
+msgid "Symbol…"
+msgstr "Συμβολικό"
+
 msgid "Search folders"
 msgstr "Αναζήτηση φακέλων"
 
 msgid "Whole conversation"
 msgstr "Ολόκληρη συζήτηση"
+
+msgid "Move around"
+msgstr "Μετακίνηση"
+
+msgid "Act on a message"
+msgstr "Ενέργεια σε μήνυμα"
+
+msgid "Writing"
+msgstr "Σύνταξη"
+
+msgid "Everything else"
+msgstr "Όλα τα υπόλοιπα"
+
+msgid "Next message"
+msgstr "Επόμενο μήνυμα"
+
+msgid "Previous message"
+msgstr "Προηγούμενο μήνυμα"
+
+#, fuzzy
+msgid "Move down the list without opening"
+msgstr "Επιλογή αυτής της γραμμής χωρίς άνοιγμα"
+
+#, fuzzy
+msgid "Move up the list without opening"
+msgstr "Επιλογή αυτής της γραμμής χωρίς άνοιγμα"
+
+msgid "Open the message the cursor is on"
+msgstr "Άνοιγμα του μηνύματος στο οποίο βρίσκεται ο δρομέας"
+
+msgid "Open the selected message"
+msgstr "Άνοιγμα επιλεγμένου μηνύματος"
+
+msgid "Close the conversation, back to the list"
+msgstr "Κλείσιμο συζήτησης και επιστροφή στη λίστα"
+
+msgid "Back to the message list"
+msgstr "Επιστροφή στη λίστα μηνυμάτων"
+
+msgid "Next message in the conversation"
+msgstr "Επόμενο μήνυμα στη συνομιλία"
+
+msgid "Previous message in the conversation"
+msgstr "Προηγούμενο μήνυμα στη συνομιλία"
+
+#, fuzzy
+msgid "Expand every message of the conversation"
+msgstr "Ανάπτυξη ή σύμπτυξη όλων των μηνυμάτων της συνομιλίας"
+
+#, fuzzy
+msgid "Collapse every message of the conversation"
+msgstr "Ανάπτυξη ή σύμπτυξη όλων των μηνυμάτων της συνομιλίας"
+
+msgid "Reply to all"
+msgstr "Απάντηση σε όλους"
+
+#, fuzzy
+msgid "Reply in a window"
+msgstr "Σύνταξη σε νέο παράθυρο"
+
+#, fuzzy
+msgid "Reply to all in a window"
+msgstr "Απάντηση ή απάντηση σε όλους σε νέο παράθυρο"
+
+msgid "Forward in a window"
+msgstr "Προώθηση σε νέο παράθυρο"
+
+msgid "Archive the conversation"
+msgstr "Αρχειοθέτηση της συνομιλίας"
+
+msgid "Archive the conversation and open the older one"
+msgstr "Αρχειοθέτηση της συζήτησης και άνοιγμα της παλαιότερης"
+
+msgid "Archive the conversation and open the newer one"
+msgstr "Αρχειοθέτηση της συζήτησης και άνοιγμα της νεότερης"
+
+msgid "Delete permanently, without going to Trash"
+msgstr "Οριστική διαγραφή χωρίς μεταφορά στον Κάδο"
+
+msgid "Mark as spam"
+msgstr "Σήμανση ως ανεπιθύμητο"
+
+#, fuzzy
+msgid "Star or remove star"
+msgstr "Προσθήκη ή αφαίρεση αστεριού"
+
+msgid "Mark as read or unread"
+msgstr "Σήμανση ως αναγνωσμένο ή μη αναγνωσμένο"
+
+msgid "Mark the conversation as read"
+msgstr "Σήμανση της συνομιλίας ως αναγνωσμένης"
+
+msgid "Mark as read"
+msgstr "Σήμανση ως αναγνωσμένο"
+
+msgid "Mark the conversation as unread and close it"
+msgstr "Σήμανση της συζήτησης ως μη αναγνωσμένης και κλείσιμο"
+
+msgid "Mark as unread"
+msgstr "Σήμανση ως μη αναγνωσμένο"
+
+msgid "Mark as unread from this message on and close it"
+msgstr "Σήμανση ως μη αναγνωσμένων από αυτό το μήνυμα και μετά και κλείσιμο"
+
+msgid "Mark as unread from this message on"
+msgstr "Σήμανση ως μη αναγνωσμένων από αυτό το μήνυμα και μετά"
+
+msgid "Select this row without opening it"
+msgstr "Επιλογή αυτής της γραμμής χωρίς άνοιγμα"
+
+msgid "Select this row (for a bulk action)"
+msgstr "Επιλογή αυτής της σειράς (για μαζική ενέργεια)"
+
+msgid "Move to a folder"
+msgstr "Μετακίνηση σε φάκελο"
+
+msgid "Undo the last action"
+msgstr "Αναίρεση της τελευταίας ενέργειας"
+
+msgid "Compose"
+msgstr "Σύνταξη"
+
+msgid "Compose in a window"
+msgstr "Σύνταξη σε νέο παράθυρο"
+
+msgid "Check for new mail"
+msgstr "Έλεγχος για νέα μηνύματα"
+
+#, fuzzy
+msgid "Show the keyboard shortcuts"
+msgstr "Συντομεύσεις πληκτρολογίου"
+
+#, fuzzy
+msgid "The number keys add and remove tags."
+msgstr "Αφαίρεση ετικέτας"
+
+msgid "With Gmail keys, g and * start a two-key shortcut."
+msgstr ""
+
+msgid "Only a letter or a symbol can be a single-key shortcut."
+msgstr ""
 
 msgid "Later today ({time})"
 msgstr "Αργότερα σήμερα ({time})"
@@ -8439,6 +8533,52 @@ msgstr "Μεταφόρτωση στην αποθήκευση cloud και προ
 msgid "System default"
 msgstr "Προεπιλογή συστήματος"
 
+msgid "Restore Defaults"
+msgstr "Επαναφορά προεπιλογών"
+
+#. Above every group, as it is about them all.
+msgid ""
+"Click an action to give it another key. The arrow keys, the number keys for "
+"tags and the keys held with Ctrl are not editable."
+msgstr ""
+
+msgid "Restore Default"
+msgstr "Επαναφορά προεπιλογής"
+
+msgid "Press a key for “{action}”. Backspace removes its key."
+msgstr ""
+
+#, fuzzy
+msgid "Set Shortcut"
+msgstr "Συντομεύσεις πληκτρολογίου"
+
+#, fuzzy
+msgid "Remove Key"
+msgstr "Αφαίρεση αυτού του κλειδιού;"
+
+#, fuzzy
+msgid "Replace"
+msgstr "Απαντήθηκε"
+
+msgid "Keys held with Ctrl or Alt are not editable. Press a key on its own."
+msgstr ""
+
+msgid ""
+"{key} is already the key for “{action}”. Press Return to replace it, or "
+"press another key."
+msgstr ""
+
+#, fuzzy
+msgid "Restore the Default Shortcuts?"
+msgstr "Επαναφορά προεπιλογών"
+
+msgid "Every key changed here goes back to its default."
+msgstr ""
+
+#, fuzzy
+msgid "Restore"
+msgstr "Επανεκκίνηση"
+
 msgid "Filters"
 msgstr "Φίλτρα"
 
@@ -8608,9 +8748,6 @@ msgstr "Αναζήτηση σε όλους τους φακέλους εκτός 
 msgid "Trash and Junk are hidden until you allow them."
 msgstr ""
 
-msgid "Restore Defaults"
-msgstr "Επαναφορά προεπιλογών"
-
 msgid "Reset Permissions?"
 msgstr ""
 
@@ -8659,6 +8796,13 @@ msgstr "Εμφάνιση των δικών σας απαντήσεων στη λ
 
 msgid "Off shows the last message that arrived."
 msgstr "Ανενεργό: εμφανίζεται το τελευταίο μήνυμα που έφτασε."
+
+#, fuzzy
+msgid "Move conversations up when you reply"
+msgstr "Σήμανση της συνομιλίας ως μη αναγνωσμένης"
+
+msgid "Only when sorted newest first."
+msgstr ""
 
 #, fuzzy
 msgid "Show all senders"
@@ -8850,9 +8994,6 @@ msgstr ""
 #, fuzzy
 msgid "Leave as is"
 msgstr "Αποθήκευση ως PDF"
-
-msgid "Mark as read"
-msgstr "Σήμανση ως αναγνωσμένο"
 
 msgid "Ignore senders (addresses or domains)"
 msgstr ""
@@ -9577,15 +9718,196 @@ msgstr "Επεξεργασία έξυπνου φακέλου…"
 msgid "Delete Smart Folder…"
 msgstr "Διαγραφή έξυπνου φακέλου…"
 
+#, fuzzy
+msgid "Downloads"
+msgstr "Λήψη"
+
+msgid "Music"
+msgstr ""
+
+msgid "Videos"
+msgstr ""
+
+#, fuzzy
+msgid "Projects"
+msgstr "Έργο"
+
+#, fuzzy
+msgid "Envelope"
+msgstr "Φάκελος, λευκός"
+
+#, fuzzy
+msgid "Paper plane"
+msgstr "Απλό κείμενο"
+
+msgid "Paperclip"
+msgstr ""
+
+#, fuzzy
+msgid "Important"
+msgstr "Σπουδαιότητα"
+
+msgid "Bookmark"
+msgstr ""
+
+#, fuzzy
+msgid "Conversation"
+msgstr "Συζητήσεις"
+
+#. People and places.
+#, fuzzy
+msgid "Person"
+msgstr "Προσωπικό"
+
+msgid "People"
+msgstr ""
+
+msgid "Heart"
+msgstr ""
+
+msgid "Smile"
+msgstr ""
+
+msgid "Network"
+msgstr ""
+
+msgid "Globe"
+msgstr ""
+
+msgid "Airplane"
+msgstr ""
+
+msgid "Travel"
+msgstr ""
+
+msgid "Food"
+msgstr ""
+
+#, fuzzy
+msgid "Nature"
+msgstr "Υπογραφή"
+
+msgid "Activities"
+msgstr ""
+
+msgid "Games"
+msgstr ""
+
+msgid "Bell"
+msgstr ""
+
+#. Work and things.
+#, fuzzy
+msgid "Document"
+msgstr "Έγγραφα"
+
+msgid "Spreadsheet"
+msgstr ""
+
+#, fuzzy
+msgid "Presentation"
+msgstr "προορισμός"
+
+msgid "Pencil"
+msgstr ""
+
+msgid "Book"
+msgstr ""
+
+#, fuzzy
+msgid "Certificate"
+msgstr "Ειδοποιήσεις"
+
+msgid "Package"
+msgstr ""
+
+#, fuzzy
+msgid "Printer"
+msgstr "Εκτύπωση"
+
+#, fuzzy
+msgid "Code"
+msgstr "Αντιγραφή διεύθυνσης"
+
+msgid "Terminal"
+msgstr ""
+
+msgid "Engineering"
+msgstr ""
+
+msgid "Science"
+msgstr ""
+
+msgid "Puzzle"
+msgstr ""
+
+#, fuzzy
+msgid "Light bulb"
+msgstr "Φωτεινό"
+
+#, fuzzy
+msgid "Computer"
+msgstr "Σύνταξη"
+
+msgid "Camera"
+msgstr ""
+
+msgid "Picture"
+msgstr "Εικόνα"
+
+msgid "Music note"
+msgstr ""
+
+msgid "Cloud"
+msgstr ""
+
+#, fuzzy
+msgid "Sun"
+msgstr "Ήχος"
+
+msgid "Moon"
+msgstr ""
+
+#. Signs.
+#, fuzzy
+msgid "Shield"
+msgstr "Πεδία"
+
+msgid "Lock"
+msgstr ""
+
+msgid "Key"
+msgstr "Κλειδί"
+
+#, fuzzy
+msgid "Verified"
+msgstr "Αποστολέας επαληθευμένος"
+
+#, fuzzy
+msgid "Check mark"
+msgstr "Ελεγκτής"
+
+#, fuzzy
+msgid "Information"
+msgstr "Πρόσκληση"
+
+msgid "Warning"
+msgstr ""
+
+#, fuzzy
+msgid "Question"
+msgstr "Δεν υπάρχουν προτάσεις"
+
+#, fuzzy
+msgid "Symbols"
+msgstr "Συμβολικό"
+
 msgid ""
 "Uses a translation service under your own key. A message’s text is sent only "
 "when you translate it."
 msgstr ""
 "Χρησιμοποιεί υπηρεσία μετάφρασης με δικό σας κλειδί. Το κείμενο ενός "
 "μηνύματος αποστέλλεται μόνο όταν ζητάτε μετάφραση."
-
-msgid "Key"
-msgstr "Κλειδί"
 
 msgid "Region (empty for a global resource)"
 msgstr "Περιοχή (κενό για καθολικό πόρο)"
@@ -10794,9 +11116,6 @@ msgstr "Ο κύκλος εμφανίζει"
 msgid "Initials or emoji"
 msgstr "Αρχικά ή emoji"
 
-msgid "Picture"
-msgstr "Εικόνα"
-
 msgid "Emoji"
 msgstr "Emoji"
 
@@ -11280,9 +11599,6 @@ msgstr ""
 msgid "Line above the quoted message"
 msgstr "Γραμμή πάνω από το παρατιθέμενο μήνυμα"
 
-msgid "Restore Default"
-msgstr "Επαναφορά προεπιλογής"
-
 msgid "Send new messages from"
 msgstr "Αποστολή νέων μηνυμάτων από"
 
@@ -11544,6 +11860,9 @@ msgid "Swaps the single-key shortcuts for Gmail equivalents."
 msgstr ""
 "Αντικαθιστά τις συντομεύσεις ενός πλήκτρου με τις αντίστοιχες του Gmail."
 
+msgid "Give an action another single key."
+msgstr ""
+
 msgid "Status bar"
 msgstr "Γραμμή κατάστασης"
 
@@ -11794,6 +12113,31 @@ msgid "Hyprlab"
 msgstr "Hyprlab"
 
 #, fuzzy
+#~ msgid "Plain Emoji"
+#~ msgstr "Emoji"
+
+#, fuzzy
+#~ msgid "In one color, like the other icons."
+#~ msgstr "Συμπερίληψη άλλων φακέλων"
+
+#, fuzzy
+#~ msgid "This emoji has no plain version."
+#~ msgstr "Αυτός ο λογαριασμός δεν επιτρέπει φακέλους στο ανώτατο επίπεδο."
+
+#~ msgid "This list"
+#~ msgstr "Αυτή η λίστα"
+
+#~ msgid ""
+#~ "Move down or up the list without opening; while reading, open the next or "
+#~ "previous conversation"
+#~ msgstr ""
+#~ "Μετακίνηση προς τα πάνω ή κάτω στη λίστα χωρίς άνοιγμα· κατά την "
+#~ "ανάγνωση, άνοιγμα της επόμενης ή προηγούμενης συνομιλίας"
+
+#~ msgid "Next or previous message in the conversation"
+#~ msgstr "Επόμενο ή προηγούμενο μήνυμα στη συνομιλία"
+
+#, fuzzy
 #~ msgid ""
 #~ "Evolution Data Server keeps it. Its switch under On This Computer in "
 #~ "Settings leaves it out here instead."
@@ -11833,10 +12177,6 @@ msgstr "Hyprlab"
 #, fuzzy
 #~ msgid "Copying the code…"
 #~ msgstr "Έλεγχος σύνδεσης…"
-
-#, fuzzy
-#~ msgid "Prefer plain text"
-#~ msgstr "Απλό κείμενο"
 
 #, fuzzy
 #~ msgid "Copy every message to a folder"
@@ -12009,9 +12349,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Preview it as a PDF first"
 #~ msgstr "Προεπισκόπηση πρώτα ως PDF"
-
-#~ msgid "Print"
-#~ msgstr "Εκτύπωση"
 
 #~ msgid "Show or Hide the Sidebar"
 #~ msgstr "Εμφάνιση ή απόκρυψη της πλευρικής στήλης"
@@ -12379,9 +12716,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Add sender to Contacts"
 #~ msgstr "Προσθήκη αποστολέα στις Επαφές"
-
-#~ msgid "Mark as unread"
-#~ msgstr "Σήμανση ως μη αναγνωσμένο"
 
 #~ msgid "Remove star"
 #~ msgstr "Αφαίρεση αστεριού"
@@ -13772,12 +14106,6 @@ msgstr "Hyprlab"
 #~ msgid "Sort messages"
 #~ msgstr "Ταξινόμηση μηνυμάτων"
 
-#~ msgid "Mark the conversation as unread"
-#~ msgstr "Σήμανση της συνομιλίας ως μη αναγνωσμένης"
-
-#~ msgid "Mark as unread from this message on"
-#~ msgstr "Σήμανση ως μη αναγνωσμένων από αυτό το μήνυμα και μετά"
-
 #~ msgid ""
 #~ "The sender's organization labeled this message, without saying the "
 #~ "label's name. Hylki shows the label but does not apply its rules."
@@ -13885,9 +14213,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Hylki icon"
 #~ msgstr "Εικονίδιο Hylki"
-
-#~ msgid "Envelope, white"
-#~ msgstr "Φάκελος, λευκός"
 
 #~ msgid "Envelope, black"
 #~ msgstr "Φάκελος, μαύρος"

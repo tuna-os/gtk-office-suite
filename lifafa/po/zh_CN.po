@@ -1199,53 +1199,8 @@ msgstr "正在发送邮件…"
 msgid "Sending “{subject}”…"
 msgstr "正在发送“{subject}”…"
 
-msgid "Move around"
-msgstr "移动浏览"
-
-msgid "Next message"
-msgstr "下一封邮件"
-
-msgid "Previous message"
-msgstr "上一封邮件"
-
-msgid "Open the selected message"
-msgstr "打开所选邮件"
-
-msgid "Back to the message list"
-msgstr "返回邮件列表"
-
 msgid "Open or fold a conversation in the list"
 msgstr "在列表中打开或折叠会话"
-
-msgid "Next message in the conversation"
-msgstr "会话中的下一封邮件"
-
-msgid "Previous message in the conversation"
-msgstr "会话中的上一封邮件"
-
-msgid "Search"
-msgstr "搜索"
-
-msgid "Act on a message"
-msgstr "对邮件执行操作"
-
-msgid "Reply to all"
-msgstr "全部回复"
-
-msgid "Delete permanently, without going to Trash"
-msgstr "永久删除，不放入垃圾箱"
-
-msgid "Mark as spam"
-msgstr "标记为垃圾邮件"
-
-msgid "Star or remove star"
-msgstr "加星标或取消星标"
-
-msgid "Mark as read or unread"
-msgstr "标记为已读或未读"
-
-msgid "Select this row (for a bulk action)"
-msgstr "选中此行（用于批量操作）"
 
 msgid "Add or remove a tag (the first nine, in Settings order)"
 msgstr "添加或移除标签（前九个，按设置中的顺序）"
@@ -1265,12 +1220,6 @@ msgstr "打印正在阅读的邮件"
 
 msgid "Preview before printing"
 msgstr "打印前预览"
-
-msgid "Writing"
-msgstr "撰写"
-
-msgid "Compose"
-msgstr "撰写"
 
 msgid "New message from a template"
 msgstr "基于模板新建邮件"
@@ -1296,24 +1245,6 @@ msgstr "新段落（回车开始新行，除非在设置中交换两者）"
 msgid "Bold, italic, underline"
 msgstr "粗体、斜体、下划线"
 
-msgid "Attachments"
-msgstr "附件"
-
-msgid "Preview the highlighted attachment"
-msgstr "预览选中的附件"
-
-msgid "Open the highlighted attachment"
-msgstr "打开选中的附件"
-
-msgid "Previous or next in the gallery’s preview"
-msgstr "在图库预览中切换上一项或下一项"
-
-msgid "Close the gallery’s preview"
-msgstr "关闭图库预览"
-
-msgid "Everything else"
-msgstr "其他所有操作"
-
 msgid "Undo the last action, or the last edit while you are writing"
 msgstr "撤销上一步操作，撰写时则撤销上一次编辑"
 
@@ -1325,9 +1256,6 @@ msgstr "显示状态栏（也可长按刷新）"
 
 msgid "Show or hide the accounts in the sidebar"
 msgstr "显示或隐藏侧边栏中的账户"
-
-msgid "Check for new mail"
-msgstr "检查新邮件"
 
 msgid "Collapse or expand the sidebar"
 msgstr "折叠或展开侧边栏"
@@ -1368,25 +1296,17 @@ msgstr "命令面板：搜索操作、文件夹和标签"
 msgid "Command palette, actions only"
 msgstr "命令面板，仅搜索操作"
 
-msgid "This list"
-msgstr "此列表"
+msgid "Preview the highlighted attachment"
+msgstr "预览选中的附件"
 
-msgid ""
-"Move down or up the list without opening; while reading, open the next or "
-"previous conversation"
-msgstr "在列表中向下或向上移动而不打开；阅读时则打开下一个或上一个会话"
+msgid "Open the highlighted attachment"
+msgstr "打开选中的附件"
 
-msgid "Open the message the cursor is on"
-msgstr "打开光标所在的邮件"
+msgid "Previous or next in the gallery’s preview"
+msgstr "在图库预览中切换上一项或下一项"
 
-msgid "Close the conversation, back to the list"
-msgstr "关闭会话，返回列表"
-
-msgid "Next or previous message in the conversation"
-msgstr "会话中的下一封或上一封邮件"
-
-msgid "Expand or collapse every message of the conversation"
-msgstr "展开或折叠会话中的所有邮件"
+msgid "Close the gallery’s preview"
+msgstr "关闭图库预览"
 
 msgid "Go to Inbox"
 msgstr "转到收件箱"
@@ -1406,27 +1326,6 @@ msgstr "转到归档"
 msgid "Go to Contacts"
 msgstr "转到联系人"
 
-msgid "Archive the conversation"
-msgstr "将会话归档"
-
-msgid "Archive the conversation and open the older one"
-msgstr "将会话归档并打开较早的会话"
-
-msgid "Archive the conversation and open the newer one"
-msgstr "将会话归档并打开较新的会话"
-
-msgid "Mark the conversation as read"
-msgstr "将会话标记为已读"
-
-msgid "Mark the conversation as unread and close it"
-msgstr "将会话标记为未读并关闭"
-
-msgid "Mark as unread from this message on and close it"
-msgstr "从此邮件起标记为未读并关闭"
-
-msgid "Select this row without opening it"
-msgstr "选中此行而不打开"
-
 msgid "Select every row, or none"
 msgstr "选中所有行，或全不选"
 
@@ -1436,20 +1335,8 @@ msgstr "选中已读或未读的会话"
 msgid "Select the starred or the unstarred conversations"
 msgstr "选中已加星标或未加星标的会话"
 
-msgid "Move to a folder"
-msgstr "移动到文件夹"
-
-msgid "Undo the last action"
-msgstr "撤销上一步操作"
-
-msgid "Reply, or reply to all, in a window"
-msgstr "在窗口中回复或全部回复"
-
-msgid "Forward in a window"
-msgstr "在窗口中转发"
-
-msgid "Compose in a window"
-msgstr "在窗口中撰写"
+msgid "Attachments"
+msgstr "附件"
 
 msgid "Action"
 msgstr "操作"
@@ -1537,6 +1424,14 @@ msgstr "单键快捷键已关闭。请在设置 → 系统中开启。"
 
 msgid "Your tags"
 msgstr "你的标签"
+
+#, fuzzy
+msgid "Customize…"
+msgstr "自定义…"
+
+#, fuzzy
+msgid "Customize Shortcuts"
+msgstr "自定义列…"
 
 msgid "Hide Status Bar"
 msgstr "隐藏状态栏"
@@ -1739,6 +1634,20 @@ msgstr "此账户没有可用的收件箱文件夹"
 
 msgid "No {v1} folder available for some messages"
 msgstr "部分邮件没有可用的 {v1} 文件夹"
+
+#, fuzzy
+msgid "Fetching the message to save…"
+msgstr "正在搜索服务器…"
+
+#, fuzzy
+msgid "Fetching {n} message to save…"
+msgid_plural "Fetching {n} messages to save…"
+msgstr[0] "正在发送 {n} 封邮件…"
+
+#, fuzzy
+msgid "Fetched {n} of {total} message…"
+msgid_plural "Fetched {n} of {total} messages…"
+msgstr[0] "已发送 {n}/{total} 封邮件"
 
 msgid "Remove Account?"
 msgstr "移除账户？"
@@ -1953,7 +1862,7 @@ msgstr "已退订 {name}。"
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr "邮件列表的退订页面已在你的浏览器中打开。"
 
-msgid "Hylki {version} Is Available"
+msgid "Hylki {version} is available"
 msgstr ""
 
 msgid "You have {old}."
@@ -2075,6 +1984,9 @@ msgid ""
 "The connection to {account} keeps stopping after an internal error. Restart "
 "Hylki to connect again."
 msgstr "与 {account} 的连接反复因内部错误而中断。请重新启动 Hylki 以再次连接。"
+
+msgid "Cached mail is not shown: it could not be matched to the accounts"
+msgstr ""
 
 msgid "Main Menu"
 msgstr "主菜单"
@@ -2270,6 +2182,17 @@ msgid ""
 "restart Hylki:"
 msgstr ""
 
+msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot save the key. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot save the key. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
 msgid "certifies"
 msgstr ""
 
@@ -2298,6 +2221,10 @@ msgstr "未安装 GnuPG（gpg），因此无法读取此邮件。"
 
 msgid "Decrypted with your key."
 msgstr "已使用你的密钥解密。"
+
+msgid ""
+"The passphrase prompt was cancelled. Open the message again to decrypt it."
+msgstr ""
 
 msgid "Encrypted to key {id}, which is not in your keyring."
 msgstr "已加密至密钥 {id}，该密钥不在你的密钥环中。"
@@ -2881,6 +2808,7 @@ msgstr "移除操作"
 msgid "Addresses, separated by commas"
 msgstr "地址，以逗号分隔"
 
+#. Mail and folders.
 msgid "Folder"
 msgstr "文件夹"
 
@@ -2999,10 +2927,6 @@ msgstr "并且"
 msgid "Automatic"
 msgstr "自动"
 
-#. "Disabled", not "Automatic": the rows around it auto-detect a folder
-#. from the server's markings, and this one detects nothing. It is an
-#. override that is either set or not, and unset means the Sent folder
-#. above keeps taking the copies as it always has.
 msgid "Disabled"
 msgstr "禁用"
 
@@ -3867,6 +3791,7 @@ msgstr "在日历中打开"
 msgid "Title"
 msgstr "标题"
 
+#. Time.
 msgid "Calendar"
 msgstr "日历"
 
@@ -4031,6 +3956,10 @@ msgstr[0] "正在加载日历：{names}"
 
 msgid "Could not save the change to {calendar}: {e}"
 msgstr "无法将更改保存到 {calendar}：{e}"
+
+#, fuzzy
+msgid "Could not delete “{title}”: {calendar} kept it"
+msgstr "无法将其添加到日历：{e}"
 
 msgid "{n} minutes after"
 msgstr "{n} 分钟后"
@@ -4226,6 +4155,8 @@ msgstr "无法订阅：{e}"
 msgid "Calendar files"
 msgstr "日历文件"
 
+#. The file's name says which one is being imported: a file opened
+#. from Files or a browser arrives with no chooser before it.
 msgid "Import Events"
 msgstr "导入事件"
 
@@ -5457,6 +5388,9 @@ msgstr "端口"
 msgid "Search base, such as dc=example,dc=com"
 msgstr "搜索基准，例如 dc=example,dc=com"
 
+msgid "Search"
+msgstr "搜索"
+
 msgid "Whole tree"
 msgstr "整个目录树"
 
@@ -6038,6 +5972,10 @@ msgid "Start a message with a download link"
 msgid_plural "Start a message with download links"
 msgstr[0] "开始撰写一封带有下载链接的邮件"
 
+#, fuzzy
+msgid "One Color"
+msgstr "颜色"
+
 msgid "One message"
 msgid_plural "{n} messages"
 msgstr[0] "{n} 封邮件"
@@ -6054,11 +5992,169 @@ msgstr "无结果"
 msgid "{sender}, {subject}, {date}"
 msgstr "{sender}，{subject}，{date}"
 
+#, fuzzy
+msgid "Icon"
+msgstr "图标栏"
+
+#, fuzzy
+msgid "In place of the folder icon."
+msgstr "包括其他文件夹"
+
+#, fuzzy
+msgid "Emoji…"
+msgstr "表情符号"
+
+#, fuzzy
+msgid "Symbol…"
+msgstr "符号图标"
+
 msgid "Search folders"
 msgstr "搜索文件夹"
 
 msgid "Whole conversation"
 msgstr "整个会话"
+
+msgid "Move around"
+msgstr "移动浏览"
+
+msgid "Act on a message"
+msgstr "对邮件执行操作"
+
+msgid "Writing"
+msgstr "撰写"
+
+msgid "Everything else"
+msgstr "其他所有操作"
+
+msgid "Next message"
+msgstr "下一封邮件"
+
+msgid "Previous message"
+msgstr "上一封邮件"
+
+#, fuzzy
+msgid "Move down the list without opening"
+msgstr "选中此行而不打开"
+
+#, fuzzy
+msgid "Move up the list without opening"
+msgstr "选中此行而不打开"
+
+msgid "Open the message the cursor is on"
+msgstr "打开光标所在的邮件"
+
+msgid "Open the selected message"
+msgstr "打开所选邮件"
+
+msgid "Close the conversation, back to the list"
+msgstr "关闭会话，返回列表"
+
+msgid "Back to the message list"
+msgstr "返回邮件列表"
+
+msgid "Next message in the conversation"
+msgstr "会话中的下一封邮件"
+
+msgid "Previous message in the conversation"
+msgstr "会话中的上一封邮件"
+
+#, fuzzy
+msgid "Expand every message of the conversation"
+msgstr "展开或折叠会话中的所有邮件"
+
+#, fuzzy
+msgid "Collapse every message of the conversation"
+msgstr "展开或折叠会话中的所有邮件"
+
+msgid "Reply to all"
+msgstr "全部回复"
+
+#, fuzzy
+msgid "Reply in a window"
+msgstr "在窗口中撰写"
+
+#, fuzzy
+msgid "Reply to all in a window"
+msgstr "在窗口中回复或全部回复"
+
+msgid "Forward in a window"
+msgstr "在窗口中转发"
+
+msgid "Archive the conversation"
+msgstr "将会话归档"
+
+msgid "Archive the conversation and open the older one"
+msgstr "将会话归档并打开较早的会话"
+
+msgid "Archive the conversation and open the newer one"
+msgstr "将会话归档并打开较新的会话"
+
+msgid "Delete permanently, without going to Trash"
+msgstr "永久删除，不放入垃圾箱"
+
+msgid "Mark as spam"
+msgstr "标记为垃圾邮件"
+
+msgid "Star or remove star"
+msgstr "加星标或取消星标"
+
+msgid "Mark as read or unread"
+msgstr "标记为已读或未读"
+
+msgid "Mark the conversation as read"
+msgstr "将会话标记为已读"
+
+msgid "Mark as read"
+msgstr "标记为已读"
+
+msgid "Mark the conversation as unread and close it"
+msgstr "将会话标记为未读并关闭"
+
+#, fuzzy
+msgid "Mark as unread"
+msgstr "标记为未读"
+
+msgid "Mark as unread from this message on and close it"
+msgstr "从此邮件起标记为未读并关闭"
+
+#, fuzzy
+msgid "Mark as unread from this message on"
+msgstr "从此邮件起标记为未读并关闭"
+
+msgid "Select this row without opening it"
+msgstr "选中此行而不打开"
+
+msgid "Select this row (for a bulk action)"
+msgstr "选中此行（用于批量操作）"
+
+msgid "Move to a folder"
+msgstr "移动到文件夹"
+
+msgid "Undo the last action"
+msgstr "撤销上一步操作"
+
+msgid "Compose"
+msgstr "撰写"
+
+msgid "Compose in a window"
+msgstr "在窗口中撰写"
+
+msgid "Check for new mail"
+msgstr "检查新邮件"
+
+#, fuzzy
+msgid "Show the keyboard shortcuts"
+msgstr "键盘快捷键"
+
+#, fuzzy
+msgid "The number keys add and remove tags."
+msgstr "添加和移除标签"
+
+msgid "With Gmail keys, g and * start a two-key shortcut."
+msgstr ""
+
+msgid "Only a letter or a symbol can be a single-key shortcut."
+msgstr ""
 
 msgid "Later today ({time})"
 msgstr "今天稍后（{time}）"
@@ -7366,6 +7462,52 @@ msgstr "上传到云存储并添加链接"
 msgid "System default"
 msgstr "系统默认"
 
+msgid "Restore Defaults"
+msgstr "恢复默认值"
+
+#. Above every group, as it is about them all.
+msgid ""
+"Click an action to give it another key. The arrow keys, the number keys for "
+"tags and the keys held with Ctrl are not editable."
+msgstr ""
+
+msgid "Restore Default"
+msgstr "恢复默认值"
+
+msgid "Press a key for “{action}”. Backspace removes its key."
+msgstr ""
+
+#, fuzzy
+msgid "Set Shortcut"
+msgstr "键盘快捷键"
+
+#, fuzzy
+msgid "Remove Key"
+msgstr "移除此密钥？"
+
+#, fuzzy
+msgid "Replace"
+msgstr "已回复"
+
+msgid "Keys held with Ctrl or Alt are not editable. Press a key on its own."
+msgstr ""
+
+msgid ""
+"{key} is already the key for “{action}”. Press Return to replace it, or "
+"press another key."
+msgstr ""
+
+#, fuzzy
+msgid "Restore the Default Shortcuts?"
+msgstr "恢复默认值"
+
+msgid "Every key changed here goes back to its default."
+msgstr ""
+
+#, fuzzy
+msgid "Restore"
+msgstr "重启"
+
 msgid "Filters"
 msgstr "过滤规则"
 
@@ -7522,9 +7664,6 @@ msgstr "除垃圾箱和垃圾邮件之外的全部"
 msgid "Trash and Junk are hidden until you allow them."
 msgstr "在你允许之前，垃圾邮件和垃圾箱是隐藏的。"
 
-msgid "Restore Defaults"
-msgstr "恢复默认值"
-
 msgid "Reset Permissions?"
 msgstr "重置权限？"
 
@@ -7568,6 +7707,12 @@ msgstr "在邮件列表中显示你自己的回复"
 
 msgid "Off shows the last message that arrived."
 msgstr "关闭时显示最后到达的邮件。"
+
+msgid "Move conversations up when you reply"
+msgstr ""
+
+msgid "Only when sorted newest first."
+msgstr ""
 
 msgid "Show all senders"
 msgstr "显示所有发件人"
@@ -7745,9 +7890,6 @@ msgstr "从通知中复制之后"
 
 msgid "Leave as is"
 msgstr "保持原样"
-
-msgid "Mark as read"
-msgstr "标记为已读"
 
 msgid "Ignore senders (addresses or domains)"
 msgstr "忽略的发件人（地址或域名）"
@@ -8428,15 +8570,196 @@ msgstr "编辑智能文件夹…"
 msgid "Delete Smart Folder…"
 msgstr "删除智能文件夹…"
 
+#, fuzzy
+msgid "Downloads"
+msgstr "下载"
+
+msgid "Music"
+msgstr ""
+
+msgid "Videos"
+msgstr ""
+
+#, fuzzy
+msgid "Projects"
+msgstr "项目"
+
+msgid "Envelope"
+msgstr ""
+
+#, fuzzy
+msgid "Paper plane"
+msgstr "纯文本"
+
+msgid "Paperclip"
+msgstr ""
+
+#, fuzzy
+msgid "Important"
+msgstr "重要性"
+
+msgid "Bookmark"
+msgstr ""
+
+#, fuzzy
+msgid "Conversation"
+msgstr "会话"
+
+#. People and places.
+#, fuzzy
+msgid "Person"
+msgstr "个人"
+
+msgid "People"
+msgstr ""
+
+msgid "Heart"
+msgstr ""
+
+msgid "Smile"
+msgstr ""
+
+msgid "Network"
+msgstr ""
+
+msgid "Globe"
+msgstr ""
+
+msgid "Airplane"
+msgstr ""
+
+msgid "Travel"
+msgstr ""
+
+msgid "Food"
+msgstr ""
+
+#, fuzzy
+msgid "Nature"
+msgstr "签名"
+
+msgid "Activities"
+msgstr ""
+
+msgid "Games"
+msgstr ""
+
+msgid "Bell"
+msgstr ""
+
+#. Work and things.
+#, fuzzy
+msgid "Document"
+msgstr "文档"
+
+msgid "Spreadsheet"
+msgstr ""
+
+#, fuzzy
+msgid "Presentation"
+msgstr "目标位置"
+
+msgid "Pencil"
+msgstr ""
+
+msgid "Book"
+msgstr ""
+
+#, fuzzy
+msgid "Certificate"
+msgstr "验证码"
+
+msgid "Package"
+msgstr ""
+
+#, fuzzy
+msgid "Printer"
+msgstr "打印"
+
+#, fuzzy
+msgid "Code"
+msgstr "复制验证码"
+
+msgid "Terminal"
+msgstr ""
+
+msgid "Engineering"
+msgstr ""
+
+msgid "Science"
+msgstr ""
+
+msgid "Puzzle"
+msgstr ""
+
+#, fuzzy
+msgid "Light bulb"
+msgstr "浅色"
+
+#, fuzzy
+msgid "Computer"
+msgstr "撰写"
+
+msgid "Camera"
+msgstr ""
+
+msgid "Picture"
+msgstr "图片"
+
+#, fuzzy
+msgid "Music note"
+msgstr "不是"
+
+msgid "Cloud"
+msgstr ""
+
+#, fuzzy
+msgid "Sun"
+msgstr "声音"
+
+msgid "Moon"
+msgstr ""
+
+#. Signs.
+#, fuzzy
+msgid "Shield"
+msgstr "字段"
+
+msgid "Lock"
+msgstr ""
+
+msgid "Key"
+msgstr "密钥"
+
+#, fuzzy
+msgid "Verified"
+msgstr "发件人已验证"
+
+#, fuzzy
+msgid "Check mark"
+msgstr "检查器"
+
+#, fuzzy
+msgid "Information"
+msgstr "邀请"
+
+msgid "Warning"
+msgstr ""
+
+#, fuzzy
+msgid "Question"
+msgstr "无建议"
+
+#, fuzzy
+msgid "Symbols"
+msgstr "符号图标"
+
 msgid ""
 "Uses a translation service under your own key. A message’s text is sent only "
 "when you translate it."
 msgstr ""
 "使用你自己的密钥通过翻译服务翻译。只有在你翻译某封邮件时，该邮件的文本才会被"
 "发送。"
-
-msgid "Key"
-msgstr "密钥"
 
 msgid "Region (empty for a global resource)"
 msgstr "区域（全球资源请留空）"
@@ -9203,9 +9526,6 @@ msgstr "圆形头像显示"
 msgid "Initials or emoji"
 msgstr "姓名首字母或表情符号"
 
-msgid "Picture"
-msgstr "图片"
-
 msgid "Emoji"
 msgstr "表情符号"
 
@@ -9605,9 +9925,6 @@ msgstr "{name}、{address}、{date} 和 {time} 会从原邮件中填入。"
 msgid "Line above the quoted message"
 msgstr "引用邮件上方的行"
 
-msgid "Restore Default"
-msgstr "恢复默认值"
-
 msgid "Send new messages from"
 msgstr "发送新邮件时使用"
 
@@ -9840,6 +10157,9 @@ msgstr "Gmail 快捷键"
 
 msgid "Swaps the single-key shortcuts for Gmail equivalents."
 msgstr "将单键快捷键替换为 Gmail 的等效快捷键。"
+
+msgid "Give an action another single key."
+msgstr ""
 
 msgid "Status bar"
 msgstr "状态栏"
@@ -10655,6 +10975,29 @@ msgid ""
 msgstr ""
 
 #, fuzzy
+#~ msgid "Plain Emoji"
+#~ msgstr "表情符号"
+
+#, fuzzy
+#~ msgid "In one color, like the other icons."
+#~ msgstr "包括其他文件夹"
+
+#, fuzzy
+#~ msgid "This emoji has no plain version."
+#~ msgstr "此账户没有模板文件夹。"
+
+#~ msgid "This list"
+#~ msgstr "此列表"
+
+#~ msgid ""
+#~ "Move down or up the list without opening; while reading, open the next or "
+#~ "previous conversation"
+#~ msgstr "在列表中向下或向上移动而不打开；阅读时则打开下一个或上一个会话"
+
+#~ msgid "Next or previous message in the conversation"
+#~ msgstr "会话中的下一封或上一封邮件"
+
+#, fuzzy
 #~ msgid ""
 #~ "Evolution Data Server keeps it. Its switch under On This Computer in "
 #~ "Settings leaves it out here instead."
@@ -10688,10 +11031,6 @@ msgstr ""
 #, fuzzy
 #~ msgid "Copying the code…"
 #~ msgstr "正在检查连接…"
-
-#, fuzzy
-#~ msgid "Prefer plain text"
-#~ msgstr "纯文本"
 
 #, fuzzy
 #~ msgid "Copy every message to a folder"
@@ -10869,9 +11208,6 @@ msgstr ""
 
 #~ msgid "Preview it as a PDF first"
 #~ msgstr "先以 PDF 预览"
-
-#~ msgid "Print"
-#~ msgstr "打印"
 
 #~ msgid "Show or Hide the Sidebar"
 #~ msgstr "显示或隐藏侧边栏"

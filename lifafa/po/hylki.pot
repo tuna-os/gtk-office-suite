@@ -1205,52 +1205,7 @@ msgstr ""
 msgid "Sending “{subject}”…"
 msgstr ""
 
-msgid "Move around"
-msgstr ""
-
-msgid "Next message"
-msgstr ""
-
-msgid "Previous message"
-msgstr ""
-
-msgid "Open the selected message"
-msgstr ""
-
-msgid "Back to the message list"
-msgstr ""
-
 msgid "Open or fold a conversation in the list"
-msgstr ""
-
-msgid "Next message in the conversation"
-msgstr ""
-
-msgid "Previous message in the conversation"
-msgstr ""
-
-msgid "Search"
-msgstr ""
-
-msgid "Act on a message"
-msgstr ""
-
-msgid "Reply to all"
-msgstr ""
-
-msgid "Delete permanently, without going to Trash"
-msgstr ""
-
-msgid "Mark as spam"
-msgstr ""
-
-msgid "Star or remove star"
-msgstr ""
-
-msgid "Mark as read or unread"
-msgstr ""
-
-msgid "Select this row (for a bulk action)"
 msgstr ""
 
 msgid "Add or remove a tag (the first nine, in Settings order)"
@@ -1269,12 +1224,6 @@ msgid "Print the message you are reading"
 msgstr ""
 
 msgid "Preview before printing"
-msgstr ""
-
-msgid "Writing"
-msgstr ""
-
-msgid "Compose"
 msgstr ""
 
 msgid "New message from a template"
@@ -1304,24 +1253,6 @@ msgstr ""
 msgid "Bold, italic, underline"
 msgstr ""
 
-msgid "Attachments"
-msgstr ""
-
-msgid "Preview the highlighted attachment"
-msgstr ""
-
-msgid "Open the highlighted attachment"
-msgstr ""
-
-msgid "Previous or next in the gallery’s preview"
-msgstr ""
-
-msgid "Close the gallery’s preview"
-msgstr ""
-
-msgid "Everything else"
-msgstr ""
-
 msgid "Undo the last action, or the last edit while you are writing"
 msgstr ""
 
@@ -1332,9 +1263,6 @@ msgid "Show the status bar (also: long-press Refresh)"
 msgstr ""
 
 msgid "Show or hide the accounts in the sidebar"
-msgstr ""
-
-msgid "Check for new mail"
 msgstr ""
 
 msgid "Collapse or expand the sidebar"
@@ -1379,24 +1307,16 @@ msgstr ""
 msgid "Command palette, actions only"
 msgstr ""
 
-msgid "This list"
+msgid "Preview the highlighted attachment"
 msgstr ""
 
-msgid ""
-"Move down or up the list without opening; while reading, open the next or "
-"previous conversation"
+msgid "Open the highlighted attachment"
 msgstr ""
 
-msgid "Open the message the cursor is on"
+msgid "Previous or next in the gallery’s preview"
 msgstr ""
 
-msgid "Close the conversation, back to the list"
-msgstr ""
-
-msgid "Next or previous message in the conversation"
-msgstr ""
-
-msgid "Expand or collapse every message of the conversation"
+msgid "Close the gallery’s preview"
 msgstr ""
 
 msgid "Go to Inbox"
@@ -1417,27 +1337,6 @@ msgstr ""
 msgid "Go to Contacts"
 msgstr ""
 
-msgid "Archive the conversation"
-msgstr ""
-
-msgid "Archive the conversation and open the older one"
-msgstr ""
-
-msgid "Archive the conversation and open the newer one"
-msgstr ""
-
-msgid "Mark the conversation as read"
-msgstr ""
-
-msgid "Mark the conversation as unread and close it"
-msgstr ""
-
-msgid "Mark as unread from this message on and close it"
-msgstr ""
-
-msgid "Select this row without opening it"
-msgstr ""
-
 msgid "Select every row, or none"
 msgstr ""
 
@@ -1447,19 +1346,7 @@ msgstr ""
 msgid "Select the starred or the unstarred conversations"
 msgstr ""
 
-msgid "Move to a folder"
-msgstr ""
-
-msgid "Undo the last action"
-msgstr ""
-
-msgid "Reply, or reply to all, in a window"
-msgstr ""
-
-msgid "Forward in a window"
-msgstr ""
-
-msgid "Compose in a window"
+msgid "Attachments"
 msgstr ""
 
 msgid "Action"
@@ -1547,6 +1434,12 @@ msgid ""
 msgstr ""
 
 msgid "Your tags"
+msgstr ""
+
+msgid "Customize…"
+msgstr ""
+
+msgid "Customize Shortcuts"
 msgstr ""
 
 msgid "Hide Status Bar"
@@ -1751,6 +1644,19 @@ msgstr ""
 
 msgid "No {v1} folder available for some messages"
 msgstr ""
+
+msgid "Fetching the message to save…"
+msgstr ""
+
+msgid "Fetching {n} message to save…"
+msgid_plural "Fetching {n} messages to save…"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Fetched {n} of {total} message…"
+msgid_plural "Fetched {n} of {total} messages…"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "Remove Account?"
 msgstr ""
@@ -1985,7 +1891,7 @@ msgstr ""
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr ""
 
-msgid "Hylki {version} Is Available"
+msgid "Hylki {version} is available"
 msgstr ""
 
 msgid "You have {old}."
@@ -2089,6 +1995,9 @@ msgstr ""
 msgid ""
 "The connection to {account} keeps stopping after an internal error. Restart "
 "Hylki to connect again."
+msgstr ""
+
+msgid "Cached mail is not shown: it could not be matched to the accounts"
 msgstr ""
 
 msgid "Collapse sidebar"
@@ -2286,6 +2195,17 @@ msgid ""
 "restart Hylki:"
 msgstr ""
 
+msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot save the key. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot save the key. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
 msgid "certifies"
 msgstr ""
 
@@ -2310,6 +2230,10 @@ msgid "GnuPG (gpg) is not installed, so this message cannot be read."
 msgstr ""
 
 msgid "Decrypted with your key."
+msgstr ""
+
+msgid ""
+"The passphrase prompt was cancelled. Open the message again to decrypt it."
 msgstr ""
 
 msgid "Encrypted to key {id}, which is not in your keyring."
@@ -2891,6 +2815,7 @@ msgstr ""
 msgid "Addresses, separated by commas"
 msgstr ""
 
+#. Mail and folders.
 msgid "Folder"
 msgstr ""
 
@@ -3009,10 +2934,6 @@ msgstr ""
 msgid "Automatic"
 msgstr ""
 
-#. "Disabled", not "Automatic": the rows around it auto-detect a folder
-#. from the server's markings, and this one detects nothing. It is an
-#. override that is either set or not, and unset means the Sent folder
-#. above keeps taking the copies as it always has.
 msgid "Disabled"
 msgstr ""
 
@@ -3927,6 +3848,7 @@ msgstr ""
 msgid "Title"
 msgstr ""
 
+#. Time.
 msgid "Calendar"
 msgstr ""
 
@@ -4091,6 +4013,9 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "Could not save the change to {calendar}: {e}"
+msgstr ""
+
+msgid "Could not delete “{title}”: {calendar} kept it"
 msgstr ""
 
 msgid "{n} minutes after"
@@ -4287,6 +4212,8 @@ msgstr ""
 msgid "Calendar files"
 msgstr ""
 
+#. The file's name says which one is being imported: a file opened
+#. from Files or a browser arrives with no chooser before it.
 msgid "Import Events"
 msgstr ""
 
@@ -5610,6 +5537,9 @@ msgstr ""
 msgid "Search base, such as dc=example,dc=com"
 msgstr ""
 
+msgid "Search"
+msgstr ""
+
 msgid "Whole tree"
 msgstr ""
 
@@ -6191,6 +6121,9 @@ msgid_plural "Start a message with download links"
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "One Color"
+msgstr ""
+
 msgid "One message"
 msgid_plural "{n} messages"
 msgstr[0] ""
@@ -6208,10 +6141,154 @@ msgstr ""
 msgid "{sender}, {subject}, {date}"
 msgstr ""
 
+msgid "Icon"
+msgstr ""
+
+msgid "In place of the folder icon."
+msgstr ""
+
+msgid "Emoji…"
+msgstr ""
+
+msgid "Symbol…"
+msgstr ""
+
 msgid "Search folders"
 msgstr ""
 
 msgid "Whole conversation"
+msgstr ""
+
+msgid "Move around"
+msgstr ""
+
+msgid "Act on a message"
+msgstr ""
+
+msgid "Writing"
+msgstr ""
+
+msgid "Everything else"
+msgstr ""
+
+msgid "Next message"
+msgstr ""
+
+msgid "Previous message"
+msgstr ""
+
+msgid "Move down the list without opening"
+msgstr ""
+
+msgid "Move up the list without opening"
+msgstr ""
+
+msgid "Open the message the cursor is on"
+msgstr ""
+
+msgid "Open the selected message"
+msgstr ""
+
+msgid "Close the conversation, back to the list"
+msgstr ""
+
+msgid "Back to the message list"
+msgstr ""
+
+msgid "Next message in the conversation"
+msgstr ""
+
+msgid "Previous message in the conversation"
+msgstr ""
+
+msgid "Expand every message of the conversation"
+msgstr ""
+
+msgid "Collapse every message of the conversation"
+msgstr ""
+
+msgid "Reply to all"
+msgstr ""
+
+msgid "Reply in a window"
+msgstr ""
+
+msgid "Reply to all in a window"
+msgstr ""
+
+msgid "Forward in a window"
+msgstr ""
+
+msgid "Archive the conversation"
+msgstr ""
+
+msgid "Archive the conversation and open the older one"
+msgstr ""
+
+msgid "Archive the conversation and open the newer one"
+msgstr ""
+
+msgid "Delete permanently, without going to Trash"
+msgstr ""
+
+msgid "Mark as spam"
+msgstr ""
+
+msgid "Star or remove star"
+msgstr ""
+
+msgid "Mark as read or unread"
+msgstr ""
+
+msgid "Mark the conversation as read"
+msgstr ""
+
+msgid "Mark as read"
+msgstr ""
+
+msgid "Mark the conversation as unread and close it"
+msgstr ""
+
+msgid "Mark as unread"
+msgstr ""
+
+msgid "Mark as unread from this message on and close it"
+msgstr ""
+
+msgid "Mark as unread from this message on"
+msgstr ""
+
+msgid "Select this row without opening it"
+msgstr ""
+
+msgid "Select this row (for a bulk action)"
+msgstr ""
+
+msgid "Move to a folder"
+msgstr ""
+
+msgid "Undo the last action"
+msgstr ""
+
+msgid "Compose"
+msgstr ""
+
+msgid "Compose in a window"
+msgstr ""
+
+msgid "Check for new mail"
+msgstr ""
+
+msgid "Show the keyboard shortcuts"
+msgstr ""
+
+msgid "The number keys add and remove tags."
+msgstr ""
+
+msgid "With Gmail keys, g and * start a two-key shortcut."
+msgstr ""
+
+msgid "Only a letter or a symbol can be a single-key shortcut."
 msgstr ""
 
 msgid "Later today ({time})"
@@ -7499,6 +7576,47 @@ msgstr ""
 msgid "System default"
 msgstr ""
 
+msgid "Restore Defaults"
+msgstr ""
+
+#. Above every group, as it is about them all.
+msgid ""
+"Click an action to give it another key. The arrow keys, the number keys for "
+"tags and the keys held with Ctrl are not editable."
+msgstr ""
+
+msgid "Restore Default"
+msgstr ""
+
+msgid "Press a key for “{action}”. Backspace removes its key."
+msgstr ""
+
+msgid "Set Shortcut"
+msgstr ""
+
+msgid "Remove Key"
+msgstr ""
+
+msgid "Replace"
+msgstr ""
+
+msgid "Keys held with Ctrl or Alt are not editable. Press a key on its own."
+msgstr ""
+
+msgid ""
+"{key} is already the key for “{action}”. Press Return to replace it, or "
+"press another key."
+msgstr ""
+
+msgid "Restore the Default Shortcuts?"
+msgstr ""
+
+msgid "Every key changed here goes back to its default."
+msgstr ""
+
+msgid "Restore"
+msgstr ""
+
 msgid "Filters"
 msgstr ""
 
@@ -7652,9 +7770,6 @@ msgstr ""
 msgid "Trash and Junk are hidden until you allow them."
 msgstr ""
 
-msgid "Restore Defaults"
-msgstr ""
-
 msgid "Reset Permissions?"
 msgstr ""
 
@@ -7695,6 +7810,12 @@ msgid "Show your own replies in the message list"
 msgstr ""
 
 msgid "Off shows the last message that arrived."
+msgstr ""
+
+msgid "Move conversations up when you reply"
+msgstr ""
+
+msgid "Only when sorted newest first."
 msgstr ""
 
 msgid "Show all senders"
@@ -7868,9 +7989,6 @@ msgid "After copying from a notification"
 msgstr ""
 
 msgid "Leave as is"
-msgstr ""
-
-msgid "Mark as read"
 msgstr ""
 
 msgid "Ignore senders (addresses or domains)"
@@ -8523,12 +8641,171 @@ msgstr ""
 msgid "Delete Smart Folder…"
 msgstr ""
 
-msgid ""
-"Uses a translation service under your own key. A message’s text is sent only "
-"when you translate it."
+msgid "Downloads"
+msgstr ""
+
+msgid "Music"
+msgstr ""
+
+msgid "Videos"
+msgstr ""
+
+msgid "Projects"
+msgstr ""
+
+msgid "Envelope"
+msgstr ""
+
+msgid "Paper plane"
+msgstr ""
+
+msgid "Paperclip"
+msgstr ""
+
+msgid "Important"
+msgstr ""
+
+msgid "Bookmark"
+msgstr ""
+
+msgid "Conversation"
+msgstr ""
+
+#. People and places.
+msgid "Person"
+msgstr ""
+
+msgid "People"
+msgstr ""
+
+msgid "Heart"
+msgstr ""
+
+msgid "Smile"
+msgstr ""
+
+msgid "Network"
+msgstr ""
+
+msgid "Globe"
+msgstr ""
+
+msgid "Airplane"
+msgstr ""
+
+msgid "Travel"
+msgstr ""
+
+msgid "Food"
+msgstr ""
+
+msgid "Nature"
+msgstr ""
+
+msgid "Activities"
+msgstr ""
+
+msgid "Games"
+msgstr ""
+
+msgid "Bell"
+msgstr ""
+
+#. Work and things.
+msgid "Document"
+msgstr ""
+
+msgid "Spreadsheet"
+msgstr ""
+
+msgid "Presentation"
+msgstr ""
+
+msgid "Pencil"
+msgstr ""
+
+msgid "Book"
+msgstr ""
+
+msgid "Certificate"
+msgstr ""
+
+msgid "Package"
+msgstr ""
+
+msgid "Printer"
+msgstr ""
+
+msgid "Code"
+msgstr ""
+
+msgid "Terminal"
+msgstr ""
+
+msgid "Engineering"
+msgstr ""
+
+msgid "Science"
+msgstr ""
+
+msgid "Puzzle"
+msgstr ""
+
+msgid "Light bulb"
+msgstr ""
+
+msgid "Computer"
+msgstr ""
+
+msgid "Camera"
+msgstr ""
+
+msgid "Picture"
+msgstr ""
+
+msgid "Music note"
+msgstr ""
+
+msgid "Cloud"
+msgstr ""
+
+msgid "Sun"
+msgstr ""
+
+msgid "Moon"
+msgstr ""
+
+#. Signs.
+msgid "Shield"
+msgstr ""
+
+msgid "Lock"
 msgstr ""
 
 msgid "Key"
+msgstr ""
+
+msgid "Verified"
+msgstr ""
+
+msgid "Check mark"
+msgstr ""
+
+msgid "Information"
+msgstr ""
+
+msgid "Warning"
+msgstr ""
+
+msgid "Question"
+msgstr ""
+
+msgid "Symbols"
+msgstr ""
+
+msgid ""
+"Uses a translation service under your own key. A message’s text is sent only "
+"when you translate it."
 msgstr ""
 
 msgid "Region (empty for a global resource)"
@@ -9562,9 +9839,6 @@ msgstr ""
 msgid "Initials or emoji"
 msgstr ""
 
-msgid "Picture"
-msgstr ""
-
 msgid "Emoji"
 msgstr ""
 
@@ -9966,9 +10240,6 @@ msgstr ""
 msgid "Line above the quoted message"
 msgstr ""
 
-msgid "Restore Default"
-msgstr ""
-
 msgid "Send new messages from"
 msgstr ""
 
@@ -10200,6 +10471,9 @@ msgid "Gmail keys"
 msgstr ""
 
 msgid "Swaps the single-key shortcuts for Gmail equivalents."
+msgstr ""
+
+msgid "Give an action another single key."
 msgstr ""
 
 msgid "Status bar"

@@ -162,9 +162,9 @@ pub(crate) enum AppMsg {
     // ---- on_calendar (calendar.rs) ----
     /// Show the calendar (sidebar "Calendar" row, #715).
     ShowCalendar,
-    /// A calendar file handed to the app (#767): show the calendar and
-    /// offer to import it.
-    ImportCalendarFile(std::path::PathBuf),
+    /// A calendar file handed to the app (#767), or an attachment's (#804):
+    /// show the calendar and offer to import it.
+    ImportCalendar(crate::ui::calendar_page::Incoming),
     /// A pre-filled new-event request handed to the app (#3284): show the
     /// calendar and open the event editor without saving or sending.
     NewEventWith(crate::desktop::new_event::NewEventRequest),
@@ -982,6 +982,9 @@ pub(crate) enum AppMsg {
     CustomizeToolbar,
     /// Settings, at Message List → Columns (#443).
     CustomizeColumns,
+    /// Settings → System with Customize Shortcuts open, from the
+    /// shortcut list (#803).
+    CustomizeShortcuts,
 
     // ---- on_tray (tray.rs) ----
     /// The welcome wizard's first page picked a language: save it and
@@ -1229,6 +1232,10 @@ pub(crate) enum AppMsg {
     /// Save the message or conversation open in the reader as a file
     /// (#398), from the command palette.
     SaveAsFileCurrent,
+    /// A save still fetching its messages shows its toast (#398).
+    SaveSlow(u64),
+    /// Cancel on a save's toast (#398).
+    StopSave(u64),
     /// A card's Show Plain Text or Show Formatted Text (#747).
     PlainText {
         message: Box<crate::models::Message>,
@@ -1316,9 +1323,16 @@ pub(crate) enum AppMsg {
     /// An account's worker panicked (#684): its sends are kept and it is
     /// started again.
     WorkerStopped { account_id: u32 },
+    /// What a worker said, with the generation of workers it belongs to: a
+    /// worker of an earlier one may serve an account id now another's.
+    FromWorker {
+        generation: u64,
+        msg: Box<AppMsg>,
+    },
     /// A message nothing could keep, back for a composer (#340).
     Unsent {
-        account_id: u32,
+        /// The worker's account address, which stays stable when its slot moves.
+        account_email: Option<String>,
         message: Box<crate::worker::OutgoingMessage>,
     },
 
@@ -1462,6 +1476,8 @@ pub(crate) enum AppMsg {
     UnifiedStarredLoaded {
         rows: HashMap<u32, Vec<(String, Message)>>,
     },
+    /// What each account's sent mail answers, and when (#809).
+    ReplyTimesLoaded(crate::ui::message_list::ReplyTimes),
 
     // ---- on_move_tag (move_tag.rs) ----
     /// Put a tag on one message, or take it off (row menu, palette, card).
