@@ -461,7 +461,7 @@ mod tests {
 
     #[test]
     fn manifests_ship_the_renderer_without_new_permissions() {
-        const PERMISSIONS: [&str; 7] = [
+        const PERMISSIONS: [&str; 8] = [
             "--socket=fallback-x11",
             "--socket=wayland",
             "--socket=pulseaudio",
@@ -470,6 +470,8 @@ mod tests {
             "--device=dri",
             // Added for Send by Mail (#3287), not for the document renderer.
             "--talk-name=org.tunaos.lifafa",
+            // Push settings (#3175), see docs/SANDBOX-AUDIT.md.
+            "--talk-name=org.unifiedpush.Distributor.*",
         ];
         const DEVEL_ENV: [&str; 3] = [
             "--env=RUST_LOG=fractal=debug,warn",

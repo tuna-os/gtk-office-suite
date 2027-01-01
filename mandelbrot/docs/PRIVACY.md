@@ -183,6 +183,7 @@ messages and rotated when someone leaves. Details and limits are in
 | `--socket=pulseaudio` | Playing audio and recording voice messages and call audio. This socket also gives microphone access without a portal prompt. |
 | `--device=dri` | GPU-accelerated rendering. |
 | `--talk-name=org.tunaos.lifafa` | Exists so that **Send by Mail** in a message's menu and **Schedule Meeting** in a room's menu show only while Lifafa is installed, and so that **Schedule Meeting** can open its event editor. Mandelbrot reads the session bus name lists (`ListNames`, `ListActivatableNames`) once per run. **Send by Mail** calls nothing on Lifafa: the draft opens through the Email portal, and you send it from the mail app. **Schedule Meeting** calls Lifafa's `new-event` action with the room's name and link, and the display names of the joined members only if you turn on **Include member names**, which is off each time. Nothing is saved or sent until you do it in Lifafa. |
+| `--talk-name=org.unifiedpush.Distributor.*` | Registering with the UnifiedPush distributor you select. |
 
 It does not get home-directory or device access beyond that, nor access to your
 [contacts](#contacts). The camera, location, files, secrets,
@@ -217,6 +218,23 @@ overrides you added.
 **Background** portal for permission to keep running with the window closed and to autostart with
 `--gapplication-service`, keeping the sync service and notifications active.
 
+### UnifiedPush
+
+UnifiedPush wake-ups are off by default. There is no default or pre-filled gateway; push is enabled
+only after you choose a distributor and enter an HTTPS gateway URL. The gateway field starts empty;
+a URL you previously entered is kept in this session's local settings and restored. Mandelbrot
+registers an `event_id_only` pusher with your homeserver, and the project does not host a gateway.
+The gateway you choose and your distributor's push server can learn room and event IDs, when pushes
+happen, and network metadata. They can also learn other fields included in an `event_id_only`
+notification, including unread counts and device/pusher data, as described by the
+[Matrix Push Gateway API](https://spec.matrix.org/latest/push-gateway-api/#post_matrixpushv1notify).
+They never receive message content. The homeserver stores the pusher, including the host name of
+this device.
+
+Turning push off unregisters the token with the distributor and asks the homeserver to delete its
+pusher. If the pusher cannot be deleted, its push key is kept locally and the deletion is retried
+when Mandelbrot starts again. UnifiedPush has not yet been tried against a real distributor.
+
 End-to-end encryption limits for notifications:
 
 * A notification for an encrypted room is only readable when the room key is already in the local
@@ -226,8 +244,8 @@ End-to-end encryption limits for notifications:
 * Room keys are fetched through encryption sync, which requires the device to be online and the
   session verified or backed up. A session that has lost its keys cannot preview older encrypted
   messages.
-* Push notification wake-ups (such as a future UnifiedPush gateway) must register with
-  `event_id_only` so any gateway sees only room IDs and event IDs, never message content.
+* UnifiedPush wake-ups register with `event_id_only`. The chosen gateway and distributor may see
+  the metadata described above, but not message content.
 
 ## For contributors
 

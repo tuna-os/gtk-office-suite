@@ -23,6 +23,14 @@ pub(crate) struct StoredSessionSettings {
     #[serde(default, skip_serializing_if = "IndexSet::is_empty")]
     explore_custom_servers: IndexSet<OwnedServerName>,
 
+    /// The user's `UnifiedPush` distributor choice, even while push is off.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    unified_push_distributor: String,
+
+    /// The user's `UnifiedPush` gateway choice, even while push is off.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    unified_push_gateway: String,
+
     /// Whether notifications are enabled for this session.
     #[serde(
         default = "ruma::serde::default_true",
@@ -106,6 +114,8 @@ impl Default for StoredSessionSettings {
         Self {
             version: CURRENT_VERSION,
             explore_custom_servers: Default::default(),
+            unified_push_distributor: Default::default(),
+            unified_push_gateway: Default::default(),
             notifications_enabled: true,
             public_read_receipts_enabled: true,
             typing_enabled: true,
@@ -370,6 +380,30 @@ impl SessionSettings {
         session_list_settings().save();
     }
 
+    /// The saved `UnifiedPush` distributor and gateway choices.
+    pub(crate) fn unified_push_settings(&self) -> (String, String) {
+        let settings = self.imp().stored_settings.borrow();
+        (
+            settings.unified_push_distributor.clone(),
+            settings.unified_push_gateway.clone(),
+        )
+    }
+
+    /// Save the `UnifiedPush` distributor and gateway choices.
+    pub(crate) fn set_unified_push_settings(&self, distributor: String, gateway: String) {
+        let mut settings = self.imp().stored_settings.borrow_mut();
+        if settings.unified_push_distributor == distributor
+            && settings.unified_push_gateway == gateway
+        {
+            return;
+        }
+
+        settings.unified_push_distributor = distributor;
+        settings.unified_push_gateway = gateway;
+        drop(settings);
+        session_list_settings().save();
+    }
+
     /// Whether the section with the given name is expanded.
     pub(crate) fn is_section_expanded(&self, section_name: SidebarSectionName) -> bool {
         self.imp()
@@ -527,5 +561,27 @@ mod tests {
         let restored: StoredSessionSettings =
             serde_json::from_str(&stored).expect("settings are valid");
         assert!(restored.share_presence_enabled);
+    }
+
+    #[test]
+    fn unified_push_choices_are_empty_by_default_and_survive_restore() {
+        let defaults: StoredSessionSettings =
+            serde_json::from_str(r#"{"version":1}"#).expect("settings are valid");
+        assert_eq!(defaults.unified_push_distributor, "");
+        assert_eq!(defaults.unified_push_gateway, "");
+
+        let settings = StoredSessionSettings {
+            unified_push_distributor: "org.unifiedpush.Distributor.test".to_owned(),
+            unified_push_gateway: "https://gateway.example.org".to_owned(),
+            ..Default::default()
+        };
+        let stored = serde_json::to_string(&settings).expect("settings are serializable");
+        let restored: StoredSessionSettings =
+            serde_json::from_str(&stored).expect("settings are valid");
+        assert_eq!(
+            restored.unified_push_distributor,
+            "org.unifiedpush.Distributor.test"
+        );
+        assert_eq!(restored.unified_push_gateway, "https://gateway.example.org");
     }
 }
