@@ -12,6 +12,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeMap,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -46,9 +47,10 @@ const REQUEST_BODY_JS: &str = include_str!("request_body.js");
 /// The name of the message handler that `REQUEST_BODY_JS` posts to.
 const REQUEST_BODY_HANDLER: &str = "mandelbrotRequestBody";
 
-/// The longest message from `REQUEST_BODY_JS` that is parsed, in bytes: a body
-/// of the largest accepted size with every byte escaped in JSON, and its URL.
-const MAX_REQUEST_BODY_MESSAGE: usize = 512 * 1024;
+/// Maximum message length checked in JavaScript code units before copying it
+/// to Rust. This accommodates a 64 KiB body JSON-escaped by the injected
+/// script.
+const MAX_REQUEST_BODY_MESSAGE_LENGTH: usize = 512 * 1024;
 
 /// What `REQUEST_BODY_JS` posts. The page can post to the handler too, so none
 /// of it is trusted.
@@ -66,6 +68,7 @@ struct RequestBodyMessage {
 /// every signal handler only holds a weak reference.
 pub(crate) struct CookieLogin {
     dialog: glib::WeakRef<BridgeLoginDialog>,
+    submit: Box<dyn Fn(BTreeMap<String, String>)>,
     params: Cookies,
     wait_for: Option<Regex>,
     collector: RefCell<CookieCollector>,
@@ -129,8 +132,19 @@ impl CookieLogin {
         }
 
         let session = NetworkSession::new_ephemeral();
-        let (login, web_view) =
-            Self::new(dialog.downgrade(), params, wait_for, collector, &session);
+        let submit_dialog = dialog.downgrade();
+        let (login, web_view) = Self::new(
+            dialog.downgrade(),
+            params,
+            wait_for,
+            collector,
+            &session,
+            move |values| {
+                if let Some(dialog) = submit_dialog.upgrade() {
+                    dialog.submit_cookies(values);
+                }
+            },
+        );
 
         // Closing the dialog cancels the login.
         dialog.connect_closed(clone!(
@@ -205,10 +219,12 @@ impl CookieLogin {
         wait_for: Option<Regex>,
         collector: CookieCollector,
         session: &NetworkSession,
+        submit: impl Fn(BTreeMap<String, String>) + 'static,
     ) -> (Rc<Self>, WebView) {
         let web_view = web_view(session, &params);
         let login = Rc::new(Self {
             dialog,
+            submit: Box::new(submit),
             wait_for,
             collector: RefCell::new(collector),
             web_view: RefCell::new(Some(web_view.clone())),
@@ -273,12 +289,11 @@ impl CookieLogin {
         if self.done.get() || !message.is_string() {
             return;
         }
-        let message = message.to_str();
-        if message.len() > MAX_REQUEST_BODY_MESSAGE {
+        let Some(message) = bounded_string(message, MAX_REQUEST_BODY_MESSAGE_LENGTH) else {
             return;
-        }
+        };
         // Don't log the error: it may quote the message.
-        let Ok(message) = serde_json::from_str::<RequestBodyMessage>(&message) else {
+        let Ok(message) = serde_json::from_str::<RequestBodyMessage>(message.as_str()) else {
             return;
         };
         self.collector.borrow_mut().accept_request_body(
@@ -549,9 +564,7 @@ impl CookieLogin {
         }
         let values = self.collector.borrow().found().clone();
         debug!(fields = values.len(), "Cookie login collected its fields");
-        if let Some(dialog) = self.dialog.upgrade() {
-            dialog.submit_cookies(values);
-        }
+        (self.submit)(values);
     }
 
     /// End the login with an error, unless it is over already.
@@ -580,6 +593,18 @@ impl CookieLogin {
         }
         true
     }
+}
+
+/// Get a bounded JavaScript string without first copying its contents to Rust.
+///
+/// The `length` property is UTF-16 code units, so a string that passes the
+/// bound can allocate at most three UTF-8 bytes per unit when converted.
+fn bounded_string(value: &javascriptcore::Value, max_length: usize) -> Option<glib::GString> {
+    let length = value.object_get_property("length")?;
+    if !length.is_number() || length.to_double() > max_length as f64 {
+        return None;
+    }
+    Some(value.to_str())
 }
 
 /// The web view for a login, set up as the bridge asked.
@@ -683,6 +708,17 @@ mod tests {
     /// A sign-in page that sends a form with `XMLHttpRequest`, a request to a
     /// URL that no source asks about, and then JSON with `fetch`.
     const FIXTURE: &str = r#"<!DOCTYPE html><script>
+        window.webkit.messageHandlers.mandelbrotRequestBody.postMessage(JSON.stringify({
+            url: "https://signin.example/api/" + "x".repeat(16 * 1024),
+            contentType: "application/json",
+            body: JSON.stringify({token: "wrong"}),
+            extra: "x".repeat(1024 * 1024),
+        }));
+        window.webkit.messageHandlers.mandelbrotRequestBody.postMessage(JSON.stringify({
+            url: "https://signin.example/api/login",
+            contentType: "application/json",
+            body: JSON.stringify({token: "wrong"}) + " ".repeat(128 * 1024),
+        }));
         const form = new XMLHttpRequest();
         form.open("POST", "/api/form");
         form.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
@@ -702,6 +738,8 @@ mod tests {
     /// What the child test prints once all its assertions have passed.
     const LOGIN_COMPLETED: &str = "request_body login completed";
 
+    const RUN_WEBKIT_TEST: &str = "MANDELBROT_REQUEST_BODY_WEBKIT_TEST";
+
     /// Runs [`request_body_login_in_web_view`] in a process of its own.
     ///
     /// The test starts a `WebKit` web view, and in CI the test binary aborted
@@ -716,7 +754,8 @@ mod tests {
             .expect("a module inside the crate");
         let output = Command::new(std::env::current_exe().expect("path of the test binary"))
             .arg(format!("{module}::request_body_login_in_web_view"))
-            .args(["--exact", "--ignored", "--nocapture", "--test-threads=1"])
+            .args(["--exact", "--nocapture", "--test-threads=1"])
+            .env(RUN_WEBKIT_TEST, "1")
             .output()
             .expect("the child process starts");
 
@@ -729,9 +768,13 @@ mod tests {
         );
     }
 
-    #[gtk::test]
-    #[ignore = "run in a child process by request_body_fields_complete_a_login"]
+    #[test]
     fn request_body_login_in_web_view() {
+        if std::env::var_os(RUN_WEBKIT_TEST).is_none() {
+            return;
+        }
+        gtk::init().expect("GTK starts in the WebKit test child process");
+
         let field = |id: &str, required: bool| {
             json!({"id": id, "required": required, "sources": [{
                 "type": "request_body",
@@ -751,9 +794,16 @@ mod tests {
         .expect("valid fixture step");
         let collector = CookieCollector::new(&params);
         let session = NetworkSession::new_ephemeral();
-        // There is no dialog: the values stay in the collector.
-        let (login, web_view) =
-            CookieLogin::new(glib::WeakRef::new(), params, None, collector, &session);
+        let submitted = Rc::new(RefCell::new(None));
+        let submit_result = submitted.clone();
+        let (login, web_view) = CookieLogin::new(
+            glib::WeakRef::new(),
+            params,
+            None,
+            collector,
+            &session,
+            move |values| *submit_result.borrow_mut() = Some(values),
+        );
         web_view.load_html(FIXTURE, Some("https://signin.example/"));
 
         let context = glib::MainContext::default();
@@ -767,10 +817,13 @@ mod tests {
         wake.remove();
 
         assert!(login.done.get(), "the login did not finish in time");
-        let found = login.collector.borrow().found().clone();
+        let submitted = submitted
+            .borrow()
+            .clone()
+            .expect("the collected values were submitted");
         let expected = [("device", "d 1"), ("token", "secret"), ("user", "ann")];
         assert_eq!(
-            found,
+            submitted,
             expected
                 .map(|(id, value)| (id.to_owned(), value.to_owned()))
                 .into()
