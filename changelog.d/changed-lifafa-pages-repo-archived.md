@@ -1,0 +1,1 @@
+- Lifafa: the install instructions no longer point at the Pages Flatpak repository of the archived tuna-os/lifafa, which gets no more updates; they install the bundle from a `lifafa-v*` release and say how to replace an old install (#2836).

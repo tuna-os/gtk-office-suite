@@ -8,8 +8,7 @@ and is maintained, released and followed there: issues go to the suite's
 tracker, releases are `lifafa-v*` tags of the suite, and the upstream merge
 is the suite's `lifafa-upstream-sync.yml`
 (`docs/CUTOVER-LIFAFA-MANDELBROT.md`). [tuna-os/lifafa](https://github.com/tuna-os/lifafa),
-where it used to live, keeps only the Pages Flatpak repository existing
-installs follow. The fork exists for one
+where it used to live, is archived. The fork exists for one
 reason: upstream declined native Tuta
 ([#584](https://github.com/hyprlab/hylki/pull/584)) and native Proton
 ([#586](https://github.com/hyprlab/hylki/pull/586)) accounts, and we want
@@ -258,6 +257,6 @@ diff since then to `lifafa/`.
 - **No Pages repository:** since 2026-12-17 nothing signs or publishes the
   Pages Flatpak repository at tuna-os.github.io/lifafa, so no signing key is
   needed. Installs from there stay on the last release published there and
-  move over by installing a release bundle or the GHCR image.
+  move over by uninstalling and installing a release bundle or the GHCR image.
 - **Release notes** list the upstream version merged, plus the fork-only
   changes since the last tag.
