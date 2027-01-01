@@ -76,12 +76,12 @@ if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
     trap - EXIT
 fi
 
-# The accessible room rows are named after the numbered rooms from
-# seed_rooms.py. The extra "ready room" is not in the initial room-list view.
+# The Rooms section header appears once the section has a room. Seeded rooms
+# have equal activity timestamps, so a particular row is not stable.
 if [ "$ROOMS" -gt 1 ]; then
-    ROOM_LIST_ROW="room $((10#$ROOMS - 2))"
+    ROOM_LIST_MATCH=("Rooms")
 else
-    ROOM_LIST_ROW="ready room"
+    ROOM_LIST_MATCH=("ready room")
 fi
 
 in_dbus_session "$SCRIPT" "$@"
@@ -205,10 +205,10 @@ run_phase() { # first|restart
         drive "$phase" login --homeserver "http://$PROXY" --username "$GUI_USER" \
             --password testpassword --done-names "Main Menu" ||
             fail "$phase-login" "the main view did not appear; see drive-first.log and the a11y/ tree dumps"
-        drive "$phase" wait-name "$ROOM_LIST_ROW" ||
+        drive "$phase" wait-name "${ROOM_LIST_MATCH[@]}" ||
             fail "$phase-room-list" "the room list did not show; see drive-first.log and the a11y/ tree dumps"
     else
-        drive "$phase" wait-name "$ROOM_LIST_ROW" ||
+        drive "$phase" wait-name "${ROOM_LIST_MATCH[@]}" ||
             fail "$phase-room-list" "the room list did not show; see drive-restart.log and the a11y/ tree dumps"
     fi
 
