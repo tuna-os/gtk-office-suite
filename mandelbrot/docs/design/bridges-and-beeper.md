@@ -215,18 +215,19 @@ IDs are referenced by the epic's child issues.
   * **`request_body` (#3486).** `WebKitURIRequest` has no accessor for a
     request's body, so a user script (`bridges_page/request_body.js`, main
     frame, document start, before `init_js`) wraps `fetch` and
-    `XMLHttpRequest` and posts each body to the app over a script-message
-    handler. It handles strings, `URLSearchParams`, the text fields of
-    `FormData` (sent on URL-encoded) and JSON or URL-encoded `Request` objects.
-    Request streams are read from a clone only up to 64 KiB or 256 chunks and
-    cancelled when either cap is exceeded. The page's request is unchanged,
-    also when the wrapper fails.
+    `XMLHttpRequest`. It parses JSON and URL-encoded bodies, and posts only
+    requested fields, re-encoded as JSON, to the app over a script-message
+    handler. A request stream is read from a clone only when its URL matches,
+    and only up to 64 KiB or 256 chunks; it is cancelled when either cap is
+    exceeded. The page's request is unchanged, also when the wrapper fails.
     * It runs in the page's own JavaScript world: the page can see it, replace
       it and post to the handler itself.
-    * Only the asked fields and URLs: the script reports supported bodies to
-      the app, and the app (`CookieCollector::accept_request_body`) filters by
-      `request_url_regex`, reads the named fields, applies their `pattern` and
-      drops the rest.
+    * Only the asked fields and URLs: the script filters sources by their
+      requested URLs and field names before posting; the app
+      (`CookieCollector::accept_request_body`) filters again using Rust
+      `regex` semantics, reads the named fields, applies their `pattern` and
+      drops the rest. The page-side URL filter uses JavaScript `RegExp`
+      semantics.
     * Size: the script bounds bodies before encoding and reads request streams
       only up to 64 KiB; the app bounds strings before conversion and checks
       body bytes again.
@@ -235,7 +236,7 @@ IDs are referenced by the epic's child issues.
       only when the step has a `request_body` source.
     * Not seen: requests from subframes and workers, form submissions that
       navigate, `sendBeacon`, WebSockets, and other body types (`Blob`,
-      buffers, multipart `Request` objects).
+      buffers, multipart and `text/plain` bodies).
 * **R12 start chats through bridges.** New-chat dialog gets a network picker;
   for a bridge it offers contacts, search, and resolve identifier (phone,
   username) → `create_dm`, and "new group" → `create_group`. Opens the

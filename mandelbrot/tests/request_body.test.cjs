@@ -8,7 +8,15 @@ const script = readFileSync(
     "utf8",
 );
 
-const page = () => {
+const defaultSources = [
+    "token",
+    "user",
+    "device",
+    "other",
+    "value",
+].map((name) => ({ url: "^https://signin.example/api/", name }));
+
+const page = (sources = defaultSources) => {
     const messages = [];
     const window = {
         fetch: () => Promise.resolve(),
@@ -32,7 +40,7 @@ const page = () => {
         TextEncoder,
         TextDecoder,
     };
-    runInNewContext(script, context);
+    runInNewContext(`(${script})(${JSON.stringify(sources)});`, context);
     return { messages, window };
 };
 
@@ -62,7 +70,7 @@ test("streaming Request bodies stop reading once they exceed the cap", async () 
     assert.equal(messages.length, 0);
 });
 
-test("string and URL-encoded bodies are reported as bounded messages", () => {
+test("JSON and URL-encoded bodies are reported; other types are ignored", () => {
     const { messages, window } = page();
     window.fetch("https://signin.example/api/login", {
         method: "POST",
@@ -72,6 +80,11 @@ test("string and URL-encoded bodies are reported as bounded messages", () => {
     window.fetch("https://signin.example/api/form", {
         method: "POST",
         body: new URLSearchParams([["user", "ann"]]),
+    });
+    window.fetch("https://signin.example/api/text", {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: "user=not-requested",
     });
     const formData = new FormData();
     formData.append("user", "ann");
@@ -92,13 +105,8 @@ test("string and URL-encoded bodies are reported as bounded messages", () => {
             },
             {
                 url: "https://signin.example/api/form",
-                contentType: "application/x-www-form-urlencoded",
-                body: "user=ann",
-            },
-            {
-                url: "https://signin.example/api/form-data",
-                contentType: "application/x-www-form-urlencoded",
-                body: "user=ann",
+                contentType: "application/json",
+                body: '{"user":"ann"}',
             },
         ],
     );
@@ -111,7 +119,8 @@ test("oversized string and form bodies are dropped before encoding", () => {
 
     window.fetch("https://signin.example/api/string", {
         method: "POST",
-        body: "x".repeat(64 * 1024 + 1),
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ value: "x".repeat(64 * 1024 + 1) }),
     });
     window.fetch("https://signin.example/api/form", {
         method: "POST",
@@ -122,5 +131,120 @@ test("oversized string and form bodies are dropped before encoding", () => {
         body: formData,
     });
 
+    assert.equal(messages.length, 0);
+});
+
+test("requests outside every requested URL are not reported", () => {
+    const { messages, window } = page([
+        { url: "^https://signin.example/api/login$", name: "token" },
+    ]);
+
+    window.fetch("https://signin.example/api/other", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: "secret" }),
+    });
+
+    assert.equal(messages.length, 0);
+});
+
+test("only requested fields are posted from JSON and URL-encoded bodies", () => {
+    const { messages, window } = page([
+        { url: "^https://signin.example/api/", name: "token" },
+        { url: "^https://signin.example/api/json$", name: "count" },
+        { url: "^https://signin.example/api/json$", name: "enabled" },
+    ]);
+
+    window.fetch("https://signin.example/api/json", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+            token: "secret",
+            count: 7,
+            enabled: true,
+            password: "do-not-send",
+        }),
+    });
+    window.fetch("https://signin.example/api/form", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: "token=secret&password=do-not-send&token=second",
+    });
+
+    assert.deepEqual(
+        messages.map((message) => {
+            const { body, contentType, url } = JSON.parse(message);
+            return {
+                url,
+                contentType,
+                body: JSON.parse(body),
+            };
+        }),
+        [
+            {
+                url: "https://signin.example/api/json",
+                contentType: "application/json",
+                body: { token: "secret", count: "7", enabled: "true" },
+            },
+            {
+                url: "https://signin.example/api/form",
+                contentType: "application/json",
+                body: { token: "secret" },
+            },
+        ],
+    );
+});
+
+test("invalid URL regexes match nothing", () => {
+    const { messages, window } = page([{ url: "[", name: "token" }]);
+
+    window.fetch("https://signin.example/api/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: "secret" }),
+    });
+
+    assert.equal(messages.length, 0);
+});
+
+test("a source without a URL regex matches any absolute request URL", () => {
+    const { messages, window } = page([{ url: null, name: "token" }]);
+
+    window.fetch("/api/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: "secret" }),
+    });
+
+    assert.deepEqual(JSON.parse(messages[0]), {
+        url: "https://signin.example/api/login",
+        contentType: "application/json",
+        body: '{"token":"secret"}',
+    });
+});
+
+test("unmatched Request bodies are not read", async () => {
+    let pulls = 0;
+    const { messages, window } = page([
+        { url: "^https://signin.example/api/login$", name: "token" },
+    ]);
+    const request = new Request("https://signin.example/api/other", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: new ReadableStream({
+            pull(controller) {
+                pulls += 1;
+                controller.enqueue(new Uint8Array([1]));
+            },
+        }),
+        duplex: "half",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const pullsBeforeFetch = pulls;
+
+    window.fetch(request);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.equal(pulls, pullsBeforeFetch);
     assert.equal(messages.length, 0);
 });

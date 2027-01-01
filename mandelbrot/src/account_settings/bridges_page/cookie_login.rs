@@ -618,9 +618,9 @@ fn web_view(session: &NetworkSession, params: &Cookies) -> WebView {
     }
     if let Some(manager) = web_view.user_content_manager() {
         // Before `init_js`, so that it wraps the page's own functions.
-        let request_body = wants_request_body(params).then_some(REQUEST_BODY_JS);
+        let request_body = request_body_script(params);
         let init_js = params.init_js.as_deref().filter(|js| !js.is_empty());
-        for js in request_body.into_iter().chain(init_js) {
+        for js in request_body.as_deref().into_iter().chain(init_js) {
             manager.add_script(&UserScript::new(
                 js,
                 UserContentInjectedFrames::TopFrame,
@@ -631,6 +631,35 @@ fn web_view(session: &NetworkSession, params: &Cookies) -> WebView {
         }
     }
     web_view
+}
+
+/// Build the page script with only the body sources this step requested.
+fn request_body_script(params: &Cookies) -> Option<String> {
+    let sources: Vec<_> = params
+        .fields
+        .iter()
+        .flat_map(|field| &field.sources)
+        .filter(|source| source.kind == CookieSourceType::RequestBody)
+        .filter(|source| {
+            source
+                .request_url_regex
+                .as_deref()
+                .is_none_or(|pattern| Regex::new(pattern).is_ok())
+        })
+        .map(|source| {
+            serde_json::json!({
+                "url": source.request_url_regex,
+                "name": source.name,
+            })
+        })
+        .collect();
+    if sources.is_empty() {
+        return None;
+    }
+
+    let sources = serde_json::to_string(&sources)
+        .expect("serializing request-body source configuration cannot fail");
+    Some(format!("({REQUEST_BODY_JS})({sources});"))
 }
 
 /// Whether any field can come from a request body.
@@ -731,7 +760,7 @@ mod tests {
         fetch("/api/login", {
             method: "POST",
             headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({token: "secret"}),
+            body: JSON.stringify({token: "secret", password: "not-requested"}),
         }).catch(() => {});
     </script>"#;
 
@@ -829,5 +858,37 @@ mod tests {
                 .into()
         );
         println!("{LOGIN_COMPLETED}");
+    }
+
+    #[test]
+    fn request_body_script_safely_serializes_requested_sources() {
+        let regex = r#"^https://signin\.example/"\\</script>$"#;
+        let params: Cookies = serde_json::from_value(json!({
+            "url": "https://signin.example/",
+            "fields": [
+                {"id": "token", "sources": [{
+                    "type": "request_body", "name": "token",
+                    "request_url_regex": regex,
+                }]},
+                {"id": "invalid", "sources": [{
+                    "type": "request_body", "name": "ignored",
+                    "request_url_regex": "[",
+                }]},
+            ],
+        }))
+        .expect("valid fixture step");
+
+        let script = request_body_script(&params).expect("a valid source is included");
+        let start = 1 + REQUEST_BODY_JS.len();
+        let (prefix, argument) = script.split_at(start);
+        assert_eq!(prefix, format!("({REQUEST_BODY_JS}"));
+        let argument = argument
+            .strip_prefix(")(")
+            .and_then(|argument| argument.strip_suffix(");"))
+            .expect("the JSON is passed as one function argument");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(argument).expect("valid JSON argument"),
+            json!([{"url": regex, "name": "token"}]),
+        );
     }
 }

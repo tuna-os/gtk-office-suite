@@ -1,12 +1,4 @@
-// Reports the bodies of the requests a sign-in page sends, for the
-// `request_body` source of a cookie login (#3486).
-//
-// Runs in the page's own JavaScript world, so the page can see it and can call
-// the message handler itself. The app decides which URLs and fields count.
-//
-// Never changes what a request does, and writes nothing to the console: the
-// bodies hold the user's credentials.
-(() => {
+(sources) => {
     "use strict";
 
     const handler = window.webkit?.messageHandlers?.mandelbrotRequestBody;
@@ -16,13 +8,43 @@
     const post = handler.postMessage.bind(handler);
     const stringify = JSON.stringify;
 
-    // The largest body that is read or posted, in bytes.
     const MAX_BODY = 64 * 1024;
     const MAX_URL = 8 * 1024;
     const MAX_CONTENT_TYPE = 512;
     const MAX_BODY_CHUNKS = 256;
+    const JSON_TYPE = "application/json";
     const FORM = "application/x-www-form-urlencoded";
-    const TEXT = "text/plain;charset=UTF-8";
+
+    const requestedSources = [];
+    if (Array.isArray(sources)) {
+        for (const source of sources) {
+            if (!source || typeof source.name !== "string") {
+                continue;
+            }
+            if (source.url === null) {
+                requestedSources.push({ url: null, name: source.name });
+            } else if (typeof source.url === "string") {
+                try {
+                    requestedSources.push({
+                        url: new RegExp(source.url),
+                        name: source.name,
+                    });
+                } catch {
+                    // An invalid bridge regex matches nothing.
+                }
+            }
+        }
+    }
+
+    const namesForUrl = (url) => {
+        const names = new Set();
+        for (const source of requestedSources) {
+            if (source.url === null || source.url.test(url)) {
+                names.add(source.name);
+            }
+        }
+        return names;
+    };
 
     const absolute = (url) => {
         const source = url instanceof URL ? url.href : url;
@@ -34,61 +56,119 @@
         ) {
             return null;
         }
-        const result = new URL(source, base).href;
-        return result.length <= MAX_URL ? result : null;
+        try {
+            const result = new URL(source, base).href;
+            return result.length <= MAX_URL ? result : null;
+        } catch {
+            return null;
+        }
     };
 
-    // Only what can be read without consuming or changing anything.
     const isUrl = (url) => typeof url === "string" || url instanceof URL;
 
-    const send = (url, contentType, body) => {
-        // Check the code-unit bound before encoding: encoding allocates a copy.
-        if (
-            typeof url !== "string" ||
-            url.length > MAX_URL ||
-            typeof contentType !== "string" ||
-            contentType.length > MAX_CONTENT_TYPE ||
-            typeof body !== "string" ||
-            body.length > MAX_BODY ||
-            new TextEncoder().encode(body).length > MAX_BODY
-        ) {
+    const boundedBody = (body) => (
+        typeof body === "string" &&
+        body.length <= MAX_BODY &&
+        new TextEncoder().encode(body).length <= MAX_BODY
+    );
+
+    const formWithinBound = (params) => {
+        let encodedBound = 0;
+        for (const [name, value] of params) {
+            encodedBound += 9 * (name.length + value.length) + 2;
+            if (encodedBound > MAX_BODY) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    const jsonFields = (body, names) => {
+        let parsed;
+        try {
+            parsed = JSON.parse(body);
+        } catch {
+            return null;
+        }
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+            return null;
+        }
+        const fields = Object.create(null);
+        for (const name of names) {
+            if (!Object.prototype.hasOwnProperty.call(parsed, name)) {
+                continue;
+            }
+            const value = parsed[name];
+            if (
+                typeof value === "string" ||
+                typeof value === "number" ||
+                typeof value === "boolean"
+            ) {
+                fields[name] = typeof value === "string" ? value : String(value);
+            }
+        }
+        return fields;
+    };
+
+    const formFields = (body, names) => {
+        const params = new URLSearchParams(body);
+        const fields = Object.create(null);
+        for (const [name, value] of params) {
+            if (
+                names.has(name) &&
+                !Object.prototype.hasOwnProperty.call(fields, name)
+            ) {
+                fields[name] = value;
+            }
+        }
+        return fields;
+    };
+
+    const send = (url, fields) => {
+        if (Object.keys(fields).length === 0) {
             return;
         }
-        post(stringify({ url, contentType, body }));
+        const body = stringify(fields);
+        if (!boundedBody(body)) {
+            return;
+        }
+        // Only bridge-requested field names cross into the app.
+        post(stringify({ url, contentType: JSON_TYPE, body }));
     };
 
-    // `contentType` is what the page set, or null.
-    const report = (url, contentType, body) => {
-        if (typeof body === "string") {
-            send(url, contentType ?? TEXT, body);
-        } else if (body instanceof URLSearchParams) {
-            let encodedBound = 0;
-            for (const [name, value] of body) {
-                encodedBound += 9 * (name.length + value.length) + 2;
-                if (encodedBound > MAX_BODY) {
-                    return;
-                }
+    const report = (url, contentType, body, names = namesForUrl(url)) => {
+        if (names.size === 0) {
+            return;
+        }
+        if (body instanceof URLSearchParams) {
+            const essence = contentType?.split(";")[0].trim().toLowerCase();
+            if (contentType !== null && essence !== FORM) {
+                return;
             }
-            send(url, contentType ?? FORM, body.toString());
-        } else if (body instanceof FormData) {
-            // The text fields only, as a URL-encoded form.
-            const fields = new URLSearchParams();
-            let encodedBound = 0;
-            for (const [name, value] of body) {
-                if (typeof value === "string") {
-                    encodedBound += 9 * (name.length + value.length) + 2;
-                    if (encodedBound > MAX_BODY) {
-                        return;
-                    }
-                    fields.append(name, value);
-                }
+            if (!formWithinBound(body)) {
+                return;
             }
-            send(url, FORM, fields.toString());
+            body = body.toString();
+            contentType ??= FORM;
+        }
+        if (typeof contentType !== "string" || contentType.length > MAX_CONTENT_TYPE) {
+            return;
+        }
+        const essence = contentType.split(";")[0].trim().toLowerCase();
+        if (essence !== JSON_TYPE && essence !== FORM) {
+            return;
+        }
+        if (!boundedBody(body)) {
+            return;
+        }
+        const fields = essence === JSON_TYPE
+            ? jsonFields(body, names)
+            : formFields(body, names);
+        if (fields) {
+            send(url, fields);
         }
     };
 
-    // The content type in the `headers` of a `fetch`, read without consuming
-    // an iterator.
     const headerValue = (value) => (
         typeof value === "string" && value.length <= MAX_CONTENT_TYPE ? value : null
     );
@@ -120,7 +200,7 @@
         return null;
     };
 
-    const readRequestBody = async (request, url, contentType) => {
+    const readRequestBody = async (request, url, contentType, names) => {
         try {
             const reader = request.clone().body?.getReader();
             if (!reader) {
@@ -149,7 +229,8 @@
                 bytes.set(chunk, offset);
                 offset += chunk.byteLength;
             }
-            send(url, contentType, new TextDecoder().decode(bytes));
+            const body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+            report(url, contentType, body, names);
         } catch {
             // The request itself continues; body reporting is best-effort.
         }
@@ -166,25 +247,25 @@
         if (!url) {
             return;
         }
+        const names = namesForUrl(url);
+        if (names.size === 0) {
+            return;
+        }
         const body = init?.body;
         const headers = init?.headers;
         const contentType = headers
             ? headerType(headers)
             : headerValue(request?.headers.get("content-type") ?? null);
         if (body !== undefined && body !== null) {
-            report(url, contentType, body);
+            report(url, contentType, body, names);
         } else if (request && !request.bodyUsed && request.body && contentType) {
-            // Not a multipart body, which may hold files.
             const essence = contentType.split(";")[0].trim().toLowerCase();
-            if (essence === "application/json" || essence === FORM) {
-                // Read a clone only up to the cap, leaving the request itself
-                // untouched for fetch.
-                void readRequestBody(request, url, contentType);
+            if (essence === JSON_TYPE || essence === FORM) {
+                void readRequestBody(request, url, contentType, names);
             }
         }
     };
 
-    // A proxy keeps the function's name, length and `this`.
     const wrap = (object, name, before, after) => {
         const original = object?.[name];
         if (typeof original !== "function") {
@@ -210,7 +291,6 @@
 
     wrap(window, "fetch", (_, [input, init]) => reportFetch(input, init));
 
-    // What each `XMLHttpRequest` was opened with.
     const opened = new WeakMap();
     const xhr = window.XMLHttpRequest?.prototype;
     wrap(xhr, "open", null, (request, [, url]) => {
@@ -242,4 +322,4 @@
             report(state.url, state.contentType, body);
         }
     });
-})();
+}
