@@ -5,7 +5,9 @@ filled areas and glyphs (tools/render-lab/compare.py)."""
 import os
 import shutil
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 try:
     import numpy as np
@@ -14,6 +16,52 @@ except ImportError:  # pragma: no cover - the render lab's own image has them
     np = None
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools", "render-lab"))
+
+
+@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
+class SheetReferenceScorecardTest(unittest.TestCase):
+    def test_selected_reference_is_exported(self):
+        import compare
+
+        ours = "A-1.png"
+        with tempfile.TemporaryDirectory() as d:
+            pages = [os.path.join(d, f"lo-{n}.png") for n in range(1, 3)]
+            strips = os.path.join(d, "lo-strips.png")
+            for selected, page_number in ((pages[1], 2), (strips, None)):
+                with self.subTest(reference=os.path.basename(selected)):
+                    with (
+                        patch.object(compare.glob, "glob", side_effect=[pages, [ours]]),
+                        patch.object(compare, "sheet_reference", return_value=(selected, page_number)),
+                        patch.object(
+                            compare,
+                            "align",
+                            return_value=(
+                                compare.Image.new("RGB", (2, 2)),
+                                compare.Image.new("RGB", (2, 2)),
+                                1.0,
+                            ),
+                        ),
+                        patch.object(compare, "reference_words", return_value=[]),
+                        patch.object(compare, "compare_page", return_value={
+                            "ink": 1.0,
+                            "words": 1.0,
+                            "disp_pt": 0.0,
+                            "colors": 1.0,
+                            "ssim": 1.0,
+                            "scale": 1.0,
+                            "ref_words": 0,
+                            "lost_lines": 0,
+                            "missed_words": [],
+                            "lost_line_words": [],
+                        }),
+                    ):
+                        metrics = compare.score_fixture(
+                            "tables", d, "A", {}, "real-competition-in-uk-electricity-markets-2025-data"
+                        )
+
+                    exported = compare.scorecard_metrics(metrics)
+                    self.assertEqual(exported["lo_reference"], os.path.basename(selected))
+                    self.assertEqual(exported.get("lo_page"), page_number)
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")

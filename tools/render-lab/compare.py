@@ -1056,10 +1056,12 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
     # picture.
     partial = tier == "B" or app == "tables"
     lo_page = None
+    lo_reference = None
     page_window = False
     if app == "tables" and len(ours_pages) == 1 and len(lo_pages) > 1:
         page_window = True
         best, lo_page = sheet_reference(d, lo_pages, ours_pages[0])
+        lo_reference = os.path.basename(best)
         lo_pages = [best]
     if partial:
         lo_pages = lo_pages[: len(ours_pages)]
@@ -1101,6 +1103,8 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
         m["page_count_match"] = n_printed == len(ours_pages)
     if lo_page is not None:
         m["lo_page"] = lo_page
+    if lo_reference is not None:
+        m["lo_reference"] = lo_reference
     if app == "tables" and feature == "wrap-text":
         m["wrap_structure"] = (
             wrap_structure(lo_pages[0], ours_pages[0]) if len(lo_pages) == len(ours_pages) == 1 else {"passed": False}
@@ -1177,6 +1181,26 @@ def format_lost_lines(m):
         for ln in m.get("lost_line_words") or []
     ]
     return f"lost: {' '.join(lines)} missed: {', '.join(m.get('missed_words') or [])}"
+
+
+def scorecard_metrics(m):
+    """Fields exported for one tier, including the selected sheet reference."""
+    metrics = {
+        "verdict": m["verdict"],
+        "lost_lines": m.get("lost_lines"),
+        "missed_words": m.get("missed_words"),
+        "lost_line_words": m.get("lost_line_words"),
+        "page_count_match": m.get("page_count_match", True),
+        "pages_lo": m.get("pages_lo"),
+        "pages_ours": m.get("pages_ours"),
+        **{key: m.get(key) for key in METRICS},
+    }
+    for key in ("lo_page", "lo_reference"):
+        if key in m:
+            metrics[key] = m[key]
+    if "wrap_structure" in m:
+        metrics["wrap_structure"] = m["wrap_structure"]
+    return metrics
 
 
 def tier_a_losses(card):
@@ -1277,21 +1301,7 @@ def main():
         print("compare: no captures found for any fixture; the lab produced nothing to judge", file=sys.stderr)
         sys.exit(2)
     card = {
-        k: {
-            t: {
-                "verdict": m["verdict"],
-                "lost_lines": m.get("lost_lines"),
-                "missed_words": m.get("missed_words"),
-                "lost_line_words": m.get("lost_line_words"),
-                "page_count_match": m.get("page_count_match", True),
-                "pages_lo": m.get("pages_lo"),
-                "pages_ours": m.get("pages_ours"),
-                **{x: m.get(x) for x in METRICS},
-                **({"wrap_structure": m["wrap_structure"]} if "wrap_structure" in m else {}),
-            }
-            for t, m in v.items()
-            if m
-        }
+        k: {t: scorecard_metrics(m) for t, m in v.items() if m}
         for k, v in results.items()
     }
     with open(os.path.join(args.out, "scorecard.json"), "w") as f:
