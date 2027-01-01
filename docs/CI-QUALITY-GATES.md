@@ -80,6 +80,94 @@ row with fewer than 10 measured jobs is provisional.
 The next candidate is skipping a scheduled run whose commit already has a full
 green run. It is not built; decide it on those numbers.
 
+#### Cancelling superseded runs on `main` (#3196 / #3135)
+
+#3380 (merged 2026-12-24) made a newer push to `main` cancel the running
+`gui-tests` and `appearance` runs. `render-parity` already did (#2818,
+2026-12-09), so neither window is a "without" measurement for it.
+
+Both windows are 7 complete UTC days, both ends included: before is
+2026-12-17 to 2026-12-23 (`ci-metrics.yml` run 53066120075), after is
+2026-12-25 to 2026-12-31 (run 53069037831). Each value is before → after.
+Job-min/day and jobs/run are scaled from the sampled runs shown, so the small
+samples make them rough. Peak jobs is n/a in every row below, in both windows,
+because jobs were sampled; peak runs is the concurrency figure. "All" rows
+include the schedule and manual events.
+
+| Workflow, event | Runs | Runs sampled for jobs | Job-min/day | Jobs/run | Peak runs |
+| --- | --- | --- | --- | --- | --- |
+| `gui-tests`, push | 197 → 154 | 12/197 → 12/154 | 593.9 → 484.3 | 0.7 → 1.0 | 3 → 2 |
+| `gui-tests`, pull_request | 657 → 438 | 38/657 → 32/438 | 1326.0 → 409.7 | 0.9 → 0.9 | 31 → 6 |
+| `gui-tests`, all | 862 → 600 | 52/862 → 46/600 | 1953.7 → 935.2 | 0.9 → 1.0 | 33 → 6 |
+| `render-parity`, push | 197 → 154 | 12/197 → 12/154 | 874.0 → 1392.5 | 5.9 → 10.3 | 3 → 2 |
+| `render-parity`, pull_request | 658 → 442 | 38/658 → 32/442 | 2454.3 → 2229.7 | 6.1 → 8.0 | 39 → 8 |
+| `render-parity`, all | 881 → 605 | 53/881 → 46/605 | 3650.2 → 3864.0 | 6.3 → 8.8 | 40 → 8 |
+| `appearance`, push | 93 → 154 | 6/93 → 12/154 | 197.3 → 423.6 | 0.3 → 1.0 | 3 → 2 |
+| `appearance`, pull_request | 398 → 438 | 23/398 → 32/438 | 445.1 → 983.5 | 0.5 → 0.9 | 24 → 7 |
+| `appearance`, all | 495 → 599 | 30/495 → 46/599 | 642.4 → 1431.4 | 0.5 → 1.0 | 26 → 8 |
+| all workflows, push | 1242 → 1123 | 85/1242 → 94/1123 | 2715.8 → 3918.4 | 2.7 → 3.9 | 22 → 19 |
+| all workflows, pull_request | 5791 → 4250 | 340/5791 → 322/4250 | 10337.7 → 9224.8 | 2.4 → 3.3 | 208 → 46 |
+| all workflows, all | 7840 → 6059 | 500/7840 → 500/6059 | 15234.3 → 15345.7 | 2.4 → 3.2 | 219 → 57 |
+
+| Workflow, event | Failure rate | Cancelled | Wall median / p90 (min) |
+| --- | --- | --- | --- |
+| `gui-tests`, push | 0.0% (0/113) → 0.0% (0/83) | 84 → 71 | 33.9 / 67.2 → 31.6 / 36.8 |
+| `gui-tests`, pull_request | 0.6% (3/541) → 2.7% (11/401) | 116 → 37 | 21.4 / 56.6 → 4.5 / 32.4 |
+| `gui-tests`, all | 0.5% (3/661) → 2.2% (11/492) | 201 → 108 | 27.2 / 59.4 → 12.8 / 34.2 |
+| `render-parity`, push | 66.7% (24/36) → 1.2% (1/81) | 161 → 73 | 35.3 / 52.9 → 21.2 / 38.9 |
+| `render-parity`, pull_request | 34.7% (170/490) → 7.4% (29/390) | 168 → 52 | 28.8 / 131.2 → 3.6 / 36.6 |
+| `render-parity`, all | 38.7% (212/548) → 6.5% (31/480) | 333 → 125 | 33.4 / 136.3 → 14.6 / 38.7 |
+| `appearance`, push | 0.0% (0/61) → 0.0% (0/87) | 32 → 67 | 0.0 / 61.7 → 26.0 / 31.4 |
+| `appearance`, pull_request | 14.1% (51/362) → 2.7% (10/365) | 36 → 73 | 0.6 / 48.9 → 23.1 / 31.7 |
+| `appearance`, all | 11.9% (51/427) → 2.2% (10/459) | 68 → 140 | 0.3 / 49.8 → 23.8 / 31.7 |
+| all workflows, push | 16.4% (123/751) → 1.4% (12/834) | 491 → 289 | 10.3 / 50.4 → 12.8 / 35.3 |
+| all workflows, pull_request | 22.7% (911/4007) → 5.7% (177/3129) | 729 → 335 | 14.2 / 61.9 → 4.7 / 31.0 |
+| all workflows, all | 21.8% (1081/4963) → 4.9% (206/4181) | 1227 → 625 | 14.1 / 62.3 → 7.7 / 33.0 |
+
+The wall critical path per pull-request head SHA covers all workflows together
+(the reports have none for `push`), as median / p90 minutes:
+
+| SHAs | Before | After |
+| --- | --- | --- |
+| every run completed | 36.2 / 136.3 (659 SHAs) | 30.3 / 55.3 (442 SHAs) |
+| of these, no run cancelled | 40.6 / 144.1 (435 SHAs) | 35.2 / 58.8 (326 SHAs) |
+
+**These differences are not all due to cancellation.** The number of runs
+differs between the windows, and other CI changes landed in or between them,
+among them #3302 (drafts skip journeys, inside the before window), #3380's own
+switch to every app's journeys on a push, #3448 (render labs split into two
+shards), #3538 (cache keys and saving) and #3546 (daily runs skipped on an
+already-passed commit).
+
+What got worse:
+
+- Job-min/day: all pushes 2715.8 → 3918.4, although push runs fell
+  1242 → 1123. `render-parity` pushes 874.0 → 1392.5. `appearance` on all
+  events 642.4 → 1431.4. The all-workflow total was about level,
+  15234.3 → 15345.7.
+- `gui-tests` failure rate: pull requests 0.6% → 2.7%, all events
+  0.5% → 2.2%.
+- `appearance` median wall time: pushes 0.0 → 26.0 min, all events
+  0.3 → 23.8 min (its p90 fell).
+- Median wall time of all pushes: 10.3 → 12.8 min (p90 fell).
+
+The reports do not say why, and they cannot isolate the effect of cancellation.
+`gui-tests` pushes did use less, 593.9 → 484.3 job-min/day, but all pushes
+together used more.
+
+The change dropped no gate: pull requests and the newest `main` commit run the
+same gates and jobs. Neither `gui-tests.yml` nor `render-parity.yml` publishes
+packages, releases, deployments or container images (the render-lab image is
+only loaded into the runner's Docker). On `main`, the `report-post` and
+`export-report-post` jobs of `render-parity` do update GitHub issues; the newer
+push that cancels a run runs them again.
+
+#3196 proposed dropping the event name from the `render-parity` concurrency
+group. That was not applied. A pull request and `main` have different refs, so
+the event name does not keep those apart; it keeps a push from cancelling the
+nightly schedule or a manual run on `main`, including jobs that a push does not
+run. `gui-tests` keeps it for the same reason.
+
 ### Actions cache policy (#3117)
 
 The repository stays within the free 10 GB Actions cache; a paid increase is
