@@ -32,6 +32,7 @@ use thiserror::Error;
 #[cfg(test)]
 mod backed_up_room_key;
 pub(crate) mod ext_traits;
+pub(crate) mod failed_message;
 pub(crate) mod measure;
 mod media_message;
 mod store;

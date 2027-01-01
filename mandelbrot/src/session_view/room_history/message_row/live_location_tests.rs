@@ -24,7 +24,7 @@ use crate::{
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-async fn sync_timeline_events(
+pub(super) async fn sync_timeline_events(
     homeserver: &MockHomeserver,
     session: &Session,
     events: Vec<JsonValue>,
@@ -36,7 +36,7 @@ async fn sync_timeline_events(
         .unwrap();
 }
 
-async fn load_room(homeserver: MockHomeserver) -> (Session, Room) {
+pub(super) async fn load_room(homeserver: MockHomeserver) -> (Session, Room) {
     adw::init().unwrap();
     for resources in [
         "data/resources/resources.gresource",
@@ -75,7 +75,7 @@ fn find_event(room: &Room, event_id: &str) -> Option<Event> {
 ///
 /// `MessageRow` is not used here, because its timestamp needs the running
 /// `Application`, which a unit test does not have.
-fn natural_content(event: &Event) -> MessageContent {
+pub(super) fn natural_content(event: &Event) -> MessageContent {
     let content = MessageContent::new();
     content.update_for_event(event);
     event.connect_item_changed(glib::clone!(
@@ -126,7 +126,7 @@ fn now_ms() -> u64 {
     )
 }
 
-async fn wait_for_event(room: &Room, event_id: &str) -> Event {
+pub(super) async fn wait_for_event(room: &Room, event_id: &str) -> Event {
     wait_until("event appears in timeline", || {
         find_event(room, event_id).is_some()
     })

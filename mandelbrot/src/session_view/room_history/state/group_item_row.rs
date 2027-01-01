@@ -20,7 +20,7 @@ mod imp {
         content: StateContent,
         /// The state event presented by this row.
         #[property(get, set = Self::set_event, explicit_notify)]
-        event: BoundObjectWeakRef<Event>,
+        pub(super) event: BoundObjectWeakRef<Event>,
         /// The event action group of this row.
         action_group: RefCell<Option<gio::SimpleActionGroup>>,
         /// The popover of this row.
@@ -323,4 +323,17 @@ impl StateGroupItemRow {
     pub fn new(event: &Event) -> Self {
         glib::Object::builder().property("event", event).build()
     }
+}
+
+/// The names of the actions that a row offers for the given event.
+#[cfg(test)]
+pub(crate) fn action_names(event: &Event) -> Vec<String> {
+    let row: StateGroupItemRow = glib::Object::new();
+    // Only the event: the content of this row is for state events.
+    row.imp().event.set(event, Vec::new());
+    row.imp()
+        .event_actions_group()
+        .map_or_else(Vec::new, |group| {
+            group.list_actions().into_iter().map(Into::into).collect()
+        })
 }

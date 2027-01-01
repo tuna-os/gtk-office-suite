@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 use suite_context_mcp::{handle_line, Config, ContextSource, Grant, TableSnapshot};
 
-use super::{LettersContext, OpenDocument};
+use super::{grant_path, resolve_prefix, socket_path, system_links, LettersContext, OpenDocument};
 use crate::chips::{self, Chip, ChipKind};
 use crate::edit::{self, Op};
 use crate::model::{Document, Run, TableCell};
@@ -214,4 +214,52 @@ fn tracked_deletions_are_not_shared_from_table_cells() {
     let context = context_of(doc, None);
     assert_eq!(context.tables[0].rows[0], vec![String::new(), "B".to_string()]);
     assert_eq!(context.text, "before\n\nB\nC\nD\nafter");
+}
+
+#[test]
+fn the_socket_is_under_the_apps_runtime_directory() {
+    assert_eq!(
+        socket_path(Some("/run/user/1000".into())),
+        Some(PathBuf::from("/run/user/1000/app/org.tunaos.letters/context-mcp/context.sock"))
+    );
+    assert_eq!(socket_path(None), None);
+    assert_eq!(socket_path(Some("".into())), None);
+    assert_eq!(socket_path(Some("relative".into())), None);
+}
+
+#[test]
+fn only_the_systems_links_are_resolved_before_a_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir_all(root.join("real/sub")).unwrap();
+    std::fs::write(root.join("real/sub/a.odt"), b"bytes").unwrap();
+    std::os::unix::fs::symlink("real", root.join("doc")).unwrap();
+    std::os::unix::fs::symlink("sub", root.join("real/below")).unwrap();
+
+    let run = Some(root.clone().into_os_string());
+    let granted = grant_path(&root.join("doc/sub/a.odt"), run.clone());
+    assert_eq!(granted, root.join("real/sub/a.odt"));
+    assert!(Grant::new(&granted).is_ok());
+    // A link below the system's one, and a link anywhere else, stay.
+    let below = grant_path(&root.join("doc/below/a.odt"), run.clone());
+    assert_eq!(below, root.join("real/below/a.odt"));
+    assert!(Grant::new(&below).is_err());
+    assert_eq!(grant_path(&root.join("real/below/a.odt"), run), root.join("real/below/a.odt"));
+    // Without a runtime directory there is no portal to resolve.
+    assert_eq!(grant_path(&root.join("doc/sub/a.odt"), None), root.join("doc/sub/a.odt"));
+}
+
+#[test]
+fn home_is_one_of_the_systems_links() {
+    assert_eq!(system_links(None), [PathBuf::from("/home")]);
+    assert_eq!(
+        system_links(Some("/run/user/1000".into())),
+        [PathBuf::from("/run/user/1000/doc"), PathBuf::from("/home")]
+    );
+    // Resolved like the portal's: `/home -> var/home` on Fedora Atomic.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir_all(root.join("var/home")).unwrap();
+    std::os::unix::fs::symlink("var/home", root.join("home")).unwrap();
+    assert_eq!(resolve_prefix(&root.join("home/u/a.odt"), &[root.join("home")]), root.join("var/home/u/a.odt"));
 }
