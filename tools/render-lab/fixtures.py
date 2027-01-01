@@ -945,6 +945,21 @@ def tables(img=None):
         save(wb, feature, f"A {rows}-row, {columns}-column sheet with {note}; the paged dump prints it at 100%")
 
     wb, ws = book()
+    # Reduced from real-schedule-of-musts-2026 (#2922): the long notes in
+    # column A run past the page break, and LibreOffice 24.2 (the lab's)
+    # prints their ends on the next page of columns.
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.orientation = "portrait"
+    for col in "ABCDEF":
+        ws.column_dimensions[col].width = 22
+    # A word of each row's own, for Tier B to place page 1 by.
+    for r, topic in enumerate(("Budget", "Audit", "Pension", "Payroll", "Energy", "Lease", "Reserve", "Contract"), 1):
+        ws.cell(r, 1, f"{topic} {r:03d}: this sentence starts in the first column and runs on across the empty "
+                      "cells, past the page break, to finish on the following page")
+        ws.cell(r, 6, f"Status {r:02d}")
+    save(wb, "paginated-overflow", "Text overflowing from column A across a column page break: page 2 prints its end")
+
+    wb, ws = book()
     # Reduced from the Contents sheet of the DPA return (#1330): Calc's
     # printed page is smaller than the editor's unscaled grid. Keep this
     # independent of hyperlinks, hidden rows, merges and workbook selection.

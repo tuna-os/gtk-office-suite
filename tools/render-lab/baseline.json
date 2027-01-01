@@ -50,6 +50,10 @@
     "A": "green",
     "B": "green"
   },
+  "decks/chart-compact-survey-scale-labels": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/chart-doughnut-thin-theme-colours": {
     "A": "green",
     "B": "green"
@@ -709,6 +713,10 @@
     "A": "green",
     "B": "green",
     "C": "green"
+  },
+  "tables/paginated-overflow": {
+    "A": "green",
+    "B": "green"
   },
   "tables/paginated-print-scale": {
     "A": "green",

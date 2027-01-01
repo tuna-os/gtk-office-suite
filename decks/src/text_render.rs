@@ -1295,7 +1295,20 @@ pub fn draw_text_body(
     desc: &pango::FontDescription,
     pitch: Pitch,
 ) {
-    for p in place_with(cr, (text, runs), body, rect, scale.into(), desc, pitch) {
+    let scale = scale.into();
+    // Text on its side is laid out in the box turned a quarter, about its
+    // centre, each inset kept on its side of the box (`Turn::insets`).
+    if let Some(turn) = body.turn {
+        let (x, y, w, h) = rect;
+        let turned = TextBody { insets: Some(turn.insets(body.insets.unwrap_or(Insets::DRAWINGML))), turn: None, ..body.clone() };
+        let _ = cr.save();
+        cr.translate(x + w / 2.0, y + h / 2.0);
+        cr.rotate(turn.radians());
+        draw_text_body(cr, text, runs, &turned, (-h / 2.0, -w / 2.0, h, w), Scale { x: scale.y, y: scale.x }, desc, pitch);
+        let _ = cr.restore();
+        return;
+    }
+    for p in place_with(cr, (text, runs), body, rect, scale, desc, pitch) {
         if let Some(m) = &p.marker {
             show_highlighted(cr, &m.layout, m.x, p.y + m.dy);
         }
@@ -1502,6 +1515,37 @@ mod tests {
         assert_eq!(underline(&family, &metrics), (-px(metrics.underline_position()), px(metrics.underline_thickness()), false));
         let (top, bottom) = (baseline - px(metrics.underline_position()), baseline - px(metrics.underline_position()) + px(metrics.underline_thickness()));
         assert!(!rows.is_empty() && rows.iter().all(|&y| y as f64 + 1.0 > top && (y as f64) < bottom), "{rows:?} in {top}..{bottom}");
+    }
+
+    /// Text on its side runs along the box's height, turned the way it
+    /// says: a box as tall as the text is long holds it on one line.
+    #[test]
+    fn turned_text_runs_along_the_boxs_height() {
+        use decks_core::engine::Turn;
+        let ink = |turn: Option<Turn>| {
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 400, 400).unwrap();
+            let cr = cairo::Context::new(&surface).unwrap();
+            cr.set_source_rgb(0.0, 0.0, 0.0);
+            let body = TextBody { turn, ..Default::default() };
+            draw_text_body(&cr, "Capabilities", &runs("Capabilities"), &body, (180.0, 20.0, 40.0, 360.0), 1.0, &desc(), Pitch::Slide);
+            drop(cr);
+            let stride = surface.stride() as usize;
+            let data = surface.take_data().unwrap();
+            let inked: Vec<(usize, usize)> = (0..400)
+                .flat_map(|y| (0..400).map(move |x| (x, y)))
+                .filter(|&(x, y)| data[y * stride + 4 * x + 3] > 128)
+                .collect();
+            let (xs, ys): (Vec<usize>, Vec<usize>) = inked.into_iter().unzip();
+            (*xs.iter().min().unwrap(), *xs.iter().max().unwrap(), *ys.iter().min().unwrap(), *ys.iter().max().unwrap())
+        };
+        for turn in [Turn::Clockwise, Turn::Anticlockwise] {
+            let (x0, x1, y0, y1) = ink(Some(turn));
+            assert!(y1 - y0 > 3 * (x1 - x0), "{turn:?}: {x0}..{x1} x {y0}..{y1}");
+            assert!(x0 >= 180 && x1 < 220, "{turn:?} stays in its box: {x0}..{x1}");
+        }
+        // Level, the word wraps down the narrow box a few letters a line.
+        let (x0, x1, y0, y1) = ink(None);
+        assert!(x1 - x0 < 45 && y1 - y0 > 30, "{x0}..{x1} x {y0}..{y1}");
     }
 
 
