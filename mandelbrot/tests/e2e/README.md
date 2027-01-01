@@ -34,6 +34,7 @@ sessions (MSC4143 memberships, MSC4140 delayed leave, MSC4195 SFU auth,
 | `run-gui-launcher-entry.sh` | Real Flatpak app and a listener on the session bus in the place of a dock: `urgent` while a call rings (declined, timed out) and `progress` while a file is sent (completed, failed) |
 | `run-gui-open-file.sh`  | Real Flatpak app and a stub default app on the host: received office files and a script, from an unencrypted and an encrypted room, opened through the portal; the script warns first, and the decrypted copies are removed on quit |
 | `upload_proxy.py`       | Proxy between the app and the homeserver for `run-gui-launcher-entry.sh`: slows uploads down, or cuts them |
+| `request_counter.py`    | Proxy between the app and the homeserver that counts its requests by kind and status, and can add latency (see below) |
 
 The configs are adapted from element-call's `docker-compose-dev.yml` +
 `backend/` dev fixtures, minimized to a single site.
@@ -206,3 +207,16 @@ the reference client, modeled on element-call's Playwright setup:
   must verify which key-transport mode EC uses there (it may still refuse
   unencrypted transport — in that case the harness needs an Olm stack via
   matrix-sdk-crypto).
+
+## Counting the app's requests
+
+`request_counter.py` measures what the app sends after login and restart
+([#3505](https://github.com/tuna-os/gtk-office-suite/issues/3505)). With the stack up:
+
+```sh
+./request_counter.py --delay-ms 50   # listens on 127.0.0.1:8009, forwards to :8008
+```
+
+Log in to a test account with `http://127.0.0.1:8009` as the homeserver URL (Auto-Discovery off).
+When the app is quiet, press Ctrl-C to print the counts. For a restart, start the proxy again
+before the app. It does not create rooms: the account must already have them.
