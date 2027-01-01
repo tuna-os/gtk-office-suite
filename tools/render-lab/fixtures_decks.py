@@ -5,6 +5,7 @@ add, test_image) lives in fixtures.py; it binds itself here as `core` when
 it loads, so setting fixtures.OUT still redirects every fixture.
 """
 
+import io
 import os
 
 from PIL import Image, ImageDraw
@@ -1519,7 +1520,7 @@ def decks(img):
             ("fo", "xsl-fo-compatible"), ("svg", "svg-compatible"), ("presentation", "presentation"),
             ("table", "table"),
         )
-    )
+    ) + ' xmlns:xlink="http://www.w3.org/1999/xlink"'
 
     def frame(cls, y, text):
         kind = f'presentation:style-name="pr1" presentation:class="{cls}"' if cls else 'draw:style-name="gr1"'
@@ -1550,10 +1551,11 @@ def decks(img):
         + frame("page-number", 9, "<text:page-number>&lt;number&gt;</text:page-number>")
         + frame("", 11, "Text on the master")
     )
-    def save_odp(name, page, expect, master="", named="", auto="", master_auto="", size=(25.4, 14.288), pages=None):
+    def save_odp(name, page, expect, master="", named="", auto="", master_auto="", size=(25.4, 14.288), pages=None, master_page="dp1", files=()):
         """One slide holding `page` (or everything in office:presentation, as
         `pages`), with `named` styles in office:styles, and beside `looks`
-        `auto` in content.xml and `master_auto` in styles.xml."""
+        `auto` in content.xml and `master_auto` in styles.xml. The master is
+        a page of style `master_page`; `files` are more parts, (path, bytes)."""
         pages = pages or f'<draw:page draw:name="One" draw:style-name="dp1" draw:master-page-name="Default">{page}</draw:page>'
         path = os.path.join(d, f"{name}.odp")
         with zipfile.ZipFile(path, "w") as z:
@@ -1563,8 +1565,12 @@ def decks(img):
                 '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">'
                 '<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.presentation"/>'
                 '<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>'
-                '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>',
+                '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'
+                + "".join(f'<manifest:file-entry manifest:full-path="{path}" manifest:media-type="image/png"/>' for path, _ in files)
+                + "</manifest:manifest>",
             )
+            for part in files:
+                z.writestr(*part)
             z.writestr(
                 "styles.xml",
                 # Without <office:styles>, LibreOffice skips the masters too.
@@ -1572,7 +1578,7 @@ def decks(img):
                 f'<style:page-layout style:name="PM1"><style:page-layout-properties fo:page-width="{size[0]}cm" fo:page-height="{size[1]}cm" '
                 'fo:margin-top="0cm" fo:margin-bottom="0cm" fo:margin-left="0cm" fo:margin-right="0cm"/></style:page-layout>'
                 f'{looks}{master_auto}</office:automatic-styles><office:master-styles>'
-                f'<style:master-page style:name="Default" style:page-layout-name="PM1" draw:style-name="dp1">{master}</style:master-page>'
+                f'<style:master-page style:name="Default" style:page-layout-name="PM1" draw:style-name="{master_page}">{master}</style:master-page>'
                 '</office:master-styles></office:document-styles>',
             )
             z.writestr(
@@ -1704,3 +1710,91 @@ def decks(img):
              "numbers aligned right, and a last row whose first cell spans two columns over a thick red line. "
              "The lower is one green row, its text at the bottom of each cell",
              named=named, auto=auto, size=(33.867, 19.05))
+
+    # What Impress's own decks leave to styles. A converted deck states each
+    # run's look on the run; one typed in Impress has bare paragraphs, and
+    # its title is 44pt and centred, its bullets sized and indented by level,
+    # because the frame's style descends from the master's.
+    def style(name, family, props, parent=""):
+        parent = f' style:parent-style-name="{parent}"' if parent else ""
+        return f'<style:style style:name="{name}" style:family="{family}"{parent}>{props}</style:style>'
+
+    levels = "".join(
+        f'<text:list-level-style-bullet text:level="{n}" text:bullet-char="{char}"><style:list-level-properties '
+        f'text:space-before="{before}cm" text:min-label-width="0.8cm"/><style:text-properties fo:font-family="\'Liberation Sans\'"/></text:list-level-style-bullet>'
+        for n, char, before in ((1, "•", 0.3), (2, "–", 1.5))
+    )
+    named = (
+        '<style:default-style style:family="graphic"><style:paragraph-properties style:font-independent-line-spacing="false"/>'
+        '<style:text-properties fo:font-family="\'Liberation Sans\'" fo:font-size="20pt"/></style:default-style>'
+        + style("standard", "graphic", '<style:graphic-properties draw:stroke="solid" svg:stroke-width="0.06cm" svg:stroke-color="#1a5fb4" '
+                'draw:fill="solid" draw:fill-color="#99c1f1" fo:padding-left="0.25cm" fo:padding-right="0.25cm" fo:padding-top="0.125cm" fo:padding-bottom="0.125cm"/>')
+        + style("Default-title", "presentation", '<style:graphic-properties draw:stroke="none" draw:fill="none" '
+                'draw:textarea-vertical-align="middle"/><style:paragraph-properties fo:text-align="center"/>'
+                '<style:text-properties fo:font-size="40pt" fo:font-weight="bold" fo:color="#1c71d8"/>')
+        + style("Default-outline1", "presentation", '<style:graphic-properties draw:stroke="none" draw:fill="none"/>'
+                '<style:paragraph-properties fo:margin-top="0.4cm"/><style:text-properties fo:font-size="28pt"/>')
+        + style("Default-outline2", "presentation", '<style:paragraph-properties fo:margin-top="0.3cm"/>'
+                '<style:text-properties fo:font-size="22pt" fo:color="#26a269"/>', "Default-outline1")
+    )
+    auto = (
+        style("pr2", "presentation", "", "Default-title")
+        + style("pr3", "presentation", "", "Default-outline1")
+        + style("gr3", "graphic", '<style:graphic-properties draw:textarea-vertical-align="middle" draw:textarea-horizontal-align="center"/>', "standard")
+        + style("gr4", "graphic", '<style:graphic-properties draw:stroke="none" draw:fill="solid" draw:fill-color="#f9f06b"/>', "standard")
+        + style("T2", "text", '<style:text-properties fo:background-color="#f9f06b"/>')
+        + f'<text:list-style style:name="L2">{levels}</text:list-style>'
+    )
+
+    def at(x, y, w, h):
+        return f'draw:layer="layout" svg:x="{x}cm" svg:y="{y}cm" svg:width="{w}cm" svg:height="{h}cm"'
+
+    save_odp(
+        "odp-impress-styles",
+        f'<draw:frame presentation:style-name="pr2" presentation:class="title" {at(1.4, 0.6, 22.6, 2.4)}><draw:text-box><text:p>Harbour survey</text:p></draw:text-box></draw:frame>'
+        f'<draw:frame presentation:style-name="pr3" presentation:class="outline" {at(1.4, 3.4, 12, 9)}><draw:text-box><text:list text:style-name="L2">'
+        "<text:list-item><text:p>Tides and depth</text:p><text:list><text:list-item><text:p>Measured hourly</text:p></text:list-item></text:list></text:list-item>"
+        '<text:list-item><text:p>Next <text:span text:style-name="T2">steps</text:span></text:p></text:list-item></text:list></draw:text-box></draw:frame>'
+        f'<draw:rect draw:style-name="gr3" {at(15, 3.6, 8, 2.4)}><text:p>North pier</text:p></draw:rect>'
+        f'<draw:ellipse draw:style-name="gr3" {at(15, 7, 8, 3)}><text:p>Basin</text:p></draw:ellipse>'
+        '<draw:line draw:style-name="gr3" draw:layer="layout" svg:x1="19cm" svg:y1="6cm" svg:x2="19cm" svg:y2="7cm"><text:p/></draw:line>'
+        f'<draw:frame draw:style-name="gr4" {at(15, 11, 8, 1.4)}><draw:text-box><text:p>South wall</text:p></draw:text-box></draw:frame>',
+        "A bold blue centred title; two large bullets with a smaller green one, a dash, indented between them, 'steps' on yellow; at the right "
+        "'North pier' centred in a blue box, a short line down to 'Basin' in an ellipse, and 'South wall' in a yellow box",
+        named=named, auto=auto,
+    )
+
+    # What lies behind a slide: the master's gradient and its bar, a picture
+    # tiled over the slide, a colour, and a slide that leaves both out.
+    def chequer():
+        picture = Image.new("RGB", (40, 40), "#ffffff")
+        ImageDraw.Draw(picture).rectangle((0, 0, 19, 19), fill="#99c1f1")
+        ImageDraw.Draw(picture).rectangle((20, 20, 39, 39), fill="#99c1f1")
+        out = io.BytesIO()
+        picture.save(out, "PNG")
+        return out.getvalue()
+
+    def fill(name, props):
+        return style(name, "drawing-page", f'<style:drawing-page-properties presentation:display-footer="false" '
+                     f'presentation:display-page-number="false" presentation:display-date-time="false" {props}/>')
+
+    def backed(n, page_style, text):
+        return f'<draw:page draw:name="S{n}" draw:style-name="{page_style}" draw:master-page-name="Default">{frame("", 1, text)}</draw:page>'
+
+    save_odp(
+        "odp-backgrounds", "",
+        "Slide 1: yellow at the top fading to blue, a green bar along the bottom. Slide 2: a pale chequered pattern, the bar. "
+        "Slide 3: plain pink, the bar. Slide 4: plain white, no bar",
+        master='<draw:rect draw:style-name="gr2" draw:layer="backgroundobjects" svg:x="0cm" svg:y="13.288cm" svg:width="25.4cm" svg:height="1cm"/>',
+        named='<draw:gradient draw:name="Sky" draw:style="linear" draw:start-color="#f9f06b" draw:end-color="#62a0ea" draw:angle="0deg" draw:border="0%"/>'
+        '<draw:fill-image draw:name="Chequer" xlink:href="Pictures/chequer.png" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>',
+        master_auto=fill("dp6", 'draw:fill="gradient" draw:fill-gradient-name="Sky"'),
+        master_page="dp6",
+        auto=fill("dp7", 'draw:fill="bitmap" draw:fill-image-name="Chequer" style:repeat="repeat" draw:fill-image-width="2.54cm" '
+                  'draw:fill-image-height="2.54cm" draw:fill-image-ref-point="top-left" draw:opacity="40%"')
+        + fill("dp8", 'draw:fill="solid" draw:fill-color="#f8c8dc"')
+        + fill("dp9", 'presentation:background-visible="false" presentation:background-objects-visible="false"'),
+        pages=backed(1, "dp1", "The master's gradient") + backed(2, "dp7", "A tiled picture") + backed(3, "dp8", "Its own colour")
+        + backed(4, "dp9", "Nothing of the master"),
+        files=[("Pictures/chequer.png", chequer())],
+    )

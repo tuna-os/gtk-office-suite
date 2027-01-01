@@ -395,7 +395,7 @@ mod tests {
         let slide = |objects| Slide { hidden: false, fields: Default::default(),
             title: String::new(),
             background: "#ffffff".into(),
-            background_picture: None,
+            background_picture: None, background_gradient: None,
             objects,
             notes: String::new(),
             master_id: None,

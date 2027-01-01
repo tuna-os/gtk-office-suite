@@ -122,7 +122,7 @@ fn deck_with_background(dir: &std::path::Path, fill: FillRect) -> Deck {
     let src = dir.join("bg.png");
     std::fs::write(&src, PNG).unwrap();
     let mut d = Deck::new();
-    d.slides[0].background_picture = Some(BackgroundPicture { path: src.to_string_lossy().into_owned(), fill });
+    d.slides[0].background_picture = Some(BackgroundPicture { path: src.to_string_lossy().into_owned(), fill, tile: None, alpha: None });
     d
 }
 

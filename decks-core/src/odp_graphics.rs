@@ -25,6 +25,7 @@ use quick_xml::Reader;
 use crate::engine::shape::{Color, GradientStop, LinearGradient, LineDash, ShapeKind, ShapeStyle, Stroke};
 use crate::engine::theme::{ColorRef, FillSrc, StrokeSrc};
 use crate::engine::{Deck, SlideObject};
+use crate::odp_looks::{chain, style_key};
 
 fn attr(e: &quick_xml::events::BytesStart, name: &str) -> Option<String> {
     crate::odp::attr_of(e, name)
@@ -48,19 +49,32 @@ pub(crate) fn color(v: &str) -> Option<Color> {
 /// `draw:gradient`s styles.xml declares, named `decksGradient<n>`.
 pub(crate) fn deck_gradients(deck: &Deck) -> Vec<LinearGradient> {
     let mut out: Vec<LinearGradient> = Vec::new();
+    let mut add = |g: Option<&LinearGradient>| {
+        if let Some(g) = g.filter(|g| !out.contains(g)) {
+            out.push(g.clone());
+        }
+    };
     let objects = deck.slides.iter().flat_map(|s| &s.objects).chain(deck.masters.iter().flat_map(|m| m.shapes.iter().chain(m.layouts.iter().flat_map(|l| &l.shapes))));
     for o in objects {
-        if let SlideObject::Shape { style: ShapeStyle { gradient: Some(g), .. }, .. } = o {
-            if !out.contains(g) {
-                out.push(g.clone());
-            }
-        }
+        let style = match o {
+            SlideObject::Shape { style, .. } => Some(style),
+            SlideObject::TextBox { body, .. } => body.frame.as_ref().map(|f| &f.style),
+            _ => None,
+        };
+        add(style.and_then(|s| s.gradient.as_ref()));
     }
+    deck.slides.iter().for_each(|s| add(s.background_gradient.as_ref()));
+    deck.masters.iter().for_each(|m| add(m.background_paint.gradient.as_ref()));
     out
 }
 
 fn gradient_name(i: usize) -> String {
     format!("decksGradient{}", i + 1)
+}
+
+/// The name `gradient` is declared under, in the deck's `gradients`.
+pub(crate) fn name_in(gradients: &[LinearGradient], gradient: &LinearGradient) -> Option<String> {
+    gradients.iter().position(|g| g == gradient).map(gradient_name)
 }
 
 /// ODF's angle for a model (DrawingML) angle, in degrees within 0..360.
@@ -76,9 +90,16 @@ pub(crate) fn gradient_defs(gradients: &[LinearGradient]) -> String {
         .map(|(i, g)| {
             let first = g.stops.first().map(|s| s.color).unwrap_or(Color(0, 0, 0));
             let last = g.stops.last().map(|s| s.color).unwrap_or(first);
+            // ODF has two colours; LibreOffice's list of them takes more.
+            let stops: String = g
+                .stops
+                .iter()
+                .filter(|_| g.stops.len() > 2)
+                .map(|s| format!("<loext:gradient-stop svg:offset=\"{}\" loext:color-type=\"rgb\" loext:color-value=\"{}\"/>", s.pos, hex(s.color)))
+                .collect();
             format!(
                 "<draw:gradient draw:name=\"{}\" draw:style=\"linear\" draw:start-color=\"{}\" draw:end-color=\"{}\" \
-                 draw:start-intensity=\"100%\" draw:end-intensity=\"100%\" draw:angle=\"{}deg\" draw:border=\"0%\"/>",
+                 draw:start-intensity=\"100%\" draw:end-intensity=\"100%\" draw:angle=\"{}deg\" draw:border=\"0%\">{stops}</draw:gradient>",
                 gradient_name(i),
                 hex(first),
                 hex(last),
@@ -92,8 +113,8 @@ pub(crate) fn gradient_defs(gradients: &[LinearGradient]) -> String {
 /// gradient when it has one (`gradients` is `deck_gradients`), else its
 /// solid fill, else none.
 pub(crate) fn fill_attrs(style: &ShapeStyle, gradients: &[LinearGradient]) -> String {
-    if let Some(i) = style.gradient.as_ref().and_then(|g| gradients.iter().position(|x| x == g)) {
-        return format!("draw:fill=\"gradient\" draw:fill-gradient-name=\"{}\"", gradient_name(i));
+    if let Some(name) = style.gradient.as_ref().and_then(|g| name_in(gradients, g)) {
+        return format!("draw:fill=\"gradient\" draw:fill-gradient-name=\"{name}\"");
     }
     match style.fill {
         Some(c) => match style.fill_alpha {
@@ -102,6 +123,19 @@ pub(crate) fn fill_attrs(style: &ShapeStyle, gradients: &[LinearGradient]) -> St
         },
         None => "draw:fill=\"none\"".to_string(),
     }
+}
+
+/// The width a hairline is drawn at, in model units.
+const HAIRLINE: f64 = 0.75;
+
+/// ODF's axial gradient: from its first colour in the middle out to its
+/// last at both edges.
+fn mirrored(g: LinearGradient) -> LinearGradient {
+    let there = g.stops.iter().rev().map(|s| GradientStop { pos: (1.0 - s.pos) / 2.0, color: s.color });
+    let back = g.stops.iter().map(|s| GradientStop { pos: (1.0 + s.pos) / 2.0, color: s.color });
+    // The middle is one stop, not two.
+    let stops = there.chain(back.skip(1)).collect();
+    LinearGradient { stops, angle: g.angle }
 }
 
 /// One graphic style's own properties, before inheritance.
@@ -157,6 +191,7 @@ impl Props {
 /// styles.xml both read in).
 #[derive(Debug, Default)]
 pub(crate) struct GraphicDefs {
+    /// By `odp_looks::style_key`, graphic and presentation styles.
     styles: HashMap<String, Props>,
     default: Props,
     gradients: HashMap<String, LinearGradient>,
@@ -165,15 +200,20 @@ pub(crate) struct GraphicDefs {
 impl GraphicDefs {
     pub(crate) fn read(&mut self, xml: &str) {
         let mut reader = Reader::from_str(xml);
+        // The gradient being read, the stops LibreOffice lists in it, and
+        // whether it runs out from the middle.
+        let mut gradient: Option<(String, Vec<GradientStop>)> = None;
+        let mut axial = false;
         // The graphic style being read (None: the default style).
         let mut cur: Option<Option<String>> = None;
         loop {
             match reader.read_event() {
                 Ok(Event::Start(e)) | Ok(Event::Empty(e)) => match e.name().as_ref() {
                     "style:style" => {
-                        cur = (attr(&e, "style:family").as_deref() == Some("graphic")).then(|| attr(&e, "style:name"));
-                        if let Some(Some(name)) = &cur {
-                            self.styles.entry(name.clone()).or_default().parent = attr(&e, "style:parent-style-name");
+                        let family = attr(&e, "style:family").filter(|f| matches!(f.as_str(), "graphic" | "presentation"));
+                        cur = family.as_ref().map(|f| attr(&e, "style:name").map(|n| style_key(f, &n)));
+                        if let (Some(family), Some(Some(key))) = (&family, &cur) {
+                            self.styles.entry(key.clone()).or_default().parent = attr(&e, "style:parent-style-name").map(|p| style_key(family, &p));
                         }
                     }
                     "style:default-style" => {
@@ -250,18 +290,36 @@ impl GraphicDefs {
                             stops: vec![GradientStop { pos: 0.0, color: start }, GradientStop { pos: 1.0, color: end }],
                             angle: (90.0 - angle).rem_euclid(360.0),
                         };
-                        self.gradients.insert(name, g);
+                        axial = attr(&e, "draw:style").as_deref() == Some("axial");
+                        self.gradients.insert(name.clone(), if axial { mirrored(g) } else { g });
+                        gradient = Some((name, Vec::new()));
+                    }
+                    "loext:gradient-stop" => {
+                        if let (Some((_, stops)), Some(pos), Some(color)) = (
+                            gradient.as_mut(),
+                            attr(&e, "svg:offset").and_then(|v| crate::engine::file_number(&v)),
+                            attr(&e, "loext:color-value").as_deref().and_then(color),
+                        ) {
+                            stops.push(GradientStop { pos: pos.clamp(0.0, 1.0), color });
+                        }
                     }
                     _ => {}
                 },
                 Ok(Event::End(e)) if matches!(e.name().as_ref(), "style:style" | "style:default-style") => cur = None,
+                Ok(Event::End(e)) if e.name().as_ref() == "draw:gradient" => {
+                    let Some((name, stops)) = gradient.take().filter(|(_, stops)| stops.len() > 1) else { continue };
+                    if let Some(g) = self.gradients.get_mut(&name) {
+                        let full = LinearGradient { stops, angle: g.angle };
+                        *g = if axial { mirrored(full) } else { full };
+                    }
+                }
                 Ok(Event::Eof) | Err(_) => break,
                 _ => {}
             }
         }
     }
 
-    /// The crop of a picture in a frame of style `name`, as fractions of a
+    /// The crop of a picture in a frame whose style's key is `name`, as fractions of a
     /// source of `natural` size (points): `fo:clip="rect(top, right,
     /// bottom, left)"` states lengths against that size.
     pub(crate) fn crop(&self, name: &str, natural: (f64, f64)) -> Option<crate::engine::Crop> {
@@ -277,26 +335,45 @@ impl GraphicDefs {
         (w > 0.0 && h > 0.0).then(|| crate::engine::Crop { left: l / w, top: t / h, right: r / w, bottom: b / h, ..Default::default() })
     }
 
+    /// The gradient named `name`.
+    pub(crate) fn gradient(&self, name: &str) -> Option<LinearGradient> {
+        self.gradients.get(name).cloned()
+    }
+
     /// Gradient `name`'s average colour, for what can only be filled flat.
     pub(crate) fn gradient_mean(&self, name: &str) -> Option<Color> {
         self.gradients.get(name).and_then(LinearGradient::mean)
     }
 
-    /// The paint of graphic style `name`, its outline scaled by `k` (model
-    /// units per point). `None` when the package defines no such style.
-    pub(crate) fn style(&self, name: &str, k: f64) -> Option<ShapeStyle> {
-        let mut p = self.styles.get(name)?.clone();
-        let mut parent = p.parent.clone();
-        let mut seen = 0;
-        while let Some(n) = parent.take() {
-            let Some(base) = self.styles.get(&n) else { break };
-            p.over(base);
-            parent = base.parent.clone();
-            seen += 1;
-            if seen > 16 {
-                break; // a cycle
-            }
+    /// Style `key`'s own properties over its parents'.
+    fn stated(&self, key: &str) -> Option<Props> {
+        let mut keys = chain(key.to_string(), 0, |k| self.styles.get(k).map(|p| p.parent.clone())).into_iter();
+        let mut p = self.styles[&keys.next()?].clone();
+        for base in keys {
+            p.over(&self.styles[&base]);
         }
+        Some(p)
+    }
+
+    /// The paint of a text frame whose style's key is `key`, if it has any.
+    /// Unlike a shape, a frame that names no fill or outline has none.
+    pub(crate) fn frame_paint(&self, key: &str, k: f64) -> Option<ShapeStyle> {
+        let p = self.stated(key)?;
+        let mut style = self.style(key, k)?;
+        if p.fill.is_none() {
+            (style.fill, style.fill_src, style.gradient, style.fill_alpha) = (None, None, None, None);
+        }
+        if p.stroke.is_none() {
+            (style.stroke, style.stroke_src) = (None, None);
+        }
+        style.is_painted().then_some(style)
+    }
+
+    /// The paint of the graphic style with key `key`, its outline scaled by
+    /// `k` (model units per point). `None` when the package defines no such
+    /// style.
+    pub(crate) fn style(&self, key: &str, k: f64) -> Option<ShapeStyle> {
+        let mut p = self.stated(key)?;
         p.over(&self.default);
         let gradient = match p.fill.as_deref() {
             Some("gradient") => p.gradient.as_ref().and_then(|g| self.gradients.get(g)).cloned(),
@@ -318,7 +395,8 @@ impl GraphicDefs {
             // A named ODF dash style is drawn as DrawingML's plain dash.
             Some(kind @ ("solid" | "dash")) => p.stroke_color.map(|color| Stroke {
                 color,
-                width: p.stroke_width_pt.unwrap_or(0.0) * k,
+                // No width is ODF's hairline: the thinnest line there is.
+                width: p.stroke_width_pt.filter(|w| *w > 0.0).map_or(HAIRLINE, |w| w * k),
                 dash: if kind == "dash" { LineDash::Dash } else { LineDash::Solid },
             }),
             _ => None,
@@ -422,14 +500,14 @@ mod tests {
             </office:styles></office:document-styles>"##;
         let mut d = GraphicDefs::default();
         d.read(xml);
-        let a = d.style("a", 1.0).unwrap();
+        let a = d.style("graphic:a", 1.0).unwrap();
         assert_eq!(a.fill, Some(Color(255, 0, 0)), "own colour, default's solid fill");
         assert_eq!(a.stroke, None, "the parent's no outline");
-        let b = d.style("b", 2.0).unwrap();
+        let b = d.style("graphic:b", 2.0).unwrap();
         let g = b.gradient.unwrap();
         assert_eq!(g.angle, 90.0);
         assert_eq!(g.stops.len(), 2);
         assert_eq!(b.stroke, Some(Stroke { color: Color(0x34, 0x65, 0xa4), width: 2.0, dash: Default::default() }), "the default's outline, scaled");
-        assert!(d.style("nope", 1.0).is_none());
+        assert!(d.style("graphic:nope", 1.0).is_none());
     }
 }

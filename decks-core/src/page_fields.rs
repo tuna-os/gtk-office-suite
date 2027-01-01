@@ -37,6 +37,11 @@ pub struct PageFields {
     pub footer: String,
     pub show_date: bool,
     pub date: SlideDate,
+    /// Whether it leaves out all its master places, the fields included
+    /// (pptx `showMasterSp="0"`, ODF
+    /// `presentation:background-objects-visible="false"`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_master_objects: bool,
 }
 
 impl PageFields {
@@ -184,6 +189,9 @@ impl SlidePosition {
 /// content; a page field shows where the slide asks for it, with the
 /// slide's own value. A header is for notes and handouts only.
 pub fn on_slide<'a>(object: &'a SlideObject, fields: &PageFields, at: SlidePosition) -> Option<Cow<'a, SlideObject>> {
+    if fields.hide_master_objects {
+        return None;
+    }
     let SlideObject::TextBox { text, body, .. } = object else { return Some(Cow::Borrowed(object)) };
     let own = match body.placeholder {
         None if !text.contains(SLIDE_NUMBER_MARK) && !text.contains(SLIDE_COUNT_MARK) => return Some(Cow::Borrowed(object)),
@@ -426,8 +434,7 @@ mod tests {
             show_footer: true,
             footer: "Q3 \u{2039}#\u{203a}".into(),
             show_date: true,
-            date: SlideDate::Fixed("May".into()),
-        };
+            date: SlideDate::Fixed("May".into()), ..Default::default() };
         assert_eq!(shown(&number, &on).as_deref(), Some("Page 3 of 12"));
         assert_eq!(shown(&footer, &on).as_deref(), Some("Q3 \u{2039}#\u{203a}"), "typed text is not a field");
         assert_eq!(shown(&date, &on).as_deref(), Some("May"));
@@ -490,7 +497,7 @@ mod tests {
     }
 
     fn all_on() -> PageFields {
-        PageFields { show_number: true, show_footer: true, footer: "Q3".into(), show_date: true, date: SlideDate::Fixed("May".into()) }
+        PageFields { show_number: true, show_footer: true, footer: "Q3".into(), show_date: true, date: SlideDate::Fixed("May".into()), ..Default::default() }
     }
 
     #[test]

@@ -69,7 +69,7 @@ fn slide_on(master_id: u64, background: &str, objects: Vec<SlideObject>) -> Slid
     Slide { hidden: false, fields: Default::default(),
         title: "S".into(),
         background: background.into(),
-        background_picture: None,
+        background_picture: None, background_gradient: None,
         objects,
         notes: String::new(),
         master_id: Some(master_id),
@@ -88,7 +88,7 @@ fn master(id: u64, name: &str, theme_id: u64) -> MasterSlide {
         default_font: String::new(),
         shapes: vec![],
         theme_id: Some(theme_id),
-        color_map: Default::default(),
+        color_map: Default::default(), background_paint: Default::default(),
         layouts: Vec::new(),
     }
 }
