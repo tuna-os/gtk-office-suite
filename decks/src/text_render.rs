@@ -486,8 +486,15 @@ fn later_slide_lines(
     (text_scale, units_scale): (f64, f64),
     reduction: f64,
 ) -> f64 {
-    let line_height = |size: f64| match st.line_spacing {
+    // The empty line a closing break opens keeps a whole line under a
+    // proportion below 100%: Impress closes up only the lines with text,
+    // so a centred title at 90% ending in `<a:br>` (the 2022-2023
+    // delegated-authorities deck's slide titles) sits 3 px higher than
+    // closing every line drew it.
+    let text_lines = layout.line_count() - i32::from(para.last().is_some_and(|r| r.text.ends_with(decks_core::engine::LINE_BREAK)));
+    let line_height = |n: usize, size: f64| match st.line_spacing {
         Some(decks_core::engine::Spacing::Units(u)) => u * units_scale,
+        Some(decks_core::engine::Spacing::Lines(f)) if n as i32 >= text_lines => SINGLE_LINE * size * (f.max(1.0) * (1.0 - reduction)).max(0.1),
         Some(decks_core::engine::Spacing::Lines(f)) => SINGLE_LINE * size * (f * (1.0 - reduction)).max(0.1),
         None => SINGLE_LINE * size * (1.0 - reduction).max(0.1),
     };
@@ -514,7 +521,7 @@ fn later_slide_lines(
 /// Pango places a line by its logical extents, which an absolute line
 /// height grows or shrinks evenly above and below the font's; each
 /// line's height is solved so its baseline lands where Impress's would.
-fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(f64) -> f64) -> f64 {
+fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(usize, f64) -> f64) -> f64 {
     const BELOW: f64 = SINGLE_LINE - 1.0;
     let to_px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
     // Each line's byte range, and the font's own ascent and descent on it,
@@ -539,7 +546,7 @@ fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(f64) -> f6
     let mut below = lines[0].3;
     let mut total = 0.0;
     for (n, &(start, end, ascent, descent)) in lines.iter().enumerate().skip(1) {
-        let own = height(sizes[n]);
+        let own = height(n, sizes[n]);
         total += own;
         let gap = BELOW * sizes[n - 1] + own - BELOW * sizes[n];
         let line_h = 2.0 * (gap - below) - ascent + descent;
@@ -832,10 +839,7 @@ fn place_inner(
         set_indent_and_tabs(&layout, st, body.text_factor, scale.x, &g, g.first_indent);
         // The paragraph's own line spacing is set below, once the line's
         // own height is known.
-        let fraction = match st.line_spacing {
-            Some(decks_core::engine::Spacing::Lines(f)) => Some(f),
-            _ => None,
-        };
+        let fraction = if let Some(decks_core::engine::Spacing::Lines(f)) = st.line_spacing { Some(f) } else { None };
         match st.align {
             ParaAlign::Left => layout.set_alignment(pango::Alignment::Left),
             ParaAlign::Center => layout.set_alignment(pango::Alignment::Center),
@@ -860,8 +864,13 @@ fn place_inner(
             // Impress count it, so a centred title ending in `<a:br/>`
             // sits half a line higher. Pango ends the paragraph at a final
             // line separator; a zero-width space after it opens that line.
+            // That line is set in the paragraph's end mark where it has
+            // one, as the two draw it, else in the break's own run.
             let (mut runs, opened) = open_breaks(para);
-            if let Some(last) = runs.last_mut() {
+            if let Some(mut style) = st.end_run.clone() {
+                (style.highlight, style.highlight_color) = (false, None);
+                runs.push(Run { text: "\u{200B}".into(), style });
+            } else if let Some(last) = runs.last_mut() {
                 last.text.push('\u{200B}');
             }
             show(&layout, &runs, &opened, text_scale);
@@ -1632,6 +1641,49 @@ mod tests {
         let line = plain[0].layout.pixel_size().1 as f64;
         assert_eq!(with[0].layout.line_count(), 2, "the break's empty line");
         assert!((plain[0].y - with[0].y - line / 2.0).abs() < 1.0, "half a line higher: {} vs {}", plain[0].y, with[0].y);
+    }
+
+    /// The empty line a closing break opens is as tall as the paragraph's
+    /// end mark where it has one, as PowerPoint and Impress draw it: a
+    /// 20 pt line breaking to a 10 pt end mark is half as tall again.
+    #[test]
+    fn a_trailing_breaks_line_is_as_tall_as_the_end_mark() {
+        let broken = format!("Twenty{}", decks_core::engine::LINE_BREAK);
+        let big = vec![Run { text: broken.clone(), style: RunStyle { font_size_hp: Some(40), ..Default::default() } }];
+        let height = |end: Option<RunStyle>| {
+            let body = TextBody {
+                paras: vec![ParaStyle { end_run: end, ..Default::default() }],
+                insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
+                ..Default::default()
+            };
+            let (_, h) = place_fitted(&ctx(), (&broken, &big), &body, (0.0, 0.0, 400.0, 400.0), 1.0.into(), &desc(), Pitch::Slide);
+            h
+        };
+        let own = height(None);
+        let small = height(Some(RunStyle { font_size_hp: Some(20), ..Default::default() }));
+        let line = |pt: f64| pt * 96.0 / 72.0 * SINGLE_LINE;
+        assert!((own - small - (line(20.0) - line(10.0))).abs() < 1.5, "the break's line: {own} at its own size, {small} at the end mark's");
+    }
+
+    /// Under a proportion below 100%, Impress closes up the lines with
+    /// text but not the empty one a closing break opens: a two-line
+    /// paragraph ending in `<a:br>` at 90% is a tenth of one line
+    /// shorter than at 100%, not of two.
+    #[test]
+    fn a_closing_breaks_line_keeps_a_whole_line_at_90_percent() {
+        let broken = format!("Twenty{}", decks_core::engine::LINE_BREAK);
+        let big = vec![Run { text: broken.clone(), style: RunStyle { font_size_hp: Some(40), ..Default::default() } }];
+        let height = |f: f64| {
+            let body = TextBody {
+                paras: vec![ParaStyle { line_spacing: Some(decks_core::engine::Spacing::Lines(f)), ..Default::default() }],
+                insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
+                ..Default::default()
+            };
+            place_fitted(&ctx(), (&broken, &big), &body, (0.0, 0.0, 400.0, 400.0), 1.0.into(), &desc(), Pitch::Slide).1
+        };
+        let line = 20.0 * 96.0 / 72.0 * SINGLE_LINE;
+        let closed = height(1.0) - height(0.9);
+        assert!((closed - 0.1 * line).abs() < 0.75, "closed up by {closed}, a tenth of one {line} line is {}", 0.1 * line);
     }
 
     fn marked(text: &str) -> Run {
