@@ -1,7 +1,6 @@
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, gio, glib, glib::clone};
-use ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use tracing::error;
 
 use super::{
@@ -11,8 +10,8 @@ use crate::{
     components::{ContextMenuBin, confirm_leave_room_dialog},
     prelude::*,
     session::{
-        IdentityVerification, ReceiptPosition, Room, RoomCategory, SidebarIconItem,
-        SidebarIconItemType, SidebarSection, TargetRoomCategory, User,
+        IdentityVerification, Room, RoomCategory, SidebarIconItem, SidebarIconItemType,
+        SidebarSection, TargetRoomCategory, User,
     },
     spawn, spawn_tokio, toast,
     utils::BoundObjectWeakRef,
@@ -466,8 +465,7 @@ mod imp {
                             room,
                             move |_, _, _| {
                                 spawn!(async move {
-                                    room.send_receipt(ReceiptType::Read, ReceiptPosition::End)
-                                        .await;
+                                    room.mark_as_read().await;
                                 });
                             }
                         ))

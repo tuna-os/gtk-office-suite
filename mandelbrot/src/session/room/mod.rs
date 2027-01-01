@@ -1682,6 +1682,10 @@ mod imp {
             }
 
             self.update_highlight();
+
+            if let Some(session) = self.session.upgrade() {
+                session.notifications().withdraw_read(&self.obj()).await;
+            }
         }
 
         /// Set how this room is highlighted.
@@ -2255,6 +2259,19 @@ impl Room {
         }
 
         Ok(())
+    }
+
+    /// Mark everything in this room as read, as asked by the user: send the
+    /// read receipt, move the fully-read marker and remove its notifications.
+    pub(crate) async fn mark_as_read(&self) {
+        if let Some(session) = self.session() {
+            session.notifications().withdraw_marked_read(self.room_id());
+        }
+
+        self.send_receipt(ApiReceiptType::Read, ReceiptPosition::End)
+            .await;
+        self.send_receipt(ApiReceiptType::FullyRead, ReceiptPosition::End)
+            .await;
     }
 
     /// Send the given receipt.

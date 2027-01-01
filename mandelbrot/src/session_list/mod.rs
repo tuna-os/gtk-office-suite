@@ -318,6 +318,15 @@ impl SessionList {
             .any(CallManager::share_screen_in_active_call)
     }
 
+    /// Leave the calls of every session, and return the tasks that end when
+    /// each was left.
+    pub(crate) fn leave_all_calls(&self) -> Vec<glib::JoinHandle<()>> {
+        self.call_managers()
+            .iter()
+            .flat_map(CallManager::leave_all_calls)
+            .collect()
+    }
+
     /// The native calls API of every session.
     pub(crate) fn call_managers(&self) -> Vec<CallManager> {
         self.imp()
