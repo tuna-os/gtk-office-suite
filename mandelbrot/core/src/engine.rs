@@ -922,6 +922,7 @@ async fn summary(room: &Room) -> RoomSummary {
         is_direct: room.is_direct().await.unwrap_or_default(),
         is_favourite: room.is_favourite() && !room.is_low_priority(),
         network: bridge::network(room).await,
+        in_call: room.has_active_room_call(),
         is_encrypted: room.encryption_state().is_encrypted(),
         // Sliding sync has no counts on some homeservers (Synapse), so take the
         // SDK's own where the server's is lower, as the GTK app does.

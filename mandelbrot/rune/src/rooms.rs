@@ -185,9 +185,17 @@ impl Tile {
             .truncate()
             .max_w_full()
             .a11y_hidden();
+        if room.in_call {
+            picture = picture.child(call_mark(b).absolute(0.0, PIN - 22.0));
+        }
         let spoken = match count {
             0 => format!("{}, pinned", room.name),
             _ => format!("{}, pinned, {count} unread", room.name),
+        };
+        let spoken = if room.in_call {
+            format!("{spoken}, in a call")
+        } else {
+            spoken
         };
         let id = room.id;
         let mut tile = rune::col()
@@ -284,6 +292,24 @@ impl Widget<Mandelbrot> for Row {
         if count > 0 {
             row = row.child(count_badge(b, count, room.mentions > 0));
         }
+        if room.in_call {
+            row = row.child(call_mark(b).label("In a call"));
+        }
         row
     }
+}
+
+/// A telephone on a dot: people are in a call there.
+fn call_mark(b: &Build<'_, Mandelbrot>) -> rune::El {
+    let s = b.style;
+    rune::row()
+        .size(22.0, 22.0)
+        .center()
+        .radius(11.0)
+        .fill(s.accent_bg)
+        .child(adw::icon::symbolic(
+            "call-start-symbolic",
+            12.0,
+            s.accent_fg,
+        ))
 }

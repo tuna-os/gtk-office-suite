@@ -94,7 +94,7 @@ async fn notice(
                 AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomEncrypted(_)) => {
                     "Sent a message".to_owned()
                 }
-                _ => "Something happened".to_owned(),
+                other => announcement(&other.event_type().to_string()).to_owned(),
             };
             let sender = room.get_member_no_sync(event.sender()).await.ok().flatten();
             let name = sender
@@ -111,4 +111,32 @@ async fn notice(
         body,
         noisy,
     })
+}
+
+/// What to say of an event that isn't a message.
+fn announcement(event_type: &str) -> &'static str {
+    match event_type {
+        // MSC4075 rings a call; `m.call.invite` is the older way.
+        "m.rtc.notification"
+        | "org.matrix.msc4075.rtc.notification"
+        | "m.call.notify"
+        | "org.matrix.msc4075.call.notify"
+        | "m.call.invite" => "Started a call",
+        _ => "Something happened",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ringing_call_says_so() {
+        assert_eq!(
+            announcement("org.matrix.msc4075.rtc.notification"),
+            "Started a call"
+        );
+        assert_eq!(announcement("m.call.invite"), "Started a call");
+        assert_eq!(announcement("m.sticker"), "Something happened");
+    }
 }

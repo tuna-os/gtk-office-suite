@@ -551,7 +551,9 @@ impl Mandelbrot {
                     let page = Page::fill(room.name.clone(), timeline).header_end(
                         MenuButton::icon("room-menu", "view-more-symbolic", "Chat Menu", menu),
                     );
+                    // Calls can be seen here, but not joined yet.
                     match &room.network {
+                        _ if room.in_call => page.subtitle("A call is going on"),
                         Some(network) => page.subtitle(format!("Bridged to {}", network.name)),
                         None => page,
                     }

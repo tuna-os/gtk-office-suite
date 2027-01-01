@@ -285,14 +285,20 @@ fn replies_reactions_receipts_and_files_between_two_people() {
         key: got.key.clone(),
         reaction: "👍".into(),
     });
-    let reply = message(&our_events, |m| {
-        m.reply
-            .as_ref()
-            .is_some_and(|q| q.text == format!("bring the {word}"))
+    // Both may come in one update, so they are looked for together.
+    let quoted = format!("bring the {word}");
+    let reacted = |m: &Message| ended(m) && m.reactions.iter().any(|r| r.key == "👍" && !r.own);
+    let (reply, mine) = until(&our_events, |e| match e {
+        Event::Timeline { messages, .. } => {
+            let reply = messages
+                .iter()
+                .find(|m| m.reply.as_ref().is_some_and(|q| q.text == quoted));
+            let mine = messages.iter().find(|m| reacted(m));
+            reply.cloned().zip(mine.cloned())
+        }
+        _ => None,
     });
     assert!(!reply.own);
-    let reacted = |m: &Message| ended(m) && m.reactions.iter().any(|r| r.key == "👍" && !r.own);
-    let mine = message(&our_events, reacted);
     assert_eq!(mine.reactions[0].count, 1);
     // Their own messages say they have read what is above, so only ours can
     // show a receipt.
@@ -421,7 +427,30 @@ fn pins_threads_and_bridge_marks() {
             .unwrap();
         let mut request = Request::new();
         request.name = Some(word.clone());
+        let me = client.user_id().unwrap().to_string();
+        let device = client.device_id().unwrap().to_string();
+        // Someone in a call, as MatrixRTC clients say it.
+        let member = Raw::new(&serde_json::json!({
+            "type": "org.matrix.msc3401.call.member",
+            "state_key": format!("_{me}_{device}_m.call"),
+            "content": {
+                "application": "m.call",
+                "call_id": "",
+                "device_id": device,
+                "expires": 3_600_000,
+                "scope": "m.room",
+                "focus_active": {"type": "livekit", "focus_selection": "oldest_membership"},
+                "foci_preferred": [{
+                    "type": "livekit",
+                    "livekit_service_url": "https://calls.example.org",
+                    "livekit_alias": "invented",
+                }],
+            },
+        }))
+        .unwrap()
+        .cast_unchecked();
         request.initial_state = vec![
+            member,
             Raw::new(&serde_json::json!({
                 "type": "m.bridge",
                 "state_key": "invented://bridge",
@@ -435,7 +464,7 @@ fn pins_threads_and_bridge_marks() {
             .cast_unchecked(),
         ];
         client.create_room(request).await.unwrap();
-        client.logout().await.unwrap();
+        // The device stays signed in: its call membership is what is tested.
     });
 
     let dir = tempfile::tempdir().unwrap();
@@ -451,7 +480,7 @@ fn pins_threads_and_bridge_marks() {
             _ => None,
         })
     };
-    let id = room(&|r| r.network.as_ref().is_some_and(|n| n.name == "Ferry Post")).id;
+    let id = room(&|r| r.in_call && r.network.as_ref().is_some_and(|n| n.name == "Ferry Post")).id;
 
     engine.send(Command::Pin {
         room_id: id.clone(),

@@ -86,7 +86,7 @@ State in the Rune app: **yes**, **partly**, or empty for not started.
 | Password login, session restore, logout | yes | 1 |
 | SSO and OAuth login, in the system browser | yes | 2 |
 | Login by showing a QR code to a signed-in device (MSC4108) | yes | 2 |
-| Login by scanning the other device's code (needs a camera) | | 6 |
+| Login by scanning the other device's code (needs camera frames) | | 6 |
 | Linking a new device from this one (it can show the code, so needs no camera) | | 5 |
 | Beeper login | | 6 |
 | Several accounts | | 5 |
@@ -124,7 +124,8 @@ State in the Rune app: **yes**, **partly**, or empty for not started.
 | Bridges: status, features, management, login wizards (cookie logins need a web view) | | 6 |
 | Network badges on bridged chats, and a setting to hide them | yes | 6 |
 | Beeper's archive (done) state | | 6 |
-| Calls and video, incoming call notifications, screen sharing | | 6 |
+| Calls: which chats have one going on, notification when one rings | yes | 6 |
+| Calls and video: joining, ringing screen, screen sharing | | 6 |
 | Desktop contacts, open-room and share-file hand-off | | 7 |
 | Translations, accessibility audit, Flatpak | | 7 |
 
@@ -149,6 +150,21 @@ State in the Rune app: **yes**, **partly**, or empty for not started.
 * **Keys**: logging out without a recovery key asks first. Requests to verify are only taken from
   the account's own devices.
 
+## What calls still need
+
+The toolkit is not what is missing. At the pinned revision Rune has, on Linux, microphone streaming
+(`AudioInputStream`), audio output (`AudioOutput`), camera capture (V4L2 through GStreamer), screen
+capture (portal) and video surfaces that take raw frames. None of these has been tried here. Joining
+a call needs:
+
+1. The media engine: `matrixrtc/` with its `livekit` feature, which builds against libwebrtc.
+2. Its `RtcClientApi` on top of matrix-sdk: delayed events, OpenID token, and Olm-encrypted
+   to-device key transport. The GTK app's version is inside its GObject session, and the crate's
+   `join_call` example sends keys unencrypted, so neither can be used as it is.
+3. Audio between Rune and LiveKit, then video, then the camera (which also needs the frame access
+   above).
+4. A throwaway LiveKit server and JWT service to test against.
+
 ## Gaps found in Rune and rune-adwaita
 
 | Gap | Effect on the port |
@@ -157,7 +173,8 @@ State in the Rune app: **yes**, **partly**, or empty for not started.
 | No map widget | Locations can only be linked to |
 | No emoji picker | Reactions and the composer need one made here |
 | No HTML-to-rich-text conversion | Formatted messages need their own converter |
-| No camera capture | QR codes can be shown but not scanned |
+| Camera frames are only readable by apps when capture falls back to CPU (`Frame::bytes()`), not on the DMABuf path | Scanning a QR code needs that added upstream |
+| `rune::media::Voice` (duplex audio with echo cancellation) is not supported on Linux | Calls must take echo cancellation from WebRTC |
 | No CSS | Styling is done in code; the GTK app's stylesheet is not reused |
 | `ListView` rows have GtkListView's padding, with no way to change it | Grouped messages sit further apart than in the GTK app |
 | `ListView` rows can't open popovers | A message's actions are a context menu |

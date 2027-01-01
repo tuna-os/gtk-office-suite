@@ -16,6 +16,8 @@ pub struct RoomSummary {
     pub is_favourite: bool,
     /// The network a bridged room is on.
     pub network: Option<Network>,
+    /// Whether people are in a call there.
+    pub in_call: bool,
     /// Whether it is encrypted.
     pub is_encrypted: bool,
     /// Messages that notify, as the server counts them.
