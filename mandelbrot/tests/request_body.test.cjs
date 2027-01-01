@@ -195,7 +195,7 @@ test("only requested fields are posted from JSON and URL-encoded bodies", () => 
     );
 });
 
-test("invalid URL regexes match nothing", () => {
+test("JavaScript-invalid URL regexes are rejected before matching", () => {
     const { messages, window } = page([{ url: "[", name: "token" }]);
 
     window.fetch("https://signin.example/api/login", {
@@ -204,7 +204,25 @@ test("invalid URL regexes match nothing", () => {
         body: JSON.stringify({ token: "secret" }),
     });
 
-    assert.equal(messages.length, 0);
+    assert.deepEqual(messages.map((message) => JSON.parse(message)), [
+        { type: "unsupported_url_regex" },
+    ]);
+});
+
+test("Rust-valid but JavaScript-invalid URL regexes are surfaced", () => {
+    const { messages, window } = page([
+        { url: "(?i)^https://signin\\.example/api/", name: "token" },
+    ]);
+
+    window.fetch("https://signin.example/api/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: "secret" }),
+    });
+
+    assert.deepEqual(messages.map((message) => JSON.parse(message)), [
+        { type: "unsupported_url_regex" },
+    ]);
 });
 
 test("a source without a URL regex matches any absolute request URL", () => {
@@ -217,6 +235,7 @@ test("a source without a URL regex matches any absolute request URL", () => {
     });
 
     assert.deepEqual(JSON.parse(messages[0]), {
+        type: "body",
         url: "https://signin.example/api/login",
         contentType: "application/json",
         body: '{"token":"secret"}',

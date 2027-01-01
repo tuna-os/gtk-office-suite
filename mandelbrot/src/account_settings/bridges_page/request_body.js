@@ -16,6 +16,7 @@
     const FORM = "application/x-www-form-urlencoded";
 
     const requestedSources = [];
+    let hasUnsupportedUrlRegex = false;
     if (Array.isArray(sources)) {
         for (const source of sources) {
             if (!source || typeof source.name !== "string") {
@@ -30,10 +31,14 @@
                         name: source.name,
                     });
                 } catch {
-                    // An invalid bridge regex matches nothing.
+                    hasUnsupportedUrlRegex = true;
                 }
             }
         }
+    }
+    if (hasUnsupportedUrlRegex) {
+        post(stringify({ type: "unsupported_url_regex" }));
+        return;
     }
 
     const namesForUrl = (url) => {
@@ -133,7 +138,7 @@
             return;
         }
         // Only bridge-requested field names cross into the app.
-        post(stringify({ url, contentType: JSON_TYPE, body }));
+        post(stringify({ type: "body", url, contentType: JSON_TYPE, body }));
     };
 
     const report = (url, contentType, body, names = namesForUrl(url)) => {

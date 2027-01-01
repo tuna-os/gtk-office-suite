@@ -55,11 +55,14 @@ const MAX_REQUEST_BODY_MESSAGE_LENGTH: usize = 512 * 1024;
 /// What `REQUEST_BODY_JS` posts. The page can post to the handler too, so none
 /// of it is trusted.
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RequestBodyMessage {
-    url: String,
-    content_type: String,
-    body: String,
+#[serde(tag = "type", rename_all = "snake_case")]
+enum RequestBodyMessage {
+    Body {
+        url: String,
+        content_type: String,
+        body: String,
+    },
+    UnsupportedUrlRegex,
 }
 
 /// One cookie login.
@@ -296,12 +299,23 @@ impl CookieLogin {
         let Ok(message) = serde_json::from_str::<RequestBodyMessage>(message.as_str()) else {
             return;
         };
-        self.collector.borrow_mut().accept_request_body(
-            &message.url,
-            &message.content_type,
-            message.body.as_bytes(),
-        );
-        self.finish_if_complete();
+        match message {
+            RequestBodyMessage::Body {
+                url,
+                content_type,
+                body,
+            } => {
+                self.collector.borrow_mut().accept_request_body(
+                    &url,
+                    &content_type,
+                    body.as_bytes(),
+                );
+                self.finish_if_complete();
+            }
+            RequestBodyMessage::UnsupportedUrlRegex => self.fail(&gettext(
+                "The bridge sent a URL pattern the sign-in page cannot use",
+            )),
+        }
     }
 
     /// The one-second timer.
@@ -863,12 +877,18 @@ mod tests {
     #[test]
     fn request_body_script_safely_serializes_requested_sources() {
         let regex = r#"^https://signin\.example/"\\</script>$"#;
+        let js_invalid_regex = r"(?i)^https://signin\.example/api/";
+        assert!(Regex::new(js_invalid_regex).is_ok());
         let params: Cookies = serde_json::from_value(json!({
             "url": "https://signin.example/",
             "fields": [
                 {"id": "token", "sources": [{
                     "type": "request_body", "name": "token",
                     "request_url_regex": regex,
+                }]},
+                {"id": "case_insensitive", "sources": [{
+                    "type": "request_body", "name": "case_insensitive",
+                    "request_url_regex": js_invalid_regex,
                 }]},
                 {"id": "invalid", "sources": [{
                     "type": "request_body", "name": "ignored",
@@ -888,7 +908,10 @@ mod tests {
             .expect("the JSON is passed as one function argument");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(argument).expect("valid JSON argument"),
-            json!([{"url": regex, "name": "token"}]),
+            json!([
+                {"url": regex, "name": "token"},
+                {"url": js_invalid_regex, "name": "case_insensitive"},
+            ]),
         );
     }
 }
