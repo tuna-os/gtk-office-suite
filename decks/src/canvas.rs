@@ -117,7 +117,7 @@ pub fn load_image(path: &str) -> Option<cairo::ImageSurface> {
             }
         }
     }
-    if let Some(surf) = load_svg(path) {
+    if let Some(surf) = load_svg(path).or_else(|| load_emf(path)) {
         IMAGE_CACHE.with(|c| { c.borrow_mut().insert(path.to_string(), surf.clone()); });
         return Some(surf);
     }
@@ -181,6 +181,20 @@ fn load_svg(path: &str) -> Option<cairo::ImageSurface> {
     }
     surface.flush();
     Some(surface)
+}
+
+/// An Enhanced Metafile picture (a diagram or logo Office kept as EMF),
+/// drawn by `suite_common::emf` at a size that stays sharp when it fills a
+/// slide. `None` for anything that is not EMF.
+fn load_emf(path: &str) -> Option<cairo::ImageSurface> {
+    use std::io::Read;
+    let mut head = [0u8; 44];
+    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    if !suite_common::emf::is_emf(&head) { return None; }
+    // A metafile is records, not pixels: 64 MiB is far past any Office
+    // writes, and bounds what one file can make us read.
+    if std::fs::metadata(path).ok()?.len() > 64 << 20 { return None; }
+    suite_common::emf::render(&std::fs::read(path).ok()?)
 }
 
 // ── Snap-to-grid ──────────────────────────────────────────────────────

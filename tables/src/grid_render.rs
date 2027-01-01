@@ -1906,6 +1906,11 @@ fn picture_size(data: &[u8]) -> Option<(u32, u32)> {
 fn decode_picture(data: &[u8]) -> Option<gtk4::cairo::ImageSurface> {
     use gtk4::gdk::prelude::GdkCairoContextExt;
     use gtk4::gdk_pixbuf::prelude::PixbufLoaderExt;
+    // An Enhanced Metafile, which gdk-pixbuf cannot read, is drawn by the
+    // suite's own player at a size of its choosing.
+    if suite_common::emf::is_emf(data) {
+        return suite_common::emf::render(data);
+    }
     // Refuse an oversized picture from its header, before any decoder
     // allocates for it (gdk-pixbuf allocates the full size even when asked
     // to scale), and one whose size can't be read.

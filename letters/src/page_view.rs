@@ -787,8 +787,12 @@ impl PageView {
 }
 
 /// Decode an image for the page view through GdkTexture, which reads every
-/// format GTK can (the core's own loader reads PNG only).
+/// format GTK can (the core's own loader reads PNG only), and an Enhanced
+/// Metafile through `suite_common::emf`, which GTK cannot.
 pub fn load_image(path: &str) -> Option<cairo::ImageSurface> {
+    if let Some(surface) = load_emf(path) {
+        return Some(surface);
+    }
     let texture = gtk::gdk::Texture::from_filename(path).ok()?;
     let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, texture.width(), texture.height()).ok()?;
     let stride = surface.stride() as usize;
@@ -800,6 +804,18 @@ pub fn load_image(path: &str) -> Option<cairo::ImageSurface> {
     }
     surface.mark_dirty();
     Some(surface)
+}
+
+/// An EMF picture (a diagram Word kept as a metafile), drawn sharp at
+/// `suite_common::emf::MAX_SIDE` across. `None` for anything else.
+fn load_emf(path: &str) -> Option<cairo::ImageSurface> {
+    use std::io::Read;
+    let mut head = [0u8; 44];
+    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    if !suite_common::emf::is_emf(&head) || std::fs::metadata(path).ok()?.len() > 64 << 20 {
+        return None;
+    }
+    suite_common::emf::render(&std::fs::read(path).ok()?)
 }
 
 #[cfg(test)]
