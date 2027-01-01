@@ -164,7 +164,8 @@ impl CallMembership {
     /// The absolute expiry timestamp of the membership, in milliseconds
     /// since the Unix epoch.
     pub fn get_absolute_expiry(&self) -> u64 {
-        self.created_ts() + self.data.expires.unwrap_or(DEFAULT_EXPIRE_DURATION_MS)
+        self.created_ts()
+            .saturating_add(self.data.expires.unwrap_or(DEFAULT_EXPIRE_DURATION_MS))
     }
 
     /// The number of milliseconds until the membership expires, negative if
