@@ -37,6 +37,7 @@ pub mod menus;
 pub mod recent_files;
 pub mod new_document;
 pub mod notification_portal;
+pub mod open_documents;
 pub mod print_file;
 mod toolbar;
 pub use toolbar::{toolbar_separator, SuiteToolbar, ToolbarItem};
@@ -246,7 +247,10 @@ fn register_app_actions(app: &adw::Application, app_id: &str) {
             clear_recent_files(&settings);
         }
     });
-    add_app_action(app, "quit", adw::Application::quit);
+    add_app_action(app, "quit", |app| {
+        open_documents::quit_by_person();
+        app.quit();
+    });
 }
 
 /// The light/dark toggle, and the style it chose restored at startup.

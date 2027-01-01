@@ -1,0 +1,1 @@
+- Decks: a recovered presentation shows all its slides in the slide list and the editor.

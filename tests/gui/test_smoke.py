@@ -10,6 +10,8 @@ and no screenshot judging, so they are fast and cannot flake on model
 output.
 """
 
+import glob
+import json
 import os
 import time
 
@@ -3220,8 +3222,8 @@ class LettersLegacySnapshotUpgradeSmoke(LegacySnapshotUpgradeMixin, BaseGUITestC
         )
 
 
-def minimal_pptx_bytes(text):
-    """The smallest pptx package Decks will open, holding one text box.
+def minimal_pptx_bytes(*texts):
+    """The smallest pptx package Decks will open, holding one text box a slide.
 
     Mirrors the parts `decks_core::engine::write_pptx_bytes` emits, because
     the point is a deck that exists *before* the app starts: the
@@ -3233,7 +3235,8 @@ def minimal_pptx_bytes(text):
     import io
     import zipfile
 
-    slide = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    def slide(text):
+        return f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
  <p:cSld><p:spTree>
   <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
@@ -3247,29 +3250,39 @@ def minimal_pptx_bytes(text):
  </p:spTree></p:cSld>
 </p:sld>"""
 
+    numbers = range(1, len(texts) + 1)
+    overrides = "\n".join(
+        f' <Override PartName="/ppt/slides/slide{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>'
+        for n in numbers
+    )
+    ids = "".join(f'<p:sldId id="{255 + n}" r:id="rId{n}"/>' for n in numbers)
+    relationships = "\n".join(
+        f' <Relationship Id="rId{n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide{n}.xml"/>'
+        for n in numbers
+    )
     parts = {
-        "[Content_Types].xml": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        "[Content_Types].xml": f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
  <Default Extension="xml" ContentType="application/xml"/>
  <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
- <Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+{overrides}
 </Types>""",
         "_rels/.rels": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
 </Relationships>""",
-        "ppt/presentation.xml": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        "ppt/presentation.xml": f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
- <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+ <p:sldIdLst>{ids}</p:sldIdLst>
  <p:sldSz cx="9144000" cy="5143500"/>
  <p:notesSz cx="6858000" cy="9144000"/>
 </p:presentation>""",
-        "ppt/_rels/presentation.xml.rels": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        "ppt/_rels/presentation.xml.rels": f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
- <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+{relationships}
 </Relationships>""",
-        "ppt/slides/slide1.xml": slide,
+        **{f"ppt/slides/slide{n}.xml": slide(text) for n, text in zip(numbers, texts)},
     }
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as deck:
@@ -12428,3 +12441,280 @@ class LettersWelcomeSmoke(BaseGUITestCase):
         self.assertNotIn("\u2022 Letters", body.name, "it never offers the app that is already open")
         self.wait_for_node(name="OK", roleName="push button").do_action(0)
         self.assertIsNone(self.process.poll(), "letters crashed on the welcome")
+
+FAKE_SESSION_MANAGER = """
+import signal, sys
+from gi.repository import Gio, GLib
+XML = '''<node><interface name="org.gnome.SessionManager">
+<method name="RegisterClient"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
+<method name="UnregisterClient"><arg type="o" direction="in"/></method>
+</interface><interface name="org.gnome.SessionManager.ClientPrivate">
+<method name="EndSessionResponse"><arg type="b" direction="in"/><arg type="s" direction="in"/></method>
+<signal name="QueryEndSession"><arg type="u"/></signal>
+</interface></node>'''
+info = Gio.DBusNodeInfo.new_for_xml(XML)
+CLIENT = "/org/gnome/SessionManager/Client1"
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+def note(name):
+    open(sys.argv[1] + "/" + name, "w").close()
+def call(_bus, _sender, _path, _interface, method, _args, invocation):
+    if method == "RegisterClient":
+        invocation.return_value(GLib.Variant("(o)", (CLIENT,)))
+        note("registered")
+        return
+    invocation.return_value(None)
+    if method == "EndSessionResponse":
+        note("answered")
+bus.register_object("/org/gnome/SessionManager", info.interfaces[0], call, None, None)
+bus.register_object(CLIENT, info.interfaces[1], call, None, None)
+def query():
+    bus.emit_signal(None, CLIENT, "org.gnome.SessionManager.ClientPrivate", "QueryEndSession", GLib.Variant("(u)", (0,)))
+    return True
+GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, query)
+Gio.bus_own_name_on_connection(bus, "org.gnome.SessionManager", Gio.BusNameOwnerFlags.REPLACE, lambda *_: note("ready"), None)
+GLib.MainLoop().run()
+"""
+
+
+class SessionRestoreMixin:
+    """A logout or a crash brings the open document back at its place, with
+    what was not saved yet, and never writes the person's own file
+    (tuna-os/tuna-desktop#4016). At a logout the desktop asks the app
+    whether the session may end, then takes its display away, which kills
+    it: `_log_out` does the same with a stand-in session manager."""
+
+    extension = ""
+
+    def setUp(self):
+        self._state_dir = self.isolate_autosave_state(prefix=f"{self.app_name}-session-")
+        self.isolate_snapshot()
+        self.aid = f"org.tunaos.{self.app_name}"
+        self._doc = os.path.join(self.temp_dir(prefix=f"{self.app_name}-document-"), f"work.{self.extension}")
+        with open(self._doc, "wb") as f:
+            f.write(self.document())
+        self._start_session_manager()
+        self.launch_args = [self._doc]
+        super().setUp()
+
+    def _start_session_manager(self):
+        import subprocess
+        import sys
+
+        self._manager_dir = self.temp_dir(prefix="session-manager-")
+        self._manager = subprocess.Popen([sys.executable, "-c", FAKE_SESSION_MANAGER, self._manager_dir])
+        self.addCleanup(self._manager.wait)
+        self.addCleanup(self._manager.kill)
+        self._manager_said("ready")
+
+    def _manager_said(self, name):
+        path = os.path.join(self._manager_dir, name)
+        self.wait_until(lambda: os.path.exists(path), bool, description=f"the session manager to be {name}")
+
+    def _recorded(self):
+        """What the app has recorded as open, over all its launches."""
+        found = []
+        for name in glob.glob(os.path.join(self._state_dir, self.app_name, "*.session")):
+            with open(name, encoding="utf-8") as f:
+                found += json.load(f)
+        return found
+
+    def _snapshots(self):
+        return glob.glob(os.path.join(self._state_dir, self.app_name, "*.snapshot"))
+
+    def _log_out(self):
+        import signal
+
+        self._manager_said("registered")
+        self._manager.send_signal(signal.SIGUSR1)
+        self._manager_said("answered")
+
+    def _assert_file_untouched(self):
+        with open(self._doc, "rb") as f:
+            self.assertEqual(f.read(), self.document(), "the person's own file was written")
+
+    def _title(self):
+        return self.app.child(roleName="frame").name
+
+    def test_a_crash_brings_the_open_document_back_at_its_place(self):
+        self.go_to_place()
+        self.wait_until(
+            lambda: [d["place"] for d in self._recorded()], lambda p: p == [self.place],
+            description="the open document and its place to be recorded", timeout=15,
+        )
+        self.relaunch_app(crash=True, launch_args=[])
+        self.eventually(self.assert_at_place)
+        self.assertIn("work", self._title())
+        self.assertNotIn("Recovered", self._title(), "nothing was unsaved")
+        self._assert_file_untouched()
+
+        # Quitting is not a crash: the next launch starts afresh.
+        self.gapplication_action(self.aid, "quit")
+        self.process.wait(timeout=10)
+        self.assertEqual(self._recorded(), [])
+        self.relaunch_app(launch_args=[])
+        self.assertNotIn("work", self._title())
+
+    def test_two_open_documents_both_come_back_with_the_same_one_in_front(self):
+        other = os.path.join(os.path.dirname(self._doc), f"other.{self.extension}")
+        with open(other, "wb") as f:
+            f.write(self.document())
+        self.relaunch_app(launch_args=[other, self._doc])
+        both = {(other, False), (self._doc, True)}
+
+        def open_now():
+            return {(d["path"], d["active"]) for d in self._recorded()}
+
+        self.wait_until(open_now, lambda found: found == both, timeout=15, description="both documents to be recorded")
+        self.relaunch_app(crash=True, launch_args=[])
+        self.assertEqual(open_now(), set(), "reopened once, not at every launch if they crash the app")
+        # Recorded again once they have been up for a while.
+        self.wait_until(open_now, lambda found: found == both, timeout=30, description="both documents to be open again")
+
+    def test_a_logout_keeps_the_edits_no_autosave_has_seen(self):
+        self.go_to_place()
+        self.edit()
+        self.assertEqual(self._snapshots(), [], "precondition: only the logout can save these edits")
+        self._log_out()
+        self.relaunch_app(crash=True, launch_args=[])
+        self.eventually(self.assert_edited)
+        self.assertIn("Recovered", self._title())
+        self._assert_file_untouched()
+
+
+def paper_on_screen():
+    """How much of the middle of the screen is white paper, 0 to 1."""
+    import mss
+
+    with mss.mss() as screen:
+        full = screen.monitors[0]
+        width, height = full["width"] // 5, full["height"] // 2
+        shot = screen.grab({"left": full["width"] // 2 - width // 2, "top": full["height"] // 3,
+                            "width": width, "height": height})
+    return sum(pixel == (255, 255, 255) for row in shot.pixels for pixel in row) / (width * height)
+
+
+class LettersScrollWithoutFocusSmoke(BaseGUITestCase):
+    """The page view draws only the pages on screen and has to follow the
+    scroll. With the keyboard in the Find bar no caret blinks in the page,
+    and the pages used to scroll to blank."""
+
+    app_name = "letters"
+
+    def setUp(self):
+        self.isolate_snapshot()
+        doc = os.path.join(self.temp_dir(prefix="letters-scroll-"), "long.md")
+        with open(doc, "w", encoding="utf-8") as f:
+            f.write("\n\n".join(f"Paragraph number {n}." for n in range(1, 121)))
+        self.launch_args = [doc]
+        super().setUp()
+
+    def test_pages_are_drawn_where_the_wheel_scrolls_to(self):
+        import subprocess
+
+        aid = "org.tunaos.letters"
+        self.wait_until(paper_on_screen, lambda share: share > 0.5, description="the first page to be drawn")
+        self.gapplication_action(aid, "find")
+        self.wait_for_condition(
+            lambda: self.app.findChild(lambda n: n.focused and n.roleName in ("entry", "text"),
+                                       retry=False, requireResult=False),
+            description="the Find bar to have the keyboard")
+        subprocess.run(["xdotool", "mousemove", "640", "480", "click", "--repeat", "40", "5"], check=True)
+        self.wait_until(lambda: self.trigger_snapshot(aid)["view"]["scroll_y"], lambda y: y > 1200,
+                        description="the wheel to scroll past the first page")
+        self.wait_until(paper_on_screen, lambda share: share > 0.5, description="the page scrolled to to be drawn")
+
+
+class LettersSessionRestoreSmoke(SessionRestoreMixin, BaseGUITestCase):
+    app_name = "letters"
+    extension = "md"
+    text = "\n\n".join(f"Paragraph number {n}." for n in range(1, 121))
+    place = {"Caret": len(text.replace("\n\n", "\n"))}
+
+    def document(self):
+        return (self.text + "\n").encode()
+
+    def go_to_place(self):
+        from dogtail import rawinput
+
+        rawinput.keyCombo("<Control>End")
+
+    def assert_at_place(self):
+        self.assertGreater(self.trigger_snapshot(self.aid)["view"]["scroll_y"], 500, "scrolled to the caret")
+        self.assertGreater(paper_on_screen(), 0.3, "the page at the caret is drawn")
+
+    def edit(self):
+        from dogtail import rawinput
+
+        rawinput.typeText(" The end")
+        time.sleep(1.0)  # pacing: no state to wait on before the next input
+
+    def assert_edited(self):
+        paragraphs = ["".join(r["text"] for r in p["runs"]) for p in self.trigger_snapshot(self.aid)["paragraphs"]]
+        self.assertEqual(paragraphs[-1], "Paragraph number 120. The end")
+        self.assert_at_place()
+
+
+class TablesSessionRestoreSmoke(SessionRestoreMixin, BaseGUITestCase):
+    app_name = "tables"
+    extension = "xlsx"
+    place = {"Cell": {"sheet": 0, "row": 3, "col": 2}}
+
+    def document(self):
+        if not hasattr(self, "_bytes"):
+            self._bytes = minimal_xlsx_bytes("7")
+        return self._bytes
+
+    def go_to_place(self):
+        from dogtail import rawinput
+
+        for key in ("Down", "Down", "Down", "Right", "Right"):
+            rawinput.keyCombo(key)
+
+    def assert_at_place(self):
+        self.assertEqual(self.trigger_snapshot(self.aid)["sheet"]["selection"][:2], [3, 2])
+
+    def edit(self):
+        from dogtail import rawinput
+
+        rawinput.typeText("=6*7")
+        rawinput.keyCombo("Return")
+        time.sleep(1.0)  # pacing: no state to wait on before the next input
+
+    def assert_edited(self):
+        sheet = self.trigger_snapshot(self.aid)["sheet"]
+        cells = {(c["row"], c["col"]): c["value"] for c in sheet["cells"]}
+        self.assertEqual((cells[0, 0], cells[3, 2]), ("7", "42"))
+        self.assertEqual(sheet["selection"][:2], [3, 2])
+
+
+class DecksSessionRestoreSmoke(SessionRestoreMixin, BaseGUITestCase):
+    app_name = "decks"
+    extension = "pptx"
+    place = {"Slide": 2}
+
+    def document(self):
+        if not hasattr(self, "_bytes"):
+            self._bytes = minimal_pptx_bytes("First", "Second", "Third", "Fourth")
+        return self._bytes
+
+    def go_to_place(self):
+        for shown in (1, 2):
+            self.wait_for_node(name="Next Slide", roleName="push button").do_action(0)
+            self.wait_until(lambda: self._selected()[1], lambda i: i == shown, description=f"slide {shown + 1}")
+
+    def _selected(self):
+        snap = self.trigger_snapshot(self.aid)
+        return snap, [s["id"] for s in snap["slides"]].index(snap["slide_id"])
+
+    def assert_at_place(self):
+        self.assertEqual(self._selected()[1], 2)
+
+    def edit(self):
+        self.gapplication_action(self.aid, "add-shape")
+        time.sleep(1.0)  # pacing: no state to wait on before the next input
+
+    def assert_edited(self):
+        snap, selected = self._selected()
+        self.assertEqual([len(s["objects"]) for s in snap["slides"]], [1, 1, 2, 1])
+        self.assertEqual(selected, 2)
+
