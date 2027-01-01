@@ -172,7 +172,7 @@ spec:
                 - {name: RUST_TEST_THREADS, value: "6"}
                 # Pinned by mandelbrot.yml's `checks` job: bump them together
                 # (see mandelbrot/AGENTS.md).
-                - {name: CHECKS_TOOLCHAIN, value: nightly-2026-11-12}
+                - {name: CHECKS_TOOLCHAIN, value: nightly-2026-12-07}
                 - {name: RUSTFMT_TOOLCHAIN, value: nightly-2026-08-28}
               script: |
                 #!/usr/bin/env bash
