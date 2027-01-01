@@ -37,6 +37,7 @@ pub mod ghost;
 pub mod image_pack;
 pub mod message;
 pub mod provisioning;
+mod request_body;
 pub mod room;
 pub mod state;
 pub mod text;

@@ -94,22 +94,32 @@ button(False)
 PY
 }
 # `find_icon <screen.ppm>` prints the centre of the one item in the Files
-# window tiled on the left: the non-white pixels in its white content area.
+# window. Files opens at its default size (890x550) in the middle of the
+# screen, over the app: GNOME tiles no window on a monitor taller than it is
+# wide, which this one is. The item is the darker pixels in the white content
+# area, right of the sidebar. No such window there is a failure: the drag
+# once started on the app's own page and the app was blamed for it.
 find_icon() { python3 - "$1" <<'PY'
 import sys
 from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGB")
 px = im.load()
-# Where the content area starts: the first long white run across the
-# middle of the left half (the sidebar before it is grey).
-y = 700
-x0 = next(x for x in range(0, 700) if all(min(px[x + d, y]) >= 250 for d in range(80)))
-pts = [(x, y) for y in range(150, 1300, 2) for x in range(x0 + 4, 790, 2) if min(px[x, y]) < 200]
-if not pts:
+W, H = im.size
+PANEL = 32  # GNOME's top bar, outside the area windows are centred in
+left, top = (W - 890) // 2, PANEL + (H - PANEL - 550) // 2
+content = [(x, y) for y in range(top + 60, top + 540, 2) for x in range(left + 200, left + 880, 2)]
+white = sum(min(px[p]) >= 250 for p in content)
+sidebar = [px[left + 170, y] for y in range(top + 400, top + 540, 10)]
+if white < 0.8 * len(content) or any(min(p) >= 250 or max(p) - min(p) > 12 for p in sidebar):
+    sys.exit("the Files window is not in the middle of the screen")
+dark = [(x, y) for x, y in content if min(px[x, y]) < 200]
+if not dark:
     sys.exit("no item found in the Files window")
-top = min(y for _, y in pts)
-icon = [(x, y) for x, y in pts if y < top + 90]
-print(sum(x for x, _ in icon) // len(icon), sum(y for _, y in icon) // len(icon))
+# A page's thumbnail is nearly all white, so the icon is placed from the
+# two-line name below it, the darkest and lowest thing in the folder.
+last = max(y for _, y in dark)
+name = [x for x, y in dark if y > last - 30]
+print((min(name) + max(name)) // 2, last - 85)
 PY
 }
 # `qmp_type <text>` types a path on the guest's keyboard (letters, digits
@@ -264,18 +274,16 @@ print(next((f["file"] for f in json.load(open(sys.argv[1])) if f["app"] == sys.a
     "${SSH[@]}" "bash ~/lab/installed.sh --portal $app $ext" >>"$OUT/installed.json" \
         || echo "installed: $app file chooser check did not finish" >&2
     # Drag and drop from Files, as a user would: Files on a folder holding
-    # one document, tiled to the left half (it covers the app's left
-    # side), and the document dragged onto the app's right side.
+    # one document, in the middle of the screen over the app, and the
+    # document dragged down onto the app's page, grid or slide below it.
     "${SSH[@]}" "rm -rf \$HOME/Drop; mkdir -p \$HOME/Drop; cp \$HOME/lab/fixtures/$file \$HOME/Drop/portal-drop-$app.$ext
         bash ~/lab/installed.sh --files \$HOME/Drop" || true
-    sleep 5
-    qmp_key meta_l+left >/dev/null
-    sleep 2
+    sleep 7
     qmp "$PWD/screen.ppm" >/dev/null
     python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])' screen.ppm "$OUT/installed-$app-drag.png"
     if icon="$(find_icon screen.ppm)"; then
         read -r ix iy <<<"$icon"
-        qmp_drag "$ix" "$iy" 1100 800
+        qmp_drag "$ix" "$iy" 1100 1440
         sleep 4
         qmp "$PWD/screen.ppm" >/dev/null
         python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])' screen.ppm "$OUT/installed-$app-dropped.png"

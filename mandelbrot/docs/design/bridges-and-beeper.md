@@ -198,7 +198,7 @@ IDs are referenced by the epic's child issues.
   Values come from cookies, local storage, `extract_js`, request headers and
   redirect URLs. A `Cookie` request header is built from the session's own
   cookies for that URL when the request doesn't show it. `request_body` is
-  not implemented yet: a required field with no other source is logged.
+  not supported (see below): a required field with no other source is logged.
   The session data is destroyed afterwards. Adds `webkit6` to the build and
   manifests (it's in the GNOME runtime).
   * Every value must match its field's `pattern`, whatever its source. An
@@ -213,6 +213,19 @@ IDs are referenced by the epic's child issues.
     waits for `extract_js`.
   * A `hidden` step shows a spinner in the login dialog instead of the window,
     and fails after 60 seconds. Closing the dialog cancels it.
+  * **`request_body` (#3486).** `WebKitURIRequest` has no accessor for a
+    request's body, so the app cannot read it as it reads headers.
+    * Shipped today: the source is left unsupported. A bridge that offers
+      another source for the same field still works.
+    * Planned: a user script that wraps `fetch` and `XMLHttpRequest` and sends
+      matching bodies to the app over a script-message handler. It needs a
+      security review before it lands, which must cover: report only the
+      fields and URLs the bridge asked for; cap the body size; never log
+      values; run only in the sign-in view.
+    * Not available: a body accessor in upstream WebKitGTK.
+    * Already there: `CookieCollector::accept_request_body` in
+      `mandelbrot-bridges` reads JSON, URL-encoded and multipart bodies of up
+      to 64 KiB, filtered by `request_url_regex`. The app does not call it yet.
 * **R12 start chats through bridges.** New-chat dialog gets a network picker;
   for a bridge it offers contacts, search, and resolve identifier (phone,
   username) → `create_dm`, and "new group" → `create_group`. Opens the

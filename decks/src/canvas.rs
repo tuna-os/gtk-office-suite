@@ -193,15 +193,39 @@ pub fn snap_to_grid(value: f64, grid: f64) -> f64 {
 
 // ── Slide geometry: fit-to-viewport ──────────────────────────────────
 
-/// Slide placement inside the canvas: scale 960x540 to fit the viewport
-/// (whichever axis binds), leave an 8% margin, center. Returns
+thread_local! {
+    /// The deck's page, height over width: 9:16 unless the file says
+    /// otherwise (`Deck::page_size`). The model is 960 by 540 units
+    /// whatever the page, and a page of another shape takes each axis's
+    /// own factor, as an export draws it (`Chrome::Export`).
+    static PAGE_ASPECT: std::cell::Cell<f64> = const { std::cell::Cell::new(540.0 / 960.0) };
+}
+
+/// Show slides on a page `page` EMU (width, height) in size, or 16:9 for
+/// `None`: the editor calls this as it draws, so hit-testing and the show
+/// that follow a draw use the deck's own page.
+pub fn set_page_size(page: Option<(f64, f64)>) {
+    let aspect = page.filter(|&(w, h)| w > 0.0 && h > 0.0).map_or(540.0 / 960.0, |(w, h)| h / w);
+    PAGE_ASPECT.with(|a| a.set(aspect));
+}
+
+/// The slide, the deck's page in shape, fitted into `w` by `h` and
+/// centred: (origin_x, origin_y, slide_w, slide_h) at `k` of the fit.
+fn fit_page(w: f64, h: f64, k: f64, min: f64) -> (f64, f64, f64, f64) {
+    let aspect = PAGE_ASPECT.with(std::cell::Cell::get);
+    let scale = (w / 960.0).min(h / (960.0 * aspect)).max(min) * k;
+    let (slide_w, slide_h) = (960.0 * scale, 960.0 * aspect * scale);
+    ((w - slide_w) / 2.0, (h - slide_h) / 2.0, slide_w, slide_h)
+}
+
+/// Slide placement inside the canvas: scale the deck's page to fit the
+/// viewport (whichever axis binds), leave an 8% margin, center. Returns
 /// (origin_x, origin_y, slide_w, slide_h). Used identically by drawing,
 /// hit-testing, and coordinate conversion so they can never disagree.
+/// A 4:3 deck's slide is 4:3 here, as Impress shows it: at 16:9 its foot
+/// was cut off (#3644).
 pub fn slide_geometry(canvas_w: f64, canvas_h: f64) -> (f64, f64, f64, f64) {
-    let scale = (canvas_w / 960.0).min(canvas_h / 540.0).max(0.05) * 0.92;
-    let slide_w = 960.0 * scale;
-    let slide_h = 540.0 * scale;
-    ((canvas_w - slide_w) / 2.0, (canvas_h - slide_h) / 2.0, slide_w, slide_h)
+    fit_page(canvas_w, canvas_h, 0.92, 0.05)
 }
 
 // ── Coordinate conversion ────────────────────────────────────────────
@@ -805,11 +829,7 @@ pub fn slide_frame(width: f64, height: f64, chrome: Chrome) -> (f64, f64, f64, f
         // own factor and sizes the horizontal one, as the importers map a
         // page of another size onto the model (`SlideScale`).
         Chrome::Export => (0.0, 0.0, width, height),
-        Chrome::Show | Chrome::Preview => {
-            let k = (width / 960.0).min(height / 540.0).max(0.01);
-            let (w, h) = (960.0 * k, 540.0 * k);
-            ((width - w) / 2.0, (height - h) / 2.0, w, h)
-        }
+        Chrome::Show | Chrome::Preview => fit_page(width, height, 1.0, 0.01),
     }
 }
 
@@ -2106,6 +2126,32 @@ pub fn render_slides_pdf(
     match surface.status() {
         Ok(()) => Ok(()),
         Err(e) => Err(format!("cannot write {}: {e}", path.display())),
+    }
+}
+
+#[cfg(test)]
+mod page_aspect_tests {
+    use super::*;
+
+    /// The editor shows a slide in the deck's own proportions: a 4:3 deck
+    /// (`decks/table-height-sweep-tall-slide`, 12192000 by 9144000 EMU) is
+    /// 4:3 on the canvas and in a show, and a deck with no size is 16:9.
+    /// Model points still map to the same place on the page, each axis by
+    /// its own factor, so a point at the model's foot is at the slide's.
+    #[test]
+    fn the_slide_takes_the_decks_own_proportions() {
+        set_page_size(Some((12_192_000.0, 9_144_000.0)));
+        let (ox, oy, w, h) = slide_geometry(1600.0, 900.0);
+        assert!((w / h - 4.0 / 3.0).abs() < 1e-9, "4:3: {w} by {h}");
+        assert!((h - 900.0 * 0.92).abs() < 1e-9, "the height binds: {h}");
+        assert!((ox - (1600.0 - w) / 2.0).abs() < 1e-9 && (oy - (900.0 - h) / 2.0).abs() < 1e-9, "centred");
+        let (_, foot) = slide_to_canvas(0.0, 540.0, 1600.0, 900.0);
+        assert!((foot - (oy + h)).abs() < 1e-9, "the model's foot is the slide's: {foot}");
+        let (_, _, sw, sh) = slide_frame(1600.0, 900.0, Chrome::Show);
+        assert!((sw / sh - 4.0 / 3.0).abs() < 1e-9 && (sh - 900.0).abs() < 1e-9, "a show fills the height: {sw} by {sh}");
+        set_page_size(None);
+        let (_, _, w, h) = slide_geometry(1600.0, 900.0);
+        assert!((w / h - 16.0 / 9.0).abs() < 1e-9, "16:9 by default: {w} by {h}");
     }
 }
 
