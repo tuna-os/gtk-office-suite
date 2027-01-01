@@ -29,11 +29,19 @@ def pages(app, texts):
 class TheDocumentsAreBigEnough(unittest.TestCase):
     def test_the_sheet_has_every_label(self):
         with tempfile.TemporaryDirectory() as work:
-            rows = check.write_sheet(Path(work)).read_text().splitlines()
+            with zipfile.ZipFile(check.write_sheet(Path(work))) as ods:
+                content = minidom.parseString(ods.read("content.xml"))
+        rows = content.getElementsByTagName("table:table-row")
         self.assertEqual(len(rows), check.ROWS)
-        self.assertEqual({len(row.split(",")) for row in rows}, {check.COLUMNS})
-        cells = {cell for row in rows for cell in row.split(",")}
+        self.assertEqual({len(row.getElementsByTagName("table:table-cell")) for row in rows}, {check.COLUMNS})
+        cells = {p.firstChild.data for p in content.getElementsByTagName("text:p")}
         self.assertLessEqual(set(check.sheet_labels()), cells)
+
+    def test_the_sheet_is_not_one_whose_columns_are_fitted_on_open(self):
+        # Tables fits a CSV's columns to their text, so its page count would
+        # follow the runtime's fonts.
+        with tempfile.TemporaryDirectory() as work:
+            self.assertEqual(check.write_sheet(Path(work)).suffix, ".ods")
 
     def test_the_deck_is_well_formed_with_one_text_per_slide(self):
         with tempfile.TemporaryDirectory() as work:
@@ -41,6 +49,28 @@ class TheDocumentsAreBigEnough(unittest.TestCase):
                 content = minidom.parseString(odp.read("content.xml"))
                 minidom.parseString(odp.read("styles.xml"))
         self.assertEqual(len(content.getElementsByTagName("draw:page")), len(check.SLIDES))
+
+
+class Node:
+    def __init__(self, role, name):
+        self.role, self.name = role, name
+
+    def getRoleName(self):
+        return self.role
+
+
+class TheDialogIsFound(unittest.TestCase):
+    def test_the_row_and_the_button_under_either_name_of_its_role(self):
+        # at-spi2-core 2.54 renamed the role "push button" to "button".
+        for role in ("button", "push button"):
+            with self.subTest(role=role):
+                cell = Node("table cell", "Print to File")
+                button = Node(role, "Print")
+                others = [Node("label", "Print"), Node(role, "Preview"), Node("table cell", "Printer")]
+                self.assertEqual(check.print_controls(others + [cell, button]), (cell, button))
+
+    def test_a_dialog_that_is_not_up_yet(self):
+        self.assertEqual(check.print_controls([Node("frame", "Print")]), (None, None))
 
 
 class ABadPdfFails(unittest.TestCase):

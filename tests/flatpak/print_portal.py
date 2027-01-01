@@ -41,19 +41,46 @@ def sheet_labels():
     return [f"c{c}" for c in range(1, COLUMNS + 1)] + [f"r{r}" for r in range(2, ROWS + 1)] + ["end"]
 
 
-def write_sheet(directory):
-    rows = [[f"c{c}" for c in range(1, COLUMNS + 1)]]
-    rows += [[f"r{r}"] + ["x"] * (COLUMNS - 1) for r in range(2, ROWS + 1)]
-    rows[-1][-1] = "end"
-    path = directory / "ledger.csv"
-    path.write_text("".join(",".join(row) + "\n" for row in rows))
-    return path
-
-
 NAMESPACES = " ".join(
     f'xmlns:{prefix}="urn:oasis:names:tc:opendocument:xmlns:{name}:1.0"'
     for prefix, name in (("office", "office"), ("style", "style"), ("draw", "drawing"), ("text", "text"),
-                         ("svg", "svg-compatible"), ("fo", "xsl-fo-compatible")))
+                         ("svg", "svg-compatible"), ("fo", "xsl-fo-compatible"), ("table", "table")))
+
+
+def write_odf(path, kind, parts):
+    mimetype = f"application/vnd.oasis.opendocument.{kind}"
+    entries = "".join(f'<manifest:file-entry manifest:full-path="{name}" manifest:media-type="text/xml"/>'
+                      for name in parts)
+    manifest = ('<?xml version="1.0" encoding="UTF-8"?>'
+                '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">'
+                f'<manifest:file-entry manifest:full-path="/" manifest:media-type="{mimetype}"/>'
+                f"{entries}</manifest:manifest>")
+    with zipfile.ZipFile(path, "w") as odf:
+        odf.writestr("mimetype", mimetype)
+        for name, xml in parts.items():
+            odf.writestr(name, xml)
+        odf.writestr("META-INF/manifest.xml", manifest)
+    return path
+
+
+def xml_part(root, body):
+    return (f'<?xml version="1.0" encoding="UTF-8"?><office:{root} {NAMESPACES} office:version="1.2">'
+            f"{body}</office:{root}>")
+
+
+def write_sheet(directory):
+    """An .ods and not a .csv: Tables fits a CSV's columns to their text, so
+    the page count would follow the runtime's fonts."""
+    rows = [[f"c{c}" for c in range(1, COLUMNS + 1)]]
+    rows += [[f"r{r}"] + ["x"] * (COLUMNS - 1) for r in range(2, ROWS + 1)]
+    rows[-1][-1] = "end"
+    table = "".join(
+        "<table:table-row>"
+        + "".join(f'<table:table-cell office:value-type="string"><text:p>{cell}</text:p></table:table-cell>'
+                  for cell in row)
+        + "</table:table-row>" for row in rows)
+    body = f'<office:body><office:spreadsheet><table:table table:name="Ledger">{table}</table:table></office:spreadsheet></office:body>'
+    return write_odf(directory / "ledger.ods", "spreadsheet", {"content.xml": xml_part("document-content", body)})
 
 
 def write_deck(directory):
@@ -62,29 +89,14 @@ def write_deck(directory):
         '<draw:frame svg:x="2cm" svg:y="2cm" svg:width="20cm" svg:height="3cm">'
         f"<draw:text-box><text:p>{text}</text:p></draw:text-box></draw:frame></draw:page>"
         for n, text in enumerate(SLIDES))
-    content = (f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {NAMESPACES} office:version="1.2">'
-               f"<office:body><office:presentation>{slides}</office:presentation></office:body>"
-               "</office:document-content>")
-    styles = (f'<?xml version="1.0" encoding="UTF-8"?><office:document-styles {NAMESPACES} office:version="1.2">'
-              '<office:automatic-styles><style:page-layout style:name="PM1">'
-              '<style:page-layout-properties fo:page-width="28cm" fo:page-height="15.75cm"/>'
-              "</style:page-layout></office:automatic-styles><office:master-styles>"
-              '<style:master-page style:name="Default" style:page-layout-name="PM1"/>'
-              "</office:master-styles></office:document-styles>")
-    mimetype = "application/vnd.oasis.opendocument.presentation"
-    manifest = ('<?xml version="1.0" encoding="UTF-8"?>'
-                '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">'
-                f'<manifest:file-entry manifest:full-path="/" manifest:media-type="{mimetype}"/>'
-                '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'
-                '<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>'
-                "</manifest:manifest>")
-    path = directory / "talk.odp"
-    with zipfile.ZipFile(path, "w") as odp:
-        odp.writestr("mimetype", mimetype)
-        odp.writestr("content.xml", content)
-        odp.writestr("styles.xml", styles)
-        odp.writestr("META-INF/manifest.xml", manifest)
-    return path
+    content = xml_part("document-content", f"<office:body><office:presentation>{slides}</office:presentation></office:body>")
+    styles = xml_part("document-styles",
+                      '<office:automatic-styles><style:page-layout style:name="PM1">'
+                      '<style:page-layout-properties fo:page-width="28cm" fo:page-height="15.75cm"/>'
+                      "</style:page-layout></office:automatic-styles><office:master-styles>"
+                      '<style:master-page style:name="Default" style:page-layout-name="PM1"/>'
+                      "</office:master-styles>")
+    return write_odf(directory / "talk.odp", "presentation", {"content.xml": content, "styles.xml": styles})
 
 
 DOCUMENTS = {TABLES: write_sheet, DECKS: write_deck}
@@ -164,14 +176,19 @@ def portal_nodes():
                     yield node
 
 
+def print_controls(nodes):
+    """The dialog's Print to File row and its Print button; None for a missing one."""
+    cell = next((n for n in nodes if n.getRoleName() == "table cell" and n.name == "Print to File"), None)
+    button = next((n for n in nodes if n.getRoleName() in ("button", "push button") and n.name == "Print"), None)
+    return cell, button
+
+
 def confirm_print_to_file():
     """Choose Print to File and press Print, if the dialog is up."""
     from gi.repository import GLib
 
     try:
-        nodes = list(portal_nodes())
-        cell = next((n for n in nodes if n.getRoleName() == "table cell" and n.name == "Print to File"), None)
-        button = next((n for n in nodes if n.getRoleName() == "push button" and n.name == "Print"), None)
+        cell, button = print_controls(list(portal_nodes()))
         if cell is None or button is None:
             return False
         table = cell.parent.queryTable()
@@ -215,9 +232,10 @@ def print_from(app, documents):
         printed = wait_for(f"{app}: the printed PDF",
                            lambda: [p for p in written_pdfs() - before if complete(p)])
         expect(f"{app}: the portal wrote one PDF", len(printed) == 1, printed)
-        verify(app, read_pdf(printed[0]))
-        # Keep it for the job's artifact, and out of the next app's way.
-        shutil.move(printed[0], f"{app}.pdf")
+        # Moved before it is read: the job's artifact then has a bad one too,
+        # and it is out of the next app's way.
+        pdf = shutil.move(printed[0], f"{app}.pdf")
+        verify(app, read_pdf(pdf))
     except BaseException:
         print("portal accessibles:", [(n.getRoleName(), n.name) for n in portal_nodes() if n.name], file=sys.stderr)
         raise
