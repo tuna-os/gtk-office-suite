@@ -1,6 +1,6 @@
 {
   "decks/real-2022-2023-annual-report-on-delegated-authorities": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -135,7 +135,7 @@
     "C": "amber"
   },
   "decks/real-staffing-support-division-annual-questionnaire-r": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -332,7 +332,7 @@
   "tables/real-competition-in-uk-electricity-markets-2025-data": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-dpas-return-2025-to-2026-data-template-for-refer": {
     "A": "green",
@@ -355,8 +355,8 @@
     "C": "green"
   },
   "tables/real-fruit-and-vegetable-aid-scheme-annual-stats-2025": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-hampshire-public-review-additional-postcodes": {
@@ -367,7 +367,7 @@
   "tables/real-hmt-annual-report-and-accounts-core-tables-2025": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-insolvency-service-transactions-april-2026": {
     "A": "green",
@@ -377,12 +377,12 @@
   "tables/real-july-2026-fiscal-risks-and-sustainability-charts": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-june-2026-forecast-evaluation-report-economic-mo": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-menb-young-adults-coverage-data-by-icb-commissio": {
     "A": "green",
@@ -442,7 +442,7 @@
   "tables/real-supervising-panel-engineers-contact-list": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-ukhsa-government-procurement-card-gpc-transactio": {
     "A": "green",

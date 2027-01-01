@@ -1,0 +1,1 @@
+- Mandelbrot: bumps zbus to 6.12.0 and zgvariant to 2.1.0 to clear RUSTSEC-2026-0751 and RUSTSEC-2026-0752 (#3508).

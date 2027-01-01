@@ -1,0 +1,1 @@
+- Mandelbrot: photos, videos and files that Beeper's Signal bridge sends are shown and open again. They use an encryption of the bridges (FLOE, MSC4571) and name no hash, so the messages were left out of the chat (#2853).

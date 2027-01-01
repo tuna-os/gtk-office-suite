@@ -193,15 +193,39 @@ pub fn snap_to_grid(value: f64, grid: f64) -> f64 {
 
 // ── Slide geometry: fit-to-viewport ──────────────────────────────────
 
-/// Slide placement inside the canvas: scale 960x540 to fit the viewport
-/// (whichever axis binds), leave an 8% margin, center. Returns
+thread_local! {
+    /// The deck's page, height over width: 9:16 unless the file says
+    /// otherwise (`Deck::page_size`). The model is 960 by 540 units
+    /// whatever the page, and a page of another shape takes each axis's
+    /// own factor, as an export draws it (`Chrome::Export`).
+    static PAGE_ASPECT: std::cell::Cell<f64> = const { std::cell::Cell::new(540.0 / 960.0) };
+}
+
+/// Show slides on a page `page` EMU (width, height) in size, or 16:9 for
+/// `None`: the editor calls this as it draws, so hit-testing and the show
+/// that follow a draw use the deck's own page.
+pub fn set_page_size(page: Option<(f64, f64)>) {
+    let aspect = page.filter(|&(w, h)| w > 0.0 && h > 0.0).map_or(540.0 / 960.0, |(w, h)| h / w);
+    PAGE_ASPECT.with(|a| a.set(aspect));
+}
+
+/// The slide, the deck's page in shape, fitted into `w` by `h` and
+/// centred: (origin_x, origin_y, slide_w, slide_h) at `k` of the fit.
+fn fit_page(w: f64, h: f64, k: f64, min: f64) -> (f64, f64, f64, f64) {
+    let aspect = PAGE_ASPECT.with(std::cell::Cell::get);
+    let scale = (w / 960.0).min(h / (960.0 * aspect)).max(min) * k;
+    let (slide_w, slide_h) = (960.0 * scale, 960.0 * aspect * scale);
+    ((w - slide_w) / 2.0, (h - slide_h) / 2.0, slide_w, slide_h)
+}
+
+/// Slide placement inside the canvas: scale the deck's page to fit the
+/// viewport (whichever axis binds), leave an 8% margin, center. Returns
 /// (origin_x, origin_y, slide_w, slide_h). Used identically by drawing,
 /// hit-testing, and coordinate conversion so they can never disagree.
+/// A 4:3 deck's slide is 4:3 here, as Impress shows it: at 16:9 its foot
+/// was cut off (#3644).
 pub fn slide_geometry(canvas_w: f64, canvas_h: f64) -> (f64, f64, f64, f64) {
-    let scale = (canvas_w / 960.0).min(canvas_h / 540.0).max(0.05) * 0.92;
-    let slide_w = 960.0 * scale;
-    let slide_h = 540.0 * scale;
-    ((canvas_w - slide_w) / 2.0, (canvas_h - slide_h) / 2.0, slide_w, slide_h)
+    fit_page(canvas_w, canvas_h, 0.92, 0.05)
 }
 
 // ── Coordinate conversion ────────────────────────────────────────────
@@ -467,19 +491,6 @@ pub fn document_font_description(
 /// The `opsz` slide text is drawn at, whatever its size.
 pub const TEXT_OPTICAL_SIZE: &str = "opsz=14";
 
-/// The byte ranges of `text` between its tabs, empty ones left out.
-fn untabbed_spans(text: &str) -> Vec<(usize, usize)> {
-    let mut spans = Vec::new();
-    let mut from = 0;
-    for (at, _) in text.match_indices('\t').chain(std::iter::once((text.len(), ""))) {
-        if at > from {
-            spans.push((from, at));
-        }
-        from = at + 1;
-    }
-    spans
-}
-
 /// Put a text box's content into `layout`, styled run by run.
 ///
 /// Slides and master decorations share this so that a run style honoured on
@@ -512,6 +523,8 @@ pub fn set_styled_text(
     let mut buf = String::new();
     // Each linked run's byte range, kept whole below.
     let mut links: Vec<(u32, u32)> = Vec::new();
+    // How many pieces this layout's underlines may still be cut into.
+    let mut spans_left = decks_core::engine::text_body::MAX_UNDERLINE_SPANS;
     for run in runs {
         let start = buf.len() as u32;
         buf.push_str(&run.text);
@@ -527,28 +540,17 @@ pub fn set_styled_text(
         if run.style.italic {
             add(pango::AttrInt::new_style(pango::Style::Italic).into());
         }
-        // A linked run is drawn underlined, as a link is in PowerPoint and
-        // Impress (#1998); Ctrl+click on it opens the link.
-        // Impress underlines no tab, at a line's end or inside it, though
-        // it underlines spaces: a PDF-converted dashboard's underlined
-        // lone tab (a legend swatch's leftover) drew a rule an inch long
-        // across its chart's bars.
-        // A link that says it has no underline (`u="none"`) is drawn
-        // without one, as Impress draws the status report's footer link.
-        if run.style.underline || (run.style.link.is_some() && !run.style.no_underline) {
-            for (from, to) in untabbed_spans(&run.text) {
-                let mut a: pango::Attribute = pango::AttrInt::new_underline(pango::Underline::Single).into();
-                a.set_start_index(start + from as u32);
-                a.set_end_index(start + to as u32);
-                attrs.insert(a);
-            }
-        }
         // Impress lays a linked run out as one field: it breaks nowhere
         // inside, at a hyphen or a slash, and starts a line of its own
         // when it doesn't fit after the text before it.
         if run.style.link.is_some() {
             add(pango::AttrInt::new_allow_breaks(false).into());
             links.push((start, end));
+        } else if run.style.field {
+            // A field breaks nowhere, even where it is wider than its line
+            // (a slide number in a box 8 px wide): LibreOffice lets it run
+            // past the box, as a link is not.
+            add(pango::AttrInt::new_allow_breaks(false).into());
         }
         // The run's own typeface (pptx a:latin, theme fonts resolved; odp
         // fo:font-family). Without it every run took the master's font.
@@ -612,6 +614,25 @@ pub fn set_styled_text(
         // pptx `a:highlight`: a band behind the run's own glyphs.
         if let Some((r, g, b)) = run.style.highlight_color.as_deref().and_then(hex_rgb16) {
             add(pango::AttrColor::new_background(r, g, b).into());
+        }
+        // A linked run is drawn underlined, as a link is in PowerPoint and
+        // Impress (#1998); Ctrl+click on it opens the link.
+        // Impress underlines no tab, at a line's end or inside it, though
+        // it underlines spaces: a PDF-converted dashboard's underlined
+        // lone tab (a legend swatch's leftover) drew a rule an inch long
+        // across its chart's bars.
+        // A link that says it has no underline (`u="none"`) is drawn
+        // without one, as Impress draws the status report's footer link.
+        // These come last for the run: a piece starts after the run does,
+        // and Pango searches its whole list for the place of an attribute
+        // that starts before the last one it holds.
+        if run.style.underline || (run.style.link.is_some() && !run.style.no_underline) {
+            for (from, to) in decks_core::engine::text_body::underline_spans(&run.text, &mut spans_left) {
+                let mut a: pango::Attribute = pango::AttrInt::new_underline(pango::Underline::Single).into();
+                a.set_start_index(start + from as u32);
+                a.set_end_index(start + to as u32);
+                attrs.insert(a);
+            }
         }
     }
     let kept = break_lines_like_impress(&attrs, &buf, &links);
@@ -808,11 +829,7 @@ pub fn slide_frame(width: f64, height: f64, chrome: Chrome) -> (f64, f64, f64, f
         // own factor and sizes the horizontal one, as the importers map a
         // page of another size onto the model (`SlideScale`).
         Chrome::Export => (0.0, 0.0, width, height),
-        Chrome::Show | Chrome::Preview => {
-            let k = (width / 960.0).min(height / 540.0).max(0.01);
-            let (w, h) = (960.0 * k, 540.0 * k);
-            ((width - w) / 2.0, (height - h) / 2.0, w, h)
-        }
+        Chrome::Show | Chrome::Preview => fit_page(width, height, 1.0, 0.01),
     }
 }
 
@@ -2113,6 +2130,32 @@ pub fn render_slides_pdf(
 }
 
 #[cfg(test)]
+mod page_aspect_tests {
+    use super::*;
+
+    /// The editor shows a slide in the deck's own proportions: a 4:3 deck
+    /// (`decks/table-height-sweep-tall-slide`, 12192000 by 9144000 EMU) is
+    /// 4:3 on the canvas and in a show, and a deck with no size is 16:9.
+    /// Model points still map to the same place on the page, each axis by
+    /// its own factor, so a point at the model's foot is at the slide's.
+    #[test]
+    fn the_slide_takes_the_decks_own_proportions() {
+        set_page_size(Some((12_192_000.0, 9_144_000.0)));
+        let (ox, oy, w, h) = slide_geometry(1600.0, 900.0);
+        assert!((w / h - 4.0 / 3.0).abs() < 1e-9, "4:3: {w} by {h}");
+        assert!((h - 900.0 * 0.92).abs() < 1e-9, "the height binds: {h}");
+        assert!((ox - (1600.0 - w) / 2.0).abs() < 1e-9 && (oy - (900.0 - h) / 2.0).abs() < 1e-9, "centred");
+        let (_, foot) = slide_to_canvas(0.0, 540.0, 1600.0, 900.0);
+        assert!((foot - (oy + h)).abs() < 1e-9, "the model's foot is the slide's: {foot}");
+        let (_, _, sw, sh) = slide_frame(1600.0, 900.0, Chrome::Show);
+        assert!((sw / sh - 4.0 / 3.0).abs() < 1e-9 && (sh - 900.0).abs() < 1e-9, "a show fills the height: {sw} by {sh}");
+        set_page_size(None);
+        let (_, _, w, h) = slide_geometry(1600.0, 900.0);
+        assert!((w / h - 16.0 / 9.0).abs() < 1e-9, "16:9 by default: {w} by {h}");
+    }
+}
+
+#[cfg(test)]
 mod capture_tests {
     use decks_core::engine::Deck;
 
@@ -2285,14 +2328,6 @@ mod table_tests {
 mod underline_tests {
     use decks_core::engine::{Run, RunStyle};
 
-    #[test]
-    fn a_runs_spans_between_tabs_leave_the_tabs_out() {
-        assert_eq!(super::untabbed_spans("UL\t"), [(0, 2)]);
-        assert_eq!(super::untabbed_spans("A\tB"), [(0, 1), (2, 3)]);
-        assert_eq!(super::untabbed_spans("\t\t"), []);
-        assert_eq!(super::untabbed_spans("a  b"), [(0, 4)], "spaces are underlined");
-    }
-
     /// An underlined run is underlined round its tabs, not across them,
     /// as Impress draws it: a lone underlined tab draws nothing.
     #[test]
@@ -2325,6 +2360,24 @@ mod underline_tests {
             .map(|a| (a.start_index(), a.end_index()))
             .collect();
         assert_eq!(underlined, [(0, 1)]);
+    }
+
+    /// One layout's underlines are cut into a bounded count of pieces: the
+    /// run that would pass the count is underlined whole, its tabs too.
+    #[test]
+    fn a_layout_underlines_a_run_whole_past_its_count_of_pieces() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let ul = |text: &str| Run { text: text.into(), style: RunStyle { underline: true, ..Default::default() } };
+        let many = "a\t".repeat(decks_core::engine::text_body::MAX_UNDERLINE_SPANS);
+        let text = format!("b\tc{many}");
+        super::set_styled_text(&layout, &text, &[ul("b\tc"), ul(many.as_str())], 1.0);
+        let underlined: Vec<_> = layout.attributes().unwrap().attributes().iter()
+            .filter(|a| a.type_() == pango::AttrType::Underline)
+            .map(|a| (a.start_index(), a.end_index()))
+            .collect();
+        assert_eq!(underlined, [(0, 1), (2, 3), (3, 3 + many.len() as u32)]);
     }
 }
 

@@ -222,7 +222,8 @@
     "B": "green"
   },
   "decks/table-height-sweep-tall-slide": {
-    "A": "green"
+    "A": "green",
+    "B": "green"
   },
   "decks/table-height-sweep-two-line": {
     "A": "green",
@@ -720,7 +721,8 @@
   },
   "tables/painted-empty-cells": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/pivot-crosstab": {
     "A": "green",
@@ -820,7 +822,7 @@
   "tables/wrap-merged": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/wrap-text": {
     "A": "green",
@@ -828,8 +830,8 @@
     "C": "green"
   },
   "tables/wrap-wide-default-font": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/wrapped-row-without-custom-height": {

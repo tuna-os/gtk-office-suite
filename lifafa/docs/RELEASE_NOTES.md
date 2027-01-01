@@ -2,6 +2,49 @@
 
 Hylki (formerly Vireo) is a clean, fast, GNOME-native email client built with Rust and libadwaita for Wayland desktops. Privacy-first: no telemetry, remote content blocked by default, and credentials kept in the system keyring.
 
+## What's new in 2.1.3
+
+### Fixes:
+
+- Outlook and Microsoft 365 accounts failing to sync after a suspend - (#790)
+
+## What's new in 2.1.2
+
+### Fixes:
+
+- v4 keys in Sequoia's stores not seen - (#759)
+- Microsoft accounts asked to sign in again when nothing had expired - (#790)
+- no passphrase prompt for encrypted mail in the Flatpak - (#792)
+- previews that open with dashes going blank at every start - (#799)
+- the keyboard staying in the sidebar after a folder click - (#797)
+- a click below the messages doing nothing - (#797)
+- a click on an empty day in a short month row opening its events - (#795)
+- Settings going back to an address book's page - (#801)
+- a click on the Settings category already shown doing nothing - (#801)
+- a smart folder's page staying open after a click on another category
+- a failed send's reason going before it could be read - (#802)
+- an Outbox message not saying why it was not sent - (#802)
+
+### Translations:
+
+- Japanese by @yukionr - (#798)
+
+## What's new in 2.1.1
+
+### New features:
+
+- Check for Updates in the Flatpak's main menu
+
+### Fixes:
+
+- calendar text growing faster than the app's text size - (#787)
+- the month view drawing events over the date at larger text sizes - (#787)
+- `{n}` in place of the minute count in the mail check interval - (#789)
+
+### Translations:
+
+- Japanese by @yukionr - (#789)
+
 ## What's new in 2.1.0
 
 ### New features:

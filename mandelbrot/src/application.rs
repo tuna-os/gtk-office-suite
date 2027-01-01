@@ -39,6 +39,8 @@ pub(crate) const SETTINGS_KEY_RUN_IN_BACKGROUND: &str = "run-in-background";
 /// The time to wait for a session, for a reply typed in a notification, for a
 /// push or for files to share.
 const SESSION_TIMEOUT: Duration = Duration::from_secs(60);
+/// The longest time that quitting waits for the calls to be left.
+const QUIT_LEAVE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The time a push waits for its session. Short in the tests, so that one can
 /// wait it out.
 const PUSH_SESSION_TIMEOUT: Duration = if cfg!(test) {
@@ -334,12 +336,30 @@ mod imp {
                 // Quit
                 gio::ActionEntry::builder("quit")
                     .activate(|obj: &super::Application, _, _| {
+                        // First, so that the calls are waited for below.
+                        let leaving = obj.session_list().leave_all_calls();
+
                         // This is needed to trigger the close request and save the window
                         // state.
                         close_main_window::<Window>(obj);
 
                         obj.imp().background_hold.take();
-                        obj.quit();
+                        if leaving.is_empty() {
+                            obj.quit();
+                            return;
+                        }
+
+                        let obj = obj.clone();
+                        spawn!(async move {
+                            let left = futures_util::future::join_all(leaving);
+                            if glib::future_with_timeout(QUIT_LEAVE_TIMEOUT, left)
+                                .await
+                                .is_err()
+                            {
+                                warn!("Quitting before all calls were left");
+                            }
+                            obj.quit();
+                        });
                     })
                     .build(),
                 // About
@@ -391,18 +411,8 @@ mod imp {
                             return;
                         };
 
+                        obj.imp().stop_ringing_for(&session_id, &intent);
                         obj.imp().process_session_intent(session_id, intent);
-                    })
-                    .build(),
-                // Withdraw a notification. This is the action triggered by the decline button
-                // of a notification about an incoming call.
-                gio::ActionEntry::builder("withdraw-notification")
-                    .parameter_type(Some(glib::VariantTy::STRING))
-                    .activate(|obj: &super::Application, _, variant| {
-                        if let Some(id) = variant.and_then(glib::Variant::str) {
-                            obj.withdraw_notification(id);
-                            obj.launcher_entry().stop_ringing(id);
-                        }
                     })
                     .build(),
                 // Show an identity verification. This is the action triggered when clicking a
@@ -433,6 +443,72 @@ mod imp {
             self.set_up_matrix_account_action();
             self.set_up_push_notification_action();
             self.set_up_reply_action();
+            self.set_up_decline_call_action();
+        }
+
+        /// The call of the given intent is being answered.
+        fn stop_ringing_for(&self, session_id: &str, intent: &SessionIntent) {
+            let SessionIntent::ShowRoomCall(MatrixIdUri::Room(room_uri)) = intent else {
+                return;
+            };
+            let Ok(room_id) = <&RoomId>::try_from(room_uri.id.as_str()) else {
+                return;
+            };
+            let session = self.session_list.get(session_id);
+            if let Some(session) = session.and_downcast_ref::<Session>() {
+                session.call_manager().stop_ringing(room_id);
+            }
+        }
+
+        /// Register `app.decline-call`, the action of the decline button of a
+        /// notification about an incoming call, with a `(session_id, room_id,
+        /// event_id, notification_id)` payload.
+        fn set_up_decline_call_action(&self) {
+            self.obj()
+                .add_action_entries([gio::ActionEntry::builder("decline-call")
+                    .parameter_type(Some(
+                        &<(String, String, String, String)>::static_variant_type(),
+                    ))
+                    .activate(|obj: &super::Application, _, variant| {
+                        let Some((session_id, room_id, event_id, notification_id)) = variant
+                            .and_then(glib::Variant::get::<(String, String, String, String)>)
+                        else {
+                            error!("Activated `app.decline-call` without the proper payload");
+                            return;
+                        };
+
+                        obj.withdraw_notification(&notification_id);
+                        obj.launcher_entry().stop_ringing(&notification_id);
+
+                        let (Ok(room_id), Ok(event_id)) =
+                            (RoomId::parse(&room_id), EventId::parse(&event_id))
+                        else {
+                            warn!("Ignored `app.decline-call` with invalid IDs");
+                            return;
+                        };
+                        // With no window, as when this started the application,
+                        // nothing else keeps it alive until the event is sent.
+                        let hold = obj.hold();
+                        let obj = obj.clone();
+                        spawn!(async move {
+                            let _hold = hold;
+                            let session = glib::future_with_timeout(
+                                SESSION_TIMEOUT,
+                                obj.imp().resolve_ready_session(&session_id),
+                            )
+                            .await;
+                            let Ok(Some(session)) = session else {
+                                warn!(session = session_id, "No ready session to decline the call");
+                                return;
+                            };
+
+                            session
+                                .call_manager()
+                                .decline_call(&room_id, &event_id)
+                                .await;
+                        });
+                    })
+                    .build()]);
         }
 
         /// Register `app.reply-to-message`, the action of the reply button of

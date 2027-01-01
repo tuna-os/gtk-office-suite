@@ -1,0 +1,1 @@
+- Mandelbrot: a video with a preview image is no longer downloaded just because it is on screen. The timeline shows the preview, and the video is downloaded when you open it.

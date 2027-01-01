@@ -119,9 +119,9 @@ mod imp {
 
             let label = match source_room_category {
                 Some(RoomCategory::Invited) => match target_section_name {
-                    // Translators: This is an action to join a room and put it in the "Favorites"
+                    // Translators: This is an action to join a room and put it in the "Pinned"
                     // section.
-                    SidebarSectionName::Favorite => gettext("Join Room as Favorite"),
+                    SidebarSectionName::Favorite => gettext("Join and Pin Room"),
                     SidebarSectionName::Normal => gettext("Join Room"),
                     // Translators: This is an action to join a room and put it in the "Low
                     // Priority" section.
@@ -136,21 +136,21 @@ mod imp {
                     _ => target_section_name.to_string(),
                 },
                 Some(RoomCategory::Normal | RoomCategory::Bridges) => match target_section_name {
-                    SidebarSectionName::Favorite => gettext("Move to Favorites"),
+                    SidebarSectionName::Favorite => gettext("Pin Room"),
                     SidebarSectionName::LowPriority => gettext("Move to Low Priority"),
                     SidebarSectionName::Left => gettext("Leave Room"),
                     _ => target_section_name.to_string(),
                 },
                 Some(RoomCategory::LowPriority) => match target_section_name {
-                    SidebarSectionName::Favorite => gettext("Move to Favorites"),
+                    SidebarSectionName::Favorite => gettext("Pin Room"),
                     SidebarSectionName::Normal => gettext("Move to Rooms"),
                     SidebarSectionName::Left => gettext("Leave Room"),
                     _ => target_section_name.to_string(),
                 },
                 Some(RoomCategory::Left) => match target_section_name {
-                    // Translators: This is an action to rejoin a room and put it in the "Favorites"
+                    // Translators: This is an action to rejoin a room and put it in the "Pinned"
                     // section.
-                    SidebarSectionName::Favorite => gettext("Rejoin Room as Favorite"),
+                    SidebarSectionName::Favorite => gettext("Rejoin and Pin Room"),
                     SidebarSectionName::Normal => gettext("Rejoin Room"),
                     // Translators: This is an action to rejoin a room and put it in the "Low
                     // Priority" section.

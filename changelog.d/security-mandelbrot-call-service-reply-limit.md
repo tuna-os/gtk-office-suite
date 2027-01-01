@@ -1,0 +1,1 @@
+- Mandelbrot (calls): the reply of a call's JWT service is read up to 64 KiB and no further. A room member who points a call at a server of their own can no longer make Mandelbrot use memory without end when you join that call (#3037).

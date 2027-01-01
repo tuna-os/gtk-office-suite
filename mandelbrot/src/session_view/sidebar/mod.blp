@@ -76,8 +76,14 @@ menu room_row_menu {
 
   section {
     item {
-      label: _("Move to _Favorites");
+      label: _("_Pin");
       action: "room-row.set-favorite";
+      hidden-when: "action-missing";
+    }
+
+    item {
+      label: _("Un_pin");
+      action: "room-row.unpin";
       hidden-when: "action-missing";
     }
 
