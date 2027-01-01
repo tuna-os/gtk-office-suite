@@ -195,10 +195,9 @@ IDs are referenced by the epic's child issues.
   `NetworkSession`, `initial_cookies` (secure unless the bridge sends
   `secure: false`; `http_only` as given), custom user agent (ignored with the
   `native` hint), and `init_js` at the start of every main-frame document.
-  Values come from cookies, local storage, `extract_js`, request headers and
-  redirect URLs. A `Cookie` request header is built from the session's own
-  cookies for that URL when the request doesn't show it. `request_body` is
-  not supported (see below): a required field with no other source is logged.
+  Values come from cookies, local storage, `extract_js`, request headers,
+  request bodies and redirect URLs. A `Cookie` request header is built from the session's own
+  cookies for that URL when the request doesn't show it.
   The session data is destroyed afterwards. Adds `webkit6` to the build and
   manifests (it's in the GNOME runtime).
   * Every value must match its field's `pattern`, whatever its source. An
@@ -214,18 +213,25 @@ IDs are referenced by the epic's child issues.
   * A `hidden` step shows a spinner in the login dialog instead of the window,
     and fails after 60 seconds. Closing the dialog cancels it.
   * **`request_body` (#3486).** `WebKitURIRequest` has no accessor for a
-    request's body, so the app cannot read it as it reads headers.
-    * Shipped today: the source is left unsupported. A bridge that offers
-      another source for the same field still works.
-    * Planned: a user script that wraps `fetch` and `XMLHttpRequest` and sends
-      matching bodies to the app over a script-message handler. It needs a
-      security review before it lands, which must cover: report only the
-      fields and URLs the bridge asked for; cap the body size; never log
-      values; run only in the sign-in view.
-    * Not available: a body accessor in upstream WebKitGTK.
-    * Already there: `CookieCollector::accept_request_body` in
-      `mandelbrot-bridges` reads JSON, URL-encoded and multipart bodies of up
-      to 64 KiB, filtered by `request_url_regex`. The app does not call it yet.
+    request's body, so a user script (`bridges_page/request_body.js`, main
+    frame, document start, before `init_js`) wraps `fetch` and
+    `XMLHttpRequest` and posts each body to the app over a script-message
+    handler. It handles strings, `URLSearchParams`, the text fields of
+    `FormData` (sent on URL-encoded) and JSON or URL-encoded `Request` objects.
+    The page's request is unchanged, also when the wrapper fails.
+    * It runs in the page's own JavaScript world: the page can see it, replace
+      it and post to the handler itself.
+    * Only the asked fields and URLs: the script posts every body to the app,
+      and the app (`CookieCollector::accept_request_body`) filters by
+      `request_url_regex`, reads the named fields, applies their `pattern` and
+      drops the rest.
+    * Size: the script drops bodies over 64 KiB, and the app checks again.
+    * No logging: neither side logs a URL, body or value.
+    * Sign-in view only: the script and handler are added to that web view, and
+      only when the step has a `request_body` source.
+    * Not seen: requests from subframes and workers, form submissions that
+      navigate, `sendBeacon`, WebSockets, and other body types (`Blob`,
+      buffers, streams, multipart `Request` objects).
 * **R12 start chats through bridges.** New-chat dialog gets a network picker;
   for a bridge it offers contacts, search, and resolve identifier (phone,
   username) → `create_dm`, and "new group" → `create_group`. Opens the

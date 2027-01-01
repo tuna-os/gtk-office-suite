@@ -21,10 +21,11 @@ use gettextrs::gettext;
 use gtk::glib::{self, clone};
 use mandelbrot_bridges::provisioning::{Cookie, CookieCollector, CookieSourceType, Cookies};
 use regex::Regex;
+use serde::Deserialize;
 use tracing::{debug, warn};
 use webkit6::{
     CookieManager, LoadEvent, NetworkSession, URIRequest, UserContentInjectedFrames, UserScript,
-    UserScriptInjectionTime, WebView, prelude::*,
+    UserScriptInjectionTime, WebView, javascriptcore, prelude::*,
 };
 
 use super::login_dialog::BridgeLoginDialog;
@@ -37,6 +38,27 @@ const HIDDEN_TIMEOUT: Duration = Duration::from_mins(1);
 /// How long a failed script waits before it fails the login: leaving the page
 /// also makes its script fail, and that is no error.
 const SCRIPT_ERROR_DELAY: Duration = Duration::from_millis(500);
+
+/// The script that reports the bodies of the page's requests, for the
+/// `request_body` source.
+const REQUEST_BODY_JS: &str = include_str!("request_body.js");
+
+/// The name of the message handler that `REQUEST_BODY_JS` posts to.
+const REQUEST_BODY_HANDLER: &str = "mandelbrotRequestBody";
+
+/// The longest message from `REQUEST_BODY_JS` that is parsed, in bytes: a body
+/// of the largest accepted size with every byte escaped in JSON, and its URL.
+const MAX_REQUEST_BODY_MESSAGE: usize = 512 * 1024;
+
+/// What `REQUEST_BODY_JS` posts. The page can post to the handler too, so none
+/// of it is trusted.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RequestBodyMessage {
+    url: String,
+    content_type: String,
+    body: String,
+}
 
 /// One cookie login.
 ///
@@ -100,7 +122,6 @@ impl CookieLogin {
             warn!(field, "The bridge sent an invalid pattern for a field");
         }
         for field in params.fields_without_source() {
-            // Notably `request_body`, which is not implemented.
             warn!(
                 field,
                 "The bridge requires a field from a source that is not supported"
@@ -108,23 +129,8 @@ impl CookieLogin {
         }
 
         let session = NetworkSession::new_ephemeral();
-        let web_view = web_view(&session, &params);
-        let login = Rc::new(Self {
-            dialog: dialog.downgrade(),
-            wait_for,
-            collector: RefCell::new(collector),
-            web_view: RefCell::new(Some(web_view.clone())),
-            window: RefCell::default(),
-            started: Instant::now(),
-            document: Cell::default(),
-            script_document: Cell::default(),
-            script_done: Cell::default(),
-            script_task: RefCell::default(),
-            poll_task: RefCell::default(),
-            done: Cell::default(),
-            params,
-        });
-        login.watch_web_view(&web_view);
+        let (login, web_view) =
+            Self::new(dialog.downgrade(), params, wait_for, collector, &session);
 
         // Closing the dialog cancels the login.
         dialog.connect_closed(clone!(
@@ -191,6 +197,35 @@ impl CookieLogin {
         ));
     }
 
+    /// A login with its sign-in web view, set up and watched but with nothing
+    /// loaded yet.
+    fn new(
+        dialog: glib::WeakRef<BridgeLoginDialog>,
+        params: Cookies,
+        wait_for: Option<Regex>,
+        collector: CookieCollector,
+        session: &NetworkSession,
+    ) -> (Rc<Self>, WebView) {
+        let web_view = web_view(session, &params);
+        let login = Rc::new(Self {
+            dialog,
+            wait_for,
+            collector: RefCell::new(collector),
+            web_view: RefCell::new(Some(web_view.clone())),
+            window: RefCell::default(),
+            started: Instant::now(),
+            document: Cell::default(),
+            script_document: Cell::default(),
+            script_done: Cell::default(),
+            script_task: RefCell::default(),
+            poll_task: RefCell::default(),
+            done: Cell::default(),
+            params,
+        });
+        login.watch_web_view(&web_view);
+        (login, web_view)
+    }
+
     fn watch_web_view(self: &Rc<Self>, web_view: &WebView) {
         web_view.connect_load_changed(clone!(
             #[weak(rename_to = login)]
@@ -215,6 +250,43 @@ impl CookieLogin {
             self,
             move |_, _, request| login.request_started(request)
         ));
+        // Request bodies are only seen by a script in the page.
+        if wants_request_body(&self.params)
+            && let Some(manager) = web_view.user_content_manager()
+        {
+            manager.connect_script_message_received(
+                Some(REQUEST_BODY_HANDLER),
+                clone!(
+                    #[weak(rename_to = login)]
+                    self,
+                    move |_, message| login.request_body_sent(message)
+                ),
+            );
+            if !manager.register_script_message_handler(REQUEST_BODY_HANDLER, None) {
+                warn!("Could not watch the request bodies of the sign-in page");
+            }
+        }
+    }
+
+    /// Take the fields that come from a request body.
+    fn request_body_sent(&self, message: &javascriptcore::Value) {
+        if self.done.get() || !message.is_string() {
+            return;
+        }
+        let message = message.to_str();
+        if message.len() > MAX_REQUEST_BODY_MESSAGE {
+            return;
+        }
+        // Don't log the error: it may quote the message.
+        let Ok(message) = serde_json::from_str::<RequestBodyMessage>(&message) else {
+            return;
+        };
+        self.collector.borrow_mut().accept_request_body(
+            &message.url,
+            &message.content_type,
+            message.body.as_bytes(),
+        );
+        self.finish_if_complete();
     }
 
     /// The one-second timer.
@@ -378,9 +450,9 @@ impl CookieLogin {
                             .is_some_and(|v| self.accept(&field.id, &v.to_str()))
                     }
                     // Headers and redirects are seen while pages load, in
-                    // `request_started`, and only `extract_js` returns special
-                    // values. `request_body` is not implemented; `run` warned
-                    // if the login needs it.
+                    // `request_started`, request bodies in
+                    // `request_body_sent`, and only `extract_js` returns
+                    // special values.
                     CookieSourceType::RequestHeader
                     | CookieSourceType::RedirectUrl
                     | CookieSourceType::Special
@@ -519,18 +591,30 @@ fn web_view(session: &NetworkSession, params: &Cookies) -> WebView {
         }
         settings.set_enable_developer_extras(false);
     }
-    if let Some(js) = params.init_js.as_deref().filter(|js| !js.is_empty())
-        && let Some(manager) = web_view.user_content_manager()
-    {
-        manager.add_script(&UserScript::new(
-            js,
-            UserContentInjectedFrames::TopFrame,
-            UserScriptInjectionTime::Start,
-            &[],
-            &[],
-        ));
+    if let Some(manager) = web_view.user_content_manager() {
+        // Before `init_js`, so that it wraps the page's own functions.
+        let request_body = wants_request_body(params).then_some(REQUEST_BODY_JS);
+        let init_js = params.init_js.as_deref().filter(|js| !js.is_empty());
+        for js in request_body.into_iter().chain(init_js) {
+            manager.add_script(&UserScript::new(
+                js,
+                UserContentInjectedFrames::TopFrame,
+                UserScriptInjectionTime::Start,
+                &[],
+                &[],
+            ));
+        }
     }
     web_view
+}
+
+/// Whether any field can come from a request body.
+fn wants_request_body(params: &Cookies) -> bool {
+    params
+        .fields
+        .iter()
+        .flat_map(|field| &field.sources)
+        .any(|source| source.kind == CookieSourceType::RequestBody)
 }
 
 /// The cookies of the web view's own, ephemeral session.
@@ -585,5 +669,78 @@ async fn set_cookie(manager: &CookieManager, cookie: &Cookie) {
     soup_cookie.set_http_only(cookie.http_only);
     if let Err(error) = manager.add_cookie_future(&soup_cookie).await {
         warn!("Could not set initial cookie: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// A sign-in page that sends a form with `XMLHttpRequest`, a request to a
+    /// URL that no source asks about, and then JSON with `fetch`.
+    const FIXTURE: &str = r#"<!DOCTYPE html><script>
+        const form = new XMLHttpRequest();
+        form.open("POST", "/api/form");
+        form.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+        form.send("user=ann&device=d%201");
+        fetch("/other", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({token: "wrong", other: "wrong"}),
+        }).catch(() => {});
+        fetch("/api/login", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({token: "secret"}),
+        }).catch(() => {});
+    </script>"#;
+
+    #[gtk::test]
+    fn request_body_fields_complete_a_login() {
+        let field = |id: &str, required: bool| {
+            json!({"id": id, "required": required, "sources": [{
+                "type": "request_body",
+                "name": id,
+                "request_url_regex": "^https://signin\\.example/api/",
+            }]})
+        };
+        let params: Cookies = serde_json::from_value(json!({
+            "url": "https://signin.example/",
+            "fields": [
+                field("token", true),
+                field("user", false),
+                field("device", false),
+                field("other", false),
+            ],
+        }))
+        .expect("valid fixture step");
+        let collector = CookieCollector::new(&params);
+        let session = NetworkSession::new_ephemeral();
+        // There is no dialog: the values stay in the collector.
+        let (login, web_view) =
+            CookieLogin::new(glib::WeakRef::new(), params, None, collector, &session);
+        web_view.load_html(FIXTURE, Some("https://signin.example/"));
+
+        let context = glib::MainContext::default();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        // Wakes the loop, so that the deadline is looked at.
+        let wake =
+            glib::timeout_add_local(Duration::from_millis(100), || glib::ControlFlow::Continue);
+        while !login.done.get() && Instant::now() < deadline {
+            context.iteration(true);
+        }
+        wake.remove();
+
+        assert!(login.done.get(), "the login did not finish in time");
+        let found = login.collector.borrow().found().clone();
+        let expected = [("device", "d 1"), ("token", "secret"), ("user", "ann")];
+        assert_eq!(
+            found,
+            expected
+                .map(|(id, value)| (id.to_owned(), value.to_owned()))
+                .into()
+        );
     }
 }

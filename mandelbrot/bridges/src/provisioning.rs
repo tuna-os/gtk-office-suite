@@ -514,8 +514,8 @@ impl Cookies {
     }
 
     /// The required fields that Mandelbrot has no way to get: none of their
-    /// sources is supported (`request_body` isn't, and `special` needs a
-    /// script), and there is no `extract_js` that could return them.
+    /// sources is supported (`special` needs a script), and there is no
+    /// `extract_js` that could return them.
     pub fn fields_without_source(&self) -> Vec<&str> {
         if self.extract_script().is_some() {
             return Vec::new();
@@ -539,7 +539,11 @@ impl CookieSourceType {
     fn is_supported(&self) -> bool {
         matches!(
             self,
-            Self::Cookie | Self::LocalStorage | Self::RequestHeader | Self::RedirectUrl
+            Self::Cookie
+                | Self::LocalStorage
+                | Self::RequestHeader
+                | Self::RequestBody
+                | Self::RedirectUrl
         )
     }
 }
@@ -690,8 +694,7 @@ impl CookieCollector {
     ///
     /// A source's `name` is a field of the parsed body: JSON, URL-encoded or
     /// multipart. A body that is malformed, too large or of another type has
-    /// none. The app does not call this yet, and `request_body` stays
-    /// unsupported until it does.
+    /// none.
     pub fn accept_request_body(&mut self, url: &str, content_type: &str, body: &[u8]) -> bool {
         let wanted: Vec<(String, String)> = self
             .fields
@@ -1912,7 +1915,7 @@ mod tests {
             ]
         });
         let cookies: Cookies = serde_json::from_value(params.clone()).unwrap();
-        assert_eq!(cookies.fields_without_source(), ["body", "special"]);
+        assert_eq!(cookies.fields_without_source(), ["special"]);
 
         // The script may still return them.
         params["extract_js"] = json!("({})");
