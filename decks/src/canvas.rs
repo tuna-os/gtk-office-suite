@@ -1184,6 +1184,11 @@ fn draw_chart_object(
         // Hand-placed labels' offsets, fractions of the chart, in the
         // drawing's units.
         let label_offsets: Vec<Option<(f64, f64)>> = chart.label_offsets.iter().map(|o| o.map(|[x, y]| (x * w, y * h))).collect();
+        let label_colors: Vec<Option<(f64, f64, f64)>> = chart
+            .label_colors
+            .iter()
+            .map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)))
+            .collect();
         let opts = suite_common::charts::Options {
             stacked: chart.stacked,
             percent_stacked: chart.percent_stacked,
@@ -1211,6 +1216,7 @@ fn draw_chart_object(
             title_bold: chart.title.as_ref().is_some_and(|t| t.bold),
             title_color: chart.title.as_ref().and_then(|t| t.color).map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
             label_texts: &chart.label_texts,
+            label_colors: &label_colors,
             legend_color: chart.legend_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
             legend_below: chart.legend_below,
             pie_inset: Some(chart.pie_inset.unwrap_or(decks_core::engine::chart::ChartData::PIE_INSET)),
