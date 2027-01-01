@@ -704,6 +704,18 @@ rather than LibreOffice (#3647):
   difference there is expected: it is not a Decks bug, and its budget and
   baseline stay as they are.
 
+#### Decks wrapped hyperlinks: known difference (#3667)
+
+In LibreOffice 24.2.7.2, a wrapped hyperlink in a slide paragraph places its
+second line 21 px below the first instead of Decks' 24–25 px, then starts the
+next paragraph 66 px below that line instead of 42 px. This appears on slide
+18 of `decks/real-supporting-every-young-person-to-achieve-and-thr`; three
+wrapped references push the text down about 60 px, and the final reference
+falls off LibreOffice's render. The Tier A difference is MAD 22.4 / SSIM 0.58.
+Decks follows PowerPoint, where a wrapped hyperlink lays out like other text,
+so this is not a Decks bug. The amber baseline stays unchanged so a real
+regression on this slide still shows.
+
 ### Phase 3: Real documents
 
 - Build a real-world corpus: about 30 per app, with licences recorded, from
