@@ -446,6 +446,9 @@ pub struct RoomFeatures {
     /// Whether poll votes can stay hidden until the poll ends.
     #[serde(default)]
     pub poll_hidden_votes: SupportLevel,
+    /// Whether the network only accepts multiple-choice polls.
+    #[serde(default)]
+    pub poll_multiple_choice_only: bool,
     /// Threads.
     #[serde(default)]
     pub thread: SupportLevel,
