@@ -4,15 +4,50 @@
 //! [`LettersContext`] is the adapter's [`ContextSource`] over an open
 //! document. It asks the app for the live model on every call and never reads
 //! the file, so unsaved edits are seen and the revision is the tab's own edit
-//! counter. Nothing in the app serves it yet.
+//! counter. Letters serves it while the user shares a tab
+//! (`letters/src/context_share.rs`).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 use suite_context_mcp::{ContextSource, DocumentContext, TableSnapshot};
 
 use crate::layout::{is_object, OBJECT};
 use crate::model::{Document, RevisionKind, Run};
+
+/// Where the app listens while a document is shared, and where
+/// `letters --mcp-relay` connects, given `$XDG_RUNTIME_DIR`. `None` when that
+/// names no absolute directory.
+pub fn socket_path(runtime_dir: Option<OsString>) -> Option<PathBuf> {
+    let dir = PathBuf::from(runtime_dir?);
+    dir.is_absolute().then(|| dir.join("app/org.tunaos.letters/context-mcp/context.sock"))
+}
+
+/// The path to build the grant from for the document at `path`. The grant
+/// refuses a file reached through a link, but two links on the way are the
+/// system's, which the user can neither avoid nor change, so they are
+/// resolved here: `$XDG_RUNTIME_DIR/doc`, where Flatpak puts a file chosen
+/// outside the app's own folders, and `/home` on Fedora Atomic. Everything
+/// below them is left as it is, so any other link is still refused.
+pub fn grant_path(path: &Path, runtime_dir: Option<OsString>) -> PathBuf {
+    resolve_prefix(path, &system_links(runtime_dir))
+}
+
+fn system_links(runtime_dir: Option<OsString>) -> Vec<PathBuf> {
+    let doc = runtime_dir.map(|dir| PathBuf::from(dir).join("doc"));
+    doc.into_iter().chain([PathBuf::from("/home")]).collect()
+}
+
+/// `path` with the first of `prefixes` it is under made canonical.
+fn resolve_prefix(path: &Path, prefixes: &[PathBuf]) -> PathBuf {
+    for prefix in prefixes {
+        if let (Ok(rest), Ok(real)) = (path.strip_prefix(prefix), std::fs::canonicalize(prefix)) {
+            return real.join(rest);
+        }
+    }
+    path.to_path_buf()
+}
 
 /// What the app holds for one open tab at the moment of a call.
 #[derive(Clone, Debug)]

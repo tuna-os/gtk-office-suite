@@ -3,7 +3,7 @@ use std::ops::Deref;
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, gio, glib, glib::clone};
-use mandelbrot_bridges::{floe::FloeContent, gate::FeatureGate};
+use mandelbrot_bridges::gate::FeatureGate;
 use matrix_sdk_ui::timeline::{MembershipChange, Message};
 use ruma::events::{
     AnyMessageLikeEventContent,
@@ -366,14 +366,9 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         <<<Self::Weak as glib::clone::Upgrade>::Strong as Deref>::Target as ObjectSubclass>::Type:
             IsA<gtk::Widget>,
     {
+        // A message that only Mandelbrot can read has no SDK message.
         let message = event.message();
-        // Media that only Mandelbrot can read has no SDK message.
-        let Some(msgtype) = message.as_ref().map(|m| m.msgtype().clone()).or_else(|| {
-            match event.floe_content()? {
-                FloeContent::Message(content) => Some(content.msgtype),
-                FloeContent::Sticker(_) => None,
-            }
-        }) else {
+        let Some(msgtype) = event.msgtype() else {
             return;
         };
 
@@ -409,7 +404,9 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                 let features = room.bridge_features();
                 let features = features.as_ref();
                 let is_edited = message.as_ref().is_some_and(Message::is_edited);
+                // The SDK can't edit an event that it couldn't read.
                 if has_event_id
+                    && message.is_some()
                     && is_from_own_user
                     && permissions.can_send_message()
                     && features.can_edit(event.age(), u32::from(is_edited))
@@ -693,7 +690,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
             error!("Could not get text of timeline item that is not an event");
             return None;
         };
-        let Some(message) = event.message() else {
+        let Some(msgtype) = event.msgtype() else {
             let caption = event
                 .media_message()
                 .and_then(|m| m.caption().map(|(caption, _)| caption));
@@ -703,7 +700,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
             return caption;
         };
 
-        match message.msgtype() {
+        match &msgtype {
             MessageType::Text(text_message) => Some(text_message.body.clone()),
             MessageType::Emote(emote_message) => {
                 let display_name = event.sender().display_name();
