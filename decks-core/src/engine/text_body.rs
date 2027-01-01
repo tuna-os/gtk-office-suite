@@ -635,6 +635,59 @@ pub struct TextBody {
     /// (`TableData::fills_frame`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub grows: bool,
+    /// The text set on its side (`a:bodyPr vert`): its lines run down the
+    /// box (`Turn::Clockwise`, `vert`) or up it (`Turn::Anticlockwise`,
+    /// `vert270`), each inset staying on its side of the box. `None` is
+    /// horizontal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<Turn>,
+}
+
+/// Which way a text body's lines are turned in their box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Turn {
+    /// A quarter turn clockwise (`vert`): the lines read downwards.
+    Clockwise,
+    /// A quarter turn anticlockwise (`vert270`): the lines read upwards.
+    Anticlockwise,
+}
+
+impl Turn {
+    /// From `a:bodyPr vert`: `Some(None)` for horizontal (`horz`), `None`
+    /// for the East Asian and WordArt settings, which are not drawn.
+    pub fn from_drawingml(v: &str) -> Option<Option<Turn>> {
+        match v {
+            "horz" => Some(None),
+            "vert" => Some(Some(Turn::Clockwise)),
+            "vert270" => Some(Some(Turn::Anticlockwise)),
+            _ => None,
+        }
+    }
+
+    pub fn to_drawingml(self) -> &'static str {
+        match self {
+            Turn::Clockwise => "vert",
+            Turn::Anticlockwise => "vert270",
+        }
+    }
+
+    /// The angle, in radians clockwise, the lines are turned by.
+    pub fn radians(self) -> f64 {
+        match self {
+            Turn::Clockwise => std::f64::consts::FRAC_PI_2,
+            Turn::Anticlockwise => -std::f64::consts::FRAC_PI_2,
+        }
+    }
+
+    /// `insets`, given on the box's sides, on the turned lines' sides: the
+    /// lines' top is the box's right when turned clockwise.
+    pub fn insets(self, i: Insets) -> Insets {
+        match self {
+            Turn::Clockwise => Insets { left: i.top, top: i.right, right: i.bottom, bottom: i.left },
+            Turn::Anticlockwise => Insets { left: i.bottom, top: i.left, right: i.top, bottom: i.right },
+        }
+    }
 }
 
 /// A text body's columns.
@@ -708,6 +761,7 @@ impl TextBody {
             && self.autofit.is_none()
             && self.columns.is_none()
             && !self.no_wrap
+            && self.turn.is_none()
             && self.paras.iter().all(|p| *p == ParaStyle::default())
     }
 
