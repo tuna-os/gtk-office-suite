@@ -78,14 +78,10 @@ Body:
 > `a_body_overtakes_a_sweeps_tag_chunks` verifies that the body load moves
 > ahead while the queued chunks keep their order.
 >
-> Verification against upstream main at
-> `9d4d781d47328a97aba9a57d7e2561a185f9a57c`:
-> - `cargo test --locked a_body_overtakes_a_sweeps_tag_chunks`: blocked because
->   `poppler-glib` and `poppler-glib.pc` are unavailable in this environment.
-> - `rustfmt --check --edition 2021 src/worker/preempt.rs
->   src/worker/preempt/reader_tests.rs`: passed.
-> - Fork-only `cargo test --locked a_body_overtakes_a_sweeps_tag_chunks` in
->   `tuna-os/lifafa`: also blocked because `poppler-glib` is unavailable.
+> Verification: Before opening, run `cargo test --locked
+> a_body_overtakes_a_sweeps_tag_chunks` and `rustfmt --check --edition 2021
+> src/worker/preempt.rs src/worker/preempt/reader_tests.rs`, then replace this
+> instruction with the results.
 >
 > Not verified: behavior against a live mail server.
 
