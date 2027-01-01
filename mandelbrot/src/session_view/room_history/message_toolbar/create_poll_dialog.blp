@@ -98,6 +98,11 @@ template $CreatePollDialog: Adw.Dialog {
             title: _("Show Results While Poll Is Ongoing");
             subtitle: _("Voters can see the current results before the poll ends");
           }
+
+          Adw.SwitchRow multiple_row {
+            title: _("Allow Multiple Answers");
+            subtitle: _("Voters can choose more than one answer");
+          }
         }
       };
     };

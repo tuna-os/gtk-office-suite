@@ -3,6 +3,7 @@ use adw::prelude::AdwDialogExt;
 use gtk4::{gio, prelude::*};
 mod bridge;
 mod mail_ui;
+mod context_share;
 mod window;
 mod doc_tab;
 mod dialogs;
@@ -41,6 +42,10 @@ mod collab_session;
 mod collab_status;
 
 fn main() {
+    // Before any GTK or application setup: an MCP client's relay (RFC-0006).
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--mcp-relay") {
+        context_share::run_relay();
+    }
     let suite = suite_common::SuiteApp::new("org.tunaos.letters");
 
     // Headless `--export-pdf <out>` (docs/EXPORT-PARITY-SPEC.md item 1): a
