@@ -15,8 +15,59 @@
     const JSON_TYPE = "application/json";
     const FORM = "application/x-www-form-urlencoded";
 
+    const safeUrlPattern = (pattern) => {
+        if (pattern.length > 256) {
+            return false;
+        }
+        let previousIsAtom = false;
+        let previousIsQuantifier = false;
+        let quantifiers = 0;
+        for (let index = 0; index < pattern.length; index += 1) {
+            const code = pattern.charCodeAt(index);
+            if (code < 0x20 || code > 0x7e) {
+                return false;
+            }
+            const character = pattern[index];
+            if (character === "\\") {
+                index += 1;
+                const escaped = pattern[index];
+                if (!escaped || !"\\.^$*+?{}[]()|".includes(escaped)) {
+                    return false;
+                }
+                previousIsAtom = true;
+                previousIsQuantifier = false;
+            } else if (character === "^" || character === "$") {
+                previousIsAtom = false;
+                previousIsQuantifier = false;
+            } else if (character === ".") {
+                previousIsAtom = true;
+                previousIsQuantifier = false;
+            } else if (
+                character === "*" ||
+                character === "+" ||
+                character === "?"
+            ) {
+                if (character === "?" && previousIsQuantifier) {
+                    previousIsQuantifier = false;
+                    continue;
+                }
+                if (!previousIsAtom || quantifiers !== 0) {
+                    return false;
+                }
+                quantifiers += 1;
+                previousIsAtom = false;
+                previousIsQuantifier = true;
+            } else if ("()|[]{}".includes(character)) {
+                return false;
+            } else {
+                previousIsAtom = true;
+                previousIsQuantifier = false;
+            }
+        }
+        return quantifiers === 0 || pattern.startsWith("^");
+    };
+
     const requestedSources = [];
-    let hasUnsupportedUrlRegex = false;
     if (Array.isArray(sources)) {
         for (const source of sources) {
             if (!source || typeof source.name !== "string") {
@@ -24,21 +75,20 @@
             }
             if (source.url === null) {
                 requestedSources.push({ url: null, name: source.name });
-            } else if (typeof source.url === "string") {
+            } else if (
+                typeof source.url === "string" &&
+                safeUrlPattern(source.url)
+            ) {
                 try {
                     requestedSources.push({
                         url: new RegExp(source.url),
                         name: source.name,
                     });
                 } catch {
-                    hasUnsupportedUrlRegex = true;
+                    continue;
                 }
             }
         }
-    }
-    if (hasUnsupportedUrlRegex) {
-        post(stringify({ type: "unsupported_url_regex" }));
-        return;
     }
 
     const namesForUrl = (url) => {
@@ -88,6 +138,64 @@
         return true;
     };
 
+    const skipJsonWhitespace = (body, index) => {
+        while (
+            body[index] === " " ||
+            body[index] === "\t" ||
+            body[index] === "\n" ||
+            body[index] === "\r"
+        ) {
+            index += 1;
+        }
+        return index;
+    };
+
+    const jsonStringEnd = (body, start) => {
+        for (let index = start + 1; index < body.length; index += 1) {
+            if (body[index] === "\\") {
+                index += 1;
+            } else if (body[index] === '"') {
+                return index + 1;
+            }
+        }
+        return -1;
+    };
+
+    const jsonValueEnd = (body, start) => {
+        if (body[start] === '"') {
+            return jsonStringEnd(body, start);
+        }
+        if (body[start] !== "{" && body[start] !== "[") {
+            let end = start;
+            while (
+                end < body.length &&
+                body[end] !== "," &&
+                body[end] !== "}" &&
+                body[end] !== " " &&
+                body[end] !== "\t" &&
+                body[end] !== "\n" &&
+                body[end] !== "\r"
+            ) {
+                end += 1;
+            }
+            return end;
+        }
+        let depth = 0;
+        for (let index = start; index < body.length; index += 1) {
+            if (body[index] === '"') {
+                index = jsonStringEnd(body, index) - 1;
+            } else if (body[index] === "{" || body[index] === "[") {
+                depth += 1;
+            } else if (body[index] === "}" || body[index] === "]") {
+                depth -= 1;
+                if (depth === 0) {
+                    return index + 1;
+                }
+            }
+        }
+        return -1;
+    };
+
     const jsonFields = (body, names) => {
         let parsed;
         try {
@@ -98,19 +206,43 @@
         if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
             return null;
         }
+        // Validate the document, then scan it to preserve numeric lexemes.
         const fields = Object.create(null);
-        for (const name of names) {
-            if (!Object.prototype.hasOwnProperty.call(parsed, name)) {
-                continue;
+        let index = skipJsonWhitespace(body, 0) + 1;
+        while (true) {
+            index = skipJsonWhitespace(body, index);
+            if (body[index] === "}") {
+                break;
             }
-            const value = parsed[name];
-            if (
-                typeof value === "string" ||
-                typeof value === "number" ||
-                typeof value === "boolean"
-            ) {
-                fields[name] = typeof value === "string" ? value : String(value);
+            const keyEnd = jsonStringEnd(body, index);
+            const name = JSON.parse(body.slice(index, keyEnd));
+            const valueStart = skipJsonWhitespace(body, keyEnd) + 1;
+            const start = skipJsonWhitespace(body, valueStart);
+            const end = jsonValueEnd(body, start);
+            if (names.has(name)) {
+                const raw = body.slice(start, end);
+                if (raw[0] === '"') {
+                    fields[name] = JSON.parse(raw);
+                } else if (raw === "true" || raw === "false") {
+                    fields[name] = raw;
+                } else if (
+                    raw[0] === "-" ||
+                    (raw[0] >= "0" && raw[0] <= "9")
+                ) {
+                    if (Number.isFinite(Number(raw))) {
+                        fields[name] = raw;
+                    } else {
+                        delete fields[name];
+                    }
+                } else {
+                    delete fields[name];
+                }
             }
+            index = skipJsonWhitespace(body, end);
+            if (body[index] !== ",") {
+                break;
+            }
+            index += 1;
         }
         return fields;
     };

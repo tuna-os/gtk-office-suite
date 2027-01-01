@@ -195,7 +195,29 @@ test("only requested fields are posted from JSON and URL-encoded bodies", () => 
     );
 });
 
-test("JavaScript-invalid URL regexes are rejected before matching", () => {
+test("unsupported URL regexes do not block a compatible source for the same field", () => {
+    const { messages, window } = page([
+        { url: "[", name: "token" },
+        { url: "^https://signin\\.example/api/", name: "token" },
+    ]);
+
+    window.fetch("https://signin.example/api/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: "secret" }),
+    });
+
+    assert.deepEqual(messages.map((message) => JSON.parse(message)), [
+        {
+            type: "body",
+            url: "https://signin.example/api/login",
+            contentType: "application/json",
+            body: '{"token":"secret"}',
+        },
+    ]);
+});
+
+test("an invalid URL regex matches nothing and posts no message", () => {
     const { messages, window } = page([{ url: "[", name: "token" }]);
 
     window.fetch("https://signin.example/api/login", {
@@ -204,25 +226,51 @@ test("JavaScript-invalid URL regexes are rejected before matching", () => {
         body: JSON.stringify({ token: "secret" }),
     });
 
-    assert.deepEqual(messages.map((message) => JSON.parse(message)), [
-        { type: "unsupported_url_regex" },
-    ]);
+    assert.equal(messages.length, 0);
 });
 
-test("Rust-valid but JavaScript-invalid URL regexes are surfaced", () => {
-    const { messages, window } = page([
-        { url: "(?i)^https://signin\\.example/api/", name: "token" },
-    ]);
+test("mismatched and backtracking-prone URL regexes are ignored", () => {
+    const cases = [
+        {
+            source: "^https://signin\\.example/api/login\\z",
+            url: "https://signin.example/api/loginz",
+        },
+        {
+            source: "^https://signin\\.example/api/\\w+$",
+            url: "https://signin.example/api/é",
+        },
+        {
+            source: "^https://signin\\.example/api/(a+)+$",
+            url: "https://signin.example/api/aaaa",
+        },
+    ];
+
+    for (const { source, url } of cases) {
+        const { messages, window } = page([{ url: source, name: "token" }]);
+
+        window.fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ token: "secret" }),
+        });
+
+        assert.equal(messages.length, 0, `unexpected report for ${source}`);
+    }
+});
+
+test("JSON number lexemes are preserved when fields are re-encoded", () => {
+    const { messages, window } = page([{ url: null, name: "token" }]);
 
     window.fetch("https://signin.example/api/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token: "secret" }),
+        body: '{"token":9007199254740993}',
     });
 
-    assert.deepEqual(messages.map((message) => JSON.parse(message)), [
-        { type: "unsupported_url_regex" },
-    ]);
+    assert.deepEqual(
+        messages.map((message) => JSON.parse(JSON.parse(message).body)),
+        [{ token: "9007199254740993" }],
+    );
 });
 
 test("a source without a URL regex matches any absolute request URL", () => {

@@ -227,9 +227,11 @@ IDs are referenced by the epic's child issues.
       (`CookieCollector::accept_request_body`) filters again using Rust
       `regex` semantics, reads the named fields, applies their `pattern` and
       drops the rest. The page-side URL filter uses JavaScript `RegExp`
-      semantics. If JavaScript cannot compile a requested URL regex, the
-      script reports that limitation and the app rejects the login rather
-      than silently missing a required field.
+      semantics. To keep those semantics compatible and matching bounded,
+      only ASCII patterns up to 256 bytes with literals, escaped metacharacters,
+      anchors, dot and at most one simple quantifier are used; a quantified
+      pattern must start with `^`. Other patterns are ignored, so another
+      source must provide any required field they would have supplied.
     * Size: the script bounds bodies before encoding and reads request streams
       only up to 64 KiB; the app bounds strings before conversion and checks
       body bytes again.

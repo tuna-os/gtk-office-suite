@@ -20,7 +20,9 @@ use std::{
 use adw::prelude::*;
 use gettextrs::gettext;
 use gtk::glib::{self, clone};
-use mandelbrot_bridges::provisioning::{Cookie, CookieCollector, CookieSourceType, Cookies};
+use mandelbrot_bridges::provisioning::{
+    Cookie, CookieCollector, CookieSourceType, Cookies, webkit_url_regex_is_safe,
+};
 use regex::Regex;
 use serde::Deserialize;
 use tracing::{debug, warn};
@@ -62,7 +64,6 @@ enum RequestBodyMessage {
         content_type: String,
         body: String,
     },
-    UnsupportedUrlRegex,
 }
 
 /// One cookie login.
@@ -312,9 +313,6 @@ impl CookieLogin {
                 );
                 self.finish_if_complete();
             }
-            RequestBodyMessage::UnsupportedUrlRegex => self.fail(&gettext(
-                "The bridge sent a URL pattern the sign-in page cannot use",
-            )),
         }
     }
 
@@ -658,7 +656,7 @@ fn request_body_script(params: &Cookies) -> Option<String> {
             source
                 .request_url_regex
                 .as_deref()
-                .is_none_or(|pattern| Regex::new(pattern).is_ok())
+                .is_none_or(webkit_url_regex_is_safe)
         })
         .map(|source| {
             serde_json::json!({
@@ -877,8 +875,6 @@ mod tests {
     #[test]
     fn request_body_script_safely_serializes_requested_sources() {
         let regex = r#"^https://signin\.example/"\\</script>$"#;
-        let js_invalid_regex = r"(?i)^https://signin\.example/api/";
-        assert!(Regex::new(js_invalid_regex).is_ok());
         let params: Cookies = serde_json::from_value(json!({
             "url": "https://signin.example/",
             "fields": [
@@ -886,13 +882,17 @@ mod tests {
                     "type": "request_body", "name": "token",
                     "request_url_regex": regex,
                 }]},
-                {"id": "case_insensitive", "sources": [{
+                {"id": "end_anchor", "sources": [{
                     "type": "request_body", "name": "case_insensitive",
-                    "request_url_regex": js_invalid_regex,
+                    "request_url_regex": r"^https://signin\.example/api/\z",
                 }]},
                 {"id": "invalid", "sources": [{
                     "type": "request_body", "name": "ignored",
                     "request_url_regex": "[",
+                }]},
+                {"id": "backtracking", "sources": [{
+                    "type": "request_body", "name": "ignored",
+                    "request_url_regex": r"^https://signin\.example/api/(a+)+$",
                 }]},
             ],
         }))
@@ -908,10 +908,7 @@ mod tests {
             .expect("the JSON is passed as one function argument");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(argument).expect("valid JSON argument"),
-            json!([
-                {"url": regex, "name": "token"},
-                {"url": js_invalid_regex, "name": "case_insensitive"},
-            ]),
+            json!([{"url": regex, "name": "token"}]),
         );
     }
 }

@@ -29,6 +29,65 @@ pub const LONG_POLL_TIMEOUT: Duration = Duration::from_mins(10);
 /// Timeout for every other call.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Whether a Rust URL regex can be run by the sign-in page with equivalent,
+/// bounded-time JavaScript semantics.
+///
+/// The page accepts a deliberately small regex subset: ASCII literals,
+/// escaped metacharacters, anchors, dot, and at most one simple quantifier.
+/// Quantified patterns must be anchored so matching stays linear in the URL.
+pub fn webkit_url_regex_is_safe(pattern: &str) -> bool {
+    const MAX_PATTERN_LENGTH: usize = 256;
+
+    if pattern.len() > MAX_PATTERN_LENGTH || !pattern.is_ascii() || Regex::new(pattern).is_err() {
+        return false;
+    }
+
+    let mut previous_is_atom = false;
+    let mut previous_is_quantifier = false;
+    let mut quantifiers = 0;
+    let mut bytes = pattern.bytes();
+    while let Some(byte) = bytes.next() {
+        if !(b' '..=b'~').contains(&byte) {
+            return false;
+        }
+        match byte {
+            b'\\' => {
+                let Some(escaped) = bytes.next() else {
+                    return false;
+                };
+                if !b"\\.^$*+?{}[]()|".contains(&escaped) {
+                    return false;
+                }
+                previous_is_atom = true;
+                previous_is_quantifier = false;
+            }
+            b'^' | b'$' => {
+                previous_is_atom = false;
+                previous_is_quantifier = false;
+            }
+            b'*' | b'+' | b'?' => {
+                if byte == b'?' && previous_is_quantifier {
+                    previous_is_quantifier = false;
+                    continue;
+                }
+                if !previous_is_atom || quantifiers != 0 {
+                    return false;
+                }
+                quantifiers += 1;
+                previous_is_atom = false;
+                previous_is_quantifier = true;
+            }
+            b'(' | b')' | b'|' | b'[' | b']' | b'{' | b'}' => return false,
+            _ => {
+                previous_is_atom = true;
+                previous_is_quantifier = false;
+            }
+        }
+    }
+
+    quantifiers == 0 || pattern.starts_with('^')
+}
+
 /// Builds the HTTP client to use for bridge and Beeper calls: no redirects
 /// (an `Authorization` header must not follow one to another host), rustls.
 ///
@@ -1500,6 +1559,31 @@ mod tests {
 
     use super::*;
     use crate::request_body::MAX_REQUEST_BODY;
+
+    #[test]
+    fn webkit_url_regexes_are_compatible_and_bounded() {
+        for pattern in [
+            r"^https://signin\.example/api/",
+            r"^https://signin\.example/api/.*$",
+            r"^https://signin\.example/api/login\?$",
+            r"^https://signin\.example/api/\.$",
+        ] {
+            assert!(webkit_url_regex_is_safe(pattern), "{pattern}");
+        }
+
+        for pattern in [
+            r"^https://signin\.example/api/\z",
+            r"^https://signin\.example/api/\w+$",
+            r"^https://signin\.example/api/(a+)+$",
+            r"^https://signin\.example/api/.*.*$",
+            r"https://signin\.example/api/.*",
+            r"(?i)^https://signin\.example/api/",
+        ] {
+            assert!(!webkit_url_regex_is_safe(pattern), "{pattern}");
+        }
+
+        assert!(!webkit_url_regex_is_safe(&format!("^{}", "a".repeat(256))));
+    }
 
     #[test]
     fn parses_v3_user_input_step() {
