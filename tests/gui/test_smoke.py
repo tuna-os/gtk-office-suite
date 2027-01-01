@@ -12848,6 +12848,7 @@ class LettersLocalAgentShareSmoke(BaseGUITestCase):
     def _click_page(self):
         """Give the page the keyboard back by clicking the middle of the window."""
         import subprocess
+
         from dogtail import rawinput
         shell = subprocess.run(
             ["xdotool", "getwindowgeometry", "--shell", str(self._win_id)],
@@ -12860,6 +12861,7 @@ class LettersLocalAgentShareSmoke(BaseGUITestCase):
 
     def test_an_mcp_client_reads_what_the_window_shows(self):
         import subprocess
+
         from dogtail import rawinput
 
         self.wait_until(self._shown_text, lambda t: t == self.TEXT, description="the document to open")
@@ -12869,9 +12871,9 @@ class LettersLocalAgentShareSmoke(BaseGUITestCase):
         client = _RelayClient(self.bin_path, env)
         self.addCleanup(client.close)
         hello = client.request("initialize", {
-            "protocolVersion": "2025-03-26", "capabilities": {},
+            "protocolVersion": "2024-11-05", "capabilities": {},
             "clientInfo": {"name": "letters-smoke", "version": "1"}})
-        self.assertEqual(hello["protocolVersion"], "2025-03-26")
+        self.assertEqual(hello["protocolVersion"], "2024-11-05")
         client.send("notifications/initialized", notification=True)
         tools = client.request("tools/list")["tools"]
         self.assertEqual({t["name"] for t in tools}, {"office_get_metadata", "office_get_context"})

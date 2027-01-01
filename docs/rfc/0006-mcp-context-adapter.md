@@ -120,8 +120,8 @@ The client in the journey is our own, with hand-written JSON-RPC.
   are). Paragraph breaks are not tracked, so a deletion across one keeps it.
 - Only the MCP stdio basics are implemented (`initialize`, `ping`,
   `tools/list`, `tools/call`). `initialize` answers with the client's protocol
-  version when it is 2025-06-18, 2025-03-26 or 2024-11-05, otherwise with
-  2025-06-18.
+  version when it is 2025-06-18 or 2024-11-05, otherwise with 2025-06-18.
+  JSON-RPC batches (which 2025-03-26 requires) get an "invalid request" error.
 - Mutation stays out. Any later tool needs its own design: edits applied
   through the live model as one undo step, checked against `expected_revision`,
   attributed to the agent, and refused on a read-only or commenter role.

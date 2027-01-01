@@ -238,7 +238,19 @@ fn initialize_negotiates_supported_protocol_version() {
         resp["result"]["protocolVersion"].as_str().unwrap().to_string()
     };
     assert_eq!(req("2024-11-05"), "2024-11-05");
-    assert_eq!(req("2025-03-26"), "2025-03-26");
+    // 2025-03-26 requires JSON-RPC batches, which the server does not take.
+    assert_eq!(req("2025-03-26"), MCP_PROTOCOL_VERSION);
     assert_eq!(req("2025-06-18"), "2025-06-18");
     assert_eq!(req("1999-01-01"), MCP_PROTOCOL_VERSION);
+}
+
+#[test]
+fn a_batch_or_other_non_object_is_refused_not_dropped() {
+    let (c, g, s, _) = setup("batch");
+    for line in [r#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#, "[]", "7"] {
+        let reply = handle_line(&c, &g, &s, line).unwrap_or_else(|| panic!("no reply to {line}"));
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["error"]["code"], -32600, "{line}");
+        assert_eq!(reply["id"], Value::Null, "{line}");
+    }
 }

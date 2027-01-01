@@ -43,8 +43,9 @@ pub use host::Share;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 /// The versions `initialize` answers with when the client asks for one of
-/// them; any other request gets [`MCP_PROTOCOL_VERSION`].
-const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &[MCP_PROTOCOL_VERSION, "2025-03-26", "2024-11-05"];
+/// them; any other request gets [`MCP_PROTOCOL_VERSION`]. 2025-03-26 is left
+/// out because it requires JSON-RPC batches.
+const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &[MCP_PROTOCOL_VERSION, "2024-11-05"];
 
 /// Opt-in switch and size limits. `Default` is disabled.
 #[derive(Clone, Debug)]
@@ -232,10 +233,15 @@ fn rpc_error(id: &Value, code: i64, msg: &str) -> String {
 }
 
 /// One JSON-RPC line in, at most one line out (notifications get none).
+/// Batches are refused.
 pub fn handle_line(cfg: &Config, grant: &Grant, src: &dyn ContextSource, line: &str) -> Option<String> {
     let Ok(msg) = serde_json::from_str::<Value>(line) else {
         return Some(rpc_error(&Value::Null, -32700, "parse error"));
     };
+    // A batch has no `id` of its own: answer, or its sender waits forever.
+    if !msg.is_object() {
+        return Some(rpc_error(&Value::Null, -32600, "invalid request"));
+    }
     let id = msg.get("id")?.clone();
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
     Some(match method {
