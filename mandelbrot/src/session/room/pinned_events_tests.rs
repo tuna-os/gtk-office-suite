@@ -53,8 +53,13 @@ struct ServerState {
     /// The paths and bodies of the requests that change read markers,
     /// receipts or the unread flag, in order.
     read_requests: Vec<(String, JsonValue)>,
-    /// Whether the requests to set the read markers fail.
-    are_read_markers_failing: bool,
+    /// Whether the next request to set the read markers fails.
+    fails_next_read_markers: bool,
+    /// The next request whose path contains this is not answered until
+    /// [`Server::release()`].
+    hold_next: Option<&'static str>,
+    /// Whether a request is being held.
+    is_holding: bool,
 }
 
 /// The homeserver, that other clients can use too.
@@ -122,7 +127,8 @@ impl Server {
             let mut state = self.0.lock().unwrap();
             let content = serde_json::from_slice(body).unwrap_or_default();
             state.read_requests.push((path.to_owned(), content));
-            let fails = state.are_read_markers_failing && path.ends_with("/read_markers");
+            let fails = path.ends_with("/read_markers")
+                && std::mem::take(&mut state.fails_next_read_markers);
             return (!fails).then(|| json!({}));
         }
         if path.contains("/state/m.room.pinned_events") {
@@ -216,6 +222,7 @@ impl Server {
             // The client never gets an answer.
             std::future::pending::<()>().await;
         }
+        self.wait_if_held(path).await;
         let (status, body) = match self.respond(method, path, &request[body_start..]) {
             Some(body) => ("200 OK", body),
             None => (
@@ -231,6 +238,21 @@ impl Server {
         );
         stream.write_all(response.as_bytes()).await.ok()?;
         stream.shutdown().await.ok()
+    }
+
+    /// Delay the answer of the given request, if it is the one to hold.
+    async fn wait_if_held(&self, path: &str) {
+        {
+            let mut state = self.0.lock().unwrap();
+            if state.hold_next.is_none_or(|part| !path.contains(part)) {
+                return;
+            }
+            state.hold_next = None;
+            state.is_holding = true;
+        }
+        while self.0.lock().unwrap().is_holding {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 
     /// Accept connections, and return the URL of the homeserver.
@@ -311,7 +333,7 @@ impl Server {
     }
 
     /// Advertise the given unstable feature in `/versions`.
-    pub(super) fn advertise(&self, feature: &str) {
+    pub(crate) fn advertise(&self, feature: &str) {
         self.0
             .lock()
             .unwrap()
@@ -319,13 +341,28 @@ impl Server {
             .push(feature.to_owned());
     }
 
-    /// Make the requests to set the read markers fail.
-    pub(super) fn fail_read_markers(&self) {
-        self.0.lock().unwrap().are_read_markers_failing = true;
+    /// Make the next request to set the read markers fail.
+    pub(crate) fn fail_next_read_markers(&self) {
+        self.0.lock().unwrap().fails_next_read_markers = true;
+    }
+
+    /// Delay the answer of the next request whose path contains the given part.
+    pub(crate) fn hold_next(&self, part: &'static str) {
+        self.0.lock().unwrap().hold_next = Some(part);
+    }
+
+    /// Whether a request is being held.
+    pub(crate) fn is_holding(&self) -> bool {
+        self.0.lock().unwrap().is_holding
+    }
+
+    /// Answer the request that is held.
+    pub(crate) fn release(&self) {
+        self.0.lock().unwrap().is_holding = false;
     }
 
     /// The requests that changed read markers, receipts or the unread flag.
-    pub(super) fn read_requests(&self) -> Vec<(String, JsonValue)> {
+    pub(crate) fn read_requests(&self) -> Vec<(String, JsonValue)> {
         self.0.lock().unwrap().read_requests.clone()
     }
 

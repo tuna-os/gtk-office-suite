@@ -25,9 +25,6 @@ pub(super) const MSC4446_FEATURE: &str = "com.beeper.msc4446";
 /// `POST /_matrix/client/v3/rooms/{roomId}/read_markers` with the flag of
 /// MSC4446, which the request of ruma doesn't have.
 mod set_read_marker {
-    // The macros of ruma check for a `cfg` of ruma's own.
-    #![allow(unexpected_cfgs)]
-
     use ruma::{
         OwnedEventId, OwnedRoomId,
         api::{auth_scheme::AccessToken, request, response},
@@ -127,8 +124,13 @@ impl Room {
             return Err(());
         };
 
-        // Before the request, so no automatic update can follow it.
-        let was_held = self.imp().holds_read_markers.replace(true);
+        let imp = self.imp();
+        // Before waiting, so that no new automatic update starts.
+        let was_held = imp.holds_read_markers.replace(true);
+        let releases = imp.read_markers_releases.get();
+
+        // Wait for the updates that are in flight, which would undo this one.
+        let _guard = imp.read_markers_lock.write().await;
 
         let matrix_room = self.matrix_room().clone();
         let request = set_read_marker::Request {
@@ -142,9 +144,15 @@ impl Room {
         if let Err(error) = handle.await.expect("task was not aborted") {
             error!("Could not move the fully-read marker backward: {error}");
             if !was_held {
-                self.release_read_markers();
+                imp.holds_read_markers.set(false);
             }
             return Err(());
+        }
+
+        // An attempt that failed while we waited ended the hold, but the user
+        // leaving the room or marking it as read ends it for good.
+        if imp.read_markers_releases.get() == releases {
+            imp.holds_read_markers.set(true);
         }
 
         let handle = spawn_tokio!(async move { matrix_room.set_unread_flag(true).await });
@@ -163,9 +171,13 @@ impl Room {
         self.imp().holds_read_markers.get()
     }
 
-    /// Let the automatic updates run again, because the user left the room.
+    /// Let the automatic updates run again, because the user left the room or
+    /// marked it as read.
     pub(crate) fn release_read_markers(&self) {
-        self.imp().holds_read_markers.set(false);
+        let imp = self.imp();
+        imp.holds_read_markers.set(false);
+        imp.read_markers_releases
+            .set(imp.read_markers_releases.get().wrapping_add(1));
     }
 
     /// Send a receipt because of what the user sees, not because they asked to.
@@ -174,6 +186,13 @@ impl Room {
         receipt_type: ReceiptType,
         position: ReceiptPosition,
     ) {
+        if self.holds_read_markers() {
+            return;
+        }
+
+        // Updates run side by side, only "mark unread from here" runs alone.
+        let _guard = self.imp().read_markers_lock.read().await;
+        // It might have been asked for while we waited.
         if !self.holds_read_markers() {
             self.send_receipt(receipt_type, position).await;
         }

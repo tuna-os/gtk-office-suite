@@ -19,6 +19,8 @@ mod event_row;
 mod event_timestamp;
 mod member_timestamp;
 mod message_row;
+#[cfg(test)]
+mod mark_unread_tests;
 mod message_toolbar;
 mod pinned_panel;
 mod read_receipts_list;

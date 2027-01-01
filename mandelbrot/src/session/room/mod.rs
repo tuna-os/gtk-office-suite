@@ -286,6 +286,11 @@ mod imp {
         history_visibility: Cell<HistoryVisibilityValue>,
         /// Whether the automatic read and fully-read updates are held back.
         pub(super) holds_read_markers: Cell<bool>,
+        /// The number of times that the hold of these updates was ended.
+        pub(super) read_markers_releases: Cell<u64>,
+        /// Held for reading to send receipts, and for writing to move the
+        /// fully-read marker backward, so that they don't overtake each other.
+        pub(super) read_markers_lock: tokio::sync::RwLock<()>,
         /// The version of this room.
         #[property(get = Self::version)]
         version: PhantomData<String>,
@@ -2292,6 +2297,8 @@ impl Room {
     /// read receipt, move the fully-read marker and remove its notifications.
     pub(crate) async fn mark_as_read(&self) {
         self.release_read_markers();
+        // Both receipts are sent before the marker can be moved backward.
+        let _guard = self.imp().read_markers_lock.read().await;
 
         if let Some(session) = self.session() {
             session.notifications().withdraw_marked_read(self.room_id());

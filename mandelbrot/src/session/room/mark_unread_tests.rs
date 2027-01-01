@@ -1,9 +1,10 @@
 //! Tests of "mark unread from here".
 
-use std::ffi::OsStr;
+use std::{ffi::OsStr, time::Duration};
 
+use gtk::glib;
 use ruma::{api::client::receipt::create_receipt::v3::ReceiptType, event_id};
-use serde_json::json;
+use serde_json::{Value as JsonValue, json};
 
 use super::{
     ReceiptPosition, Room,
@@ -57,7 +58,7 @@ async fn marking_unread_moves_the_marker_back_then_sets_the_flag() {
 #[gtk::test]
 async fn a_failed_marker_request_does_not_set_the_flag() {
     let server = Server::default();
-    server.fail_read_markers();
+    server.fail_next_read_markers();
     let (_session, room) = room_with_messages(&server).await;
 
     assert_eq!(room.mark_unread_from(event_id!("$third")).await, Err(()));
@@ -115,6 +116,159 @@ async fn marking_as_read_ends_the_hold() {
 
     assert!(!room.holds_read_markers());
     assert!(request_kinds(&server).contains(&"$third".to_owned()));
+}
+
+/// Let the tasks that are ready run, and the requests that they send arrive.
+async fn settle() {
+    glib::timeout_future(Duration::from_millis(300)).await;
+}
+
+/// The requests to move the markers or to change the unread flag, in the order
+/// in which the server applied them.
+fn marker_changes(server: &Server) -> Vec<JsonValue> {
+    server
+        .read_requests()
+        .into_iter()
+        .map(|(_, content)| content)
+        .collect()
+}
+
+fn backward_move() -> JsonValue {
+    json!({ "m.fully_read": "$second", "com.beeper.allow_backward": true })
+}
+
+#[gtk::test]
+async fn an_automatic_update_in_flight_cannot_undo_the_backward_move() {
+    let server = Server::default();
+    let (_session, room) = room_with_messages(&server).await;
+
+    for receipt_type in [ReceiptType::Read, ReceiptType::FullyRead] {
+        let before = marker_changes(&server).len();
+        server.hold_next("/receipt/");
+        let automatic = glib::spawn_future_local({
+            let room = room.clone();
+            async move {
+                room.send_automatic_receipt(receipt_type, ReceiptPosition::End)
+                    .await;
+            }
+        });
+        wait_until("the automatic update is sent", || server.is_holding()).await;
+
+        let marking = glib::spawn_future_local({
+            let room = room.clone();
+            async move { room.mark_unread_from(event_id!("$third")).await }
+        });
+        settle().await;
+        server.release();
+        automatic.await.unwrap();
+        assert_eq!(marking.await.unwrap(), Ok(()));
+
+        let changes = marker_changes(&server).split_off(before);
+        assert_eq!(
+            changes[changes.len() - 2..],
+            [backward_move(), json!({ "unread": true })],
+            "{changes:?}"
+        );
+        room.release_read_markers();
+    }
+}
+
+#[gtk::test]
+async fn marking_as_read_and_as_unread_do_not_interleave() {
+    let server = Server::default();
+    let (_session, room) = room_with_messages(&server).await;
+
+    // Marking as read, then as unread, before the first is done.
+    server.hold_next("/receipt/");
+    let reading = glib::spawn_future_local({
+        let room = room.clone();
+        async move { room.mark_as_read().await }
+    });
+    wait_until("the room is being marked as read", || server.is_holding()).await;
+    let marking = glib::spawn_future_local({
+        let room = room.clone();
+        async move { room.mark_unread_from(event_id!("$third")).await }
+    });
+    settle().await;
+    server.release();
+    reading.await.unwrap();
+    assert_eq!(marking.await.unwrap(), Ok(()));
+
+    let changes = marker_changes(&server);
+    assert_eq!(
+        changes[changes.len() - 2..],
+        [backward_move(), json!({ "unread": true })],
+        "{changes:?}"
+    );
+    assert!(room.holds_read_markers());
+
+    // The other way around.
+    let before = changes.len();
+    server.hold_next("/read_markers");
+    let marking = glib::spawn_future_local({
+        let room = room.clone();
+        async move { room.mark_unread_from(event_id!("$third")).await }
+    });
+    wait_until("the marker is being moved", || server.is_holding()).await;
+    let reading = glib::spawn_future_local({
+        let room = room.clone();
+        async move { room.mark_as_read().await }
+    });
+    settle().await;
+    server.release();
+    assert_eq!(marking.await.unwrap(), Ok(()));
+    reading.await.unwrap();
+
+    let changes = marker_changes(&server).split_off(before);
+    assert_eq!(
+        changes[..2],
+        [backward_move(), json!({ "unread": true })],
+        "{changes:?}"
+    );
+    assert!(changes.len() > 2);
+    assert!(!room.holds_read_markers());
+}
+
+#[gtk::test]
+async fn a_failed_attempt_does_not_end_the_hold_of_the_next_one() {
+    let server = Server::default();
+    let (_session, room) = room_with_messages(&server).await;
+
+    server.fail_next_read_markers();
+    server.hold_next("/read_markers");
+    let first = glib::spawn_future_local({
+        let room = room.clone();
+        async move { room.mark_unread_from(event_id!("$third")).await }
+    });
+    wait_until("the marker is being moved", || server.is_holding()).await;
+    let second = glib::spawn_future_local({
+        let room = room.clone();
+        async move { room.mark_unread_from(event_id!("$third")).await }
+    });
+    settle().await;
+    server.release();
+
+    assert_eq!(first.await.unwrap(), Err(()));
+    assert_eq!(second.await.unwrap(), Ok(()));
+    assert!(room.holds_read_markers());
+}
+
+#[gtk::test]
+async fn leaving_while_the_marker_moves_does_not_hold_the_room() {
+    let server = Server::default();
+    let (_session, room) = room_with_messages(&server).await;
+
+    server.hold_next("/read_markers");
+    let marking = glib::spawn_future_local({
+        let room = room.clone();
+        async move { room.mark_unread_from(event_id!("$third")).await }
+    });
+    wait_until("the marker is being moved", || server.is_holding()).await;
+    room.release_read_markers();
+    server.release();
+
+    assert_eq!(marking.await.unwrap(), Ok(()));
+    assert!(!room.holds_read_markers());
 }
 
 #[gtk::test]
