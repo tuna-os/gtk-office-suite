@@ -20,8 +20,9 @@ Matrix get a native desktop experience instead of a web app.
 * **Published**: flatpak `org.tunaos.mandelbrot`; landing page at
   tunaos.org/mandelbrot; docs at tunaos.org/docs/mandelbrot. The old `tuna-os`
   Flatpak remote is retired.
-* **Distribution**: `.flatpak` bundles and `/app` tarballs on `mandelbrot-v*`
-  GitHub Releases of tuna-os/gtk-office-suite ([RELEASING.md](RELEASING.md)).
+* **Distribution**: [FlatPark](https://flatpark.org), which repackages the `/app`
+  tarballs; those and `.flatpak` bundles are on `mandelbrot-v*` GitHub Releases of
+  tuna-os/gtk-office-suite ([RELEASING.md](RELEASING.md)).
 * **Latest tag**: v14.1.1 (2026-07-24, OCI publish ran). No tag since,
   despite active development (commits through 08-14+).
 * **Differentiators**: native MatrixRTC calls (Element Call v0.22.0

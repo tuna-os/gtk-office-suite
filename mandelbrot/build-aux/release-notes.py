@@ -30,8 +30,9 @@ NOTES = textwrap.dedent(
 
     ## Install
 
-    Install Mandelbrot from [FlatPark](https://flatpark.org), which `flatpak update` follows. It
-    needs the GNOME runtime from [Flathub](https://flathub.org/setup).
+    Install Mandelbrot from [FlatPark](https://flatpark.org), which `flatpak update` follows. A new
+    release reaches FlatPark after a tester there has passed it. It needs the GNOME runtime from
+    [Flathub](https://flathub.org/setup).
 
     ```sh
     flatpak remote-add --if-not-exists flatpark https://dl.flatpark.org/flatpark.flatpakrepo

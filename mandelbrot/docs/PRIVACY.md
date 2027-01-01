@@ -197,8 +197,9 @@ overrides you added.
 
 * Fixes ship as a new `mandelbrot-v*`
   [GitHub Release](https://github.com/tuna-os/gtk-office-suite/releases) (see
-  [RELEASING.md](../RELEASING.md)). `flatpak update` does not deliver it: install the release's
-  `.flatpak` file.
+  [RELEASING.md](../RELEASING.md)). An install from [FlatPark](https://flatpark.org) gets it
+  through `flatpak update`, after a FlatPark tester has passed it. An install from a release's
+  `.flatpak` file does not update itself: install the new file by hand.
 * Dependency updates come from Renovate pull requests. `cargo-deny` checks every pull request
   against the RustSec advisory database.
 * Upstream Fractal security fixes are merged through the upstream sync process in

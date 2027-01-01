@@ -3,7 +3,7 @@
 ## Status (Current)
 
 * **Published**: source in github.com/tuna-os/gtk-office-suite (`mandelbrot/`) ·
-  flatpak `org.tunaos.mandelbrot` as GitHub Release downloads
+  flatpak `org.tunaos.mandelbrot` on FlatPark, and as downloads on GitHub Releases
   ([RELEASING.md](RELEASING.md); the old `tuna-os` remote is retired)
   · landing page live at tunaos.org/mandelbrot · docs at
   tunaos.org/docs/mandelbrot.

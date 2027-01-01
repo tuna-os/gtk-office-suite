@@ -366,7 +366,7 @@ class MandelbrotPublishWorkflow(unittest.TestCase):
 
 
 class MandelbrotReleaseDocs(unittest.TestCase):
-    """The documents describe a release of downloads: no registry, no remote."""
+    """The documents describe a release of downloads, which FlatPark repackages; no registry."""
 
     def read(self, path):
         with open(os.path.join(REPO_ROOT, path)) as f:
@@ -398,11 +398,54 @@ class MandelbrotReleaseDocs(unittest.TestCase):
                 self.assertIn("org.tunaos.mandelbrot", self.read(path))
                 self.assertRegex(self.read(path),
                                  r"flatpak install (--user )?flatpark [^`]*org\.tunaos\.mandelbrot")
+        stale = (r"Mandelbrot (is|are) not on [^.]{0,40}FlatPark",
+                 r"`flatpak update` does not deliver",
+                 r"no remote delivers it",
+                 r"`org\.tunaos\.mandelbrot` as GitHub Release downloads",
+                 r"Mandelbrot \| `\.flatpak` downloads")
         for path in ("README.md", "mandelbrot/README.md", "mandelbrot/RELEASING.md",
-                     "mandelbrot/runbooks/matrixrtc-operations.md"):
+                     "mandelbrot/SECURITY.md", "mandelbrot/docs/PRIVACY.md",
+                     "mandelbrot/MANDELBROT.md", "mandelbrot/ROADMAP.md",
+                     "mandelbrot/runbooks/matrixrtc-operations.md",
+                     "docs/CUTOVER-LIFAFA-MANDELBROT.md"):
+            for phrase in stale:
+                with self.subTest(path=path, phrase=phrase):
+                    self.assertNotRegex(self.read(path), phrase)
+        for path in ("mandelbrot/SECURITY.md", "mandelbrot/docs/PRIVACY.md",
+                     "mandelbrot/MANDELBROT.md", "mandelbrot/ROADMAP.md"):
             with self.subTest(path=path):
-                self.assertNotRegex(self.read(path),
-                                    r"Mandelbrot (is|are) not on [^.]{0,40}FlatPark")
+                self.assertIn("FlatPark", self.read(path))
+
+    def test_rollback_covers_installs_from_flatpark(self):
+        runbook = self.read("mandelbrot/runbooks/matrixrtc-operations.md")
+        releasing = self.read("mandelbrot/RELEASING.md")
+        for name, text in (
+                ("runbook", runbook.split("### Release Rollback Procedure")[1]),
+                ("releasing", releasing.split("## Recovery")[1].split(" ## ")[0])):
+            with self.subTest(name):
+                self.assertIn("Installed from FlatPark", text)
+                self.assertIn("Do not delete", text)
+                self.assertNotIn("(or delete it)", text)
+                self.assertNotIn("no publish moves users back", text)
+
+
+class LifafaRepositoryDocs(unittest.TestCase):
+    """tuna-os/lifafa is archived: nothing publishes to its Pages repository."""
+
+    read = MandelbrotReleaseDocs.read
+
+    def test_nothing_says_the_pages_repository_still_updates(self):
+        for path, phrase in (
+                ("README.md", "which `flatpak update` follows: ```bash flatpak install --user "
+                              "https://tuna-os.github.io/lifafa/"),
+                ("README.md", "tuna-os/lifafa/releases/latest"),
+                ("lifafa/fork/README.md", "`flatpak update` follows every release"),
+                ("lifafa/fork/README.md", "name the Pages repository"),
+                ("lifafa/fork/MAINTAINING.md", "keeps only the Pages Flatpak repository"),
+                ("docs/CUTOVER-LIFAFA-MANDELBROT.md", "still publishes its signed"),
+                ("docs/CUTOVER-LIFAFA-MANDELBROT.md", "keep the repository unarchived")):
+            with self.subTest(path=path, phrase=phrase):
+                self.assertNotIn(phrase, self.read(path))
 
     def test_nothing_says_a_release_still_reaches_the_old_remote(self):
         stale = {
