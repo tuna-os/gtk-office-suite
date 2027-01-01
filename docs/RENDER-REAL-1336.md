@@ -36,8 +36,9 @@ tiers and checking the real-document ratchet.
 
 ## Run variance follow-up (#3570)
 
-The verdict changed only because SSIM crossed its existing `0.75` green
-threshold. The values below are identical for tiers A and B in each run:
+The green-to-amber change was SSIM crossing its existing `0.75` green
+threshold; the other measured green conditions stayed within budget. The
+values below are identical for tiers A and B in each run:
 
 | Metric | Run 52793671438 (green) | Run 52854753590 (amber) | Run 53169463808 (current) |
 | --- | ---: | ---: | ---: |
@@ -51,31 +52,46 @@ threshold. The values below are identical for tiers A and B in each run:
 | Lost lines | 0 | 0 | 0 |
 | Pages (LO / ours) | 1 / 1 | 1 / 1 | 1 / 1 |
 | Page-count match | true | true | true |
-| `lo_page` in scorecard/summary | not recorded | not recorded | not recorded |
+| Reference choice in archived scorecard | not recorded | not recorded | not recorded |
 
 The A-1 and B-1 captures are byte-identical between the first two runs, as
-are their A/B logs. The reference-side files are not: `lo-1.png` and
-`lo-strips.png` differ between the green and amber runs; the amber run's
-`lo-1.png` is byte-identical to the current run's. All three artifacts report
-LibreOffice 24.2.7.2. The report previews `lo-1.png`, but neither exported
-JSON records `lo_page`, so the artifacts do not establish whether the scorer
-selected the same reference page. The manifest contains the workbook path but
-not its content hash, and the original workbook is not in the artifacts.
+are their A/B logs. Their reference images differ: `lo-1.png` and
+`lo-strips.png` have different hashes. The amber run's `lo-1.png` is
+byte-identical to the current run's, while the strips differ in all three
+runs. A.log is empty in all three; B.log reports the same page origin in each
+run (0, 142), with a rounded mean absolute difference of 0.12 in the first
+two and 0.11 in the current run. All three `lo-version.log` files report
+LibreOffice 24.2.7.2.
 
-The artifacts therefore identify the changed scoring input as the
-LibreOffice reference image, but do not establish why it changed (workbook
-input state versus LibreOffice rendering/output variation). The reported
-version is the same, which rules out a version change; the identical
-green/amber A/B captures rule out a Tables capture change. The #3553 paging
-change is gated by `GTK_OFFICE_RENDER_PAGES`, and this workbook is not in
-`PAGED_DUMP`, so it does not explain the difference. No cause that can be
-reproduced from these artifacts was established.
+The source workbook is pinned to SHA-256
+`c8400984b9e936edd166fd31f36aa8446d7c736ac42e814d2b32bc7fbbb15467` in
+`real_corpus/manifest.json`; that hash is unchanged at commits `da86caaa0`,
+`4b7d309c6` and `6d2dd7494`. The artifact captures rule out a Tables capture
+change between the first two runs, and the source hash rules out a changed
+workbook. The changed direct scoring input is therefore LibreOffice's
+reference raster. Its exact cause is not established: the artifacts give the
+same LibreOffice version but not the renderer image, fonts or other rendering
+environment details. The `#3553` paging change is gated by
+`GTK_OFFICE_RENDER_PAGES`, and this workbook is not in `PAGED_DUMP`, so it is
+not the cause.
+
+The archived scorecards do not say whether the chosen reference was a page
+or `lo-strips.png`. Although `score_fixture` kept `lo_page` when a page won,
+the scorecard serializer dropped it; absence from those JSON files is not
+evidence that strips won. The report's `lo-1.png` preview is likewise not a
+record of the actual scored reference. To make this candidate checkable on
+the next run, the scorecard now exports both `lo_reference` (the selected
+filename, including `lo-strips.png`) and `lo_page` when a numbered page was
+chosen; summary metrics inherit those fields. `SheetReferenceScorecardTest`
+checks both the page and strips cases. The artifacts do not establish whether
+the selection flipped, so that part of the cause remains unproven.
 
 On the current run, SSIM is 0.200157 above the 0.75 threshold; words are
 0.100000 above the 0.90 green threshold; displacement is 5.317490 pt below
-the 6 pt limit; scale differs from 1 by 0.000521, within the 0.10 limit;
-and ink is 1.037684, well above the 0.10 red floor. Colors were unavailable
-(`null`); lost lines are zero and the page count matches. The unresolved
-reference-side variation cannot be shown to be impossible, but the current
-render clears every measured budget and no scoring or baseline change is
-warranted. Keep the existing green baseline.
+the 6 pt limit; scale differs from 1 by 0.000521, leaving 0.099479 within the
+0.10 limit; and ink is 1.037684, 0.937684 above the 0.10 red floor. Words
+are also 0.500000 above the 0.50 red floor. Colors were unavailable (`null`);
+lost lines are zero and page count matches. The current result clears every
+measured budget, so the existing green baseline remains correct. One current
+run does not prove a repeated full render of the same commit is stable; CI
+must confirm that with the new reference metadata available.
