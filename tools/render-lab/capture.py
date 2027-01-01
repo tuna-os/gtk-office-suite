@@ -360,10 +360,14 @@ def app_argv(app, doc):
 # page (paginate::print_unscaled), as lo_render.py prints the reference
 # (unscaled_copy). The app's own print and export keep both. Fixtures:
 # tables/paginated-print-scale and tables/paginated-fit-width.
-# Real documents paged: ukhsa and insolvency. render-real decides whether
-# each stays: one whose verdict is worse than in baseline-real.json comes
-# out. Neither file sets a scale or fit, so the 100% reset does not change
-# their pages.
+# Real documents paged: ukhsa, insolvency and schedule-of-musts.
+# render-real decides whether each stays: one whose verdict is worse than in
+# baseline-real.json comes out. ukhsa and insolvency set no scale or fit, so
+# the 100% reset does not change their pages; schedule-of-musts prints at
+# 100% on both sides (28 pages). Its amber paged verdict was the scorer
+# reading its ruled first row and column as heading boxes
+# (compare.unheaded_grid); the other ruled documents below have not been
+# scored again since. The rest stay on the single image, tracked on #2765.
 # hampshire stays on the single image: paged, its Tier A verdict fell from
 # green to amber in render-real run 52430465733. The print scale is not the
 # cause (the file is already at scale-to 100%), and the cause is not found.
@@ -375,7 +379,6 @@ def app_argv(app, doc):
 # tesseract: the words and lost-line checks were skipped for paged and single
 # image alike, so these verdicts do not compare with baseline-real.json.
 # Page count matches, verdict worse:
-# - schedule-of-musts: 28/28, amber .117 1.043
 # - menb: 19/19, amber .728 1.049
 # - july-2026: 10/10, amber .216 1.369; single red
 # - otsi: 13/13, amber .413 .973
@@ -411,6 +414,7 @@ PAGED_DUMP = {
     "tables/paginated-ods-optimal-height-long",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
     "tables/real-insolvency-service-transactions-april-2026",
+    "tables/real-schedule-of-musts-2026",
 }
 
 

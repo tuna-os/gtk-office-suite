@@ -162,6 +162,7 @@ jobs:
             tests/test_render_lab_unscaled.py \
             tests/test_render_lab_unprinted_headings.py \
             tests/test_render_lab_ruled_unheaded.py \
+            tests/test_render_lab_unheaded_grid.py \
             tests/test_render_lab_edge_gridlines.py \
             tests/test_render_lab_wrap.py \
             tests/test_pixel_scoreboard.py \
@@ -312,6 +313,7 @@ jobs:
             tests/test_render_lab_unscaled.py \
             tests/test_render_lab_unprinted_headings.py \
             tests/test_render_lab_ruled_unheaded.py \
+            tests/test_render_lab_unheaded_grid.py \
             tests/test_render_lab_edge_gridlines.py \
             tests/test_render_lab_wrap.py \
             tests/test_pixel_scoreboard.py \
