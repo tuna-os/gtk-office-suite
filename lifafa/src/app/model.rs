@@ -53,6 +53,8 @@ type TemplatePick = (Option<u32>, HashSet<(u32, u32)>);
 pub(crate) struct AppModel {
     /// One mail worker per account (account_id → request sender).
     pub(super) workers: HashMap<u32, UnboundedSender<MailRequest>>,
+    /// Counts the times every worker was replaced; see `AppMsg::FromWorker`.
+    pub(super) worker_generation: u64,
     /// `mid:` lookups out at the servers (#130): the Message-ID and how many
     /// accounts have yet to answer, so a miss is reported once, at the end.
     pub(super) mid_searches: HashMap<String, usize>,
@@ -869,6 +871,9 @@ pub(crate) struct AppModel {
     /// Whether a conversation's row speaks for the newest message anywhere in
     /// the account, the replies you sent included (#236). Off by default.
     pub(super) thread_row_newest: bool,
+    /// Whether a reply you sent moves its conversation up the list (#809).
+    pub(super) thread_sort_replies: bool,
+    pub(super) reply_times_load: super::reply_times::ReplyTimesLoad,
     /// Whether a conversation's row names everyone who wrote in it (#752).
     pub(super) thread_senders: bool,
     /// Whether deleting a whole selected conversation asks for confirmation.

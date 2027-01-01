@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use super::hover_actions::default_hover_actions;
+use super::keys::KeyChanges;
 use super::look::{
     default_list_columns, default_text_scale, AppTheme, ClockStyle, DateStyle, ListLayout,
     MessageTheme, ReadingPane, TrayIcon,
@@ -118,6 +119,11 @@ pub(crate) struct PrivacyFile {
     /// default, so the row goes on describing the last mail that arrived.
     #[serde(default)]
     pub(crate) thread_row_newest: bool,
+    /// Whether a reply you sent moves its conversation up the list, by the
+    /// time it was sent, as the row with `thread_row_newest` already says
+    /// (#809). Off by default.
+    #[serde(default)]
+    pub(crate) thread_sort_replies: bool,
     /// Whether a conversation's row names everyone who wrote in it, as
     /// "Ann … Carol, me", rather than only who wrote last (#752).
     #[serde(default = "default_on")]
@@ -582,6 +588,9 @@ pub(crate) struct PrivacyFile {
     /// then a letter goes to a folder. Off by default.
     #[serde(default)]
     pub(crate) gmail_keys: bool,
+    /// The single keys changed in Settings (#803), for each scheme.
+    #[serde(default, skip_serializing_if = "KeyChanges::is_empty")]
+    pub(crate) key_changes: KeyChanges,
     /// How many days downloaded mail (bodies and attachment files) is kept
     /// on this computer (#394); 0 keeps it. The message index always stays.
     #[serde(default)]
@@ -863,6 +872,7 @@ impl Default for PrivacyFile {
             threads_expanded: false,
             thread_expansion: default_thread_expansion(),
             thread_row_newest: false,
+            thread_sort_replies: false,
             thread_senders: true,
             thread_newest_first: false,
             fold_messages: FoldMessages::Never,
@@ -975,6 +985,7 @@ impl Default for PrivacyFile {
             list_column_widths: Default::default(),
             single_key_shortcuts: true,
             gmail_keys: false,
+            key_changes: KeyChanges::default(),
             keep_downloads_days: 0,
             run_in_background: false,
             autostart: false,

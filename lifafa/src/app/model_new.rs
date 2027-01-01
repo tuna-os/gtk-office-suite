@@ -93,6 +93,7 @@ impl AppModel {
             sidebar_section,
         } = main_menu;
         crate::ui::keymap::set_key_mode(prefs.single_key_shortcuts, prefs.gmail_keys);
+        crate::ui::keymap::set_key_changes(prefs.key_changes.clone());
         crate::worker::set_prefer_plain(prefs.prefer_plain);
         let launcher_badge = prefs.launcher_badge();
         let remember_sidebar = prefs.remember_sidebar;
@@ -104,6 +105,7 @@ impl AppModel {
         let plain_style = config::load_plain_style();
         AppModel {
             workers: HashMap::new(),
+            worker_generation: 0,
             mid_searches: HashMap::new(),
             tag_scan: None,
             tag_scan_gen: 0,
@@ -577,6 +579,8 @@ impl AppModel {
             previewer_pictures: prefs.previewer_pictures,
             thread_expansion: prefs.thread_expansion,
             thread_row_newest: prefs.thread_row_newest,
+            thread_sort_replies: prefs.thread_sort_replies,
+            reply_times_load: Default::default(),
             thread_senders: prefs.thread_senders,
             confirm_thread_delete: prefs.confirm_thread_delete,
             selection_from_cards: false,

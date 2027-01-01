@@ -122,6 +122,7 @@ impl AppModel {
             previewer_pictures: self.previewer_pictures,
             thread_expansion: self.thread_expansion,
             thread_row_newest: self.thread_row_newest,
+            thread_sort_replies: self.thread_sort_replies,
             thread_senders: self.thread_senders,
             confirm_thread_delete: self.confirm_thread_delete,
             message_theme: self.message_theme,
@@ -616,6 +617,12 @@ impl AppModel {
             AppMsg::ShowSettingsPage(id) => {
                 if let Some(p) = &self.prefs {
                     p.emit(PrefInput::ShowPageById(id));
+                }
+            }
+            AppMsg::CustomizeShortcuts => {
+                self.open_settings_window(&sender, false, false);
+                if let Some(p) = &self.prefs {
+                    p.emit(PrefInput::OpenKeysEditor);
                 }
             }
             AppMsg::AddCalendarAccount => {
