@@ -442,6 +442,7 @@ impl PangoShaper {
         });
         layout.set_justify(req.alignment == Alignment::Justify);
         set_indent_and_tabs(&layout, req, scale);
+        let attrs = normalize_forced_line_breaks(&layout, attrs, &mut shrunk);
         let attrs = if shrunk.is_empty() { attrs } else { shrink_spaces(&layout, &attrs, &shrunk) };
         carry_line_end_tabs(&layout, &attrs);
         layout
@@ -535,9 +536,64 @@ const MAX_UNBROKEN_SLASHES: usize = 2048;
 /// times the lines (#3655); the runs past these are drawn without.
 const MAX_DECORATIONS: usize = 4096;
 
+/// Beyond this many forced breaks, keep them as line separators rather than
+/// Pango paragraph ends. Each paragraph end otherwise reprocesses every run
+/// attribute, making a paragraph with many short runs quadratic.
+const MAX_PANGO_PARAGRAPH_BREAKS: usize = 64;
+
 /// The text `carry_line_end_tabs` may lay out again over all its passes:
 /// 64 of them on 8 KiB, a paragraph of some four pages.
 const TAB_CARRY_BYTES: usize = 64 * 8 * 1024;
+
+/// Keep unusually many hard breaks in one Pango paragraph. A trailing
+/// newline remains the paragraph end; the other breaks stay one character
+/// apiece, preserving document offsets, while their byte indices are remapped.
+fn normalize_forced_line_breaks(
+    layout: &pango::Layout,
+    attrs: pango::AttrList,
+    shrunk: &mut [(u32, u32, f64)],
+) -> pango::AttrList {
+    const SEP: char = '\u{2028}';
+    let text = layout.text();
+    let all_breaks: Vec<usize> = text.match_indices('\n').map(|(at, _)| at).collect();
+    if all_breaks.len() <= MAX_PANGO_PARAGRAPH_BREAKS {
+        return attrs;
+    }
+    let breaks = &all_breaks[..all_breaks.len() - usize::from(text.ends_with('\n'))];
+
+    let mut carried =
+        String::with_capacity(text.len().saturating_add(breaks.len().saturating_mul(2)));
+    let mut from = 0;
+    for &at in breaks {
+        carried.push_str(&text[from..at]);
+        carried.push(SEP);
+        from = at + 1;
+    }
+    carried.push_str(&text[from..]);
+
+    let index_after_breaks = |index: u32| {
+        if index == u32::MAX {
+            index
+        } else {
+            let before = breaks.partition_point(|&at| at < index as usize);
+            index.saturating_add((before * (SEP.len_utf8() - 1)) as u32)
+        }
+    };
+    for (start, end, _) in shrunk {
+        *start = index_after_breaks(*start);
+        *end = index_after_breaks(*end);
+    }
+    let normalized = pango::AttrList::new();
+    for mut attr in attrs.attributes() {
+        attr.set_start_index(index_after_breaks(attr.start_index()));
+        attr.set_end_index(index_after_breaks(attr.end_index()));
+        normalized.insert(attr);
+    }
+
+    layout.set_text(&carried);
+    layout.set_attributes(Some(&normalized));
+    normalized
+}
 
 /// A tab that would reach past the margin starts the next line, as Writer
 /// and Word lay one out: the text after it then starts at the next line's
@@ -1904,6 +1960,64 @@ fn header_footer_request<'a>(runs: &'a [crate::model::Run], line: Option<&crate:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn many_forced_breaks_keep_one_paragraph_indent_and_justify_lines() {
+        let opts = LayoutOptions::default();
+        let runs: Vec<Run> = (0..100)
+            .map(|i| Run {
+                text: "a b\n".into(),
+                style: crate::model::RunStyle {
+                    bold: i % 2 == 0,
+                    ..Default::default()
+                },
+            })
+            .collect();
+        let req = ShapeRequest {
+            runs: &runs,
+            heading: None,
+            code: false,
+            look: Look::Body,
+            alignment: Alignment::Justify,
+            width_pt: 120.0,
+            first_line_indent_pt: 12.0,
+            tab_stops: Vec::new(),
+            right_tab: false,
+            defaults: &opts,
+        };
+        let layout = PangoShaper::new().layout(&req);
+        let lines = line_boxes(&layout, 0.0, 1.0);
+
+        assert_eq!(lines.len(), 101);
+        assert!(
+            (lines[0].x_pt - 12.0).abs() < 0.5,
+            "first line indent: {}",
+            lines[0].x_pt
+        );
+        assert!(
+            lines[1].x_pt.abs() < 0.5,
+            "later line indent: {}",
+            lines[1].x_pt
+        );
+        assert!(
+            lines[98].width_pt > lines[99].width_pt + 30.0,
+            "forced lines are justified, final paragraph line is not: {} and {}",
+            lines[98].width_pt,
+            lines[99].width_pt
+        );
+        assert_eq!((lines[99].start, lines[99].end), (396, 399));
+        assert_eq!((lines[100].start, lines[100].end), (400, 400));
+        let weight = |line| {
+            layout.line_readonly(line).unwrap().runs()[0]
+                .item()
+                .analysis()
+                .font()
+                .describe()
+                .weight()
+        };
+        assert_eq!(weight(0), pango::Weight::Bold);
+        assert_eq!(weight(1), pango::Weight::Normal);
+    }
 
     /// `line_boxes` places inline objects from the line's runs (#3655):
     /// where `index_to_pos` puts them, in every alignment and direction.

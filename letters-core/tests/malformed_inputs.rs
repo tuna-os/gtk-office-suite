@@ -865,10 +865,25 @@ fn a_small_label_keeps_its_lines_on_its_pages() {
 /// The time to lay out one paragraph of `count` copies of `run`, bold on
 /// every other one so each is a run of its own to Pango.
 #[cfg(feature = "render")]
-fn time_of_many_runs(run: &letters_core::model::Run, count: usize, alignment: letters_core::model::Alignment) -> std::time::Duration {
+fn time_of_many_runs(
+    run: &letters_core::model::Run,
+    count: usize,
+    alignment: letters_core::model::Alignment,
+) -> std::time::Duration {
+    time_of_many_runs_with_shrinking(run, count, alignment, false)
+}
+
+#[cfg(feature = "render")]
+fn time_of_many_runs_with_shrinking(
+    run: &letters_core::model::Run,
+    count: usize,
+    alignment: letters_core::model::Alignment,
+    justify_shrinks: bool,
+) -> std::time::Duration {
     use letters_core::layout::{layout, pango::PangoShaper, LayoutOptions};
     let mut doc = letters_core::Document::from_plain_text("x");
     doc.paragraphs[0].style.alignment = alignment;
+    doc.justify_shrinks = justify_shrinks;
     doc.paragraphs[0].runs = (0..count)
         .map(|i| {
             let mut run = run.clone();
@@ -939,4 +954,31 @@ fn a_paragraph_of_very_many_tabs_is_shaped_in_time() {
     use letters_core::model::{Alignment, Run};
     let took = time_of_many_runs(&Run::plain("aaaa \t"), 32_000, Alignment::Justify);
     assert!(took < std::time::Duration::from_secs(12), "32,000 runs took {took:?}");
+}
+
+/// #3655: Pango treats `\n` as an end-of-paragraph, and rebuilding its
+/// attributes for every paragraph makes many short forced-break runs
+/// quadratic (9.2s for 8,000 runs).
+#[cfg(feature = "render")]
+#[test]
+fn a_paragraph_of_very_many_forced_line_breaks_is_shaped_in_time() {
+    use letters_core::model::{Alignment, Run};
+    let took = time_of_many_runs(&Run::plain("ab\n"), 8_000, Alignment::Left);
+    assert!(
+        took < std::time::Duration::from_secs(5),
+        "8,000 forced line breaks took {took:?}"
+    );
+}
+
+/// #3655: the same bound applies before the justified-space measurement pass.
+#[cfg(feature = "render")]
+#[test]
+fn a_justified_paragraph_of_many_forced_line_breaks_is_shaped_in_time() {
+    use letters_core::model::{Alignment, Run};
+    let took =
+        time_of_many_runs_with_shrinking(&Run::plain("a b\n"), 8_000, Alignment::Justify, true);
+    assert!(
+        took < std::time::Duration::from_secs(5),
+        "8,000 justified forced line breaks took {took:?}"
+    );
 }
