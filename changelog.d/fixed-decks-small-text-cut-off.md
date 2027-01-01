@@ -1,0 +1,1 @@
+- **Decks:** small text on a slide no longer loses the tops of round letters at some window sizes.

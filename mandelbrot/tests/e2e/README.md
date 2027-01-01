@@ -31,6 +31,7 @@ sessions (MSC4143 memberships, MSC4140 delayed leave, MSC4195 SFU auth,
 | `run-gui-handoff.sh`    | Real Flatpak app, `open-room` and `share-file` called with `gapplication` the way the other suite apps do |
 | `run-gui-url-preview.sh` | Real Flatpak app: a message with a link in an unencrypted room shows the preview made by synapse |
 | `run-gui-background-notification.sh` | Real Flatpak app with its window closed (run in background): one notification per message sent to a DM and a group mention, and the target opens the room |
+| `run-gui-unifiedpush.sh` | Real Flatpak app and KUnifiedPush's distributor: a message sent while the app is not running makes the distributor start it, with exactly one notification (needs the `kunifiedpush` package) |
 | `run-gui-launcher-entry.sh` | Real Flatpak app and a listener on the session bus in the place of a dock: `urgent` while a call rings (declined, timed out) and `progress` while a file is sent (completed, failed) |
 | `run-gui-open-file.sh`  | Real Flatpak app and a stub default app on the host: received office files and a script, from an unencrypted and an encrypted room, opened through the portal; the script warns first, and the decrypted copies are removed on quit |
 | `upload_proxy.py`       | Proxy between the app and the homeserver for `run-gui-launcher-entry.sh`: slows uploads down, or cuts them |

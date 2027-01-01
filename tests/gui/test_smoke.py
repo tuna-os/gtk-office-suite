@@ -485,7 +485,8 @@ class LettersAccessibleGeometrySmoke(BaseGUITestCase):
         if content.rstrip("\n") != "\n".join(self.LINES):
             problems.append(f"page view text {content[:60]!r}... is not the document")
         scale = 96.0 / 72.0 * view["zoom"] / 100.0
-        width = max(w for w, _ in view["pages"]) * scale + 48.0
+        # The gaps beside the pages give way in a window too narrow for them.
+        width = max(w for w, _ in view["pages"]) * scale
         height = sum(h * scale + 24.0 for _, h in view["pages"]) + 24.0
         e = node.queryComponent().getExtents(2)  # relative to the viewport
         port = node.parent.queryComponent().getExtents(2)
@@ -537,8 +538,8 @@ class LettersFormattingSmoke(BaseGUITestCase):
 
         self.new_letters_document()
         rawinput.typeText("plain ")
-        # Toolbar buttons are action-bound push buttons named by tooltip.
-        bold = self.app.child(name="Bold (Ctrl+B)", roleName="push button")
+        # Toolbar buttons are action-bound and named by tooltip.
+        bold = self.app.child(name="Bold (Ctrl+B)", roleName="toggle button")
         bold.do_action(0)
         time.sleep(0.3)  # pacing: no state to wait on before the next input
         # Formatting fidelity is proven by the model tests; here we assert
@@ -1726,7 +1727,7 @@ class LettersPreferenceBindingSmoke(BaseGUITestCase):
         subprocess.run(["gsettings", *args], env=env, check=True)
 
     def _toolbar_visible(self):
-        return len(self.app.findChildren(lambda c: c.name == "Bold (Ctrl+B)" and c.roleName == "push button")) > 0
+        return len(self.app.findChildren(lambda c: c.name == "Bold (Ctrl+B)" and c.roleName == "toggle button")) > 0
 
     def test_show_toolbar_applies_live_and_persists_across_relaunch(self):
         import subprocess
@@ -5170,6 +5171,20 @@ class TablesAccessibleGeometrySmoke(BaseGUITestCase):
             self.assertEqual(size(), before, "an overlaid panel must not squeeze the grid")
             return
         self.wait_until(size, lambda s: s != before, description=f"the grid to resize from {before}")
+
+    def test_the_wheel_scrolls_the_grid(self):
+        """Wheel down over the grid and back up: the first row leaves the
+        view and returns, with the active cell left where it is."""
+        from dogtail import rawinput
+        rows = lambda: [r for r, *_ in self.trigger_snapshot(self.AID)["cell_rects"]]
+        self.wait_until(rows, bool, description="the grid to be laid out")
+        selection = self.trigger_snapshot(self.AID)["sheet"]["selection"]
+        x, y = 300, 400
+        for button, back in ((5, False), (4, True)):
+            for _ in range(4):
+                rawinput.click(x, y, button)
+            self.wait_until(rows, lambda r: (0 in r) == back, description=f"the view after wheel button {button}")
+        self.assertEqual(self.trigger_snapshot(self.AID)["sheet"]["selection"], selection)
 
     def test_cell_nodes_follow_scroll_and_resize(self):
         from dogtail import rawinput
@@ -9418,7 +9433,7 @@ class LettersPendingFormatSmoke(BaseGUITestCase):
         self.wait_for_node(name="New Document", roleName="push button").do_action(0)
         self.wait_for_node(roleName="text")
         rawinput.typeText("plain ")
-        self.app.child(name="Bold (Ctrl+B)", roleName="push button").do_action(0)
+        self.app.child(name="Bold (Ctrl+B)", roleName="toggle button").do_action(0)
         time.sleep(0.3)  # pacing: no state to wait on before the next input
         rawinput.typeText("bold")
         self.wait_for_condition(
@@ -9834,6 +9849,10 @@ class LettersStylesAndOutlineSmoke(BaseGUITestCase):
 
         self.wait_for_node(name="New Document", roleName="push button").do_action(0)
         self.wait_for_node(name="Print Layout", roleName="text")
+        # Opened on a document without headings, the outline says so.
+        self.gapplication_action("org.tunaos.letters", "toggle-outline")
+        self.wait_for_node(name="No Headings")
+        self.gapplication_action("org.tunaos.letters", "toggle-outline")
         rawinput.typeText("Intro")
         rawinput.keyCombo("Return")
         rawinput.typeText("body")
@@ -9909,26 +9928,25 @@ class LettersDistractionFreeSmoke(BaseGUITestCase):
 
     app_name = "letters"
 
-    def _toolbar_hidden(self):
-        """Whether the grey around the pages shows where the toolbar was.
+    def _toolbar_strip(self):
+        """The screen where the toolbar is while the bars are shown.
         AdwToolbarView slides its bars away without unmapping them, so
         AT-SPI still reports them showing; the screen is the evidence."""
         from PIL import Image
 
         path = self.take_screenshot("distraction-free", crop=False)
-        # x=16 is in the grey gutter left of the page at every width in
-        # the stress campaign's display matrix (the gutter is 24px at
-        # 400px); x=30 was on the white page below about 1000px, so the
-        # bars hid but this never saw it. y=72 is in the toolbar while the
-        # bars are shown.
-        # The gutter's own colour is read lower down, where it always
-        # is: it is light grey in light style and dark grey in dark, so a
-        # fixed grey never matched in the display matrix's dark configs.
         shot = Image.open(path).convert("RGB")
-        pixel, gutter = shot.getpixel((16, 72)), shot.getpixel((16, 300))
-        # Hidden, the two match exactly; shown, the toolbar is 54 brighter
-        # in light style but only 15 in dark (48 against 33).
-        return all(abs(a - b) < 6 for a, b in zip(pixel, gutter))
+        return shot.crop((0, 64, min(400, shot.width), 80))
+
+    def _toolbar_hidden(self):
+        """Whether the pages show where the toolbar was: the strip no longer
+        looks as it did with the bars shown. Compared with itself rather than
+        with the grey beside the page, which a narrow window has none of."""
+        from PIL import ImageChops
+
+        diff = ImageChops.difference(self._toolbar_strip(), self._shown).convert("L")
+        changed = sum(diff.histogram()[6:])
+        return changed > 0.1 * diff.width * diff.height
 
     def test_bars_hide_while_typing_and_return_on_pointer_motion(self):
         from dogtail import rawinput
@@ -9936,6 +9954,8 @@ class LettersDistractionFreeSmoke(BaseGUITestCase):
         self.wait_for_node(name="New Document", roleName="push button").do_action(0)
         self.wait_for_node(name="Print Layout", roleName="text")
         rawinput.absoluteMotion(600, 500)
+        time.sleep(1)  # settling: the toolbar as it looks at rest, to compare with
+        self._shown = self._toolbar_strip()
         # Off by default: typing leaves the bars alone.
         rawinput.typeText("calm")
         time.sleep(1.5)  # settling: gives a wrong outcome its chance before the check that it didn't happen
@@ -10290,7 +10310,7 @@ class LettersPrintLayoutEditingSmoke(BaseGUITestCase):
 
         # One editing surface (#1202): the Draft toggle is gone, and the
         # page view is the only text a screen reader finds.
-        buttons = [b.name for b in self.app.findChildren(lambda n: n.roleName == "push button")]
+        buttons = [b.name for b in self.app.findChildren(lambda n: n.roleName in ("push button", "toggle button"))]
         self.assertIn("Bold (Ctrl+B)", buttons, f"toolbar not found: {buttons!r}")
         self.assertFalse([b for b in buttons if b.startswith("Print layout")],
                          f"the Draft toggle is still on the toolbar: {buttons!r}")
@@ -10570,7 +10590,7 @@ class LettersLossWarningCancelSmoke(BaseGUITestCase):
         rawinput.keyCombo("<Control>End")
         rawinput.typeText("more")
         rawinput.keyCombo("<Control>a")
-        self.app.child(name="Bold (Ctrl+B)", roleName="push button").do_action(0)
+        self.app.child(name="Bold (Ctrl+B)", roleName="toggle button").do_action(0)
         time.sleep(0.5)  # pacing: no state to wait on before the next input
 
         self.gapplication_action("org.tunaos.letters", "save-file")
@@ -10600,7 +10620,7 @@ class LettersLossWarningCancelSmoke(BaseGUITestCase):
         rawinput.keyCombo("<Control>End")
         rawinput.typeText("more")
         rawinput.keyCombo("<Control>a")
-        self.app.child(name="Bold (Ctrl+B)", roleName="push button").do_action(0)
+        self.app.child(name="Bold (Ctrl+B)", roleName="toggle button").do_action(0)
         time.sleep(0.5)  # pacing: no state to wait on before the next input
 
         target = os.path.join(self._dir, "copy.txt")

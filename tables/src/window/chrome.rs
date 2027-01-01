@@ -32,29 +32,15 @@ pub(super) fn assemble(
     let fx_bar = fx.fx_bar.clone();
     let sheet_bar = sheets.sheet_bar.clone();
 
-    let extended_toolbar: Vec<suite_common::ToolbarItem> = vec![
-        (
-            "office-number-format-symbolic",
-            "Number Format",
-            "app.cycle-number-format",
-        ),
-        (
-            "office-border-symbolic",
-            "Cell Border",
-            "app.cycle-cell-border",
-        ),
-        (
-            "office-merge-cells-symbolic",
-            "Merge Cells",
-            "app.merge-cells",
-        ),
-        ("office-theme-symbolic", "Table Style", "app.table-style"),
-        (
-            "office-filter-symbolic",
-            "Filter by Column",
-            "app.filter-by-column",
-        ),
-        ("office-chart-symbolic", "Insert Chart", "app.insert-chart"),
+    use suite_common::ToolbarItem::{Button, Separator};
+    let extended_toolbar = vec![
+        Button("office-number-format-symbolic", "Number Format", "app.cycle-number-format"),
+        Button("office-border-symbolic", "Cell Border", "app.cycle-cell-border"),
+        Button("office-merge-cells-symbolic", "Merge Cells", "app.merge-cells"),
+        Button("office-theme-symbolic", "Table Style", "app.table-style"),
+        Separator,
+        Button("office-filter-symbolic", "Filter by Column", "app.filter-by-column"),
+        Button("office-chart-symbolic", "Insert Chart", "app.insert-chart"),
     ];
     let suite_win = suite_common::SuiteWindow::new(
         app,
@@ -82,7 +68,9 @@ pub(super) fn assemble(
     // work (#1316). It used to replace the workbook without asking.
     suite_common::open_files_on_drop(&suite_win.window, app, |_| false);
 
-    suite_win.add_top_bar(&fx_bar);
+    // The editing bars show only while a workbook does.
+    suite_win.add_document_top_bar(&stack, &suite_win.toolbar.container);
+    suite_win.add_document_top_bar(&stack, &fx_bar);
     let sw = &suite_win;
     let inspector = crate::format_inspector::build(
         &controller,
@@ -115,7 +103,7 @@ pub(super) fn assemble(
     toast_overlay.set_child(Some(&inspector.split));
     suite_win.set_content(&toast_overlay);
     let autosave_notices = suite_common::autosave_notice::AutosaveNotifier::new(&toast_overlay);
-    suite_win.add_bottom_bar(&sheet_bar);
+    suite_win.add_document_bottom_bar(&stack, &sheet_bar);
 
     Chrome {
         suite_win,
@@ -126,16 +114,10 @@ pub(super) fn assemble(
 /// Responsive breakpoints (fixes #79).
 pub(super) fn responsive_breakpoints(
     fx: &FxBar,
-    sheets: &SheetBar,
     suite_win: &suite_common::SuiteWindow,
 ) {
     let name_box = fx.name_box.clone();
     let fx_label = fx.fx_label.clone();
-    let rename_sheet_btn = sheets.rename_sheet_btn.clone();
-    let move_sheet_left_btn = sheets.move_sheet_left_btn.clone();
-    let move_sheet_right_btn = sheets.move_sheet_right_btn.clone();
-    let delete_sheet_btn = sheets.delete_sheet_btn.clone();
-
     let f = glib::Value::from(&false);
     suite_win
         .narrow_breakpoint
@@ -143,22 +125,4 @@ pub(super) fn responsive_breakpoints(
     suite_win
         .narrow_breakpoint
         .add_setter(&fx_label, "visible", Some(&f));
-    // Hide the *secondary* sheet buttons (rename/move/delete) and
-    // keep the dropdown switcher and Add. Adding a sheet is the
-    // primary action of this bar and one circular button fits
-    // even at 400px; the others stay reachable through the
-    // command palette, which the actions above register. Hiding a
-    // control is only a layout decision when the thing it does
-    // is still possible — otherwise the capability goes with the
-    // widget (#520, and #516 before it).
-    for btn in [
-        &rename_sheet_btn,
-        &move_sheet_left_btn,
-        &move_sheet_right_btn,
-        &delete_sheet_btn,
-    ] {
-        suite_win
-            .narrow_breakpoint
-            .add_setter(btn, "visible", Some(&f));
-    }
 }

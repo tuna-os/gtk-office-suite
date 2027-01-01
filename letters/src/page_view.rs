@@ -36,6 +36,10 @@ mod imp {
         pub buffer: RefCell<Option<gtk::TextBuffer>>,
         /// Zoom percentage (100 = physical size).
         pub zoom: Cell<f64>,
+        /// The pages the last snapshot drew: those in the viewport then.
+        pub drawn: RefCell<std::ops::Range<usize>>,
+        /// The content's width and the view's, when last scrolled to rest.
+        pub room: Cell<(f64, f64)>,
         /// The caret's blink phase: drawn when true.
         pub caret_on: Cell<bool>,
         pub blink: RefCell<Option<glib::SourceId>>,
@@ -184,10 +188,13 @@ mod imp {
 
     impl WidgetImpl for PageView {
         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
-            let (w, h) = self.obj().content_size();
-            let n = if orientation == gtk::Orientation::Horizontal { w } else { h };
-            let n = n.ceil() as i32;
-            (n, n, -1, -1)
+            // The gap beside the pages gives way before a page is cut off.
+            let stack = self.obj().page_stack();
+            let (min, natural) = match orientation {
+                gtk::Orientation::Horizontal => (stack.width(), stack.width() + 2.0 * GAP_PX),
+                _ => (stack.height(), stack.height()),
+            };
+            (min.ceil() as i32, natural.ceil() as i32, -1, -1)
         }
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
@@ -203,6 +210,7 @@ mod imp {
                 Some((top, bottom)) => stack.visible(top, bottom),
                 None => 0..stack.len(),
             };
+            self.drawn.replace(pages.clone());
             for index in pages {
                 let (x, y, w, h) = obj.page_rect_in(&stack, index);
                 // A cairo node at (0, 0) moved by a transform node: GTK's
@@ -672,6 +680,63 @@ impl PageView {
         }
     }
 
+    /// Scroll so the line at buffer offset `off` is at the top of the view,
+    /// or as near it as the document's end allows.
+    pub fn scroll_to_top(&self, off: usize) {
+        const ABOVE_PX: f64 = 24.0;
+        let Some((_, y, _)) = self.caret_rect(off) else { return };
+        if let Some(adj) = self.parent().and_then(|p| p.downcast::<gtk::Viewport>().ok()).and_then(|vp| vp.vadjustment()) {
+            adj.set_value((y - ABOVE_PX).max(0.0));
+        }
+    }
+
+    /// Where the first page's text starts, in this widget's pixels, when the
+    /// widget is `width` wide.
+    fn text_left(&self, width: f64) -> f64 {
+        let typeset = self.imp().typeset.borrow();
+        let Some(page) = typeset.as_ref().and_then(|t| t.tree().pages.first()) else { return 0.0 };
+        let s = self.scale();
+        (width - page.width_pt * s) / 2.0 + page.geometry.margin_left_pt * s
+    }
+
+    /// Keep the page's text in sight when the view is about to be `width`
+    /// wide, scrolled by `adj`, and that is a new amount of room (a sidebar
+    /// opened, the window narrowed, the zoom changed). Scrolling by hand
+    /// stays where it is put until the room changes again.
+    ///
+    /// Called before the scrolled window is allocated: once it has been, a
+    /// new value would not move the page until the next allocation.
+    pub fn rest_on_text(&self, adj: &gtk::Adjustment, width: i32) {
+        let width = f64::from(width);
+        let content = self.page_stack().width().ceil().max(width);
+        if self.imp().room.replace((content, width)) == (content, width) {
+            return;
+        }
+        let at = letters_core::layout::resting_scroll(content, width, self.text_left(content));
+        adj.configure(at, 0.0, content, adj.step_increment(), adj.page_increment(), width);
+    }
+
+    /// Draw again when `adj`, the vertical adjustment, brings a page into the
+    /// viewport that the last snapshot left out: scrolling alone re-uses what
+    /// was drawn, and showed the bare backdrop there.
+    pub fn redraw_for(&self, adj: &gtk::Adjustment) {
+        let view = self.downgrade();
+        let check = move |_: &gtk::Adjustment| {
+            let Some(view) = view.upgrade() else { return };
+            let Some((top, bottom)) = view.visible_band() else { return };
+            let now = view.page_stack().visible(top, bottom);
+            let missing = {
+                let drawn = view.imp().drawn.borrow();
+                now.start < drawn.start || now.end > drawn.end
+            };
+            if missing {
+                view.queue_draw();
+            }
+        };
+        adj.connect_value_changed(check.clone());
+        adj.connect_changed(check);
+    }
+
     /// Zoom percentage; 100 is physical size.
     pub fn set_zoom(&self, percent: f64) {
         self.imp().zoom.set(percent.clamp(25.0, 400.0));
@@ -694,16 +759,6 @@ impl PageView {
         self.imp().typeset.borrow().as_ref().map(|t| t.tree().page_stack(s, GAP_PX)).unwrap_or_default()
     }
 
-    /// Width and height the pages need, with gaps.
-    fn content_size_of(stack: &letters_core::layout::PageStack) -> (f64, f64) {
-        let w = (0..stack.len()).map(|i| stack.size(i).0).fold(0.0, f64::max) + 2.0 * GAP_PX;
-        (w, stack.height())
-    }
-
-    fn content_size(&self) -> (f64, f64) {
-        Self::content_size_of(&self.page_stack())
-    }
-
     /// Rectangle (x, y, w, h) of page `index` in this widget's coordinates:
     /// pages stacked top to bottom, each centred horizontally.
     pub fn page_rect(&self, index: usize) -> (f64, f64, f64, f64) {
@@ -717,7 +772,7 @@ impl PageView {
     }
 
     fn page_rect_in(&self, stack: &letters_core::layout::PageStack, index: usize) -> (f64, f64, f64, f64) {
-        let width = f64::from(self.width()).max(Self::content_size_of(stack).0);
+        let width = f64::from(self.width()).max(stack.width());
         let (w, h) = stack.size(index);
         (((width - w) / 2.0).floor(), stack.top(index).floor(), w, h)
     }
@@ -773,6 +828,56 @@ mod tests {
             assert!(close(y1, y0 + h0 + GAP_PX), "pages stack with one gap: {y0} {h0} {y1}");
             v.set_zoom(50.0);
             assert!(close(v.page_rect(0).2, 408.0));
+        });
+    }
+
+    /// With less room than the page, the view rests on the page's text, not
+    /// its left edge; coming back to the document keeps the place; and a
+    /// page scrolled to is drawn.
+    #[test]
+    fn a_narrow_view_rests_on_the_text_and_draws_where_it_scrolls() {
+        gtk_test(|| {
+            let settle = || {
+                let end = std::time::Instant::now() + std::time::Duration::from_millis(200);
+                while std::time::Instant::now() < end {
+                    glib::MainContext::default().iteration(false);
+                }
+            };
+            let pc = crate::page_container::PageContainer::new();
+            let v = pc.attach_page_view();
+            v.set_focusable(true);
+            let geometry = letters_core::model::PageGeometry { width_pt: 525.0, height_pt: 792.0, margin_left_pt: 72.0, ..Default::default() };
+            let text = "Line of text.\n".repeat(400);
+            let starts = (0..401).map(|i| i * 14).collect();
+            v.set_typeset(Typeset::new(Document::from_plain_text(&text), LayoutOptions { page: geometry, ..Default::default() }), starts);
+            let button = gtk::Button::new();
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            pc.set_vexpand(true);
+            column.append(&pc);
+            column.append(&button);
+            let win = gtk::Window::builder().child(&column).default_width(600).default_height(400).build();
+            win.present();
+            settle();
+            let scroll = v.parent().and_downcast::<gtk::Viewport>().unwrap();
+            let (h, vert) = (scroll.hadjustment().unwrap(), scroll.vadjustment().unwrap());
+            assert_eq!((h.upper(), h.page_size()), (700.0, 600.0), "the page, its side gaps given up");
+            assert_eq!(h.value(), 50.0, "both margins cut evenly");
+            let drawn = v.compute_point(&pc, &graphene::Point::new(0.0, 0.0)).unwrap().x();
+            assert_eq!(drawn, -50.0, "and drawn there");
+
+            v.scroll_to_top(300 * 14);
+            settle();
+            let page = v.page_of_offset(300 * 14).unwrap();
+            assert!(page > 1 && v.imp().drawn.borrow().contains(&page), "the page scrolled to is drawn");
+            let (_, y, _) = v.caret_rect(300 * 14).unwrap();
+            assert!((y - vert.value() - 24.0).abs() < 1.0, "its line is at the top");
+
+            let place = (h.value(), vert.value());
+            button.grab_focus();
+            v.grab_focus();
+            settle();
+            assert_eq!((h.value(), vert.value()), place, "focus does not scroll");
+            win.destroy();
         });
     }
 

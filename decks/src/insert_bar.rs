@@ -28,6 +28,8 @@ fn labelled(icon: &str, label: &str, tooltip: &str) -> adw::ButtonContent {
 /// buttons were the suite's only labelled toolbar buttons.
 fn icon_button(icon: &str, tooltip: &str, action: &str) -> gtk::Button {
     let b = gtk::Button::builder().icon_name(icon).tooltip_text(tooltip).action_name(action).build();
+    b.add_css_class("flat");
+    suite_common::apply_touch_target(&b);
     b.update_property(&[gtk::accessible::Property::Label(tooltip)]);
     b
 }
@@ -129,6 +131,7 @@ fn shape_menu() -> gtk::MenuButton {
     popover.connect_show(move |_| focus_search(&search));
     let menu = gtk::MenuButton::builder().icon_name("office-shapes-symbolic").popover(&popover).build();
     menu.add_css_class("flat");
+    suite_common::apply_touch_target(&menu);
     menu.set_tooltip_text(Some("Insert Shape"));
     menu.update_property(&[gtk::accessible::Property::Label("Insert Shape")]);
     menu
@@ -185,6 +188,7 @@ fn chart_menu() -> gtk::MenuButton {
     popover.set_child(Some(&chart_kinds_view(std::rc::Rc::new(move || p.popdown()), 3)));
     let menu = gtk::MenuButton::builder().icon_name("office-chart-symbolic").popover(&popover).build();
     menu.add_css_class("flat");
+    suite_common::apply_touch_target(&menu);
     menu.set_tooltip_text(Some("Insert Chart"));
     menu.update_property(&[gtk::accessible::Property::Label("Insert Chart")]);
     menu
@@ -210,7 +214,7 @@ fn chart_menu() -> gtk::MenuButton {
 pub fn build(toolbar: &gtk::Box, header: &adw::HeaderBar, narrow: &adw::Breakpoint) {
     // Present stays the toolbar's last button.
     let present = toolbar.last_child();
-    toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    toolbar.append(&suite_common::toolbar_separator());
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     bar.append(&icon_button("insert-text-symbolic", "Insert Text Box", "app.add-text-box"));
     bar.append(&shape_menu());

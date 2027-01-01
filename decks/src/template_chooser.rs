@@ -3,7 +3,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //!
 //! The suite's theme chooser (`suite_common::theme_chooser`). Each tile is
-//! the theme's title slide drawn by `canvas::draw_slide` (through
+//! the theme's title slide drawn by `canvas::draw_slide_in` (through
 //! `sidebar::render_thumbnail`) from the deck `decks_core::templates::deck`
 //! builds, so what the tile shows is what Create opens.
 
@@ -17,7 +17,7 @@ const PREVIEW_H: i32 = 126;
 /// A theme's title slide.
 fn preview(index: usize, name: &str) -> Option<gtk::Widget> {
     let (slides, masters) = deck(index)?;
-    let preview = crate::sidebar::render_thumbnail(&slides, &masters, 0, PREVIEW_W, PREVIEW_H, Some(crate::canvas::Chrome::Preview))?;
+    let preview = crate::sidebar::render_thumbnail(&slides, &masters, 0, PREVIEW_W, PREVIEW_H, crate::canvas::Chrome::Preview)?;
     preview.set_can_shrink(false);
     preview.set_alternative_text(Some(name));
     Some(preview.upcast())
