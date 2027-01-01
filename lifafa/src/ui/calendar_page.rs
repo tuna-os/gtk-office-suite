@@ -31,9 +31,12 @@ mod editor;
 mod event_color;
 mod grid;
 mod grid_draw;
+mod guest;
 mod inspect;
 mod manage;
+pub(crate) use manage::Incoming;
 mod month;
+mod organizer;
 mod panel;
 mod phone;
 mod paint;
@@ -62,8 +65,9 @@ pub(crate) struct CalendarInit {
     pub(crate) names: AccountNames,
     /// The user's addresses, for their own answers to meetings.
     pub(crate) me: Vec<String>,
-    /// Who a meeting made here is organized by.
-    pub(crate) organizer: Option<InvitePerson>,
+    /// The identities mail can go out as, the first account's first: a
+    /// meeting is organized by the one its calendar belongs to (#814).
+    pub(crate) senders: Vec<InvitePerson>,
 }
 
 #[derive(Debug)]
@@ -123,12 +127,12 @@ pub(crate) enum CalendarInput {
     Hidden(Vec<String>),
     Identities {
         me: Vec<String>,
-        organizer: Option<InvitePerson>,
+        senders: Vec<InvitePerson>,
         names: AccountNames,
     },
-    /// A calendar file opened with Hylki (#767): ask which calendar takes
-    /// its events, once the calendars are listed.
-    ImportFile(std::path::PathBuf),
+    /// A calendar file opened with Hylki (#767) or an attachment's (#804):
+    /// ask which calendar takes its events, once the calendars are listed.
+    Import(Incoming),
     /// A pre-filled new-event request (#3284): open the event editor once the
     /// calendars are listed.
     NewEventWith(crate::desktop::new_event::NewEventRequest),
@@ -246,9 +250,11 @@ pub(crate) struct CalendarPage {
     /// Reloads waiting out a burst of changes.
     reloading: HashSet<String>,
     names: AccountNames,
-    organizer: Option<InvitePerson>,
+    senders: Vec<InvitePerson>,
     /// The last change made, and what undoes it.
     undo: Option<data::Undo>,
+    /// Deletions to check against the next reads (#815).
+    removing: Vec<data::Removing>,
     listed_at: Option<std::time::Instant>,
     /// Occurrences on screen, for the selection and the day lists.
     shown: Rc<Vec<Occ>>,
@@ -263,7 +269,7 @@ pub(crate) struct CalendarPage {
     /// Settings → Calendar's switch for the whole calendar.
     enabled: bool,
     /// Calendar files opened before the calendars were listed (#767).
-    imports: Vec<std::path::PathBuf>,
+    imports: Vec<Incoming>,
     /// New-event requests handed in before the calendars were listed (#3284).
     pending_new_events: Vec<crate::desktop::new_event::NewEventRequest>,
     /// The task panel's tasks, shown in the views with the setting on.
@@ -319,8 +325,9 @@ impl Component for CalendarPage {
             watched: HashMap::new(),
             reloading: HashSet::new(),
             names: init.names,
-            organizer: init.organizer,
+            senders: init.senders,
             undo: None,
+            removing: Vec::new(),
             listed_at: None,
             shown: Rc::new(Vec::new()),
             reminded_to: None,
@@ -446,14 +453,14 @@ impl Component for CalendarPage {
             CalendarInput::TaskToast(text, undo) => self.task_toast(&text, undo, &sender),
             CalendarInput::Hidden(list) => self.set_hidden(list),
             CalendarInput::Phone(on) => self.parts.phone.set(on),
-            CalendarInput::ImportFile(path) => {
+            CalendarInput::Import(file) => {
                 if self.calendars.is_empty() {
                     // Listed again, so a computer with no calendar at all
                     // still hears that there is nowhere to import to.
-                    self.imports.push(path);
+                    self.imports.push(file);
                     self.list(&sender, false);
                 } else {
-                    self.import_file(path, &sender);
+                    self.import(file, &sender);
                 }
             }
             CalendarInput::NewEventWith(req) => {
@@ -466,11 +473,11 @@ impl Component for CalendarPage {
             }
             CalendarInput::Identities {
                 me,
-                organizer,
+                senders,
                 names,
             } => {
-                self.ctx.borrow_mut().me = me;
-                self.organizer = organizer;
+                self.ctx.borrow_mut().me = organizer::with_calendars(me, &self.calendars);
+                self.senders = senders;
                 self.names = names;
             }
         }
@@ -841,7 +848,8 @@ impl CalendarPage {
     }
 
     /// Every visible occurrence in `[from, to)`, sorted by start, declined
-    /// meetings left out unless the settings keep them.
+    /// meetings left out unless the settings keep them, and those deleted
+    /// as a guest.
     fn occurrences(&mut self, from: i64, to: i64) -> Vec<Occ> {
         let me = self.ctx.borrow().me.clone();
         let mut out = Vec::new();
@@ -852,9 +860,7 @@ impl CalendarPage {
             out.extend(l.book.occurrences(uid, &mut l.zones, from, to));
         }
         out.extend(self.task_occs(from, to));
-        if !self.prefs.show_declined {
-            out.retain(|o| o.comp.my_status(&me) != Some("DECLINED"));
-        }
+        out.retain(|o| self.prefs.shows(o, &me));
         out.sort_by(|a, b| {
             (a.start, b.end - b.start, &a.comp.summary).cmp(&(b.start, a.end - a.start, &b.comp.summary))
         });
@@ -962,9 +968,7 @@ impl CalendarPage {
                     .filter(|o| wanted(&o.comp)),
             );
         }
-        if !self.prefs.show_declined {
-            found.retain(|o| o.comp.my_status(&me) != Some("DECLINED"));
-        }
+        found.retain(|o| self.prefs.shows(o, &me));
         found.extend(self.task_results(&wanted));
         // What is coming first, soonest first, then what has been, the
         // latest day first: a long past would otherwise bury the next one.

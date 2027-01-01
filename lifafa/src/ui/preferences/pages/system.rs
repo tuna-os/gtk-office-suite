@@ -22,6 +22,7 @@ pub(in crate::ui::preferences) struct SystemPage {
     pub(in crate::ui::preferences) launcher_badge_row: adw::ComboRow,
     pub(in crate::ui::preferences) single_key_row: adw::SwitchRow,
     pub(in crate::ui::preferences) gmail_keys_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) keys_editor_row: adw::ActionRow,
     pub(in crate::ui::preferences) status_bar_row: adw::ComboRow,
     pub(in crate::ui::preferences) console_mode_row: adw::SwitchRow,
     pub(in crate::ui::preferences) storage_row: adw::ActionRow,
@@ -158,6 +159,16 @@ impl SystemPage {
             });
         }
         preferences_group_1.add(&gmail_keys_row);
+        // Opened in init_rows, which has the Gmail switch to
+        // read the scheme from (#803).
+        let keys_editor_row = adw::ActionRow::default();
+        keys_editor_row.set_title(&i18n("Customize Shortcuts"));
+        keys_editor_row.set_subtitle(&i18n("Give an action another single key."));
+        keys_editor_row.set_activatable(true);
+        let keys_editor_arrow = gtk::Image::default();
+        keys_editor_arrow.set_icon_name(Some("go-next-symbolic"));
+        keys_editor_row.add_suffix(&keys_editor_arrow);
+        preferences_group_1.add(&keys_editor_row);
         let status_bar_row = adw::ComboRow::default();
         status_bar_row.set_title(&i18n("Status bar"));
         {
@@ -379,6 +390,7 @@ impl SystemPage {
             launcher_badge_row,
             single_key_row,
             gmail_keys_row,
+            keys_editor_row,
             status_bar_row,
             console_mode_row,
             storage_row,
