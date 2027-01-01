@@ -1,9 +1,10 @@
 # RFC-0006: a local, read-only MCP document-context adapter (evaluation)
 
-Status: evaluation with a prototype (#1786). Letters and Tables serve the
+Status: evaluated with a prototype (#1786). Letters and Tables serve the
 adapter while the user shares a saved document ("Share with Local Agent"). A
-GUI journey compares what a client reads with the window. No third-party MCP
-client implementation has run against it.
+GUI journey compares what a client reads with the window. The smoke lane also
+runs the official MCP Python SDK client pinned at `mcp==2.4.1`; its CI result
+is the evidence for that client path.
 
 ## What was evaluated
 
@@ -111,8 +112,9 @@ examples above with `tables` and `org.tunaos.tables`.
 ## Agreement with the window
 
 `LettersLocalAgentShareSmoke` (`tests/gui/test_smoke.py`, in the smoke lane)
-turns sharing on from the main menu, starts `letters --mcp-relay` as a separate
-process and compares its answers with what AT-SPI reads from the window:
+turns sharing on from the main menu and compares client answers with what
+AT-SPI reads from the window. The existing hand-written JSON-RPC client starts
+`letters --mcp-relay` as a separate process and checks:
 
 - the text is the text the page shows;
 - text typed and not saved is in the next answer, with a higher `revision` and
@@ -121,11 +123,19 @@ process and compares its answers with what AT-SPI reads from the window:
 - after sharing is turned off, the open client gets nothing more and a new
   relay exits with an error.
 
-The client in the journey is our own, with hand-written JSON-RPC.
+When `GUI_MCP_SDK_PATH` is set, the same journey also runs
+`tests/gui/mcp_sdk_client.py` with the official MCP Python SDK (`mcp==2.4.1`).
+That client negotiates the protocol version, lists tools and calls
+`office_get_context`; the journey asserts the two tool names and that the
+structured text matches the Letters page. The smoke lane installs this
+pinned, hash-locked SDK and enables that check. This describes configured
+coverage, not an observed CI run.
 
 ## Not done / open
 
-- No third-party MCP client implementation has run against the adapter.
+- The smoke lane checks the official MCP Python SDK pinned at `mcp==2.4.1`.
+  The PR smoke result must confirm that configured SDK client step ran and
+  passed.
 - Decks has no `ContextSource` and shares nothing; it is a separate follow-up.
 - Letters' source shares only the selected characters when there is a
   selection (no tables). Footnote texts, text boxes, headers and footers are
