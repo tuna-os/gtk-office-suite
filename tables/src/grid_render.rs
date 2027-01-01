@@ -1682,33 +1682,52 @@ mod tests {
         });
     }
 
+    /// Whether drawing `state` three columns wide puts text in row 1.
+    fn row_one_has_text(state: &Rc<RefCell<crate::window::AppState>>, scroll_x: f64) -> bool {
+        let col = tables_core::sheet::COL_WIDTH;
+        let (w, h) = ((ROW_HEADER_WIDTH + 3.0 * col) as i32, 60);
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
+        {
+            let cr = Context::new(&surface).unwrap();
+            draw_grid(&cr, state, w.into(), h.into(), scroll_x, 0.0, false, &[], (0.2, 0.4, 0.8));
+        }
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        let top = COL_HEADER_HEIGHT as usize;
+        (top + 2..top + 18)
+            .any(|y| (ROW_HEADER_WIDTH as usize + 4..w as usize - 4).any(|x| data[y * stride + x * 4] < 100))
+    }
+
+    /// A long label in A1, clear of the selection outline.
+    fn long_label_in_a1() -> Rc<RefCell<crate::window::AppState>> {
+        let state = export_state();
+        {
+            let st = state.borrow();
+            let mut sheet = st.sheet_mut();
+            *sheet.cell_mut(0, 0) = "MMMM".repeat(20);
+            sheet.selected_row = 5;
+            sheet.sel_end_row = 5;
+        }
+        state
+    }
+
     /// A window that starts past a cell still draws the end of its text, as
     /// LibreOffice prints it on the next page of columns (#2922).
     #[test]
     fn overflowing_text_is_drawn_from_a_cell_left_of_the_window() {
         suite_common::gtk_test::run(|| {
-            let state = export_state();
-            {
-                let st = state.borrow();
-                let mut sheet = st.sheet_mut();
-                *sheet.cell_mut(0, 0) = "MMMM".repeat(20);
-                sheet.selected_row = 5;
-                sheet.sel_end_row = 5;
-            }
-            let col = tables_core::sheet::COL_WIDTH;
-            let (w, h) = ((ROW_HEADER_WIDTH + 3.0 * col) as i32, 60);
-            let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
-            {
-                let cr = Context::new(&surface).unwrap();
-                draw_grid(&cr, &state, w.into(), h.into(), 2.0 * col, 0.0, false, &[], (0.2, 0.4, 0.8));
-            }
-            let stride = surface.stride() as usize;
-            let data = surface.data().unwrap();
-            let top = COL_HEADER_HEIGHT as usize;
-            let dark = (top + 2..top + 18).any(|y| {
-                (ROW_HEADER_WIDTH as usize + 4..w as usize - 4).any(|x| data[y * stride + x * 4] < 100)
-            });
-            assert!(dark, "the text's end is not drawn");
+            let state = long_label_in_a1();
+            assert!(row_one_has_text(&state, 2.0 * tables_core::sheet::COL_WIDTH), "the text's end is not drawn");
+        });
+    }
+
+    /// A hidden column's text does not run on into the columns shown.
+    #[test]
+    fn a_hidden_columns_text_is_not_drawn_in_its_neighbours() {
+        suite_common::gtk_test::run(|| {
+            let state = long_label_in_a1();
+            state.borrow().sheet_mut().hidden_cols.insert(0);
+            assert!(!row_one_has_text(&state, 0.0), "hidden text is drawn");
         });
     }
 

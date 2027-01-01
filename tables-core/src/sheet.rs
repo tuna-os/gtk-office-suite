@@ -2372,9 +2372,12 @@ impl SheetModel {
 
     /// The column left of `first`, and not left of `from`, whose text in row
     /// `r` runs on into `first`: a printed page or a scrolled view that
-    /// starts there draws its end.
+    /// starts there draws its end. A hidden column's text runs nowhere.
     pub fn overflow_source(&self, r: usize, first: usize, from: usize) -> Option<usize> {
-        let c = (from..first).rev().find(|&c| !self.cell(r, c).is_empty())?;
+        let c = (from..first)
+            .rev()
+            .find(|&c| !self.cell(r, c).is_empty())
+            .filter(|&c| !self.is_col_hidden(c))?;
         (self.overflow_span(r, c, first - c) == first - c).then_some(c)
     }
 
@@ -3420,6 +3423,11 @@ mod sort_tests {
         *s.cell_mut(1, 0) = "A long label".into();
         *s.cell_mut(1, 1) = "12345".into();
         assert_eq!(s.overflow_source(1, 3, 0), None, "B stops A and does not spill itself");
+        *s.cell_mut(2, 0) = "A long label".into();
+        s.hidden_cols.insert(1);
+        assert_eq!(s.overflow_source(2, 3, 0), Some(0), "past a hidden empty column");
+        s.hidden_cols.insert(0);
+        assert_eq!(s.overflow_source(2, 2, 0), None, "a hidden column's text stays hidden");
     }
 
 }
