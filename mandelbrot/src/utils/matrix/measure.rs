@@ -8,7 +8,9 @@ use std::{ffi::OsString, sync::LazyLock};
 
 /// Skip the background preload of room timelines.
 const NO_PRELOAD_ENV: &str = "MANDELBROT_MEASURE_NO_PRELOAD";
-/// Do not ask the homeserver whether a room is encrypted.
+/// Do not have the app itself ask the homeserver whether a room is encrypted.
+/// The SDK still does, when it builds a room's timeline, so to measure without
+/// these requests `request_counter.py` has to refuse them too.
 const NO_ENCRYPTION_REQUEST_ENV: &str = "MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST";
 /// Do not request the members of direct chats.
 const NO_MEMBERS_REQUEST_ENV: &str = "MANDELBROT_MEASURE_NO_MEMBERS_REQUEST";
@@ -18,7 +20,7 @@ const NO_MEMBERS_REQUEST_ENV: &str = "MANDELBROT_MEASURE_NO_MEMBERS_REQUEST";
 pub(crate) struct Requests {
     /// Preload room timelines in the background.
     pub(crate) preload: bool,
-    /// Request an unknown encryption state from the homeserver.
+    /// Have the app itself request an unknown encryption state.
     pub(crate) encryption_state: bool,
     /// Request the members of a direct chat from the homeserver.
     pub(crate) members: bool,

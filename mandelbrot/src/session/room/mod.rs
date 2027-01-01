@@ -1779,8 +1779,8 @@ mod imp {
                 if REQUESTS.encryption_state {
                     matrix_room_clone.latest_encryption_state().await
                 } else {
-                    // An unknown state stays unknown. Sending still requests
-                    // it, as the SDK does that itself.
+                    // Only this caller: the SDK's timeline builder and
+                    // sending still request an unknown state themselves.
                     Ok(matrix_room_clone.encryption_state())
                 }
             });

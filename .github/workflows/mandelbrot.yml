@@ -68,6 +68,8 @@ jobs:
       mandelbrot: ${{ steps.diff.outputs.mandelbrot }}
       # What a call depends on, for the gui-call job.
       calls: ${{ steps.diff.outputs.calls }}
+      # Also the request-count switches and their call sites.
+      requests: ${{ steps.diff.outputs.requests }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -84,11 +86,13 @@ jobs:
           set -euo pipefail
           changed=true
           calls=true
+          requests=true
           # A draft runs nothing here without the `full-ci` label, as in
           # ci.yml and gui-tests.yml (#3521).
           if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ] && [ "$FULL_CI" != true ]; then
             changed=false
             calls=false
+            requests=false
             echo "A draft pull request skips Mandelbrot's jobs here; mark it ready for review, or add the \`full-ci\` label and push, to run them." >> "$GITHUB_STEP_SUMMARY"
           elif [ "$EVENT" = pull_request ]; then
             files=$(git diff --name-only "$BASE...$HEAD")
@@ -98,9 +102,14 @@ jobs:
             if ! grep -Eq '^(mandelbrot/(src/session/call/|src/session_view/call/|matrixrtc/|tests/e2e/|tests/gui/|Cargo\.toml$|Cargo\.lock$|org\.tunaos\.mandelbrot\.json$)|\.github/workflows/mandelbrot\.yml$)' <<<"$files"; then
               calls=false
             fi
+            if [ "$calls" = false ] &&
+              ! grep -Eq '^mandelbrot/src/(utils/matrix/measure\.rs$|session/room/mod\.rs$|session/room/timeline/)' <<<"$files"; then
+              requests=false
+            fi
           fi
           echo "mandelbrot=$changed" >> "$GITHUB_OUTPUT"
           echo "calls=$calls" >> "$GITHUB_OUTPUT"
+          echo "requests=$requests" >> "$GITHUB_OUTPUT"
 
   matrixrtc:
     needs: changes
@@ -658,11 +667,11 @@ jobs:
 
   # What the app requests after login and restart (#3505), on an account
   # seeded with many rooms (tests/e2e/run-gui-request-count.sh). The smoke run
-  # proves the script, with the measurement switches off and then all on; the
-  # counts do not gate. Not one of the gate's `needs`.
+  # proves the script and that each switch has its effect, with the switches
+  # off and then all on; how many requests there are does not gate. Not one of the gate's `needs`.
   request-count-smoke:
     needs: [changes, flatpak]
-    if: github.event_name == 'pull_request' && needs.changes.outputs.calls == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.requests == 'true'
     name: Mandelbrot request count smoke
     runs-on: ubuntu-26.04
     timeout-minutes: 45

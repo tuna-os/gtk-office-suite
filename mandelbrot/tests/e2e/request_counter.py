@@ -6,12 +6,19 @@ prints, as JSON, the number of requests by kind and response status. Requests
 still unanswered at that point are not counted. If the homeserver cannot be
 reached or drops a request, the app gets a 502, which is counted. Paths, headers
 and tokens are not printed. For measurements on a test account only.
+
+With --refuse-encryption-state, requests for a room's encryption state are
+answered here with a 403, at once, and counted as "refused". With --check it
+does not proxy: it reads the counts of the two phases of
+run-gui-request-count.sh and fails if the MANDELBROT_MEASURE_* switches set in
+the environment did not have their effect.
 """
 
 import argparse
 import collections
 import http.client
 import json
+import os
 import re
 import signal
 import sys
@@ -28,6 +35,16 @@ KINDS = {
     "sync": r"/client/(r0|v3)/sync$",
 }
 
+# The kind of request each switch of the app is to remove.
+SWITCHES = {
+    "MANDELBROT_MEASURE_NO_PRELOAD": "/messages",
+    "MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST": "/state/m.room.encryption",
+    "MANDELBROT_MEASURE_NO_MEMBERS_REQUEST": "/members",
+}
+# seed_rooms.py makes a tenth of the rooms direct chats, and only those have
+# their members requested.
+MIN_ROOMS_FOR_EVERY_KIND = 10
+
 # Headers that belong to one connection, and those this proxy sets itself.
 SKIPPED_HEADERS = {
     "connection",
@@ -41,6 +58,28 @@ SKIPPED_HEADERS = {
 def kind(path):
     path = path.split("?", 1)[0]
     return next((name for name, regex in KINDS.items() if re.search(regex, path)), "other")
+
+
+def switch_problems(first, restart, env, rooms):
+    """How the counts contradict the switches.
+
+    A kind that is switched off must not be counted at all: the script opens no
+    room, so nothing else asks for it. A kind left on must be counted at first
+    login, or a zero with the switch on would show nothing.
+    """
+
+    def count(counts, name):
+        return sum(n for key, n in counts.items() if key.startswith(name))
+
+    problems = []
+    for switch, name in SWITCHES.items():
+        if env.get(switch) == "1":
+            for phase, counts in (("first login", first), ("restart", restart)):
+                if found := count(counts, name):
+                    problems.append(f"{switch}=1, but {phase} counted {found} {name}")
+        elif rooms >= MIN_ROOMS_FOR_EVERY_KIND and not count(first, name):
+            problems.append(f"{switch} is off, but first login counted no {name}")
+    return problems
 
 
 def without_well_known(data):
@@ -63,6 +102,16 @@ class Proxy(BaseHTTPRequestHandler):
     def forward(self):
         server = self.server
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if (
+            server.refuse_encryption_state
+            and self.command == "GET"
+            and kind(self.path) == "/state/m.room.encryption"
+        ):
+            # No latency: this stands for a request that is not made. Not a
+            # 404, which the SDK would store as "not encrypted".
+            refusal = {"errcode": "M_FORBIDDEN", "error": "refused by request_counter.py"}
+            self.answer(f"refused {kind(self.path)}", 403, [], json.dumps(refusal).encode())
+            return
         time.sleep(server.delay)
 
         headers = {k: v for k, v in self.headers.items() if k.lower() not in SKIPPED_HEADERS}
@@ -80,8 +129,11 @@ class Proxy(BaseHTTPRequestHandler):
         finally:
             upstream.close()
 
-        with server.lock:
-            server.counts[f"{kind(self.path)} {status}"] += 1
+        self.answer(kind(self.path), status, response_headers, data)
+
+    def answer(self, counted_as, status, response_headers, data):
+        with self.server.lock:
+            self.server.counts[f"{counted_as} {status}"] += 1
 
         # The login response can name the homeserver's public address, which
         # the client would then use instead of this proxy.
@@ -127,11 +179,24 @@ def main():
     parser.add_argument("--listen", type=address, default="127.0.0.1:8009", metavar="HOST:PORT")
     parser.add_argument("--upstream", type=address, default="127.0.0.1:8008", metavar="HOST:PORT")
     parser.add_argument("--delay-ms", type=int, default=0, help="latency added to each request")
+    parser.add_argument("--refuse-encryption-state", action="store_true")
+    parser.add_argument("--check", nargs=2, metavar=("FIRST", "RESTART"), help="counts files")
+    parser.add_argument("--rooms", type=int, default=0, help="rooms seeded, for --check")
     args = parser.parse_args()
+
+    if args.check:
+        counts = []
+        for path in args.check:
+            with open(path) as file:
+                counts.append(json.load(file))
+        problems = switch_problems(*counts, os.environ, args.rooms)
+        print("\n".join(problems), end="\n" if problems else "")
+        sys.exit(1 if problems else 0)
 
     server = Server(args.listen, Proxy)
     server.upstream = args.upstream
     server.delay = args.delay_ms / 1000
+    server.refuse_encryption_state = args.refuse_encryption_state
     server.counts = collections.Counter()
     server.lock = threading.Lock()
 

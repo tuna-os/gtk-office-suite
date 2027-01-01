@@ -227,19 +227,29 @@ before the app. It does not create rooms: the account must already have them.
 (about a tenth two-person direct chats, three encrypted), logs in through the proxy, watches for
 `WATCH_SECONDS`, restarts the proxy and the app and watches again. It writes the counts, the time to
 the first sync and the app's CPU time to its log directory. It needs the same as the hand-off test.
+It opens no room. It fails if a kind of request that is switched off is still counted, or one left on
+is not counted at first login.
 
 ```sh
 ROOMS=2400 WATCH_SECONDS=1260 DELAY_MS=100 ./run-gui-request-count.sh /path/to/Mandelbrot.flatpak
 ```
 
-For A/B runs, these variables, off unless `1`, stop the app from making one kind of request. They
-are for measurements only:
+For A/B runs, these variables, off unless `1`, remove one kind of request. They are for
+measurements only:
 
 | Variable | What the app no longer does |
 | -------- | --------------------------- |
 | `MANDELBROT_MEASURE_NO_PRELOAD` | preload room timelines in the background (opened rooms still load) |
-| `MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST` | ask for a room's unknown encryption state (it stays unknown; sending still asks) |
+| `MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST` | itself ask for a room's unknown encryption state (the SDK still does, see below) |
 | `MANDELBROT_MEASURE_NO_MEMBERS_REQUEST` | request the members of direct chats (it uses those it knows) |
+
+The SDK also asks for the encryption state of every room when it builds the room's timeline, and
+has no option not to. So with `MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST=1` the script also starts
+the proxy with `--refuse-encryption-state`: it answers these requests itself, at once, with a 403,
+and counts them as `refused`. Such a leg measures a homeserver that is never asked and adds no
+latency. It still includes the app sending each request to the local proxy and handling the
+refusal. The rooms' state stays unknown, and sending into them fails. Without the proxy option, the
+variable alone removes no request.
 
 In CI, the `Mandelbrot request count smoke` job of `mandelbrot.yml` runs it with 30 rooms. For the
 measurement, run that workflow by hand with `request_count_rooms` set (for example 2400).

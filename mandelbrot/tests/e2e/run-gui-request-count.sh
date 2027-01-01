@@ -7,8 +7,9 @@
 # logs in through the UI (tests/gui/drive_app.py) and watches for a fixed time.
 # Then both are stopped, started again and watched again. The counts of the two
 # phases, the time to the first sync and the app's CPU time go to the log
-# directory and, in CI, to the job summary. The counts do not gate: the run
-# fails only if login or sync fails, or nothing was counted.
+# directory and, in CI, to the job summary. How many requests there are does
+# not gate. The run fails if login or sync fails, if nothing was counted, or if
+# a switch did not have its effect (request_counter.py --check).
 #
 # Environment:
 #   ROOMS          rooms to seed (default 30)
@@ -16,6 +17,10 @@
 #   DELAY_MS       latency the proxy adds to each request (default 0)
 #   MANDELBROT_MEASURE_NO_PRELOAD, MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST,
 #   MANDELBROT_MEASURE_NO_MEMBERS_REQUEST   passed to the app; "1" is on
+#
+# The SDK also asks for each room's encryption state, whatever the app does, so
+# with MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST=1 the proxy refuses those
+# requests and the homeserver never gets one.
 #
 # Usage: ./run-gui-request-count.sh path/to/Mandelbrot.flatpak
 # Host:  as for run-gui-handoff.sh.
@@ -133,7 +138,10 @@ run_phase() { # first|restart
     local phase=$1 app_log=$LOG_DIR/app-$1.log proxy_log=$LOG_DIR/proxy-$1.log
     local name env=() started ready_file=$LOG_DIR/ready-$1 ready cpu left
 
-    ./request_counter.py --listen "$PROXY" --delay-ms "$DELAY_MS" >"$proxy_log" 2>"$LOG_DIR/proxy-$phase-errors.log" &
+    local proxy_args=(--listen "$PROXY" --delay-ms "$DELAY_MS")
+    [ "${MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST:-0}" != 1 ] ||
+        proxy_args+=(--refuse-encryption-state)
+    ./request_counter.py "${proxy_args[@]}" >"$proxy_log" 2>"$LOG_DIR/proxy-$phase-errors.log" &
     PROXY_PID=$!
     wait_log "$proxy_log" '^listening on' 10 || fail "$phase-proxy" "the proxy did not start"
 
@@ -180,6 +188,12 @@ run_phase() { # first|restart
     sed -n '/^{/,$p' "$proxy_log" >"$LOG_DIR/counts-$phase.json"
     jq -e 'add > 0' "$LOG_DIR/counts-$phase.json" >/dev/null ||
         fail "$phase-counts" "the proxy counted nothing"
+    # With the proxy refusing, only this shows whether the app itself still
+    # asks: it logs the refusal.
+    if [ "${MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST:-0}" = 1 ] &&
+        grep -q 'Could not load room encryption state' "$app_log"; then
+        fail "$phase-switch" "the app still asked for an encryption state; see app-$phase.log"
+    fi
     jq -n --arg ready "$ready" --arg cpu "${cpu:-unknown}" \
         '{ready_s: $ready, cpu_s: $cpu}' >"$LOG_DIR/times-$phase.json"
     result PASS "$phase-measured" "ready after $ready s, ${cpu:-unknown} CPU s"
@@ -214,4 +228,8 @@ run_phase restart
 write_summary >"$LOG_DIR/summary.md"
 cat "$LOG_DIR/summary.md"
 [ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$LOG_DIR/summary.md" >>"$GITHUB_STEP_SUMMARY"
+# After the summary, so that the counts of a failed check can be read.
+problems=$(./request_counter.py --rooms "$ROOMS" \
+    --check "$LOG_DIR/counts-first.json" "$LOG_DIR/counts-restart.json") ||
+    fail switches "${problems//$'\n'/; }"
 summary

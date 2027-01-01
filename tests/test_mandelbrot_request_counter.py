@@ -7,6 +7,7 @@ import signal
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -34,7 +35,7 @@ class Homeserver(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    do_POST = do_GET
+    do_POST = do_PUT = do_GET
 
     def log_message(self, *args):
         pass
@@ -50,10 +51,11 @@ class RequestCounter(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.start_proxy(self.server.server_port, delay_ms=0)
 
-    def start_proxy(self, upstream_port, delay_ms):
+    def start_proxy(self, upstream_port, delay_ms, *options):
         self.proxy = subprocess.Popen(
             [sys.executable, COUNTER, "--listen", "127.0.0.1:0",
-             "--upstream", "127.0.0.1:%d" % upstream_port, "--delay-ms", str(delay_ms)],
+             "--upstream", "127.0.0.1:%d" % upstream_port, "--delay-ms", str(delay_ms),
+             *options],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -139,6 +141,78 @@ class RequestCounter(unittest.TestCase):
         report, errors = self.stop_proxy()
         self.assertEqual(report, {"other 502": 1})
         self.assertEqual(errors, "homeserver request failed: RemoteDisconnected\n")
+
+    def test_can_refuse_encryption_state_requests_without_forwarding_them(self):
+        self.start_proxy(self.server.server_port, 0, "--refuse-encryption-state")
+        state = ROOM + "/state/m.room.encryption/"
+        status, body = self.request("GET", state)
+        # Not a 404, which the SDK would store as "not encrypted".
+        self.assertEqual((status, json.loads(body)["errcode"]), (403, "M_FORBIDDEN"))
+        self.assertEqual(self.server.accept_encodings, [])
+        # Turning encryption on still reaches the homeserver.
+        # The stub answers 404 to anything about encryption.
+        self.assertEqual(self.request("PUT", state, b"{}")[0], 404)
+        report, _ = self.stop_proxy()
+        self.assertEqual(
+            report,
+            {"refused /state/m.room.encryption 403": 1, "/state/m.room.encryption 404": 1},
+        )
+
+
+class SwitchCheck(unittest.TestCase):
+    """Whether the counts show that each switch did what it says."""
+
+    OFF = {
+        "/messages 200": 30,
+        "/state/m.room.encryption 404": 26,
+        "/members 200": 3,
+    }
+    ON = {"refused /state/m.room.encryption 403": 26, "sliding sync 200": 5}
+    SWITCHES = [
+        "MANDELBROT_MEASURE_NO_PRELOAD",
+        "MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST",
+        "MANDELBROT_MEASURE_NO_MEMBERS_REQUEST",
+    ]
+
+    def check(self, first, restart, env, rooms=30):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = []
+            for name, counts in (("first", first), ("restart", restart)):
+                paths.append(os.path.join(directory, name))
+                with open(paths[-1], "w") as file:
+                    json.dump(counts, file)
+            return subprocess.run(
+                [sys.executable, COUNTER, "--rooms", str(rooms), "--check", *paths],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+
+    def test_passes_when_every_switch_did_what_it_says(self):
+        all_on = dict.fromkeys(self.SWITCHES, "1")
+        self.assertEqual(self.check(self.ON, self.ON, all_on).returncode, 0)
+        all_off = dict.fromkeys(self.SWITCHES, "0")
+        self.assertEqual(self.check(self.OFF, {}, all_off).returncode, 0)
+
+    def test_fails_when_a_switched_off_kind_is_still_counted_in_either_phase(self):
+        for switch, key in zip(self.SWITCHES, self.OFF):
+            env = dict.fromkeys(self.SWITCHES, "1")
+            for phases in (({**self.ON, key: 1}, self.ON), (self.ON, {**self.ON, key: 1})):
+                with self.subTest(switch=switch, phases=phases):
+                    result = self.check(*phases, env)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(switch, result.stdout)
+
+    def test_fails_when_the_first_login_counts_none_of_a_kind_left_on(self):
+        for switch, key in zip(self.SWITCHES, self.OFF):
+            first = {k: v for k, v in self.OFF.items() if k != key}
+            with self.subTest(switch=switch):
+                result = self.check(first, self.OFF, {})
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(switch, result.stdout)
+
+    def test_expects_no_kind_of_an_account_too_small_for_a_direct_chat(self):
+        self.assertEqual(self.check({}, {}, {}, rooms=5).returncode, 0)
 
 
 if __name__ == "__main__":
