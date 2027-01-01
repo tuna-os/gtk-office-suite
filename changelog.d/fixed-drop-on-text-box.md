@@ -1,0 +1,1 @@
+- Tables and Decks open a document dragged from Files wherever it is dropped in the window. Dropped on the formula bar or the speaker notes, it used to type the file's path there instead of opening.
