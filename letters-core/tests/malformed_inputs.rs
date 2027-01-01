@@ -783,3 +783,202 @@ fn a_hostile_table_grid_does_not_multiply_the_boxes_the_layout_places() {
     // The full grid would be (n + 1) x n = 90,300.
     assert!(boxes <= 9 * held, "{boxes} cell boxes for {held} cells");
 }
+
+/// A document of one table row the file states as 600cm tall, `rows`
+/// times, its cell holding `lines` paragraphs of `x`, on a page 1pt tall.
+fn tall_rows_on_a_tiny_page(rows: usize, lines: usize) -> letters_core::Document {
+    let row = format!(
+        "<table:table><table:table-row table:style-name=\"R\"><table:table-cell>{}</table:table-cell></table:table-row></table:table>",
+        "<text:p>x</text:p>".repeat(lines)
+    );
+    let content = format!(
+        "<office:document-content xmlns:office=\"o\" xmlns:text=\"t\" xmlns:table=\"ta\" xmlns:style=\"s\">\
+         <office:automatic-styles><style:style style:name=\"R\" style:family=\"table-row\">\
+         <style:table-row-properties style:min-row-height=\"600cm\"/></style:style></office:automatic-styles>\
+         <office:body><office:text>{}</office:text></office:body></office:document-content>",
+        row.repeat(rows)
+    );
+    let mut file = tempfile::Builder::new().suffix(".odt").tempfile().unwrap();
+    file.write_all(&package(&content)).unwrap();
+    file.flush().unwrap();
+    let mut doc = letters_core::odt::read(file.path().to_str().unwrap()).expect("the file reads");
+    // The reader takes the page from styles.xml; state it on the model.
+    doc.page = Some(letters_core::model::PageGeometry { height_pt: 1.0, ..Default::default() });
+    doc
+}
+
+/// #3655: a file states its page's size, and a table row splits into as
+/// many pieces as the body of that page goes into it: five 600cm rows on a
+/// 1pt page made 85,000 pages. The case counts the pages. It times nothing.
+#[test]
+fn a_hostile_page_size_does_not_multiply_the_pages_a_tall_row_splits_into() {
+    use letters_core::layout::{layout, LayoutOptions, MonoShaper};
+    let pages = layout(&tall_rows_on_a_tiny_page(5, 1), &LayoutOptions::default(), &mut MonoShaper).pages.len();
+    // Five rows of 17,008pt, each piece counting as at least 12pt of them.
+    assert!(pages <= 7_200, "{pages} pages for five rows");
+}
+
+/// #3655: on a tiny page a piece of a split row counts as at least 12pt of
+/// its height, and one holding a taller line as all of that line.
+#[test]
+fn a_tall_line_on_a_tiny_page_counts_its_whole_height() {
+    use letters_core::layout::{layout, LayoutOptions, MonoShaper};
+    let mut doc = tall_rows_on_a_tiny_page(1, 100);
+    for run in doc.paragraphs.iter_mut().flat_map(|p| &mut p.runs) {
+        run.style.font_size_hp = Some(200);
+    }
+    let pages = layout(&doc, &LayoutOptions::default(), &mut MonoShaper).pages.len();
+    // 100 lines of over 100pt use most of the row's 17,008pt.
+    assert!(pages <= 700, "{pages} pages");
+}
+
+/// #3655: bounding a tiny page must not move where lines go on a small real
+/// one. A 9mm label with 2mm margins has 14pt of text height: one line a
+/// page, none past the page's edge.
+#[test]
+fn a_small_label_keeps_its_lines_on_its_pages() {
+    use letters_core::layout::{layout, Item, LayoutOptions, MonoShaper};
+    const MM: f64 = 72.0 / 25.4;
+    let mut doc = letters_core::Document::from_plain_text(&"a line long enough to wrap on a narrow label\n".repeat(4));
+    doc.page = Some(letters_core::model::PageGeometry {
+        width_pt: 90.0 * MM,
+        height_pt: 9.0 * MM,
+        margin_top_pt: 2.0 * MM,
+        margin_bottom_pt: 2.0 * MM,
+        margin_left_pt: 2.0 * MM,
+        margin_right_pt: 2.0 * MM,
+        ..Default::default()
+    });
+
+    let mut lines = 0;
+    for page in layout(&doc, &LayoutOptions::default(), &mut MonoShaper).pages {
+        for item in page.items {
+            if let Item::Line { top_pt, height_pt, .. } = item {
+                lines += 1;
+                assert!(top_pt + height_pt <= 9.0 * MM + 1e-6, "a line ends at {}pt", top_pt + height_pt);
+            }
+        }
+    }
+    assert!(lines >= 4, "{lines} lines");
+}
+
+/// The time to lay out one paragraph of `count` copies of `run`, bold on
+/// every other one so each is a run of its own to Pango.
+#[cfg(feature = "render")]
+fn time_of_many_runs(
+    run: &letters_core::model::Run,
+    count: usize,
+    alignment: letters_core::model::Alignment,
+) -> std::time::Duration {
+    time_of_many_runs_with_shrinking(run, count, alignment, false)
+}
+
+#[cfg(feature = "render")]
+fn time_of_many_runs_with_shrinking(
+    run: &letters_core::model::Run,
+    count: usize,
+    alignment: letters_core::model::Alignment,
+    justify_shrinks: bool,
+) -> std::time::Duration {
+    use letters_core::layout::{layout, pango::PangoShaper, LayoutOptions};
+    let mut doc = letters_core::Document::from_plain_text("x");
+    doc.paragraphs[0].style.alignment = alignment;
+    doc.justify_shrinks = justify_shrinks;
+    doc.paragraphs[0].runs = (0..count)
+        .map(|i| {
+            let mut run = run.clone();
+            run.style.bold = i % 2 == 0;
+            run
+        })
+        .collect();
+
+    let started = std::time::Instant::now();
+    layout(&doc, &LayoutOptions::default(), &mut PangoShaper::new());
+    started.elapsed()
+}
+
+/// #3655: Pango walks its attribute list to place an attribute that starts
+/// before the last one in it, so the break rule at each `/`, added after the
+/// runs' own attributes, cost the slashes times the runs: half a minute for
+/// this paragraph, which the same text without `/` shapes in well under one.
+#[cfg(feature = "render")]
+#[test]
+fn a_paragraph_of_very_many_runs_is_shaped_in_time() {
+    use letters_core::model::{Alignment, Run};
+    let took = time_of_many_runs(&Run::plain("a/"), 64_000, Alignment::Left);
+    assert!(took < std::time::Duration::from_secs(12), "64,000 runs took {took:?}");
+}
+
+/// #3655: a justified line may shrink its spaces, each by an attribute of
+/// its own. Added after the runs' attributes, each made Pango walk the
+/// list (the spaces times the runs), and it reads them all again for every
+/// line: 50s and more for this paragraph.
+#[cfg(feature = "render")]
+#[test]
+fn a_justified_paragraph_of_very_many_runs_is_shaped_in_time() {
+    use letters_core::model::{Alignment, Run};
+    let took = time_of_many_runs(&Run::plain("a b "), 96_000, Alignment::Justify);
+    assert!(took < std::time::Duration::from_secs(20), "96,000 runs took {took:?}");
+}
+
+/// #3655: Pango applies links, underlines and colours line by line, reading
+/// the paragraph's whole list of them each time: 28s for these links.
+#[cfg(feature = "render")]
+#[test]
+fn a_paragraph_of_very_many_linked_runs_is_shaped_in_time() {
+    use letters_core::model::{Alignment, Run};
+    let mut run = Run::plain("a b ");
+    run.style.link = Some("http://example.org".into());
+    let took = time_of_many_runs(&run, 64_000, Alignment::Left);
+    assert!(took < std::time::Duration::from_secs(12), "64,000 runs took {took:?}");
+}
+
+/// #3655: each inline object was looked for from the paragraph's first run,
+/// and placed by a Pango call that counts from its first char: 64s for these
+/// footnote references.
+#[cfg(feature = "render")]
+#[test]
+fn a_paragraph_of_very_many_inline_objects_is_shaped_in_time() {
+    use letters_core::model::{Alignment, Run};
+    let mut run = Run::plain("");
+    run.style.footnote = Some(0);
+    let took = time_of_many_runs(&run, 64_000, Alignment::Left);
+    assert!(took < std::time::Duration::from_secs(15), "64,000 references took {took:?}");
+}
+
+/// #3655: a wrapped line that ends in a tab lays the paragraph out again,
+/// up to 64 times however long it is: 27s for this one.
+#[cfg(feature = "render")]
+#[test]
+fn a_paragraph_of_very_many_tabs_is_shaped_in_time() {
+    use letters_core::model::{Alignment, Run};
+    let took = time_of_many_runs(&Run::plain("aaaa \t"), 32_000, Alignment::Justify);
+    assert!(took < std::time::Duration::from_secs(12), "32,000 runs took {took:?}");
+}
+
+/// #3655: Pango treats `\n` as an end-of-paragraph, and rebuilding its
+/// attributes for every paragraph makes many short forced-break runs
+/// quadratic (9.2s for 8,000 runs).
+#[cfg(feature = "render")]
+#[test]
+fn a_paragraph_of_very_many_forced_line_breaks_is_shaped_in_time() {
+    use letters_core::model::{Alignment, Run};
+    let took = time_of_many_runs(&Run::plain("ab\n"), 8_000, Alignment::Left);
+    assert!(
+        took < std::time::Duration::from_secs(5),
+        "8,000 forced line breaks took {took:?}"
+    );
+}
+
+/// #3655: the same bound applies before the justified-space measurement pass.
+#[cfg(feature = "render")]
+#[test]
+fn a_justified_paragraph_of_many_forced_line_breaks_is_shaped_in_time() {
+    use letters_core::model::{Alignment, Run};
+    let took =
+        time_of_many_runs_with_shrinking(&Run::plain("a b\n"), 8_000, Alignment::Justify, true);
+    assert!(
+        took < std::time::Duration::from_secs(5),
+        "8,000 justified forced line breaks took {took:?}"
+    );
+}

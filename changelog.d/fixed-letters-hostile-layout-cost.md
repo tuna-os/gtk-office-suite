@@ -1,0 +1,1 @@
+Letters: a file stating a tiny page, or a paragraph of very many styled runs, inline objects or tabs, no longer takes many times longer to lay out. Far past any ordinary paragraph's length, later underlines and colours are not drawn (#3655).
