@@ -71,9 +71,9 @@ gtk-office-suite is the org's flagship **end-user product bet** and a cornerston
 
   | file | lines | ceiling |
   |---|---|---|
-  | `tables/src/window.rs` | 320 | 400 |
-  | `decks/src/window.rs` | 1561 | 1800 |
-  | `letters/src/window.rs` | 1254 | 1300 |
+  | `tables/src/window.rs` | 376 | 400 |
+  | `decks/src/window.rs` | 1606 | 1800 |
+  | `letters/src/window.rs` | 1266 | 1300 |
 
   The ceilings are enforced by `scripts/release_gate.py`, and
   `tests/test_roadmap_figures.py` checks this table against the files, so the
