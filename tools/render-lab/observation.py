@@ -93,6 +93,14 @@ def parse_tsv(text, policy="unicode", min_conf=MIN_CONFIDENCE):
 
 
 # ── bounded tesseract run ────────────────────────────────────────────────
+# tesseract picks its maths kernel by CPU (AVX2, FMA, AVX-512), and they
+# round differently: one capture then reads differently on two CI runners. A
+# real workbook scored words 0.896 with one and 0.904 with another, either
+# side of the green budget (#3570). Every run names the plain C++ kernel,
+# which every machine has.
+KERNEL_ARGS = ("-c", "dotproduct=generic")
+
+
 def run_tesseract(image_path, psm="3", lang="eng", timeout=DEFAULT_TIMEOUT_S, runner=None, which=None):
     """One bounded tesseract TSV run -> (tsv_text, attempt). Raises
     ObservationError on any failure; the attempt record (also attached as
@@ -111,7 +119,7 @@ def run_tesseract(image_path, psm="3", lang="eng", timeout=DEFAULT_TIMEOUT_S, ru
         fail("missing_engine", "tesseract is not on PATH")
     try:
         r = runner(
-            ["tesseract", image_path, "-", "--psm", str(psm), "-l", lang, "tsv"],
+            ["tesseract", image_path, "-", "--psm", str(psm), "-l", lang, *KERNEL_ARGS, "tsv"],
             capture_output=True, text=True, timeout=timeout,
         )
     except subprocess.TimeoutExpired:

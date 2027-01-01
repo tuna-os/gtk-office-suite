@@ -49,13 +49,15 @@ static RUSTFMT_SELECTOR: LazyLock<&'static str> =
 /// (#2848) is one, from the suite's own workspace, whose code follows the
 /// suite's formatting rather than this `rustfmt.toml`. A new workspace member
 /// is added here.
-const FMT_PACKAGES: [&str; 6] = [
+const FMT_PACKAGES: [&str; 8] = [
     "-p",
     "fractal",
     "-p",
     "mandelbrot-matrixrtc",
     "-p",
     "mandelbrot-bridges",
+    "-p",
+    "mandelbrot-core",
 ];
 
 /// How to reformat the tree, naming the toolchain actually in use so the

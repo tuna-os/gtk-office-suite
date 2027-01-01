@@ -23,7 +23,8 @@
 # (src/session/call/client_api.rs, encrypt_and_send_to_device). So the bot
 # never gets the app's media key, and "key exchange happened" / "frames
 # decrypted" are recorded as INFO from the bot's E2EE state, not gated. That
-# needs a second Olm-capable peer, e.g. a second app instance.
+# needs a second Olm-capable peer: run-gui-call-e2ee.sh uses a second app
+# instance and gates on it.
 #
 # Usage: JOIN_CALL_BIN=... ./run-gui-call.sh path/to/Mandelbrot.flatpak
 # Host:  flatpak, mutter, dbus, at-spi2-core, python3-gi + gir1.2-atspi-2.0,

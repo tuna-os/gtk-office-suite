@@ -19,6 +19,7 @@
 //! * [`commands`]: the bot-command fallback that works with every bridge.
 //! * [`image_pack`]: sticker and custom emoji packs of users and rooms.
 //! * [`custom_emoji`]: custom emoji in the text of a sent message.
+//! * [`floe`]: the media encryption of Beeper's bridges (MSC4571).
 //! * [`beeper`]: Beeper's account API (`api.beeper.com`): email-code login and
 //!   `whoami` with every bridge on the account.
 
@@ -30,6 +31,7 @@ pub mod commands;
 pub mod custom_emoji;
 pub mod endpoint;
 pub mod error;
+pub mod floe;
 pub mod gate;
 pub mod ghost;
 pub mod image_pack;

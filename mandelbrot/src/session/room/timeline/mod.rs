@@ -298,7 +298,10 @@ mod imp {
                     .with_focus(focus)
                     .event_filter(filter)
                     .with_unable_to_decrypt_hook(utd_hook)
-                    .add_failed_to_parse(false)
+                    // Kept so that media the SDK can't read, but Mandelbrot can,
+                    // is shown. The others are hidden
+                    // (`Event::is_hidden_in_timeline`).
+                    .add_failed_to_parse(true)
                     .build()
                     .await
             });
@@ -1283,6 +1286,35 @@ impl Timeline {
         // timeline, and there are not enough events in the timeline to know if there
         // are unread messages.
         None
+    }
+
+    /// The events of this timeline that our own user has read: the one of our
+    /// read receipt and all the older ones.
+    pub(crate) async fn read_event_ids(&self) -> std::collections::HashSet<OwnedEventId> {
+        let Some(session) = self.room().session() else {
+            return Default::default();
+        };
+        let own_user_id = session.user_id().clone();
+        let matrix_timeline = self.matrix_timeline();
+
+        let receipt = spawn_tokio!(async move {
+            matrix_timeline
+                .latest_user_read_receipt_timeline_event_id(&own_user_id)
+                .await
+        })
+        .await
+        .expect("task was not aborted");
+        let Some(receipt) = receipt else {
+            return Default::default();
+        };
+
+        let sdk_items = self.imp().sdk_items();
+        let newest_first = (0..sdk_items.n_items())
+            .rev()
+            .filter_map(|pos| sdk_items.item(pos).and_downcast::<Event>())
+            .filter_map(|event| event.event_id());
+
+        crate::session::read_up_to(newest_first, &receipt)
     }
 
     /// The ID of the most recent remote event in this timeline, if any.

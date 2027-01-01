@@ -1,0 +1,1 @@
+- Mandelbrot: saving a file and sending an image or video no longer freeze the window while the file is written or the preview is encoded (#3509).

@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use reqwest::{Method, RequestBuilder};
-use ruma::OwnedRoomId;
+use ruma::{OwnedRoomId, OwnedUserId};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use url::Url;
 
@@ -603,6 +603,24 @@ pub fn short_version(version: &str) -> &str {
         .unwrap_or(version)
 }
 
+/// The bots to remember for an account's bridges, by bridge name.
+///
+/// `listed` is each bridge the account has now, with its bot if it answered.
+/// A bridge that didn't keeps the bot it had; one that is no longer listed is
+/// forgotten.
+pub fn bridge_bots<'a>(
+    saved: &BTreeMap<String, OwnedUserId>,
+    listed: impl IntoIterator<Item = (&'a str, Option<OwnedUserId>)>,
+) -> BTreeMap<String, OwnedUserId> {
+    listed
+        .into_iter()
+        .filter_map(|(name, bot)| {
+            let bot = bot.or_else(|| saved.get(name).cloned())?;
+            Some((name.to_owned(), bot))
+        })
+        .collect()
+}
+
 /// Room account data marking a chat as done (archived) in Beeper's inbox:
 /// `{updated_ts, at_ts}`. The chat stays archived until a message newer
 /// than `at_ts` arrives.
@@ -624,13 +642,18 @@ pub fn server_supports_inbox_state(unstable_features: &serde_json::Value) -> boo
         .unwrap_or(false)
 }
 
+/// No chat was done before this (September 2001). Taking a marker back counts
+/// from the homeserver's clock with the client's time, so what is left is the
+/// difference of the two: often a little above 0.
+const EARLIEST_DONE_MS: i64 = 1_000_000_000_000;
+
 /// When a `com.beeper.inbox.done` content archived the chat (milliseconds),
 /// or `None` if it doesn't.
 pub fn inbox_done_at(content: &serde_json::Value) -> Option<i64> {
     content
         .get("at_ts")
         .and_then(serde_json::Value::as_i64)
-        .filter(|ts| *ts > 0)
+        .filter(|ts| *ts >= EARLIEST_DONE_MS)
 }
 
 /// Whether a room is archived in Beeper's inbox: it has a done marker
@@ -829,14 +852,43 @@ mod tests {
     }
 
     #[test]
+    fn bridge_bots_are_kept_while_a_bridge_is_silent() {
+        let bot = |name: &str| OwnedUserId::try_from(format!("@{name}:example.org")).unwrap();
+        let saved = BTreeMap::from([
+            ("signal".to_owned(), bot("signalbot")),
+            ("gone".to_owned(), bot("gonebot")),
+        ]);
+
+        let bots = bridge_bots(
+            &saved,
+            [
+                ("signal", None),
+                ("whatsapp", Some(bot("whatsappbot"))),
+                ("never", None),
+            ],
+        );
+
+        assert_eq!(
+            bots,
+            BTreeMap::from([
+                ("signal".to_owned(), bot("signalbot")),
+                ("whatsapp".to_owned(), bot("whatsappbot")),
+            ])
+        );
+    }
+
+    #[test]
     fn inbox_done_at_reads_at_ts() {
         assert_eq!(inbox_done_at(&json!({})), None);
         assert_eq!(inbox_done_at(&json!({"at_ts": 0})), None);
         assert_eq!(inbox_done_at(&json!({"at_ts": -5})), None);
+        // What taking a marker back leaves behind.
+        assert_eq!(inbox_done_at(&json!({"at_ts": 1})), None);
+        assert_eq!(inbox_done_at(&json!({"at_ts": 999_999_999_999_i64})), None);
         assert_eq!(inbox_done_at(&json!({"at_ts": "x"})), None);
         assert_eq!(
-            inbox_done_at(&json!({"updated_ts": 5, "at_ts": 1234})),
-            Some(1234)
+            inbox_done_at(&json!({"updated_ts": 5, "at_ts": 1_700_000_000_000_i64})),
+            Some(1_700_000_000_000)
         );
     }
 
