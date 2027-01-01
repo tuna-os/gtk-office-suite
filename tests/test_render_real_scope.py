@@ -16,6 +16,8 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -28,6 +30,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "render-real.yml"
 PARITY_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "render-parity.yml"
+LAB = REPO_ROOT / "tools/render-lab"
 REAL = ".github/workflows/render-real.yml"
 PARITY = ".github/workflows/render-parity.yml"
 sys.path.insert(0, str(REPO_ROOT / "tools" / "render-lab"))
@@ -268,7 +271,7 @@ class RenderParityLabsFollowTheScope(unittest.TestCase):
         self.assertIn(f"real_scope.py --workflow {PARITY}", run)
         self.assertIn("HEAD^1 HEAD", run)
         self.assertIn("--all", run)
-        self.assertGreaterEqual(int(job["steps"][0].get("with", {}).get("fetch-depth", 1)), 2)
+        self.assertEqual(job["steps"][0]["with"]["fetch-depth"], 0, "0 is the whole history")
 
     def test_every_lab_is_a_cell_per_app_in_scope(self):
         for name in ("lab", "export-lab"):
@@ -295,10 +298,92 @@ class RenderParityLabsFollowTheScope(unittest.TestCase):
                 self.assertIn("always()", last["if"])
 
 
+class PushRendersWhatChangedSinceTheLastSuccessfulRun(unittest.TestCase):
+    """The scope step's own script, run in a small repository with a fake `gh`:
+    a push to main renders the apps changed since the last successful push run
+    (#3521), and every app when that base cannot be established."""
+
+    def setUp(self):
+        with open(PARITY_WORKFLOW, encoding="utf-8") as handle:
+            self.job = yaml.safe_load(handle)["jobs"]["scope"]
+        self.script = next(s["run"] for s in self.job["steps"] if s.get("id") == "scope")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.repo = self.tmp / "repo"
+        self.write("tools/render-lab/real_scope.py", (LAB / "real_scope.py").read_text())
+        for app in real_scope.APPS:
+            self.write(f"{app}/Cargo.toml", f'[package]\nname = "{app}"\n')
+        self.git("init", "-q", "-b", "main")
+        self.base = self.commit("docs/a.md")
+
+    def write(self, path, text):
+        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / path).write_text(text)
+
+    def git(self, *argv):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                               "-c", "commit.gpgsign=false", *argv], cwd=self.repo, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, path):
+        self.write(path, path)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", path)
+        return self.git("rev-parse", "HEAD")
+
+    def apps(self, answer, event="push", status=0):
+        """The apps the step puts in scope when the API answers `answer`."""
+        gh = self.tmp / "bin" / "gh"
+        gh.parent.mkdir(exist_ok=True)
+        gh.write_text(f'#!/bin/sh\necho "$@" >> "{self.tmp}/gh.args"\necho "{answer}"\nexit {status}\n')
+        gh.chmod(0o755)
+        output = self.tmp / "output"
+        output.write_text("")
+        env = dict(os.environ, PATH=f"{gh.parent}{os.pathsep}{os.environ['PATH']}",
+                   GITHUB_EVENT_NAME=event, GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(self.tmp),
+                   GITHUB_STEP_SUMMARY=str(self.tmp / "summary"), GITHUB_REPOSITORY="o/r",
+                   DRAFT="", RENDER_CI="false")
+        subprocess.run(["bash", "-e", "-c", self.script], cwd=self.repo, env=env, check=True,
+                       capture_output=True)
+        return json.loads(output.read_text().strip().removeprefix("apps="))
+
+    def test_a_push_that_reaches_no_app_renders_nothing(self):
+        self.commit("docs/b.md")
+        self.assertEqual(self.apps(self.base), [])
+        query = (self.tmp / "gh.args").read_text()
+        for part in ("render-parity.yml/runs", "branch=main", "event=push", "status=success"):
+            self.assertIn(part, query)
+
+    def test_every_commit_since_that_run_is_in_the_diff(self):
+        # A cancelled run's changes: not in the last commit, never rendered.
+        self.commit("decks/src/a.rs")
+        self.commit("docs/b.md")
+        self.assertEqual(self.apps(self.base), ["decks"])
+
+    def test_every_app_when_the_base_cannot_be_established(self):
+        self.git("checkout", "-q", "-b", "side")
+        side = self.commit("docs/side.md")
+        self.git("checkout", "-q", "main")
+        self.commit("docs/b.md")
+        for name, answer, status in (("no successful run", "", 0), ("API failure", self.base, 1),
+                                     ("not an ancestor", side, 0), ("unknown commit", "0" * 40, 0)):
+            with self.subTest(name):
+                self.assertEqual(self.apps(answer, status=status), list(real_scope.APPS))
+
+    def test_the_nightly_and_a_request_render_every_app(self):
+        for event in ("schedule", "repository_dispatch"):
+            with self.subTest(event):
+                self.assertEqual(self.apps(self.base, event=event), list(real_scope.APPS))
+
+    def test_the_job_can_read_runs_and_history_and_nothing_more(self):
+        self.assertEqual(self.job["permissions"], {"contents": "read", "actions": "read"})
+        step = next(s for s in self.job["steps"] if s.get("id") == "scope")
+        self.assertEqual(step["env"]["GH_TOKEN"], "${{ github.token }}")
+
+
 # A real-corpus document that can't be fetched is walked by the ratchet
 # and reported as missing, not dropped from the run (#2900).
-
-LAB = REPO_ROOT / "tools/render-lab"
 
 
 def _load(name, file):
