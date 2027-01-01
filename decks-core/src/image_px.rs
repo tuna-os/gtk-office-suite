@@ -61,6 +61,7 @@ fn media_type_for_extension(path: &str) -> Option<(&'static str, &'static str)> 
         "webp" => ("webp", "image/webp"),
         "bmp" => ("bmp", "image/bmp"),
         "tif" | "tiff" => ("tiff", "image/tiff"),
+        "emf" => ("emf", "image/x-emf"),
         _ => return None,
     })
 }
@@ -89,6 +90,9 @@ fn media_type_for_bytes(b: &[u8]) -> Option<(&'static str, &'static str)> {
         ("tiff", "image/tiff")
     } else if is_svg(b) {
         ("svg", "image/svg+xml")
+    } else if b.starts_with(&[1, 0, 0, 0]) && b.get(40..44) == Some(b" EMF") {
+        // An Enhanced Metafile: a header record with its signature.
+        ("emf", "image/x-emf")
     } else {
         return None;
     })
@@ -157,6 +161,17 @@ mod tests {
         let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 17, 8, 0x01, 0x2C, 0x01, 0x90];
         assert_eq!(pixel_size(&jpeg), Some((400, 300)));
         assert_eq!(pixel_size(b"not an image"), None);
+    }
+
+    #[test]
+    fn an_enhanced_metafile_is_named_emf_not_png() {
+        use super::media_type_for_bytes;
+        let mut emf = vec![0u8; 88];
+        emf[0] = 1;
+        emf[40..44].copy_from_slice(b" EMF");
+        assert_eq!(media_type_for_bytes(&emf), Some(("emf", "image/x-emf")));
+        emf[40] = b'X';
+        assert_eq!(media_type_for_bytes(&emf), None);
     }
 
     #[test]

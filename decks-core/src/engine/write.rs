@@ -1764,6 +1764,7 @@ pub fn write_pptx_bytes(deck: &Deck) -> Result<Vec<u8>, String> {
            <Default Extension=\"webp\" ContentType=\"image/webp\"/>\n\
            <Default Extension=\"bmp\" ContentType=\"image/bmp\"/>\n\
            <Default Extension=\"tiff\" ContentType=\"image/tiff\"/>\n\
+           <Default Extension=\"emf\" ContentType=\"image/x-emf\"/>\n\
            <Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/>\n"
     );
     for (i, slide) in deck.slides.iter().enumerate() {

@@ -22,7 +22,7 @@ a release has confirmed it yet; the row goes once one has.
 | A ruled table's top rule takes no height | Text below ruled tables drifts up by the rule width; a full page can gain a line Writer pushes to the next page (annex-a page 5) | Fixed on main (#2382) |
 | ODF links whose span names a character style | Drawn in the span style's colour (Word's Hyperlink blue) where Writer draws its link navy | Fixed on main (#2383) |
 | Content controls (SDT) placeholders inside table cells | Placeholder text in cells not shown (tier-2-3 notification) | Fixed on main (#2394: a control around a cell or row keeps it) |
-| EMF/WMF images | Not drawn | Not started |
+| EMF/WMF images | Not drawn | EMF: open PR (a GDI player in `suite_common::emf`, shared with Decks and Tables); WMF not started |
 | ODT frames, page-break spacing and one-sided margins | A frame's line too short; space above lost after a page break; a style giving one margin loses the other | Fixed on main (#2371, #2375, #2377) |
 | Numbered items from 10 on | A wider label ("10.") measured as "1.", so the text did not tab on past it | Fixed on main (#2412) |
 | Small drift on long forms | Up to ~4 pt by mid-page on crime-supervisor-declaration-form, one paragraph wrapping a word differently; its tables have no heading rows, so repeated headers are not the cause | Not yet root-caused |
