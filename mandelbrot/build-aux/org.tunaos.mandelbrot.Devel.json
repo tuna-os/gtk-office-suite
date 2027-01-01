@@ -17,6 +17,7 @@
         "--device=dri",
         "--talk-name=org.tunaos.lifafa",
         "--talk-name=org.unifiedpush.Distributor.*",
+        "--talk-name=org.tunaos.portal.Accounts",
         "--env=RUST_LOG=fractal=debug,warn",
         "--env=G_MESSAGES_DEBUG=none",
         "--env=RUST_BACKTRACE=1"

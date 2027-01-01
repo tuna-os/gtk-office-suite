@@ -111,6 +111,19 @@ template $LoginHomeserverPage: Adw.NavigationPage {
               ]
             }
 
+            Gtk.Button online_account_button {
+              visible: false;
+              can-shrink: true;
+              halign: center;
+              label: _("Use My Online Account");
+              clicked => $use_online_account() swapped;
+
+              styles [
+                "standalone-button",
+                "pill",
+              ]
+            }
+
             Gtk.Button {
               can-shrink: true;
               halign: center;

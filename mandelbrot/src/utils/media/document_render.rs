@@ -461,7 +461,7 @@ mod tests {
 
     #[test]
     fn manifests_ship_the_renderer_without_new_permissions() {
-        const PERMISSIONS: [&str; 8] = [
+        const PERMISSIONS: [&str; 9] = [
             "--socket=fallback-x11",
             "--socket=wayland",
             "--socket=pulseaudio",
@@ -472,6 +472,8 @@ mod tests {
             "--talk-name=org.tunaos.lifafa",
             // Push settings (#3175), see docs/SANDBOX-AUDIT.md.
             "--talk-name=org.unifiedpush.Distributor.*",
+            // Added for "Use My Online Account" (#2775).
+            "--talk-name=org.tunaos.portal.Accounts",
         ];
         const DEVEL_ENV: [&str; 3] = [
             "--env=RUST_LOG=fractal=debug,warn",
