@@ -7,8 +7,8 @@
 //! paragraph, because each paragraph has its own alignment, indent and
 //! marker, and the anchor needs the block's height before anything is drawn.
 
-use crate::canvas::set_styled_text;
-use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs};
+use crate::canvas::{set_styled_text, with_attributes};
+use decks_core::engine::text_body::{bounded_runs, markers, paragraph_lead_styles, paragraphs, MAX_SPACED_LINES};
 use decks_core::engine::text_body::FileTextFactor;
 use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, ParaGeometry, ParaStyle, Run, TabAlign, TextBody};
 use gtk4::{cairo, pango};
@@ -236,7 +236,10 @@ fn place_fitted(
     // Impress's search (`fit_like_impress`): it closes the line spacing
     // before it shrinks the type further, and measures the text 0.5 mm
     // (1.89 model units at 96 per inch) short.
-    let fit = match body.autofit {
+    // A box of more lines than a slide holds fits at no scale, and each
+    // trial of the search would lay them all out again (#2999).
+    let breaks = text.matches([decks_core::engine::LINE_BREAK, '\n']).count();
+    let fit = match body.autofit.filter(|_| breaks <= MAX_SPACED_LINES) {
         Some(_) => {
             // Columns fill to the file's height, so the fit is to that too.
             let room = column_height(body, content_box(body, (rect.2, rect.3), scale).1);
@@ -438,39 +441,50 @@ fn exact_line(layout: &pango::Layout, units: Option<f64>, line: (f64, f64, f64),
     (baseline - ascent, exact_px)
 }
 
-/// The largest type a paragraph's first line sets, in pixels at the
-/// drawing's scale: the sizes of the runs in `line` (byte offsets into the
-/// paragraph's text), the run its break was written in when it is empty,
-/// and the box's own size where a run has none. A title whose small first
-/// line breaks to a large second one is spaced from the small line, as
-/// Pango scales the lines after it by their own heights.
-fn first_line_size_px(
+/// The largest type each of `lines` sets, in pixels at the drawing's scale:
+/// the sizes of the runs in the line (byte offsets into the paragraph's
+/// text, each line after the one before), the run its break was written in
+/// when it is empty, and the box's own size where a run has none. A title
+/// whose small first line breaks to a large second one is spaced from the
+/// small line, as Pango scales the lines after it by their own heights. The
+/// runs are walked once beside the lines: a search from the first run for
+/// every line cost lines times runs (#2999).
+fn line_sizes_px(
     para: &[Run],
-    line: std::ops::Range<usize>,
+    lines: impl IntoIterator<Item = std::ops::Range<usize>>,
     end_run: Option<&decks_core::engine::RunStyle>,
     lead: Option<&decks_core::engine::RunStyle>,
     desc: &pango::FontDescription,
     text_scale: f64,
-) -> f64 {
+) -> Vec<f64> {
     let base = {
         let size = f64::from(desc.size()) / pango::SCALE as f64;
         if desc.is_size_absolute() { size } else { size * 96.0 / 72.0 }
     };
     let px = |s: &decks_core::engine::RunStyle| s.size_pt().map_or(base, |pt| pt * text_scale * 96.0 / 72.0);
-    let mut at = 0;
-    let mut sizes = Vec::new();
-    for r in para {
-        let span = at..at + r.text.len();
-        at = span.end;
-        if !r.text.is_empty() && span.start < line.end.max(line.start + 1) && span.end > line.start {
-            sizes.push(px(&r.style));
-        }
-    }
-    if sizes.is_empty() {
-        end_run.or(para.first().map(|r| &r.style)).or(lead).map_or(base, px)
-    } else {
-        sizes.into_iter().fold(0.0, f64::max)
-    }
+    // The first run that reaches the line, and where its text starts.
+    let (mut first, mut first_at) = (0, 0);
+    lines
+        .into_iter()
+        .map(|line| {
+            while para.get(first).is_some_and(|r| first_at + r.text.len() <= line.start) {
+                first_at += para[first].text.len();
+                first += 1;
+            }
+            let mut at = first_at;
+            let mut largest: Option<f64> = None;
+            for r in &para[first..] {
+                if at >= line.end.max(line.start + 1) {
+                    break;
+                }
+                at += r.text.len();
+                if !r.text.is_empty() {
+                    largest = Some(largest.map_or(px(&r.style), |l| l.max(px(&r.style))));
+                }
+            }
+            largest.unwrap_or_else(|| end_run.or(para.first().map(|r| &r.style)).or(lead).map_or(base, px))
+        })
+        .collect()
 }
 
 /// The height of a slide paragraph's lines after its first, spaced as
@@ -498,14 +512,12 @@ fn later_slide_lines(
         Some(decks_core::engine::Spacing::Lines(f)) => SINGLE_LINE * size * (f * (1.0 - reduction)).max(0.1),
         None => SINGLE_LINE * size * (1.0 - reduction).max(0.1),
     };
-    let sizes: Vec<f64> = layout
-        .lines_readonly()
-        .iter()
-        .map(|l| {
-            let start = l.start_index().max(0) as usize;
-            first_line_size_px(para, start..start + l.length().max(0) as usize, st.end_run.as_ref(), lead, desc, text_scale)
-        })
-        .collect();
+    let lines = layout.lines_readonly();
+    let ranges = lines.iter().map(|l| {
+        let start = l.start_index().max(0) as usize;
+        start..start + l.length().max(0) as usize
+    });
+    let sizes = line_sizes_px(para, ranges, st.end_run.as_ref(), lead, desc, text_scale);
     slide_lines(layout, &sizes, &line_height)
 }
 
@@ -521,6 +533,7 @@ fn later_slide_lines(
 /// Pango places a line by its logical extents, which an absolute line
 /// height grows or shrinks evenly above and below the font's; each
 /// line's height is solved so its baseline lands where Impress's would.
+/// Lines past `MAX_SPACED_LINES` are as tall as the last one within it.
 fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(usize, f64) -> f64) -> f64 {
     const BELOW: f64 = SINGLE_LINE - 1.0;
     let to_px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
@@ -542,29 +555,34 @@ fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(usize, f64
     layout.set_line_spacing(0.0);
     // A copy: Pango keeps its lines when handed the list it already has.
     let attrs = layout.attributes().and_then(|a| a.copy()).unwrap_or_default();
-    let seams = justified_seams(layout, &lines);
+    let spaced = lines.len().min(MAX_SPACED_LINES);
+    let end_of_text = lines[lines.len() - 1].1;
+    let seams = justified_seams(layout, &lines[..spaced]);
+    let mut more: Vec<pango::Attribute> = Vec::new();
     let mut below = lines[0].3;
     let mut total = 0.0;
-    for (n, &(start, end, ascent, descent)) in lines.iter().enumerate().skip(1) {
+    for (n, &(start, end, ascent, descent)) in lines.iter().enumerate().take(spaced).skip(1) {
+        // The last one within the bound stands for all the lines after it.
+        let (end, standing_for) = if n + 1 == spaced { (end_of_text, lines.len() - n) } else { (end, 1) };
         let own = height(n, sizes[n]);
-        total += own;
+        total += own * standing_for as f64;
         let gap = BELOW * sizes[n - 1] + own - BELOW * sizes[n];
         let line_h = 2.0 * (gap - below) - ascent + descent;
         below = (line_h - ascent + descent) / 2.0;
         let mut attr = pango::AttrInt::new_line_height_absolute((line_h * f64::from(pango::SCALE)).round() as i32);
         attr.set_start_index(seams[n].map_or(start, |(_, after)| after));
         attr.set_end_index(seams.get(n + 1).copied().flatten().map_or(end, |(before, _)| before));
-        attrs.insert(attr);
+        more.push(attr.into());
         if let Some((before, after)) = seams[n] {
             // One unit tall: a thin strip at the middle of its font's box,
             // inside both lines' extents, so it moves neither.
             let mut seam = pango::AttrInt::new_line_height_absolute(1);
             seam.set_start_index(before);
             seam.set_end_index(after);
-            attrs.insert(seam);
+            more.push(seam.into());
         }
     }
-    layout.set_attributes(Some(&attrs));
+    layout.set_attributes(Some(&with_attributes(Some(attrs), more)));
     total
 }
 
@@ -647,7 +665,8 @@ fn measured_pt(pt: f64) -> f64 {
 const OPENER: &str = "\u{e9}\n";
 
 /// `para`'s runs with each line break after a space shown as `OPENER`,
-/// and the byte offsets of those openers.
+/// and the byte offsets of those openers: the first `MAX_SPACED_LINES` of
+/// them, the breaks after those left as they are.
 fn open_breaks(para: &[Run]) -> (Vec<Run>, Vec<u32>) {
     let (mut at, mut offset, mut prev) = (Vec::new(), 0, None);
     let runs = para
@@ -655,7 +674,7 @@ fn open_breaks(para: &[Run]) -> (Vec<Run>, Vec<u32>) {
         .map(|r| {
             let mut text = String::with_capacity(r.text.len());
             for c in r.text.chars() {
-                if c == decks_core::engine::LINE_BREAK && prev == Some(' ') {
+                if c == decks_core::engine::LINE_BREAK && prev == Some(' ') && at.len() < MAX_SPACED_LINES {
                     at.push((offset + text.len()) as u32);
                     text.push_str(OPENER);
                 } else {
@@ -685,27 +704,32 @@ fn hide_openers(layout: &pango::Layout, at: &[u32]) {
     if at.is_empty() {
         return;
     }
-    let attrs = layout.attributes().and_then(|a| a.copy()).unwrap_or_default();
-    for &i in at {
-        let (line, _) = layout.index_to_line_x(i as i32, false);
-        let mut iter = layout.iter();
-        for _ in 0..line {
-            iter.next_line();
+    let mut more: Vec<pango::Attribute> = Vec::new();
+    // The openers are in the text's order, as the lines are: one walk over
+    // the lines places them all.
+    let mut openers = at.iter().copied().peekable();
+    let mut iter = layout.iter();
+    while let Some(end) = iter.line_readonly().map(|l| (l.start_index() + l.length()) as u32) {
+        while let Some(i) = openers.next_if(|&i| i < end) {
+            let logical = iter.line_extents().1;
+            let ink = pango::Rectangle::new(0, 0, 0, 0);
+            let room = pango::Rectangle::new(0, logical.y() - iter.baseline(), 1, logical.height());
+            let mut a: pango::Attribute = pango::AttrShape::new(&ink, &room).into();
+            a.set_start_index(i);
+            a.set_end_index(i + 2);
+            more.push(a);
+            // Its run's character spacing would take it below nothing too.
+            let mut tight: pango::Attribute = pango::AttrInt::new_letter_spacing(0).into();
+            tight.set_start_index(i);
+            tight.set_end_index(i + 2);
+            more.push(tight);
         }
-        let logical = iter.line_extents().1;
-        let ink = pango::Rectangle::new(0, 0, 0, 0);
-        let room = pango::Rectangle::new(0, logical.y() - iter.baseline(), 1, logical.height());
-        let mut a: pango::Attribute = pango::AttrShape::new(&ink, &room).into();
-        a.set_start_index(i);
-        a.set_end_index(i + 2);
-        attrs.insert(a);
-        // Its run's character spacing would take it below nothing too.
-        let mut tight: pango::Attribute = pango::AttrInt::new_letter_spacing(0).into();
-        tight.set_start_index(i);
-        tight.set_end_index(i + 2);
-        attrs.insert(tight);
+        if !iter.next_line() {
+            break;
+        }
     }
-    layout.set_attributes(Some(&attrs));
+    let attrs = layout.attributes().and_then(|a| a.copy());
+    layout.set_attributes(Some(&with_attributes(attrs, more)));
 }
 
 /// How much wider than drawn Impress measures `para`'s type
@@ -794,7 +818,7 @@ fn place_inner(
     let paras: Vec<Vec<Run>> = if runs.is_empty() {
         text.split('\n').map(|p| vec![Run { text: p.to_string(), style: Default::default() }]).collect()
     } else {
-        paragraphs(runs)
+        paragraphs(runs).into_iter().map(bounded_runs).collect()
     };
     let lead = paragraph_lead_styles(runs);
     let styles: Vec<_> = (0..paras.len()).map(|i| round_end_mark(body.para(i), fit, body)).collect();
@@ -895,7 +919,7 @@ fn place_inner(
             let start = l.start_index().max(0) as usize;
             start..start + l.length().max(0) as usize
         });
-        let size_px = first_line_size_px(para, first_line, st.end_run.as_ref(), lead.get(i).and_then(|r| r.as_ref()), desc, text_scale);
+        let size_px = line_sizes_px(para, [first_line], st.end_run.as_ref(), lead.get(i).and_then(|r| r.as_ref()), desc, text_scale)[0];
         let ascent = layout.baseline() as f64 / pango::SCALE as f64;
         // An empty paragraph keeps its own line spacing whole in a shrunk
         // box: Impress lays its line out apart from the others
@@ -1126,10 +1150,14 @@ fn show_highlighted(cr: &cairo::Context, layout: &pango::Layout, x: f64, y: f64)
 fn highlight_rects(layout: &pango::Layout, backgrounds: &[pango::Attribute]) -> Vec<((f64, f64, f64, f64), pango::Color)> {
     use pango::prelude::FontExt;
     let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
-    let colour_at = |at: usize| {
-        let covers = |a: &&pango::Attribute| (a.start_index() as usize..a.end_index() as usize).contains(&at);
-        backgrounds.iter().find(covers).and_then(|a| a.downcast_ref::<pango::AttrColor>()).map(|a| a.color())
-    };
+    // Each kind is one to a run, in the text's order and apart: a search by
+    // halves, as a search from the first for every drawn run costs drawn
+    // runs times highlights (#2999).
+    fn covering(attrs: &[pango::Attribute], at: usize) -> Option<&pango::Attribute> {
+        let after = attrs.partition_point(|a| a.start_index() as usize <= at);
+        attrs[..after].last().filter(|a| at < a.end_index() as usize)
+    }
+    let colour_at = |at: usize| covering(backgrounds, at).and_then(|a| a.downcast_ref::<pango::AttrColor>()).map(|a| a.color());
     let rises: Vec<_> = layout.attributes().map(|a| a.attributes()).unwrap_or_default().into_iter().filter(|a| a.type_() == pango::AttrType::Rise).collect();
     let text = layout.text();
     let text = text.as_str();
@@ -1149,9 +1177,7 @@ fn highlight_rects(layout: &pango::Layout, backgrounds: &[pango::Attribute]) -> 
             if logical.width() > 1 && (colour_at(start).is_some() || after.is_some()) {
                 let font = item.analysis().font();
                 let metrics = font.metrics(None);
-                let rise = rises
-                    .iter()
-                    .find(|a| (a.start_index() as usize..a.end_index() as usize).contains(&start))
+                let rise = covering(&rises, start)
                     .and_then(|a| a.downcast_ref::<pango::AttrInt>())
                     .map_or(0, |a| a.value());
                 let top = px(iter.baseline() - rise - metrics.ascent());
@@ -1341,6 +1367,66 @@ mod tests {
         vec![Run { text: text.into(), style: RunStyle::default() }]
     }
 
+
+    /// Lays `runs` out in a box `w` wide, as the canvas does.
+    fn placed(runs: &[Run], w: f64) -> Vec<Placed> {
+        let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+        place(&ctx(), &text, runs, &TextBody::default(), (0.0, 0.0, w, 400.0), 1.0, &desc())
+    }
+
+    fn sized(text: &str, pt: u16) -> Run {
+        Run { text: text.into(), style: RunStyle { font_size_hp: Some(pt * 2), ..Default::default() } }
+    }
+
+    /// #2999: the text past the styled runs a layout takes is spaced by the
+    /// size it is drawn at. Drawn at the box's size and spaced by its own,
+    /// its lines overlapped.
+    #[test]
+    fn lines_past_the_styled_runs_are_spaced_by_their_drawn_size() {
+        let runs = vec![sized("word ", 4); decks_core::engine::text_body::MAX_STYLED_RUNS + 900];
+        let all = placed(&runs, 300.0);
+        let layout = &all[0].layout;
+        let mut iter = layout.iter();
+        let mut baselines = vec![iter.baseline()];
+        while iter.next_line() {
+            baselines.push(iter.baseline());
+        }
+        let gaps: Vec<i32> = baselines.windows(2).map(|w| w[1] - w[0]).collect();
+        let (low, high) = (*gaps.iter().min().unwrap(), *gaps.iter().max().unwrap());
+        assert!(high - low <= pango::SCALE, "lines {low} to {high} units apart");
+    }
+
+    /// #2999: many runs on many lines add a bounded count of attributes to
+    /// the layout, and lose no text.
+    #[test]
+    fn very_many_runs_on_very_many_lines_add_a_bounded_count_of_attributes() {
+        let br = decks_core::engine::LINE_BREAK;
+        let runs: Vec<Run> = (0..20_000).map(|i| sized(&format!("x {br}"), 10 + i % 2)).collect();
+        let all = placed(&runs, 300.0);
+        let layout = &all[0].layout;
+        assert_eq!(layout.text().matches('x').count(), runs.len());
+        let attrs = layout.attributes().unwrap().attributes();
+        for kind in [pango::AttrType::Size, pango::AttrType::AbsoluteLineHeight, pango::AttrType::Shape] {
+            let n = attrs.iter().filter(|a| a.type_() == kind).count();
+            assert!(n <= decks_core::engine::text_body::MAX_STYLED_RUNS + 2, "{n} {kind:?} attributes");
+        }
+    }
+
+    /// #2999: a box of more lines than a slide holds is not searched for a
+    /// fit, which lays it out over and over; no scale would fit it.
+    #[test]
+    fn a_box_of_more_lines_than_a_slide_holds_is_not_searched_for_a_fit() {
+        let br = decks_core::engine::LINE_BREAK;
+        let runs = [sized(&format!("x{br}").repeat(decks_core::engine::text_body::MAX_SPACED_LINES + 1), 20)];
+        let body = TextBody { autofit: Some(Autofit { font_scale: 1.0, line_reduction: 0.0 }), ..Default::default() };
+        let size = |body: &TextBody| {
+            let all = place(&ctx(), &runs[0].text, &runs, body, (0.0, 0.0, 300.0, 400.0), 1.0, &desc());
+            let attrs = all[0].layout.attributes().unwrap().attributes();
+            let size = attrs.iter().find_map(|a| a.downcast_ref::<pango::AttrSize>().map(|a| a.size()));
+            size.unwrap()
+        };
+        assert_eq!(size(&body), size(&TextBody::default()));
+    }
 
     /// A space before a manual line break hangs past the box's edge, as
     /// Impress lets it: "Dayforce TA" keeps its line in a box it fits, and

@@ -936,10 +936,10 @@ fn a_hostile_indent_and_tab_size_do_not_multiply_the_stops_a_line_crosses() {
 
 /// #2999: Pango's layout slows with the square of the styled runs it holds,
 /// and the file states how many runs a paragraph has. The case reads one
-/// paragraph of far more than a layout styles and holds the renderer's
-/// share of them to the bound, with all the text kept.
+/// paragraph of far more than a layout is given and holds the runs the
+/// renderer lays out to the bound, with all the text kept.
 #[test]
-fn a_paragraph_of_very_many_runs_styles_a_bounded_count_of_them() {
+fn a_paragraph_of_very_many_runs_is_laid_out_in_a_bounded_count_of_them() {
     const RUNS: usize = 20_000;
     let runs: String = (0..RUNS)
         .map(|i| format!("<a:r><a:rPr sz=\"{}\"/><a:t>x</a:t></a:r>", 1000 + (i % 2) * 100))
@@ -961,11 +961,12 @@ fn a_paragraph_of_very_many_runs_styles_a_bounded_count_of_them() {
             _ => None,
         })
         .expect("a text box");
-    let paragraphs = decks_core::engine::text_body::paragraphs(runs);
+    let mut paragraphs = decks_core::engine::text_body::paragraphs(runs);
     assert_eq!(paragraphs.len(), 1);
-    let paragraph = &paragraphs[0];
-    assert_eq!(paragraph.iter().map(|r| r.text.len()).sum::<usize>(), RUNS, "no text is lost");
+    let paragraph = paragraphs.remove(0);
     let bound = decks_core::engine::text_body::MAX_STYLED_RUNS;
     assert!(paragraph.len() > bound, "the file states what the case is about: {} runs", paragraph.len());
-    assert_eq!(decks_core::engine::text_body::styled_runs(paragraph), bound);
+    let laid_out = decks_core::engine::text_body::bounded_runs(paragraph);
+    assert_eq!(laid_out.len(), bound);
+    assert_eq!(laid_out.iter().map(|r| r.text.len()).sum::<usize>(), RUNS, "no text is lost");
 }
