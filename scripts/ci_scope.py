@@ -36,6 +36,8 @@ A path is *inert* — it cannot change anything the heavy lanes judge — when i
     result;
   - under `tools/release/`: the release workflows' scripts, which no heavy
     lane runs or reads;
+  - under `brain/`, `.agents/` or `.claude/`: the coding agents' notes, skills
+    and hooks (AGENTS.md, "Brain"), which no lane builds, runs or reads;
   - prose (`docs/`, `skills/`, `runbooks/`, `changelog.d/`, a top-level `*.md`)
     or a top-level `tests/test_*.py` (ci.yml's python lane runs those, and it
     always runs) that no source the heavy lanes build or run mentions. A
@@ -94,7 +96,7 @@ OTHER_WORKSPACES = ("lifafa/", "mandelbrot/", "collab/", "tools/collab-spike/", 
 HEAVY_WORKFLOWS = (".github/workflows/ci.yml", ".github/workflows/gui-tests.yml")
 INERT_FILES = ("renovate.json", "codecov.yml")
 # Read only by lanes that scope themselves or always run (see the docstring).
-INERT_DIRS = ("tools/render-lab/", "tools/release/")
+INERT_DIRS = ("tools/render-lab/", "tools/release/", "brain/", ".agents/", ".claude/")
 PROSE_DIRS = ("docs/", "skills/", "runbooks/", "changelog.d/")
 # Never inert even when nothing quotes them.
 PROSE_COMPILED = ("docs/collab-spec/",)
