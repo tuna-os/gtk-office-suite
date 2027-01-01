@@ -218,6 +218,10 @@ impl AutosaveSlot {
         Self { state_dir: state_dir.into(), doc_id: doc_id.into() }
     }
 
+    pub fn doc_id(&self) -> &str {
+        &self.doc_id
+    }
+
     fn data_path(&self) -> PathBuf {
         self.state_dir.join(format!("{}{DATA_SUFFIX}", self.doc_id))
     }

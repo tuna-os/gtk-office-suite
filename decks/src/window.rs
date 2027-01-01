@@ -21,6 +21,7 @@ use decks_core::{read_deck_with_context, write_deck_with_context, DecksControlle
 type ThumbUpdater = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 
 use crate::persistence::{autosave_state_dir, next_doc_id};
+use suite_common::open_documents::{OpenDocument, Place};
 
 
 // ── DecksWindow ──────────────────────────────────────────────────────────
@@ -1380,6 +1381,32 @@ impl DecksWindow {
             }
         }
 
+        {
+            // The action just registered is this window's own.
+            let autosave = app.lookup_action("autosave-now");
+            let (slot, path, ctl) = (autosave_slot.clone(), file_path.clone(), controller.clone());
+            suite_common::open_documents::track(
+                &suite_win.window,
+                move || {
+                    if let Some(autosave) = &autosave {
+                        autosave.activate(None);
+                    }
+                },
+                move || {
+                    let path = suite_common::open_documents::reopenable(path.borrow().clone().map(Into::into));
+                    if path.is_none() && !ctl.dirty.get() {
+                        return Vec::new(); // Nothing to come back to.
+                    }
+                    vec![OpenDocument {
+                        doc_id: slot.doc_id().to_owned(),
+                        path,
+                        place: Place::Slide(ctl.selected_slide_index().unwrap_or(0)),
+                        active: true,
+                    }]
+                },
+            );
+        }
+
         Self {
             _autosave_owner: autosave_slot.claim(),
             autosave_slot: autosave_slot.clone(),
@@ -1396,10 +1423,19 @@ impl DecksWindow {
 
     pub fn present(&self) { self.window.present(); }
 
+    /// Go back to `place`, if the deck still has it.
+    pub fn go_to(&self, place: &Place) {
+        let Place::Slide(index) = *place else { return };
+        // Selecting its row shows the slide, as a click on it does.
+        if let Some(row) = i32::try_from(index).ok().and_then(|i| self.slide_list.row_at_index(i)) {
+            self.slide_list.select_row(Some(&row));
+        }
+    }
+
     /// Check for a snapshot orphaned by a crash and load it if found. Call
     /// once, right after construction, before any explicit CLI-open — an
     /// explicit open target should win over recovering an unrelated
-    /// document. Returns true if a snapshot was recovered.
+    /// document. Returns the id of the document it was, if one was recovered.
     ///
     /// A window holds one deck, so this recovers the newest snapshot —
     /// `find_orphaned_snapshots` orders them — and tries each candidate in
@@ -1407,10 +1443,10 @@ impl DecksWindow {
     /// and giving up on the first failure left a snapshot that never loads
     /// burying the rest on every launch. The ones not recovered here stay on
     /// disk for the next launch. Same shape as Tables; see that one.
-    pub fn recover_from_snapshot(&self) -> bool {
+    pub fn recover_from_snapshot(&self) -> Option<String> {
         let state_dir = autosave_state_dir();
         for orphan_id in suite_common::autosave::find_orphaned_snapshots(&state_dir) {
-            let orphan = suite_common::autosave::AutosaveSlot::new(state_dir.clone(), orphan_id);
+            let orphan = suite_common::autosave::AutosaveSlot::new(state_dir.clone(), orphan_id.clone());
             let Some((bytes, meta)) = orphan.read() else { continue };
             let ext = if meta.kind == "odp" { "odp" } else { "pptx" };
             // One versioned payload or a package-shaped migration input —
@@ -1436,6 +1472,8 @@ impl DecksWindow {
                 }
                 decks_core::recovery::SnapshotKind::Unreadable => continue,
             };
+            self.show_editor();
+            (self.refresh_hud)();
             // Recovered content targets the *original* path (or none) and
             // is dirty, so the close guard offers to save it.
             match meta.original_path.as_ref().map(|p| p.to_str()) {
@@ -1480,9 +1518,9 @@ impl DecksWindow {
             if self.autosave_slot.adopt_recovered(&bytes, &meta) {
                 orphan.clear_or_report();
             }
-            return true;
+            return Some(orphan_id);
         }
-        false
+        None
     }
 
     /// Open a .pptx or .odp directly (CLI / file-manager open). Mirrors the
@@ -1496,6 +1534,17 @@ impl DecksWindow {
     /// takes its window rather than a new one.
     pub fn is_pristine(&self) -> bool {
         self.file_path.borrow().is_none() && !self.is_dirty()
+    }
+
+    /// Show the controller's deck, just replaced, from its first slide.
+    fn show_editor(&self) {
+        if self.content_stack.child_by_name("editor").is_none() {
+            self.content_stack.add_titled(&self.editor_split, Some("editor"), "Editor");
+        }
+        self.content_stack.set_visible_child_name("editor");
+        let slides = self.controller.slides.borrow().clone();
+        rebuild_slide_list(&self.slide_list, &slides, &self.controller.masters.borrow(), 0);
+        self.canvas.queue_draw();
     }
 
     pub fn open_path(&self, path: &str) -> Result<(), String> {
@@ -1512,11 +1561,7 @@ impl DecksWindow {
             self.controller.select_slide(id);
         }
         *self.file_path.borrow_mut() = Some(path.to_string());
-        if self.content_stack.child_by_name("editor").is_none() {
-            self.content_stack.add_titled(&self.editor_split, Some("editor"), "Editor");
-        }
-        self.content_stack.set_visible_child_name("editor");
-        rebuild_slide_list(&self.slide_list, &self.controller.slides.borrow().clone(), &self.controller.masters.borrow(), 0);
+        self.show_editor();
         if let Some(name) = std::path::Path::new(path).file_name() {
             self.window
                 .set_title(Some(&format!("{} — Decks", name.to_string_lossy())));
