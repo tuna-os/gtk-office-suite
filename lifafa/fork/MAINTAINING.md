@@ -87,6 +87,12 @@ in `lifafa.rs` hides the entry while there is nothing to report and keeps
 those two calls; tests in `lifafa.rs` and `app/updates/lifafa_tests.rs` fail
 without them.
 
+The portal knows commits, not versions, and upstream looks the version up in
+Hylki's apt repository (`newer_on_channel`). That number is Hylki's, not
+Lifafa's, so `channel_is_ours` in `lifafa.rs` keeps the function from asking
+and the dialog names no version. When a sync touches `newer_on_channel` or
+`channel_version`, keep that call; a test in `lifafa.rs` fails without it.
+
 ## Keeping up with upstream
 
 `lifafa/` was imported into the suite as a snapshot, so git has no shared

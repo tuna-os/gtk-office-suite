@@ -286,6 +286,9 @@ msgstr ""
 msgid "Day Panel"
 msgstr ""
 
+msgid "Task Panel"
+msgstr ""
+
 msgid "Focus Mode"
 msgstr ""
 
@@ -1982,16 +1985,19 @@ msgstr ""
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr ""
 
-msgid "Hylki {new} is available. You have {old}."
+msgid "Hylki {version} Is Available"
+msgstr ""
+
+msgid "You have {old}."
+msgstr ""
+
+msgid "Update Available"
 msgstr ""
 
 msgid "A newer version of Hylki is available."
 msgstr ""
 
 msgid "Install it with Software, or in a terminal:"
-msgstr ""
-
-msgid "Update Available"
 msgstr ""
 
 msgid "Skip This Version"
@@ -2003,22 +2009,28 @@ msgstr ""
 msgid "Update"
 msgstr ""
 
+msgid "Updating to {version}"
+msgstr ""
+
 msgid "Updating Hylki"
 msgstr ""
 
 msgid "Hide"
 msgstr ""
 
-msgid "Hylki {new} is installed. Restart to use it."
+msgid "Updated to {version}"
+msgstr ""
+
+msgid "Restart to use it."
+msgstr ""
+
+msgid "Restart to Update"
 msgstr ""
 
 msgid "A newer version of Hylki is installed. Restart to use it."
 msgstr ""
 
 msgid "Close the messages you are writing first."
-msgstr ""
-
-msgid "Restart to Update"
 msgstr ""
 
 msgid "Hylki Is Up to Date"
@@ -2089,6 +2101,9 @@ msgid "Search messages (Ctrl+F)"
 msgstr ""
 
 msgid "Search, filters and sort"
+msgstr ""
+
+msgid "Task Panel (Ctrl+Shift+O)"
 msgstr ""
 
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -2260,6 +2275,33 @@ msgid "The file has no rows below its first."
 msgstr ""
 
 msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot start its agent and your secret keys cannot be used. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot start its agent "
+"and your secret keys cannot be used. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid "certifies"
+msgstr ""
+
+msgid "signs"
+msgstr ""
+
+msgid "encrypts"
+msgstr ""
+
+msgid "authenticates"
+msgstr ""
+
+msgid "No usage set"
+msgstr ""
+
+msgid ""
 "The signing key is not for {addr}, the address this message is from, so the "
 "signature does not show who sent it."
 msgstr ""
@@ -2300,6 +2342,9 @@ msgid "Trusted"
 msgstr ""
 
 msgid "Your own key"
+msgstr ""
+
+msgid "OpenPGP v{version}"
 msgstr ""
 
 msgid "{uid} ({id}, Sequoia)"
@@ -3561,8 +3606,8 @@ msgid "Key imported"
 msgstr ""
 
 msgid ""
-"The key is in your keyring now. Trust it under Settings → OpenPGP, once you "
-"have checked its fingerprint with its owner."
+"The key is in your keyring now. Trust it under Settings → Encryption, once "
+"you have checked its fingerprint with its owner."
 msgstr ""
 
 msgid "Already in your keyring"
@@ -3867,6 +3912,9 @@ msgstr ""
 msgid "Store Unencrypted"
 msgstr ""
 
+msgid "Edit Task"
+msgstr ""
+
 msgid "New Event"
 msgstr ""
 
@@ -4020,6 +4068,15 @@ msgid "Tomorrow"
 msgstr ""
 
 msgid "Repeats"
+msgstr ""
+
+msgid "Mark as Not Completed"
+msgstr ""
+
+msgid "Mark as Completed"
+msgstr ""
+
+msgid "Overdue"
 msgstr ""
 
 msgid "Loading the calendar list"
@@ -4245,6 +4302,17 @@ msgstr ""
 msgid "The calendar and every event in it are deleted from this computer."
 msgstr ""
 
+msgid "{name} Cannot Be Deleted"
+msgstr ""
+
+msgid ""
+"Evolution Data Server will not allow this to be deleted. You can instead "
+"switch it off in Settings."
+msgstr ""
+
+msgid "Open Settings"
+msgstr ""
+
 msgid "Could not read the file: {e}"
 msgstr ""
 
@@ -4433,6 +4501,27 @@ msgstr ""
 msgid "Delete Calendar…"
 msgstr ""
 
+msgid "Overdue since {date}"
+msgstr ""
+
+msgid "Due {date}"
+msgstr ""
+
+msgid "Due Today"
+msgstr ""
+
+msgid "Due Tomorrow"
+msgstr ""
+
+msgid "Due in a Week"
+msgstr ""
+
+msgid "No Due Date"
+msgstr ""
+
+msgid "New Task Here"
+msgstr ""
+
 msgid "Go to today (T)"
 msgstr ""
 
@@ -4490,6 +4579,24 @@ msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "Tasks"
+msgstr ""
+
+msgid "Show tasks in the calendar"
+msgstr ""
+
+msgid "Each task with a due date, on its day beside the events."
+msgstr ""
+
+msgid "Show completed tasks"
+msgstr ""
+
+msgid "Show overdue tasks on today"
+msgstr ""
+
+msgid "Disabled when tasks are not shown in the calendar"
+msgstr ""
 
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
@@ -5081,12 +5188,12 @@ msgstr ""
 
 msgid ""
 "There is no OpenPGP key of your own for {addr}. Generate one under Settings "
-"→ OpenPGP, or choose a key in the account’s settings."
+"→ Encryption, or choose a key in the account’s settings."
 msgstr ""
 
 msgid ""
 "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch "
-"it under Settings → OpenPGP."
+"it under Settings → Encryption."
 msgstr ""
 
 msgid "Encrypt to Keys You Have Not Checked?"
@@ -5096,10 +5203,13 @@ msgid ""
 "Nothing confirms that the keys for {addresses} belong to them. If one is "
 "someone else’s, that person can read this message and the recipient cannot. "
 "To check a key, compare its fingerprint with its owner and trust it under "
-"Settings → OpenPGP. Send Anyway does not ask about these keys again."
+"Settings → Encryption. Send Anyway does not ask about these keys again."
 msgstr ""
 
 msgid "OpenPGP Key"
+msgstr ""
+
+msgid "In Sequoia’s key store"
 msgstr ""
 
 msgid "Send later"
@@ -6584,8 +6694,8 @@ msgid "Key trusted."
 msgstr ""
 
 msgid ""
-"Generate a key of your own first (Settings → OpenPGP): trusting a key means "
-"signing it with yours."
+"Generate a key of your own first (Settings → Encryption): trusting a key "
+"means signing it with yours."
 msgstr ""
 
 msgid "From:"
@@ -6753,16 +6863,13 @@ msgstr ""
 msgid "The fingerprints do not match. Do not trust this key."
 msgstr ""
 
-msgid "Ask Again"
+msgid "Primary key"
 msgstr ""
 
-msgid "All keys"
+msgid "Subkey"
 msgstr ""
 
-msgid "Not trusted"
-msgstr ""
-
-msgid "Expired or revoked"
+msgid "created {date}"
 msgstr ""
 
 msgid "expires {date}"
@@ -6771,30 +6878,55 @@ msgstr ""
 msgid "expired {date}"
 msgstr ""
 
-msgid "signs and encrypts"
+msgid "Not valid"
 msgstr ""
 
-msgid "signs only: no encryption subkey"
+msgid "secret key available"
 msgstr ""
 
-msgid "in Sequoia’s key store"
+msgid "Fingerprint"
 msgstr ""
 
-msgid "{n} more address"
-msgid_plural "{n} more addresses"
-msgstr[0] ""
-msgstr[1] ""
-
-msgid "Export public key…"
+msgid "Copy Fingerprint"
 msgstr ""
 
-msgid "Delete this key"
+msgid "Version"
 msgstr ""
 
-msgid "Trust…"
+msgid "Sequoia’s key store"
 msgstr ""
 
-msgid "Remove this key"
+msgid "Sequoia’s certificate store"
+msgstr ""
+
+msgid "GnuPG"
+msgstr ""
+
+msgid "Kept by"
+msgstr ""
+
+msgid "User IDs"
+msgstr ""
+
+msgid "Keys"
+msgstr ""
+
+msgid "Key Details"
+msgstr ""
+
+msgid "issued by {issuer}"
+msgstr ""
+
+msgid "gpgsm {version} found."
+msgstr ""
+
+msgid "gpgsm was not found. Install it to sign mail with S/MIME."
+msgstr ""
+
+msgid "No certificate of your own"
+msgstr ""
+
+msgid "Import one with gpgsm --import."
 msgstr ""
 
 msgid "2 years"
@@ -6804,84 +6936,6 @@ msgid "1 year"
 msgstr ""
 
 msgid "5 years"
-msgstr ""
-
-msgid "GnuPG"
-msgstr ""
-
-msgid "Look up recipients’ keys"
-msgstr ""
-
-msgid "Each recipient’s domain (WKD) learns that you write to them."
-msgstr ""
-
-msgid "Also ask a keyserver"
-msgstr ""
-
-msgid "keys.openpgp.org learns who you write to."
-msgstr ""
-
-msgid "Finding keys"
-msgstr ""
-
-msgid "Keys found here are kept apart from your keyring."
-msgstr ""
-
-msgid "Your keys"
-msgstr ""
-
-msgid ""
-"Your key signs what you send and opens what is encrypted to you. Share its "
-"public half with people who write to you."
-msgstr ""
-
-msgid "Import…"
-msgstr ""
-
-msgid "Generate…"
-msgstr ""
-
-msgid "Search by name, address or key ID"
-msgstr ""
-
-msgid "Other people’s keys"
-msgstr ""
-
-msgid ""
-"Keys you encrypt to and check signatures with. Check a fingerprint with its "
-"owner before trusting it."
-msgstr ""
-
-msgid "Fetch by address…"
-msgstr ""
-
-msgid "Unchecked keys you encrypt to"
-msgstr ""
-
-msgid "Send Anyway stopped the warning for these keys."
-msgstr ""
-
-msgid "No keys from other people yet."
-msgstr ""
-
-msgid "GnuPG {version} found."
-msgstr ""
-
-msgid ""
-"GnuPG was not found. Install the gnupg package to read encrypted mail and "
-"check signatures."
-msgstr ""
-
-msgid "No key of your own yet. Generate one for your address."
-msgstr ""
-
-msgid "Your key is ready."
-msgstr ""
-
-msgid "Could not generate the key: {e}"
-msgstr ""
-
-msgid "No key found: {e}"
 msgstr ""
 
 msgid "Generate a Key"
@@ -6911,6 +6965,121 @@ msgid "Type the same passphrase twice."
 msgstr ""
 
 msgid "Generating the key…"
+msgstr ""
+
+msgid "Ask Again"
+msgstr ""
+
+msgid "All keys"
+msgstr ""
+
+msgid "Not trusted"
+msgstr ""
+
+msgid "Expired or revoked"
+msgstr ""
+
+msgid "signs and encrypts"
+msgstr ""
+
+msgid "signs only: no encryption subkey"
+msgstr ""
+
+msgid "in Sequoia’s key store"
+msgstr ""
+
+msgid "{n} more address"
+msgid_plural "{n} more addresses"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Export public key…"
+msgstr ""
+
+msgid "Delete this key"
+msgstr ""
+
+msgid "Trust…"
+msgstr ""
+
+msgid "Remove this key"
+msgstr ""
+
+msgid ""
+"Each account chooses its key and whether it signs and encrypts by default."
+msgstr ""
+
+msgid "Look up recipients’ keys"
+msgstr ""
+
+msgid "Each recipient’s domain (WKD) learns that you write to them."
+msgstr ""
+
+msgid "Also ask a keyserver"
+msgstr ""
+
+msgid "keys.openpgp.org learns who you write to."
+msgstr ""
+
+msgid "Finding keys"
+msgstr ""
+
+msgid "Keys found here are kept apart from your keyring."
+msgstr ""
+
+msgid "Your keys"
+msgstr ""
+
+msgid "Import…"
+msgstr ""
+
+msgid "Generate…"
+msgstr ""
+
+msgid "Search by name, address or key ID"
+msgstr ""
+
+msgid "Other people’s keys"
+msgstr ""
+
+msgid "Fetch by address…"
+msgstr ""
+
+msgid "Unchecked keys you encrypt to"
+msgstr ""
+
+msgid "Send Anyway stopped the warning for these keys."
+msgstr ""
+
+msgid "S/MIME"
+msgstr ""
+
+msgid ""
+"Your certificates, kept by gpgsm. Each account turns on S/MIME signing in "
+"its settings."
+msgstr ""
+
+msgid "No keys from other people yet."
+msgstr ""
+
+msgid "GnuPG {version} found."
+msgstr ""
+
+msgid ""
+"GnuPG was not found. Install the gnupg package to read encrypted mail and "
+"check signatures."
+msgstr ""
+
+msgid "No key of your own yet. Generate one for your address."
+msgstr ""
+
+msgid "Your key is ready."
+msgstr ""
+
+msgid "Could not generate the key: {e}"
+msgstr ""
+
+msgid "No key found: {e}"
 msgstr ""
 
 msgid "Import Key"
@@ -7862,6 +8031,12 @@ msgstr ""
 msgid "Refresh button position"
 msgstr ""
 
+msgid "Show folders on long press in rail"
+msgstr ""
+
+msgid "Disabled when sidebar is expanded"
+msgstr ""
+
 msgid "Open at startup"
 msgstr ""
 
@@ -7953,6 +8128,12 @@ msgid "Fold up expanded items"
 msgstr ""
 
 msgid "The items below start folded up in the rail. Long-press to open one."
+msgstr ""
+
+msgid "Disabled when classic layout is enabled"
+msgstr ""
+
+msgid "Disabled when standard layout is enabled"
 msgstr ""
 
 msgid ""
@@ -8162,6 +8343,71 @@ msgstr ""
 
 msgid "Insert"
 msgstr ""
+
+msgid "Could not read the task lists: {e}"
+msgstr ""
+
+#. Never narrower than All Tasks: the panel is held wide enough for it
+#. and every button beside it, and a longer name shortens instead.
+msgid "All Tasks"
+msgstr ""
+
+msgid "Next due {date}"
+msgstr ""
+
+msgid "Task completed"
+msgstr ""
+
+msgid "Task moved"
+msgstr ""
+
+msgid "Task deleted"
+msgstr ""
+
+msgid "Task Lists"
+msgstr ""
+
+msgid "Show Only This List"
+msgstr ""
+
+msgid "Task Lists: {n} hidden"
+msgid_plural "Task Lists: {n} hidden"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "This Week"
+msgstr ""
+
+msgid "Completed ({n})"
+msgstr ""
+
+msgid "Add to {list}"
+msgstr ""
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+msgid "No Task Lists"
+msgstr ""
+
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+
+msgid "Every Task List Hidden"
+msgstr ""
+
+msgid "No Tasks"
+msgstr ""
+
+msgid "Delete “{task}”?"
+msgstr ""
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "Show or hide favorites"
 msgstr ""
@@ -8506,7 +8752,7 @@ msgid "The draft could not be decrypted."
 msgstr ""
 
 msgid ""
-"no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
+"no OpenPGP key of your own for {addr}; generate one in Settings → Encryption"
 msgstr ""
 
 msgid ""
@@ -9177,7 +9423,7 @@ msgstr ""
 msgid "Run every filter over the mail already in your inboxes"
 msgstr ""
 
-msgid "Keys are managed under OpenPGP in the sidebar."
+msgid "Keys are managed under Encryption in the sidebar."
 msgstr ""
 
 msgid "Automatic uses the key whose address matches."
@@ -9207,10 +9453,7 @@ msgstr ""
 msgid "Mail to people who ask for the same is encrypted."
 msgstr ""
 
-msgid "S/MIME"
-msgstr ""
-
-msgid "Certificates are managed with gpgsm."
+msgid "Certificates are listed under Encryption in the sidebar."
 msgstr ""
 
 msgid "The Send menu turns it off for one message."
@@ -9531,6 +9774,12 @@ msgstr ""
 msgid "Evolution Data Server keeps it; its sign-in is changed in Evolution."
 msgstr ""
 
+msgid "Kept on this computer"
+msgstr ""
+
+msgid "Switched off, a calendar is gone from the calendar's list too."
+msgstr ""
+
 msgid "Add Account"
 msgstr ""
 
@@ -9572,6 +9821,9 @@ msgid "Their calendars are not added yet."
 msgstr ""
 
 msgid "Show its calendars"
+msgstr ""
+
+msgid "Show its calendars and task lists"
 msgstr ""
 
 msgid "A CardDAV account in Settings → Contacts"

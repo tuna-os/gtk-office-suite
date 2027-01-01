@@ -301,6 +301,17 @@ button position** set to **Bottom of the sidebar** puts Refresh in the strip
 above the gear instead, folded or not, and the circles move up into its
 place; the classic layout keeps it at the top, and the setting is greyed out there. Focus Mode keeps the strip and
 folds the sidebar down to it while it is on.
+**Settings → Sidebar → Show folders on long press in rail**, off by
+default, makes the collapsed strip work as the classic icon rail does: a long press on an
+account's circle lists its folders under it, and a long press on the
+Inboxes button at the top lists each inbox of the accounts in All Inboxes.
+Another long press folds the list. The account's own folders sit behind a
+Folders row (Labels on Gmail), open or folded as in the sidebar, and a click
+on that row shows or hides them. A click on a folder or an inbox in the list
+opens it. On a touch screen, holding a circle opens its list rather than
+the account's menu, which a right click still opens. The lists are only in
+the collapsed strip, fold again when Hylki restarts, and the setting is
+greyed out in the classic layout.
 **Show Accounts** off (the main menu, <kbd>Ctrl+Shift+A</kbd> or **Settings →
 Sidebar → Show accounts**) leaves the strip with the unified views alone, as
 it leaves the sidebar with the unified section; it is greyed out, the
@@ -1148,7 +1159,7 @@ Nextcloud), those of [CardDAV accounts](#carddav-accounts) with
 Without Evolution Data Server, Hylki keeps calendars of its own as `.ics`
 files in `~/.local/share/hylki/calendars/`. The switch at the top of
 **Settings → Calendars** turns the calendar off altogether: the row, the
-day panel and the reminders go. The launcher's **Calendar** action opens Hylki on it.
+day panel, the task panel and the reminders go. The launcher's **Calendar** action opens Hylki on it.
 
 To make Hylki the desktop's calendar, choose **Hylki** under **Calendar** in
 GNOME Settings → Apps → Default Apps. The calendar in the clock menu then
@@ -1159,9 +1170,11 @@ Import Events…** does.
 The **day panel** shows one day's hours down the right of the window,
 beside the mail, Contacts or the attachments, with **Coming Up** underneath:
 the rest of today, then the week after. Settings → Calendars → Day Panel
-hides the hours, leaving the list, and sets how far ahead it looks, from a
-week to 90 days. Another day's list starts the day after it, or on the day
-itself while the hours are hidden. The calendar button at the right of the reader's
+hides the hours and sets how far ahead the list looks, from a week to 90
+days. Another day's list starts the day after it. With the hours hidden the
+panel is named **Coming Up** and always lists from now on, with no arrows,
+and each day in the list has its own button that opens the calendar on that
+day. The calendar button at the right of the reader's
 toolbar, **Main Menu → Layout → Day Panel** or Ctrl+Shift+D shows and hides it; it
 stays out of the way while the calendar itself is open. The arrows move it
 a day at a time, the calendar button returns it to today, **+** adds an
@@ -1242,6 +1255,80 @@ leaves them to Evolution Data Server's alarm service where it runs, as it
 does on GNOME, and shows them here otherwise; **Always** and **Never** do
 what they say.
 
+### Tasks
+
+The **task panel** shows the task lists down the right of the window, in
+the day panel's place, beside the mail, Contacts, the attachments or the
+calendar. The tasks button at the right of the reader's toolbar or of the
+calendar's header, **Main Menu → Layout → Task Panel** or Ctrl+Shift+O
+shows and hides it, and puts the day panel away while it shows.
+
+The lists are the ones Evolution Data Server keeps in step with their
+servers: Google Tasks and Microsoft To Do from GNOME Online Accounts (with
+**Calendar** switched on for the account), Nextcloud and other CalDAV
+servers, and lists on this computer. A change made here reaches the server
+and the other apps that read it, Endeavour and Evolution among them, and a
+change made elsewhere shows up here. **Refresh** in the panel's header asks
+the servers for changes, and the accounts for lists made since; the panel
+asks again every few minutes while it is open.
+
+The list at the top of the panel picks one task list, or **All Tasks**.
+The **Task Lists** button beside it shows and hides lists: a check for each
+list, grouped by account, and one for each account that does all of its
+lists. A hidden list is left out of **All Tasks**, the list at the top and
+the task dialog. Right-click a list for **Show Only This List**; **Show
+All** brings every one back. The button is tinted while any list is hidden.
+An account's switch in **Settings → Calendar** hides its task lists along
+with its calendars, and the account's page there has a switch for each
+list.
+Tasks are grouped as **Overdue**, **Today**, **Tomorrow**, **This Week**,
+**Later** and **No Due Date**, a subtask under its task unless it is due at
+another time. Completed tasks are folded under **Completed** at the end, the
+latest 100 listed.
+
+- Type in the field at the top and press Enter to add a task to the list
+  shown, or with **All Tasks** to the list used last. A day in the text sets
+  the due date and is left out of the title: "Pay rent on Friday". **+**
+  opens the full dialog, with the list, the due date and a note.
+- The circle completes a task, and its subtasks with it; **Undo** in the
+  notice that follows takes it back. A repeating task moves on to the next
+  day it is due instead, except on Microsoft 365 and Exchange, whose
+  servers do that themselves.
+- A click opens a task to change its title, list, due date or note, or to
+  delete it. A task with subtasks stays in its list, since the subtasks
+  would lose it.
+- The right-click menu sets the due date to today, tomorrow or a week from
+  today, or takes it away, and deletes the task. **Delete** does too. A
+  task with subtasks asks first and takes them with it.
+
+**Settings → Calendars → Tasks → Show tasks in the calendar** puts each task
+with a due date in the calendar's views and the day panel as well, beside
+the events: in the all-day row and the month's cells on the day it is due,
+and on the hour grid where it is due at a time. A task has a round check in
+its list's color where an event has its stripe or dot. A task with no due
+date stays in the task panel only.
+
+- The check completes a task, as the panel's circle does, with **Undo**.
+- A click shows its list, its due date and its note, with **Delete**,
+  **Mark as Completed** and **Edit**. A double click or **Edit** opens the
+  task dialog, and Delete or Backspace deletes the task selected.
+- Dragging a task to another day moves its due date; on the hour grid it
+  moves the time, and its start goes with it.
+- The right-click menu sets the due date, completes and deletes the task.
+  The menu on an empty day or time has **New Task Here**, due that day.
+
+An open task whose day has gone by shows on today, its check red, while
+**Show overdue tasks on today** is on; off, it stays on the day it was due.
+**Show completed tasks** keeps completed tasks in the views, faded and
+struck through. The lists hidden with the panel's **Task Lists** button are
+hidden in the calendar too, and a search of the calendar finds tasks as
+well. The task panel reads and writes the tasks for both, so what is done in
+one shows in the other at once.
+
+Tasks made from a message with **Create Task…** (see
+[Events and tasks from mail](#events-and-tasks-from-mail)) go to the same
+lists. Without Evolution Data Server there are no task lists.
+
 ### CalDAV accounts
 
 **Settings → Accounts → Calendars** lists every account the calendars come
@@ -1254,6 +1341,15 @@ Calendars menu does; other apps go on showing them. Its page has a switch
 for each calendar, and says where its sign-in is changed: **Open Online
 Accounts** for GNOME Online Accounts, its page under **Contacts** on the
 same Accounts page for a CardDAV account (**Back to Accounts**).
+
+**On This Computer**, first in the list, holds the calendars and task lists
+kept on this computer: the **Personal** calendar and task list Evolution
+Data Server makes, which cannot be deleted, **Birthdays & Anniversaries**,
+and calendars made with **Add Calendar**. Switched off, they are left out of
+Hylki altogether: the calendar's list, the views, the task panel and the
+calendars new events can go to. Other apps go on showing them. Stored as
+`left_out` in `calendar.toml`. **Delete Calendar…** on the Personal
+calendar says it cannot be deleted, and **Open Settings** opens this page.
 
 Mail accounts set up in Hylki whose service keeps calendars (iCloud,
 Fastmail, Yahoo, Google and Microsoft 365), but whose calendars no account
@@ -2139,13 +2235,18 @@ here needs a terminal.
   prompt; on another desktop, run
   `systemctl --user enable --now gpg-agent.socket` once so the computer's
   agent is always there.
+- A Flatpak that mounts `~/.gnupg` read-only, such as FlatPark's repackage
+  of Hylki, cannot start that agent. Settings → Encryption and the message's
+  OpenPGP details then give the command that allows it,
+  `flatpak override --user --filesystem=~/.gnupg co.hyprlab.Hylki`; restart
+  Hylki after running it.
 - Hylki never stores a decrypted message on disk: an encrypted message is
   decrypted for the reading pane each time you open it, and its body and
   attachments are kept out of the cache.
 
 **1. Make a key for your address**
 
-Open *Settings → OpenPGP*. The top row says whether GnuPG was found. Under
+Open *Settings → Encryption*. The OpenPGP row says whether GnuPG was found. Under
 *Your keys*, click **Generate…**, pick the address the key is for, choose how
 long it lasts, and enter a passphrase twice. Hylki hands the passphrase to gpg
 over a pipe and does not keep it; from then on gpg asks for it when the key is
@@ -2178,13 +2279,22 @@ signature. There are four ways to get one, none of which need a terminal:
   found keys, never yours (see below).
 - A message with a key file attached shows an **Import OpenPGP key** button on
   that attachment.
-- Under *Settings → OpenPGP → Other people's keys*, **Fetch by address…**
+- Under *Settings → Encryption → Other people's keys*, **Fetch by address…**
   looks a key up by email address the same way, and **Import…** reads a key
   file.
 - A key someone sends you by any other route can be imported the same way.
 
 Every key in the list shows its whole fingerprint, with the first and the last
 group of four in bold, the parts people usually read out first.
+
+Clicking a key, yours or someone else's, shows its details, as
+`sq inspect --cert` prints them: the fingerprint, with a button that copies
+it, the OpenPGP version (v4 or v6), how far the key is trusted and whether
+GnuPG or Sequoia keeps it; each user ID and how far it is trusted; and every
+key inside it, the primary key and each subkey, with its algorithm, what it
+does (certifies, signs, encrypts, authenticates), when it was made and when
+it expires, its fingerprint, and for your own keys whether its secret half is
+at hand. Expired, revoked and invalid parts are dimmed.
 
 Other people's keys are listed by name. The search field above the list finds
 a key by name, address, key ID or fingerprint, and the menu beside it shows only the trusted keys, the ones not trusted yet, or
@@ -2221,7 +2331,7 @@ When a recipient's key is one you have not trusted yet (step 4), **Send**
 names them and asks first: anyone can publish a key with any address on it.
 **Send Anyway** encrypts to the key as it is and does not ask about that key
 again; it asks again if the address gets a different key. Those keys are listed
-under *Settings → OpenPGP → Unchecked keys you encrypt to*, where **Ask Again**
+under *Settings → Encryption → Unchecked keys you encrypt to*, where **Ask Again**
 takes the answer back. Removing a key does the same. With several keys for one
 address, the one you trusted is used.
 
@@ -2243,7 +2353,8 @@ window and a printout show the subject inside.
 
 Each account uses the key whose address matches. To use another key for an
 account, open the account in *Settings → Accounts* and choose it under
-*OpenPGP*.
+*OpenPGP*. *Settings → Encryption → Accounts* lists every account; clicking
+one opens its editor at its *OpenPGP* and *S/MIME* groups.
 
 To sign everything an account sends, turn on **Sign messages by default**
 under the same *OpenPGP* group. New messages, replies and forwards from that
@@ -2290,7 +2401,7 @@ one passed on by someone else or that may be out of date, and dim (red while
 Encrypt is on) for none. Hovering says where the key came from. The pills
 only show locks when your From address has a key of its own.
 
-*Settings → OpenPGP → Finding keys* has two switches, both off to start
+*Settings → Encryption → Finding keys* has two switches, both off to start
 with. **Look up recipients' keys** asks each recipient's own domain (WKD) a
 moment after you add them, which tells that domain that you are writing to
 the address. **Also ask a keyserver** asks keys.openpgp.org for addresses WKD
@@ -2314,7 +2425,7 @@ to GnuPG:
   certificate store that `sq` and `gpg-sq` use (`~/.local/share/pgp.cert.d`,
   or `$PGP_CERT_D`), not into `~/.gnupg`. Keys Hylki finds by itself go into a
   store beside its own keyring of found keys. The keys are listed under
-  *Settings → OpenPGP* with the others.
+  *Settings → Encryption* with the others.
 - Signatures made with a v6 key are checked, in signed mail, in clear-signed
   text and inside encrypted mail.
 - Mail to someone with a v6 key is signed by gpg as usual and encrypted by
@@ -2326,18 +2437,26 @@ to GnuPG:
 Keys that are only in Sequoia's stores are used from there as well, whatever
 their version. `sq` makes v4 keys unless it is given `--profile rfc9580`, and
 neither a key it makes nor a certificate `sq cert import` adds reaches GnuPG.
-Hylki lists them under *Settings → OpenPGP* and treats them as it treats v6
+Hylki lists them under *Settings → Encryption* and treats them as it treats v6
 keys: their signatures are checked, mail to them is encrypted by Hylki, and
 **Trust…** records the check in `checked-keys.toml`. A key GnuPG has too is
 left to GnuPG and listed once. The keys `sq` keeps in the store for its own
 records, its trust root and the authorities it makes for where a key came
 from, are not listed.
 
+A key in the store that `sq` authenticates is trusted in Hylki as well, for
+the addresses `sq` authenticates: one you linked with `sq pki link add`, or
+one vouched for (`sq pki vouch add`) by a key you linked as an authority, as
+your own keys are after `sq key generate --own-key`. Hylki reads this the way
+`sq pki authenticate` does, so retracting a link in `sq` takes the trust away
+here too. A check made with **Trust…** in Hylki stays whatever `sq` says, and
+`sq` does not see it.
+
 Your own keys of either kind are used from Sequoia's key store, the soft keys
 that `sq key import` and `sq key generate` keep in
 `~/.local/share/sequoia/keystore/softkeys` (or under `$SEQUOIA_HOME`):
 
-- They are listed under *Settings → OpenPGP* with your GnuPG keys, marked
+- They are listed under *Settings → Encryption* with your GnuPG keys, marked
   "in Sequoia's key store", and can be chosen for an account like any other.
 - They sign what you send and open mail encrypted to them. Hylki asks the key
   store to do it and keeps no copy of the secret key.
@@ -2345,7 +2464,7 @@ that `sq key import` and `sq key generate` keep in
   dialog as your GnuPG keys, and the agent remembers it for as long as it
   remembers theirs.
 - Importing a v6 secret key in Hylki puts its secret half in the key store,
-  where `sq` finds it too. Deleting the key under *Settings → OpenPGP* takes
+  where `sq` finds it too. Deleting the key under *Settings → Encryption* takes
   it out of the key store.
 
 Hylki does not create v6 keys: make one with
@@ -2354,7 +2473,10 @@ it still do not see v6 keys, nor the keys that are only in Sequoia's stores.
 
 When an address has more than one key of yours, for instance a GnuPG key and
 a v6 key, turning on **Sign** or **Encrypt** in the composer lists them under
-the button, as *OpenPGP Key*. The one marked is the account's choice; picking
+the button, as *OpenPGP Key*: each key's first user ID, with its whole
+fingerprint under it, and on hover its version and algorithms ("OpenPGP v6 ·
+Ed25519, X25519"), whether Sequoia's key store keeps it, and its other user
+IDs. The one marked is the account's choice; picking
 another signs this message with it and encrypts its Sent copy to it. To
 change the key while Sign or Encrypt is on, right-click either button, or
 hold it on a touchscreen. The button's tooltip names the key in use.
@@ -2420,6 +2542,11 @@ gpgsm signs only with a certificate whose chain ends at a root it trusts. If
 sending says the certificate *is not trusted*, `gpgsm --list-chain
 your@address` names the root; check its fingerprint against your system's
 certificate store and add it to `~/.gnupg/trustlist.txt` as `FINGERPRINT S`.
+
+*Settings → Encryption → S/MIME* says whether gpgsm was found and lists the
+certificates it has a private key for, with the name and address on each,
+who issued it, its fingerprint and when it expires. Certificates are imported
+and removed with gpgsm itself.
 
 **2. Turn it on for the account**
 
@@ -2827,7 +2954,7 @@ task has no due date until **Due** is switched on.
 The event or task is written to the calendar or task list chosen in the
 dialog, from those in GNOME Online Accounts, Evolution or GNOME Calendar
 (Evolution Data Server). Events show up in GNOME Calendar, Evolution and the
-clock menu's agenda; tasks in Endeavour and Evolution. Calendars that only
+clock menu's agenda; tasks in the [task panel](#tasks), Endeavour and Evolution. Calendars that only
 read, such as Birthdays & Anniversaries, are not offered, nor is the
 Reminders list iCloud shows with a warning sign: Apple serves upgraded
 reminders over no calendar protocol, so a task written there never reaches
