@@ -761,10 +761,10 @@ def decks(img):
 
     for text, x, y, w, h, inset, color in (
         ("STRONGLY DISAGREE", 444239, 4394575, 1341019, 276999, 144000, RGBColor(255, 255, 255)),
-        ("DISAGREE", 1818949, 4394575, 1245247, 138499, 144000, RGBColor(255, 255, 255)),
+        ("DISAGREE", 1818949, 4394575, 1245247, 276999, 144000, RGBColor(255, 255, 255)),
         ("NEITHER AGREE\nNOR DISAGREE", 3070416, 4394575, 1177634, 276999, 0, RGBColor(0x83, 0x4F, 0x93)),
-        ("AGREE", 4254269, 4394575, 3914865, 138499, 0, RGBColor(255, 255, 255)),
-        ("STRONGLY AGREE", 8169133, 4394575, 3587265, 138499, 0, RGBColor(255, 255, 255)),
+        ("AGREE", 4254269, 4394575, 3914865, 276999, 0, RGBColor(255, 255, 255)),
+        ("STRONGLY AGREE", 8169133, 4394575, 3587265, 276999, 0, RGBColor(255, 255, 255)),
     ):
         tf = s.shapes.add_textbox(Emu(x), Emu(y), Emu(w), Emu(h)).text_frame
         tf.word_wrap = True
