@@ -160,6 +160,8 @@ pub trait FeatureGate {
     fn poll_allows_duplicate_options(&self) -> bool;
     /// Whether poll votes can stay hidden until the poll ends.
     fn poll_allows_hidden_votes(&self) -> bool;
+    /// Whether the network only accepts multiple-choice polls.
+    fn poll_requires_multiple_choice(&self) -> bool;
     /// Sending a location.
     fn can_send_location(&self) -> bool;
     /// Sending a file of `msgtype` (`m.image`, `m.file`,
@@ -346,6 +348,10 @@ impl FeatureGate for Option<&RoomFeatures> {
 
     fn poll_allows_hidden_votes(&self) -> bool {
         self.is_none_or(|f| f.poll_hidden_votes.is_usable())
+    }
+
+    fn poll_requires_multiple_choice(&self) -> bool {
+        self.is_some_and(|f| f.poll_multiple_choice_only)
     }
 
     fn can_send_location(&self) -> bool {
@@ -701,6 +707,24 @@ mod tests {
             }))
             .unwrap();
             assert_eq!(Some(&features).poll_allows_hidden_votes(), expected);
+        }
+    }
+
+    #[test]
+    fn multiple_choice_only_polls_follow_the_room_feature() {
+        let none: Option<&RoomFeatures> = None;
+        assert!(!none.poll_requires_multiple_choice());
+
+        let absent: RoomFeatures = serde_json::from_value(json!({})).unwrap();
+        assert!(!Some(&absent).poll_requires_multiple_choice());
+
+        for only in [false, true] {
+            let features: RoomFeatures = serde_json::from_value(json!({
+                "poll_multiple_choice_only": only
+            }))
+            .unwrap();
+            assert_eq!(Some(&features).poll_requires_multiple_choice(), only);
+            assert!(!features.other.contains_key("poll_multiple_choice_only"));
         }
     }
 

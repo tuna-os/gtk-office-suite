@@ -513,7 +513,7 @@ pub fn set_styled_text(
 ) {
     // A word too long for its line breaks without a hyphen in PowerPoint
     // and Impress ("TECHNOLOG" over "Y"); Pango adds one by default.
-    let attrs = pango::AttrList::new();
+    let mut attrs = pango::AttrList::new();
     attrs.insert(pango::AttrInt::new_insert_hyphens(false));
     if runs.is_empty() {
         let kept = break_lines_like_impress(&attrs, text, &[]);
@@ -648,20 +648,43 @@ pub fn set_styled_text(
     // it past the box. Such a link is kept whole a line's worth at a time,
     // so the only places it can break are where Impress breaks it.
     if layout.width() > 0 && !links.is_empty() && layout.extents().1.width() > layout.width() {
-        let chunks: Vec<(u32, u32)> = links.iter().flat_map(|&(s, e)| line_chunks(layout, &attrs, &buf, s, e)).collect();
-        let _ = attrs.filter(|a| a.type_() == pango::AttrType::AllowBreaks && links.contains(&(a.start_index(), a.end_index())));
-        for (s, e) in chunks {
+        // Each link is handed only the attributes that reach into it: a
+        // pass over the whole list for every link costs links times
+        // attributes, both counts the file's (#2999).
+        let mut rest = attrs.attributes().into_iter().peekable();
+        let mut reaching: Vec<pango::Attribute> = Vec::new();
+        let mut chunks = Vec::new();
+        for &(s, e) in &links {
+            reaching.extend(std::iter::from_fn(|| rest.next_if(|a| a.start_index() < e)));
+            reaching.retain(|a| a.end_index() > s);
+            chunks.extend(line_chunks(layout, &reaching, &buf, s, e));
+        }
+        let _ = attrs.filter(|a| a.type_() == pango::AttrType::AllowBreaks && links.binary_search(&(a.start_index(), a.end_index())).is_ok());
+        let kept_whole = chunks.into_iter().map(|(s, e)| {
             let mut a: pango::Attribute = pango::AttrInt::new_allow_breaks(false).into();
             a.set_start_index(s);
             a.set_end_index(e);
-            attrs.insert(a);
-        }
-        // The layout holds this very list, now edited, and keeps its lines
-        // when handed a list equal to its own: clear it first.
-        layout.set_attributes(None);
+            a
+        });
+        attrs = with_attributes(Some(attrs), kept_whole.collect());
         layout.set_attributes(Some(&attrs));
     }
     fill_broken_words(layout, &attrs, &kept);
+}
+
+/// `attrs` and `more` in one new list, as inserting `more` one by one
+/// would order them. Pango searches its list for the place of an attribute
+/// that starts before the last one it holds, so many such inserts cost the
+/// square of their count.
+pub(crate) fn with_attributes(attrs: Option<pango::AttrList>, more: Vec<pango::Attribute>) -> pango::AttrList {
+    let mut all = attrs.map_or_else(Vec::new, |a| a.attributes());
+    all.extend(more);
+    all.sort_by_key(|a| a.start_index());
+    let out = pango::AttrList::new();
+    for a in all {
+        out.insert(a);
+    }
+    out
 }
 
 /// Break the lines of `text`, one paragraph, inside its words where Impress
@@ -730,16 +753,17 @@ fn fill_broken_words(layout: &pango::Layout, attrs: &pango::AttrList, kept: &[(u
 /// The byte ranges of `buf[start..end]`, a link, that each fill one line of
 /// `layout`'s width when the link starts a line and breaks a character at
 /// a time; the whole range when it fits on one line.
-fn line_chunks(layout: &pango::Layout, attrs: &pango::AttrList, buf: &str, start: u32, end: u32) -> Vec<(u32, u32)> {
+fn line_chunks(layout: &pango::Layout, attrs: &[pango::Attribute], buf: &str, start: u32, end: u32) -> Vec<(u32, u32)> {
     let alone = pango::Layout::new(&layout.context());
     alone.set_font_description(layout.font_description().as_ref());
     alone.set_text(&buf[start as usize..end as usize]);
     // The link's own attributes, moved to its text alone.
     let own = pango::AttrList::new();
-    for mut a in attrs.attributes() {
+    for a in attrs {
         if a.type_() == pango::AttrType::AllowBreaks || a.end_index() <= start || a.start_index() >= end {
             continue;
         }
+        let mut a = a.clone();
         a.set_start_index(a.start_index().max(start) - start);
         a.set_end_index(a.end_index().min(end) - start);
         own.insert(a);

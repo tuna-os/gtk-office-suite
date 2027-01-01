@@ -17,7 +17,10 @@ use matrix_sdk_ui::timeline::{
 };
 use ruma::{
     MatrixToUri, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId,
-    events::{AnySyncTimelineEvent, TimelineEventType, receipt::Receipt, relation::RelationType},
+    events::{
+        AnySyncTimelineEvent, MessageLikeEventType, TimelineEventType, receipt::Receipt,
+        relation::RelationType, room::message::MessageType,
+    },
     serde::Raw,
 };
 use serde::{Deserialize, de::IgnoredAny};
@@ -35,7 +38,13 @@ use crate::{
     prelude::*,
     session::Member,
     spawn_tokio,
-    utils::matrix::{MediaMessage, raw_eq, timestamp_to_date},
+    utils::matrix::{
+        MediaMessage,
+        failed_message::{
+            failed_message_counts_as_unread, recover_failed_message, should_show_failed_message,
+        },
+        raw_eq, timestamp_to_date,
+    },
 };
 
 /// What a bridge's event adds to another event.
@@ -773,51 +782,66 @@ impl Event {
     }
 
     /// Whether this event is kept out of the visible timeline: bridges'
-    /// annotations of other events, and events bridges exclude.
+    /// annotations of other events, events bridges exclude, and unparsable
+    /// events that are not displayable room messages.
     pub(crate) fn is_hidden_in_timeline(&self) -> bool {
         let item = self.item();
-        if let TimelineItemContent::MsgLike(msg_like) = item.content()
-            && let MsgLikeKind::Other(other) = &msg_like.kind
-        {
-            let event_type = other.event_type().to_string();
-            if event_type == TRANSCRIPTION_EVENT_TYPE || event_type == VIEW_LIMITED_EVENT_TYPE {
+        match item.content() {
+            TimelineItemContent::MsgLike(msg_like) => {
+                if let MsgLikeKind::Other(other) = &msg_like.kind {
+                    let event_type = other.event_type().to_string();
+                    if event_type == TRANSCRIPTION_EVENT_TYPE
+                        || event_type == VIEW_LIMITED_EVENT_TYPE
+                    {
+                        return true;
+                    }
+                }
+            }
+            TimelineItemContent::FailedToParseMessageLike { event_type, .. } => {
+                if !should_show_failed_message(
+                    event_type,
+                    self.raw().as_ref(),
+                    self.timeline().is_thread(),
+                ) {
+                    return true;
+                }
+            }
+            TimelineItemContent::FailedToParseState { .. } => {
                 return true;
             }
-        }
-        if matches!(
-            item.content(),
-            TimelineItemContent::FailedToParseMessageLike { .. }
-                | TimelineItemContent::FailedToParseState { .. }
-        ) && !self.shows_floe_content()
-        {
-            return true;
+            _ => {}
         }
         self.is_excluded_from_timeline()
     }
 
-    /// The content of a media message that the SDK couldn't read, because a
-    /// bridge encrypted its file with FLOE and left the hash out.
-    pub(crate) fn floe_content(&self) -> Option<FloeContent> {
-        if !matches!(
-            self.item().content(),
-            TimelineItemContent::FailedToParseMessageLike { .. }
-        ) {
+    /// The content of a message that the SDK couldn't read but Mandelbrot can:
+    /// media that a bridge encrypted with FLOE, leaving the hash out, or a
+    /// message whose only invalid part is its thumbnail.
+    pub(crate) fn recovered_content(&self) -> Option<FloeContent> {
+        let item = self.item();
+        let TimelineItemContent::FailedToParseMessageLike { event_type, .. } = item.content()
+        else {
             return None;
-        }
-        read_floe_content(&self.raw()?)
+        };
+        let raw = self.raw()?;
+        read_floe_content(&raw).or_else(|| {
+            if *event_type != MessageLikeEventType::RoomMessage {
+                return None;
+            }
+            recover_failed_message(&raw).map(|content| FloeContent::Message(Box::new(content)))
+        })
     }
 
-    /// Whether this is such a message and belongs in this timeline: a reply in
-    /// a thread is only shown in its thread.
-    fn shows_floe_content(&self) -> bool {
-        if self.floe_content().is_none() {
-            return false;
+    /// The type of this message, if it is an `m.room.message` that the SDK or
+    /// Mandelbrot could read.
+    pub(crate) fn msgtype(&self) -> Option<MessageType> {
+        if let Some(message) = self.message() {
+            return Some(message.msgtype().clone());
         }
-        let in_thread = self
-            .raw()
-            .and_then(|raw| raw.get_field::<serde_json::Value>("content").ok().flatten())
-            .is_some_and(|content| content["m.relates_to"]["rel_type"] == "m.thread");
-        !in_thread || self.timeline().is_thread()
+        match self.recovered_content()? {
+            FloeContent::Message(content) => Some(content.msgtype),
+            FloeContent::Sticker(_) => None,
+        }
     }
 
     /// Emit the signal that what a bridge added to this event changed.
@@ -974,6 +998,8 @@ impl Event {
     /// - `m.poll.start` and its unstable variant from MSC3381
     /// - `m.beacon_info` and its unstable variant from MSC3672 (live
     ///   locations), which can be redacted like any other message
+    ///
+    /// This includes such events that the SDK couldn't read.
     pub(crate) fn is_message_like(&self) -> bool {
         match self.item().content() {
             TimelineItemContent::MsgLike(msg_like) => {
@@ -984,6 +1010,10 @@ impl Event {
                         | MsgLikeKind::Poll(_)
                         | MsgLikeKind::LiveLocation(_)
                 )
+            }
+            TimelineItemContent::FailedToParseMessageLike { event_type, .. } => {
+                *event_type == MessageLikeEventType::RoomMessage
+                    || self.recovered_content().is_some()
             }
             _ => false,
         }
@@ -1054,10 +1084,12 @@ impl Event {
                 MsgLikeKind::Message(message) => MediaMessage::from_message(message.msgtype()),
                 _ => None,
             },
-            TimelineItemContent::FailedToParseMessageLike { .. } => match self.floe_content()? {
-                FloeContent::Message(content) => MediaMessage::from_message(&content.msgtype),
-                FloeContent::Sticker(content) => Some((*content).into()),
-            },
+            TimelineItemContent::FailedToParseMessageLike { .. } => {
+                match self.recovered_content()? {
+                    FloeContent::Message(content) => MediaMessage::from_message(&content.msgtype),
+                    FloeContent::Sticker(content) => Some((*content).into()),
+                }
+            }
             _ => None,
         }
     }
@@ -1074,7 +1106,7 @@ impl Event {
     pub(crate) fn can_show_header(&self) -> bool {
         // Bridged call notices are shown like calls, without a header.
         (self.item().content().can_show_header() && self.bridged_call().is_none())
-            || self.floe_content().is_some()
+            || self.recovered_content().is_some()
     }
 
     /// Get the ID of the root event of the thread this event is a reply in,
@@ -1296,7 +1328,16 @@ impl Event {
     /// [MSC2654]: https://github.com/matrix-org/matrix-spec-proposals/pull/2654
     pub(crate) fn counts_as_unread(&self) -> bool {
         let item = self.item();
-        item.is_remote_event() && item.content().counts_as_unread()
+        if !item.is_remote_event() {
+            return false;
+        }
+        match item.content() {
+            TimelineItemContent::FailedToParseMessageLike { .. } => {
+                !self.is_hidden_in_timeline()
+                    && failed_message_counts_as_unread(self.raw().as_ref())
+            }
+            content => content.counts_as_unread(),
+        }
     }
 
     /// The `matrix.to` URI representation for this event.

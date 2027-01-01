@@ -7,8 +7,8 @@
 //! paragraph, because each paragraph has its own alignment, indent and
 //! marker, and the anchor needs the block's height before anything is drawn.
 
-use crate::canvas::set_styled_text;
-use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs};
+use crate::canvas::{set_styled_text, with_attributes};
+use decks_core::engine::text_body::{bounded_runs, markers, paragraph_lead_styles, paragraphs, MAX_SPACED_LINES};
 use decks_core::engine::text_body::FileTextFactor;
 use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, ParaGeometry, ParaStyle, Run, TabAlign, TextBody};
 use gtk4::{cairo, pango};
@@ -236,7 +236,10 @@ fn place_fitted(
     // Impress's search (`fit_like_impress`): it closes the line spacing
     // before it shrinks the type further, and measures the text 0.5 mm
     // (1.89 model units at 96 per inch) short.
-    let fit = match body.autofit {
+    // A box of more lines than a slide holds fits at no scale, and each
+    // trial of the search would lay them all out again (#2999).
+    let breaks = text.matches([decks_core::engine::LINE_BREAK, '\n']).count();
+    let fit = match body.autofit.filter(|_| breaks <= MAX_SPACED_LINES) {
         Some(_) => {
             // Columns fill to the file's height, so the fit is to that too.
             let room = column_height(body, content_box(body, (rect.2, rect.3), scale).1);
@@ -438,39 +441,50 @@ fn exact_line(layout: &pango::Layout, units: Option<f64>, line: (f64, f64, f64),
     (baseline - ascent, exact_px)
 }
 
-/// The largest type a paragraph's first line sets, in pixels at the
-/// drawing's scale: the sizes of the runs in `line` (byte offsets into the
-/// paragraph's text), the run its break was written in when it is empty,
-/// and the box's own size where a run has none. A title whose small first
-/// line breaks to a large second one is spaced from the small line, as
-/// Pango scales the lines after it by their own heights.
-fn first_line_size_px(
+/// The largest type each of `lines` sets, in pixels at the drawing's scale:
+/// the sizes of the runs in the line (byte offsets into the paragraph's
+/// text, each line after the one before), the run its break was written in
+/// when it is empty, and the box's own size where a run has none. A title
+/// whose small first line breaks to a large second one is spaced from the
+/// small line, as Pango scales the lines after it by their own heights. The
+/// runs are walked once beside the lines: a search from the first run for
+/// every line cost lines times runs (#2999).
+fn line_sizes_px(
     para: &[Run],
-    line: std::ops::Range<usize>,
+    lines: impl IntoIterator<Item = std::ops::Range<usize>>,
     end_run: Option<&decks_core::engine::RunStyle>,
     lead: Option<&decks_core::engine::RunStyle>,
     desc: &pango::FontDescription,
     text_scale: f64,
-) -> f64 {
+) -> Vec<f64> {
     let base = {
         let size = f64::from(desc.size()) / pango::SCALE as f64;
         if desc.is_size_absolute() { size } else { size * 96.0 / 72.0 }
     };
     let px = |s: &decks_core::engine::RunStyle| s.size_pt().map_or(base, |pt| pt * text_scale * 96.0 / 72.0);
-    let mut at = 0;
-    let mut sizes = Vec::new();
-    for r in para {
-        let span = at..at + r.text.len();
-        at = span.end;
-        if !r.text.is_empty() && span.start < line.end.max(line.start + 1) && span.end > line.start {
-            sizes.push(px(&r.style));
-        }
-    }
-    if sizes.is_empty() {
-        end_run.or(para.first().map(|r| &r.style)).or(lead).map_or(base, px)
-    } else {
-        sizes.into_iter().fold(0.0, f64::max)
-    }
+    // The first run that reaches the line, and where its text starts.
+    let (mut first, mut first_at) = (0, 0);
+    lines
+        .into_iter()
+        .map(|line| {
+            while para.get(first).is_some_and(|r| first_at + r.text.len() <= line.start) {
+                first_at += para[first].text.len();
+                first += 1;
+            }
+            let mut at = first_at;
+            let mut largest: Option<f64> = None;
+            for r in &para[first..] {
+                if at >= line.end.max(line.start + 1) {
+                    break;
+                }
+                at += r.text.len();
+                if !r.text.is_empty() {
+                    largest = Some(largest.map_or(px(&r.style), |l| l.max(px(&r.style))));
+                }
+            }
+            largest.unwrap_or_else(|| end_run.or(para.first().map(|r| &r.style)).or(lead).map_or(base, px))
+        })
+        .collect()
 }
 
 /// The height of a slide paragraph's lines after its first, spaced as
@@ -498,14 +512,12 @@ fn later_slide_lines(
         Some(decks_core::engine::Spacing::Lines(f)) => SINGLE_LINE * size * (f * (1.0 - reduction)).max(0.1),
         None => SINGLE_LINE * size * (1.0 - reduction).max(0.1),
     };
-    let sizes: Vec<f64> = layout
-        .lines_readonly()
-        .iter()
-        .map(|l| {
-            let start = l.start_index().max(0) as usize;
-            first_line_size_px(para, start..start + l.length().max(0) as usize, st.end_run.as_ref(), lead, desc, text_scale)
-        })
-        .collect();
+    let lines = layout.lines_readonly();
+    let ranges = lines.iter().map(|l| {
+        let start = l.start_index().max(0) as usize;
+        start..start + l.length().max(0) as usize
+    });
+    let sizes = line_sizes_px(para, ranges, st.end_run.as_ref(), lead, desc, text_scale);
     slide_lines(layout, &sizes, &line_height)
 }
 
@@ -521,6 +533,7 @@ fn later_slide_lines(
 /// Pango places a line by its logical extents, which an absolute line
 /// height grows or shrinks evenly above and below the font's; each
 /// line's height is solved so its baseline lands where Impress's would.
+/// Lines past `MAX_SPACED_LINES` share one pitch.
 fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(usize, f64) -> f64) -> f64 {
     const BELOW: f64 = SINGLE_LINE - 1.0;
     let to_px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
@@ -542,29 +555,46 @@ fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(usize, f64
     layout.set_line_spacing(0.0);
     // A copy: Pango keeps its lines when handed the list it already has.
     let attrs = layout.attributes().and_then(|a| a.copy()).unwrap_or_default();
-    let seams = justified_seams(layout, &lines);
-    let mut below = lines[0].3;
-    let mut total = 0.0;
-    for (n, &(start, end, ascent, descent)) in lines.iter().enumerate().skip(1) {
-        let own = height(n, sizes[n]);
-        total += own;
-        let gap = BELOW * sizes[n - 1] + own - BELOW * sizes[n];
-        let line_h = 2.0 * (gap - below) - ascent + descent;
-        below = (line_h - ascent + descent) / 2.0;
+    let spaced = lines.len().min(MAX_SPACED_LINES);
+    // The seams reach one line further, to where the shared height starts.
+    let seams = justified_seams(layout, &lines[..lines.len().min(spaced + 1)]);
+    let mut more: Vec<pango::Attribute> = Vec::new();
+    // A line-height attribute from line `n`'s start, or its seam, to `end`,
+    // and the strip over the seam before it.
+    let mut set = |n: usize, line_h: f64, end: u32| {
         let mut attr = pango::AttrInt::new_line_height_absolute((line_h * f64::from(pango::SCALE)).round() as i32);
-        attr.set_start_index(seams[n].map_or(start, |(_, after)| after));
-        attr.set_end_index(seams.get(n + 1).copied().flatten().map_or(end, |(before, _)| before));
-        attrs.insert(attr);
+        attr.set_start_index(seams[n].map_or(lines[n].0, |(_, after)| after));
+        attr.set_end_index(end);
+        more.push(attr.into());
         if let Some((before, after)) = seams[n] {
             // One unit tall: a thin strip at the middle of its font's box,
             // inside both lines' extents, so it moves neither.
             let mut seam = pango::AttrInt::new_line_height_absolute(1);
             seam.set_start_index(before);
             seam.set_end_index(after);
-            attrs.insert(seam);
+            more.push(seam.into());
         }
+    };
+    let mut below = lines[0].3;
+    let mut total = 0.0;
+    for (n, &(_, end, ascent, descent)) in lines.iter().enumerate().take(spaced).skip(1) {
+        let own = height(n, sizes[n]);
+        total += own;
+        let gap = BELOW * sizes[n - 1] + own - BELOW * sizes[n];
+        let line_h = 2.0 * (gap - below) - ascent + descent;
+        below = (line_h - ascent + descent) / 2.0;
+        set(n, line_h, seams.get(n + 1).copied().flatten().map_or(end, |(before, _)| before));
     }
-    layout.set_attributes(Some(&attrs));
+    // The lines past the bound share one attribute, as tall as their pitch:
+    // a height solved against the line before is not that, and repeated it
+    // set them too close or too far apart. The largest of their types sizes
+    // it, so that none of them overlap.
+    if spaced < lines.len() {
+        let own = height(spaced, sizes[spaced..].iter().copied().fold(0.0, f64::max));
+        total += own * (lines.len() - spaced) as f64;
+        set(spaced, own, lines[lines.len() - 1].1);
+    }
+    layout.set_attributes(Some(&with_attributes(Some(attrs), more)));
     total
 }
 
@@ -647,7 +677,8 @@ fn measured_pt(pt: f64) -> f64 {
 const OPENER: &str = "\u{e9}\n";
 
 /// `para`'s runs with each line break after a space shown as `OPENER`,
-/// and the byte offsets of those openers.
+/// and the byte offsets of those openers: the first `MAX_SPACED_LINES` of
+/// them, the breaks after those left as they are.
 fn open_breaks(para: &[Run]) -> (Vec<Run>, Vec<u32>) {
     let (mut at, mut offset, mut prev) = (Vec::new(), 0, None);
     let runs = para
@@ -655,7 +686,7 @@ fn open_breaks(para: &[Run]) -> (Vec<Run>, Vec<u32>) {
         .map(|r| {
             let mut text = String::with_capacity(r.text.len());
             for c in r.text.chars() {
-                if c == decks_core::engine::LINE_BREAK && prev == Some(' ') {
+                if c == decks_core::engine::LINE_BREAK && prev == Some(' ') && at.len() < MAX_SPACED_LINES {
                     at.push((offset + text.len()) as u32);
                     text.push_str(OPENER);
                 } else {
@@ -685,27 +716,32 @@ fn hide_openers(layout: &pango::Layout, at: &[u32]) {
     if at.is_empty() {
         return;
     }
-    let attrs = layout.attributes().and_then(|a| a.copy()).unwrap_or_default();
-    for &i in at {
-        let (line, _) = layout.index_to_line_x(i as i32, false);
-        let mut iter = layout.iter();
-        for _ in 0..line {
-            iter.next_line();
+    let mut more: Vec<pango::Attribute> = Vec::new();
+    // The openers are in the text's order, as the lines are: one walk over
+    // the lines places them all.
+    let mut openers = at.iter().copied().peekable();
+    let mut iter = layout.iter();
+    while let Some(end) = iter.line_readonly().map(|l| (l.start_index() + l.length()) as u32) {
+        while let Some(i) = openers.next_if(|&i| i < end) {
+            let logical = iter.line_extents().1;
+            let ink = pango::Rectangle::new(0, 0, 0, 0);
+            let room = pango::Rectangle::new(0, logical.y() - iter.baseline(), 1, logical.height());
+            let mut a: pango::Attribute = pango::AttrShape::new(&ink, &room).into();
+            a.set_start_index(i);
+            a.set_end_index(i + 2);
+            more.push(a);
+            // Its run's character spacing would take it below nothing too.
+            let mut tight: pango::Attribute = pango::AttrInt::new_letter_spacing(0).into();
+            tight.set_start_index(i);
+            tight.set_end_index(i + 2);
+            more.push(tight);
         }
-        let logical = iter.line_extents().1;
-        let ink = pango::Rectangle::new(0, 0, 0, 0);
-        let room = pango::Rectangle::new(0, logical.y() - iter.baseline(), 1, logical.height());
-        let mut a: pango::Attribute = pango::AttrShape::new(&ink, &room).into();
-        a.set_start_index(i);
-        a.set_end_index(i + 2);
-        attrs.insert(a);
-        // Its run's character spacing would take it below nothing too.
-        let mut tight: pango::Attribute = pango::AttrInt::new_letter_spacing(0).into();
-        tight.set_start_index(i);
-        tight.set_end_index(i + 2);
-        attrs.insert(tight);
+        if !iter.next_line() {
+            break;
+        }
     }
-    layout.set_attributes(Some(&attrs));
+    let attrs = layout.attributes().and_then(|a| a.copy());
+    layout.set_attributes(Some(&with_attributes(attrs, more)));
 }
 
 /// How much wider than drawn Impress measures `para`'s type
@@ -794,7 +830,7 @@ fn place_inner(
     let paras: Vec<Vec<Run>> = if runs.is_empty() {
         text.split('\n').map(|p| vec![Run { text: p.to_string(), style: Default::default() }]).collect()
     } else {
-        paragraphs(runs)
+        paragraphs(runs).into_iter().map(bounded_runs).collect()
     };
     let lead = paragraph_lead_styles(runs);
     let styles: Vec<_> = (0..paras.len()).map(|i| round_end_mark(body.para(i), fit, body)).collect();
@@ -895,7 +931,7 @@ fn place_inner(
             let start = l.start_index().max(0) as usize;
             start..start + l.length().max(0) as usize
         });
-        let size_px = first_line_size_px(para, first_line, st.end_run.as_ref(), lead.get(i).and_then(|r| r.as_ref()), desc, text_scale);
+        let size_px = line_sizes_px(para, [first_line], st.end_run.as_ref(), lead.get(i).and_then(|r| r.as_ref()), desc, text_scale)[0];
         let ascent = layout.baseline() as f64 / pango::SCALE as f64;
         // An empty paragraph keeps its own line spacing whole in a shrunk
         // box: Impress lays its line out apart from the others
@@ -1096,28 +1132,135 @@ pub fn text_body_height(
     place_inner(cr, text, runs, body, (0.0, 0.0, w, 0.0), scale, desc, None, Pitch::Row).1 + t + b
 }
 
-/// Draw `layout` at `(x, y)`, its highlights painted here. Pango's own
-/// background fills a line's whole pitch, so spaced lines ran into one
-/// block where Impress paints each as tall as its font.
+/// Draw `layout` at `(x, y)`, its highlights and underlines painted here.
+/// Pango's own background fills a line's whole pitch, so spaced lines ran
+/// into one block where Impress paints each as tall as its font. The
+/// underlines are drawn here too, where Impress draws them (`underline`).
 fn show_highlighted(cr: &cairo::Context, layout: &pango::Layout, x: f64, y: f64) {
     cr.move_to(x, y);
     let Some(attrs) = layout.attributes().and_then(|a| a.copy()) else {
         return pangocairo::functions::show_layout(cr, layout);
     };
-    let Some(backgrounds) = attrs.filter(|a| a.type_() == pango::AttrType::Background) else {
+    let backgrounds = attrs.filter(|a| a.type_() == pango::AttrType::Background);
+    let underlines = attrs.filter(|a| a.type_() == pango::AttrType::Underline);
+    if backgrounds.is_none() && underlines.is_none() {
         return pangocairo::functions::show_layout(cr, layout);
-    };
-    let _ = cr.save();
-    for ((bx, by, bw, bh), c) in highlight_rects(layout, &backgrounds.attributes()) {
-        cr.set_source_rgb(f64::from(c.red()) / 65535.0, f64::from(c.green()) / 65535.0, f64::from(c.blue()) / 65535.0);
-        cr.rectangle(x + bx, y + by, bw, bh);
-        let _ = cr.fill();
     }
-    let _ = cr.restore();
+    if let Some(backgrounds) = backgrounds {
+        let _ = cr.save();
+        for ((bx, by, bw, bh), c) in highlight_rects(layout, &backgrounds.attributes()) {
+            cr.set_source_rgb(f64::from(c.red()) / 65535.0, f64::from(c.green()) / 65535.0, f64::from(c.blue()) / 65535.0);
+            cr.rectangle(x + bx, y + by, bw, bh);
+            let _ = cr.fill();
+        }
+        let _ = cr.restore();
+    }
     let plain = layout.copy();
     plain.set_attributes(Some(&attrs));
     cr.move_to(x, y);
     pangocairo::functions::show_layout(cr, &plain);
+    if underlines.is_some() {
+        draw_underlines(cr, layout, x, y);
+    }
+}
+
+/// The fonts whose own underline Impress ignores: VCL's
+/// `FontsDontUseUnderlineMetrics` in LibreOffice 24.2 (tdf#152267,
+/// tdf#154235), the faces standing in for Arial, Times New Roman and
+/// Courier New.
+const FONTS_WITHOUT_UNDERLINE_METRICS: [&str; 3] = ["Liberation Serif", "Liberation Sans", "Liberation Mono"];
+
+/// Where Impress draws a run's single underline: (top below the baseline,
+/// thickness, whether it is put on whole pixels), in the font's units.
+///
+/// VCL takes a font's own underline position and thickness (`post`, as
+/// Pango does), except for `FONTS_WITHOUT_UNDERLINE_METRICS`: for those it
+/// centres the rule half the font's descent below the baseline and makes
+/// it a quarter of the descent thick, a descent over a third of the
+/// ascent counting as that third (`ImplFontMetricData::
+/// ImplInitTextLineSize`, the rule Letters follows for Writer in
+/// `writer_underline`). Measured in LibreOffice 24.2.7.2, Arial (Liberation
+/// Sans) from 11 to 32 pt, bold and regular alike: centred 0.11 em below
+/// the baseline, 0.055 em thick, where its descent (0.212 em) gives 0.106
+/// and 0.053. Liberation Sans Bold's own underline is on the baseline
+/// (-0.001 em), so Pango's ran through an underlined bold line's
+/// descenders, and OCR could no longer read the line.
+fn underline(family: &str, metrics: &pango::FontMetrics) -> (f64, f64, bool) {
+    let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+    if !FONTS_WITHOUT_UNDERLINE_METRICS.contains(&family) {
+        return (-px(metrics.underline_position()), px(metrics.underline_thickness()), false);
+    }
+    let (ascent, descent) = (px(metrics.ascent()), px(metrics.descent()));
+    let d = if descent > 0.0 { descent } else { ascent / 10.0 };
+    let thickness = (if 3.0 * d > ascent { ascent / 3.0 } else { d }) / 4.0;
+    (d / 2.0 - thickness / 2.0, thickness, true)
+}
+
+/// Fill the underline of each underlined run of `layout`, drawn at
+/// `(x, y)`: where `underline` puts it about the run's (raised or lowered)
+/// baseline, in the run's colour, else the current source.
+fn draw_underlines(cr: &cairo::Context, layout: &pango::Layout, x: f64, y: f64) {
+    use pango::prelude::FontExt;
+    let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+    let mut iter = layout.iter();
+    loop {
+        if let Some(line) = iter.line_readonly() {
+            let baseline = y + px(iter.baseline());
+            let mut run_x = x + px(iter.line_extents().1.x());
+            for run in line.runs() {
+                let width = px(run.glyph_string().width());
+                let item = run.item();
+                let attrs = item.analysis().extra_attrs();
+                let int = |t: pango::AttrType| {
+                    attrs.iter().filter_map(move |a| a.downcast_ref::<pango::AttrInt>().filter(|i| i.type_() == t)).map(|i| i.value())
+                };
+                if int(pango::AttrType::Underline).next_back().is_some_and(|u| u != 0) {
+                    let font = item.analysis().font();
+                    let family = font.describe().family().map(|f| f.to_string()).unwrap_or_default();
+                    let (below, thickness, snapped) = underline(&family, &font.metrics(None));
+                    let rise: f64 = int(pango::AttrType::Rise).map(px).sum();
+                    // The last foreground wins, as Pango applies them.
+                    let colour = attrs
+                        .iter()
+                        .rev()
+                        .find_map(|a| a.downcast_ref::<pango::AttrColor>().filter(|c| c.type_() == pango::AttrType::Foreground))
+                        .map(|c| c.color());
+                    let _ = cr.save();
+                    if let Some(c) = colour {
+                        cr.set_source_rgb(f64::from(c.red()) / 65535.0, f64::from(c.green()) / 65535.0, f64::from(c.blue()) / 65535.0);
+                    }
+                    cr.new_path();
+                    let top = baseline - rise + below;
+                    let (top, height) = if snapped { snap_rule(cr, top, thickness) } else { (top, thickness) };
+                    cr.rectangle(run_x, top, width, height);
+                    let _ = cr.fill();
+                    let _ = cr.restore();
+                }
+                run_x += width;
+            }
+        }
+        if !iter.next_line() {
+            break;
+        }
+    }
+}
+
+/// A horizontal rule `thickness` tall at `top`, put on whole device pixels
+/// when drawn to pixels, as VCL puts an underline: (top, height) in user
+/// space. A thin rule left between two pixel rows would be drawn as two
+/// pale ones. PDF and other vector targets keep the exact position.
+fn snap_rule(cr: &cairo::Context, top: f64, thickness: f64) -> (f64, f64) {
+    let raster = matches!(cr.target().type_(), cairo::SurfaceType::Image | cairo::SurfaceType::Recording);
+    let ((_, y0), (_, y1)) = (cr.user_to_device(0.0, top), cr.user_to_device(0.0, top + thickness));
+    if !raster || !(y0.is_finite() && y1.is_finite()) || y1 <= y0 {
+        return (top, thickness);
+    }
+    let d0 = y0.round();
+    let d1 = y1.round().max(d0 + 1.0);
+    match (cr.device_to_user(0.0, d0), cr.device_to_user(0.0, d1)) {
+        (Ok((_, u0)), Ok((_, u1))) => (u0, u1 - u0),
+        _ => (top, thickness),
+    }
 }
 
 /// The bands `backgrounds` paint on `layout`, relative to its origin: one
@@ -1126,10 +1269,14 @@ fn show_highlighted(cr: &cairo::Context, layout: &pango::Layout, x: f64, y: f64)
 fn highlight_rects(layout: &pango::Layout, backgrounds: &[pango::Attribute]) -> Vec<((f64, f64, f64, f64), pango::Color)> {
     use pango::prelude::FontExt;
     let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
-    let colour_at = |at: usize| {
-        let covers = |a: &&pango::Attribute| (a.start_index() as usize..a.end_index() as usize).contains(&at);
-        backgrounds.iter().find(covers).and_then(|a| a.downcast_ref::<pango::AttrColor>()).map(|a| a.color())
-    };
+    // Each kind is one to a run, in the text's order and apart: a search by
+    // halves, as a search from the first for every drawn run costs drawn
+    // runs times highlights (#2999).
+    fn covering(attrs: &[pango::Attribute], at: usize) -> Option<&pango::Attribute> {
+        let after = attrs.partition_point(|a| a.start_index() as usize <= at);
+        attrs[..after].last().filter(|a| at < a.end_index() as usize)
+    }
+    let colour_at = |at: usize| covering(backgrounds, at).and_then(|a| a.downcast_ref::<pango::AttrColor>()).map(|a| a.color());
     let rises: Vec<_> = layout.attributes().map(|a| a.attributes()).unwrap_or_default().into_iter().filter(|a| a.type_() == pango::AttrType::Rise).collect();
     let text = layout.text();
     let text = text.as_str();
@@ -1149,9 +1296,7 @@ fn highlight_rects(layout: &pango::Layout, backgrounds: &[pango::Attribute]) -> 
             if logical.width() > 1 && (colour_at(start).is_some() || after.is_some()) {
                 let font = item.analysis().font();
                 let metrics = font.metrics(None);
-                let rise = rises
-                    .iter()
-                    .find(|a| (a.start_index() as usize..a.end_index() as usize).contains(&start))
+                let rise = covering(&rises, start)
                     .and_then(|a| a.downcast_ref::<pango::AttrInt>())
                     .map_or(0, |a| a.value());
                 let top = px(iter.baseline() - rise - metrics.ascent());
@@ -1354,6 +1499,62 @@ mod tests {
         vec![Run { text: text.into(), style: RunStyle::default() }]
     }
 
+    /// A space underlined in red in `family` at 40 px, drawn at (10, 10):
+    /// the pixel rows the rule covers, and the run's font's family,
+    /// metrics and baseline.
+    fn underlined_space(family: &str) -> (Vec<usize>, String, pango::FontMetrics, f64) {
+        use pango::prelude::FontExt;
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 300, 100).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let mut d = pango::FontDescription::from_string(family);
+        d.set_absolute_size(40.0 * pango::SCALE as f64);
+        layout.set_font_description(Some(&d));
+        layout.set_text(" ");
+        let attrs = pango::AttrList::new();
+        attrs.insert(pango::AttrInt::new_underline(pango::Underline::Single));
+        attrs.insert(pango::AttrColor::new_foreground(65535, 0, 0));
+        layout.set_attributes(Some(&attrs));
+        show_highlighted(&cr, &layout, 10.0, 10.0);
+        drop(cr);
+        let font = layout.line_readonly(0).unwrap().runs()[0].item().analysis().font();
+        let family = font.describe().family().map(|f| f.to_string()).unwrap_or_default();
+        let baseline = 10.0 + f64::from(layout.baseline()) / f64::from(pango::SCALE);
+        let stride = surface.stride() as usize;
+        let data = surface.take_data().unwrap();
+        let rows = (0..100).filter(|y| data[y * stride + 4 * 12 + 2] > 64).collect();
+        (rows, family, font.metrics(None), baseline)
+    }
+
+    /// Liberation Sans, Impress's Arial, is underlined by its descent, on
+    /// whole pixel rows, half its descent below the baseline: not on the
+    /// baseline, where its bold face's own underline is.
+    #[test]
+    fn a_liberation_face_is_underlined_by_its_descent() {
+        let (rows, family, metrics, baseline) = underlined_space("Liberation Sans Bold");
+        assert_eq!(family, "Liberation Sans");
+        let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+        let (below, thickness, snapped) = underline(&family, &metrics);
+        assert!(snapped);
+        let d = px(metrics.descent());
+        assert!((below + thickness / 2.0 - d / 2.0).abs() < 1e-9 && (thickness - d / 4.0).abs() < 1e-9, "{below} {thickness} {d}");
+        assert!(below > 2.0 * -px(metrics.underline_position()).max(0.1), "{below} vs the font's own");
+        let top = (baseline + below).round() as usize;
+        let bottom = ((baseline + below + thickness).round() as usize).max(top + 1);
+        assert_eq!(rows, (top..bottom).collect::<Vec<_>>());
+    }
+
+    /// Any other face is underlined where it says, as Pango would.
+    #[test]
+    fn another_face_is_underlined_where_it_says() {
+        let (rows, family, metrics, baseline) = underlined_space("DejaVu Sans");
+        assert_eq!(family, "DejaVu Sans");
+        let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+        assert_eq!(underline(&family, &metrics), (-px(metrics.underline_position()), px(metrics.underline_thickness()), false));
+        let (top, bottom) = (baseline - px(metrics.underline_position()), baseline - px(metrics.underline_position()) + px(metrics.underline_thickness()));
+        assert!(!rows.is_empty() && rows.iter().all(|&y| y as f64 + 1.0 > top && (y as f64) < bottom), "{rows:?} in {top}..{bottom}");
+    }
+
     /// Text on its side runs along the box's height, turned the way it
     /// says: a box as tall as the text is long holds it on one line.
     #[test]
@@ -1385,6 +1586,139 @@ mod tests {
         assert!(x1 - x0 < 45 && y1 - y0 > 30, "{x0}..{x1} x {y0}..{y1}");
     }
 
+
+    /// Lays `runs` out in a box `w` wide, as the canvas does.
+    fn placed(runs: &[Run], w: f64) -> Vec<Placed> {
+        let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+        place(&ctx(), &text, runs, &TextBody::default(), (0.0, 0.0, w, 400.0), 1.0, &desc())
+    }
+
+    fn sized(text: &str, pt: u16) -> Run {
+        Run { text: text.into(), style: RunStyle { font_size_hp: Some(pt * 2), ..Default::default() } }
+    }
+
+    /// #2999: the text past the styled runs a layout takes is spaced by the
+    /// size it is drawn at. Drawn at the box's size and spaced by its own,
+    /// its lines overlapped.
+    #[test]
+    fn lines_past_the_styled_runs_are_spaced_by_their_drawn_size() {
+        let runs = vec![sized("word ", 4); decks_core::engine::text_body::MAX_STYLED_RUNS + 900];
+        let all = placed(&runs, 300.0);
+        let layout = &all[0].layout;
+        let mut iter = layout.iter();
+        let mut baselines = vec![iter.baseline()];
+        while iter.next_line() {
+            baselines.push(iter.baseline());
+        }
+        let gaps: Vec<i32> = baselines.windows(2).map(|w| w[1] - w[0]).collect();
+        let (low, high) = (*gaps.iter().min().unwrap(), *gaps.iter().max().unwrap());
+        assert!(high - low <= pango::SCALE, "lines {low} to {high} units apart");
+    }
+
+    /// #2999: the lines past `MAX_SPACED_LINES` keep the pitch of those
+    /// before them, and the height measured is the height drawn: a box
+    /// anchored at its foot keeps its last line there.
+    #[test]
+    fn lines_past_the_spaced_lines_keep_the_pitch_and_the_foot() {
+        use decks_core::engine::text_body::{Anchor, MAX_SPACED_LINES};
+        use decks_core::engine::{ParaStyle, Spacing};
+        let br = decks_core::engine::LINE_BREAK;
+        let broken = |n: usize| vec![sized(&format!("x{br}").repeat(n - 1), 12), sized("x", 12)];
+        let wrapped = |n: usize| vec![sized(&"wwwwwwwwww ".repeat(n), 12)];
+        for spacing in [None, Some(0.9), Some(1.5)] {
+            let para = ParaStyle { line_spacing: spacing.map(Spacing::Lines), ..Default::default() };
+            let body = TextBody { anchor: Anchor::Bottom, paras: vec![para], ..Default::default() };
+            let baselines = |runs: &[Run], w: f64| {
+                let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+                let all = place(&ctx(), &text, runs, &body, (0.0, 0.0, w, 400.0), 1.0, &desc());
+                let mut iter = all[0].layout.iter();
+                let mut out = Vec::new();
+                loop {
+                    out.push(all[0].y + f64::from(iter.baseline()) / f64::from(pango::SCALE));
+                    if !iter.next_line() {
+                        return out;
+                    }
+                }
+            };
+            for (what, runs, short, w) in [
+                ("broken", broken(MAX_SPACED_LINES + 200), broken(10), 300.0),
+                ("wrapped", wrapped(MAX_SPACED_LINES + 200), wrapped(10), 90.0),
+            ] {
+                let long = baselines(&runs, w);
+                assert!(long.len() > MAX_SPACED_LINES + 100, "{what}: {} lines", long.len());
+                let pitch = long[1] - long[0];
+                // Under single spacing the lines before the bound already
+                // alternate between two pitches, so there only those after
+                // it are compared, and the foot is not.
+                let even = spacing != Some(0.9);
+                for (n, gap) in long.windows(2).map(|p| p[1] - p[0]).enumerate().skip(1) {
+                    if !even && n <= MAX_SPACED_LINES {
+                        continue;
+                    }
+                    // One line, where the shared height takes over, may be a
+                    // few pixels off.
+                    let slack = if n + 1 == MAX_SPACED_LINES { 5.0 } else { 0.5 };
+                    assert!((gap - pitch).abs() <= slack, "{what} {spacing:?} line {n}: {gap} for {pitch}");
+                }
+                if even {
+                    let (foot, short_foot) = (long[long.len() - 1], *baselines(&short, w).last().unwrap());
+                    assert!((foot - short_foot).abs() <= 5.0, "{what} {spacing:?}: last line at {foot}, not {short_foot}");
+                }
+            }
+        }
+    }
+
+    /// #2999: larger type past `MAX_SPACED_LINES` sizes the pitch the lines
+    /// there share, so that none of them overlap.
+    #[test]
+    fn larger_type_past_the_spaced_lines_does_not_overlap() {
+        let small = "wwwwwwwwww ".repeat(decks_core::engine::text_body::MAX_SPACED_LINES + 100);
+        let runs = [sized(&small, 12), sized(&"ww ".repeat(20), 36)];
+        let all = placed(&runs, 90.0);
+        let mut iter = all[0].layout.iter();
+        let mut baselines = Vec::new();
+        loop {
+            baselines.push(f64::from(iter.baseline()) / f64::from(pango::SCALE));
+            if !iter.next_line() {
+                break;
+            }
+        }
+        // A 36 pt line is 57.6 px tall.
+        let last = baselines[baselines.len() - 1] - baselines[baselines.len() - 2];
+        assert!(last >= 57.0, "{last}");
+    }
+
+    /// #2999: many runs on many lines add a bounded count of attributes to
+    /// the layout, and lose no text.
+    #[test]
+    fn very_many_runs_on_very_many_lines_add_a_bounded_count_of_attributes() {
+        let br = decks_core::engine::LINE_BREAK;
+        let runs: Vec<Run> = (0..20_000).map(|i| sized(&format!("x {br}"), 10 + i % 2)).collect();
+        let all = placed(&runs, 300.0);
+        let layout = &all[0].layout;
+        assert_eq!(layout.text().matches('x').count(), runs.len());
+        let attrs = layout.attributes().unwrap().attributes();
+        for kind in [pango::AttrType::Size, pango::AttrType::AbsoluteLineHeight, pango::AttrType::Shape] {
+            let n = attrs.iter().filter(|a| a.type_() == kind).count();
+            assert!(n <= decks_core::engine::text_body::MAX_STYLED_RUNS + 2, "{n} {kind:?} attributes");
+        }
+    }
+
+    /// #2999: a box of more lines than a slide holds is not searched for a
+    /// fit, which lays it out over and over; no scale would fit it.
+    #[test]
+    fn a_box_of_more_lines_than_a_slide_holds_is_not_searched_for_a_fit() {
+        let br = decks_core::engine::LINE_BREAK;
+        let runs = [sized(&format!("x{br}").repeat(decks_core::engine::text_body::MAX_SPACED_LINES + 1), 20)];
+        let body = TextBody { autofit: Some(Autofit { font_scale: 1.0, line_reduction: 0.0 }), ..Default::default() };
+        let size = |body: &TextBody| {
+            let all = place(&ctx(), &runs[0].text, &runs, body, (0.0, 0.0, 300.0, 400.0), 1.0, &desc());
+            let attrs = all[0].layout.attributes().unwrap().attributes();
+            let size = attrs.iter().find_map(|a| a.downcast_ref::<pango::AttrSize>().map(|a| a.size()));
+            size.unwrap()
+        };
+        assert_eq!(size(&body), size(&TextBody::default()));
+    }
 
     /// A space before a manual line break hangs past the box's edge, as
     /// Impress lets it: "Dayforce TA" keeps its line in a box it fits, and

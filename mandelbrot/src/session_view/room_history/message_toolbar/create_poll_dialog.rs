@@ -1,11 +1,14 @@
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{glib, glib::clone};
-use ruma::events::poll::{
-    start::PollKind,
-    unstable_start::{
-        NewUnstablePollStartEventContent, UnstablePollAnswer, UnstablePollAnswers,
-        UnstablePollStartContentBlock,
+use ruma::{
+    UInt,
+    events::poll::{
+        start::PollKind,
+        unstable_start::{
+            NewUnstablePollStartEventContent, UnstablePollAnswer, UnstablePollAnswers,
+            UnstablePollStartContentBlock,
+        },
     },
 };
 use tracing::error;
@@ -58,6 +61,17 @@ fn poll_kind(disclosed_switch: bool, hidden_allowed: bool) -> PollKind {
     }
 }
 
+/// The `max_selections` to send for a poll with `n_answers` answers, given
+/// `multiple_switch` and whether the network only accepts multiple-choice
+/// polls (`poll_multiple_choice_only`).
+fn max_selections(multiple_switch: bool, multiple_only: bool, n_answers: usize) -> UInt {
+    if multiple_switch || multiple_only {
+        UInt::try_from(n_answers).unwrap_or(UInt::MAX)
+    } else {
+        UInt::from(1_u8)
+    }
+}
+
 mod imp {
     use std::cell::{Cell, OnceCell, RefCell};
 
@@ -80,6 +94,8 @@ mod imp {
         add_answer_row: TemplateChild<adw::ButtonRow>,
         #[template_child]
         disclosed_row: TemplateChild<adw::SwitchRow>,
+        #[template_child]
+        multiple_row: TemplateChild<adw::SwitchRow>,
         /// The rows to enter the answers, with their remove buttons.
         answer_rows: RefCell<Vec<(adw::EntryRow, gtk::Button)>>,
         /// The network's limit on the number of answers, in a bridged room.
@@ -90,6 +106,8 @@ mod imp {
         allow_duplicate_answers: Cell<Option<bool>>,
         /// Whether the network accepts polls with hidden votes, if bridged.
         allow_hidden_votes: Cell<Option<bool>>,
+        /// Whether the network only accepts multiple-choice polls.
+        multiple_choice_only: Cell<bool>,
         /// The notifier to send the response.
         notifier: OnceCell<OneshotNotifier<Option<NewUnstablePollStartEventContent>>>,
     }
@@ -147,6 +165,7 @@ mod imp {
             max_answer_length: Option<u32>,
             allow_duplicate_answers: bool,
             allow_hidden_votes: bool,
+            multiple_choice_only: bool,
         ) {
             self.network_max_answers.set(max_answers);
             self.max_answer_length.set(max_answer_length);
@@ -163,6 +182,18 @@ mod imp {
                 self.disclosed_row.set_sensitive(false);
                 self.disclosed_row
                     .set_subtitle(&gettext("This chat's network always shows results"));
+            }
+            self.multiple_choice_only.set(multiple_choice_only);
+            if multiple_choice_only {
+                self.multiple_row.set_active(true);
+                self.multiple_row.set_sensitive(false);
+                self.multiple_row.set_subtitle(&gettext(
+                    "This chat's network only allows multiple-answer polls",
+                ));
+            } else {
+                self.multiple_row.set_sensitive(true);
+                self.multiple_row
+                    .set_subtitle(&gettext("Voters can choose more than one answer"));
             }
             self.update_answer_rows();
         }
@@ -343,6 +374,11 @@ mod imp {
                 .collect::<Vec<_>>()
                 .join("\n");
 
+            let max_selections = max_selections(
+                self.multiple_row.is_active(),
+                self.multiple_choice_only.get(),
+                answers.len(),
+            );
             let poll_answers = answers
                 .into_iter()
                 .map(|answer| {
@@ -360,6 +396,7 @@ mod imp {
                 self.disclosed_row.is_active(),
                 self.allow_hidden_votes.get().unwrap_or(true),
             );
+            poll_start.max_selections = max_selections;
 
             let content = NewUnstablePollStartEventContent::plain_text(fallback_text, poll_start);
 
@@ -399,20 +436,23 @@ impl CreatePollDialog {
     /// Apply the network's poll limits in a bridged room: the most answers
     /// (`poll_max_options`), the longest answer, in characters
     /// (`poll_option_max_length`), whether duplicate answers are allowed
-    /// (`poll_duplicate_options`), and whether hidden votes are allowed
-    /// (`poll_hidden_votes`). `None` means no limit for numeric fields.
+    /// (`poll_duplicate_options`), whether hidden votes are allowed
+    /// (`poll_hidden_votes`), and whether only multiple-choice polls are
+    /// (`poll_multiple_choice_only`). `None` means no limit for numeric fields.
     pub(crate) fn set_limits(
         &self,
         max_answers: Option<u32>,
         max_answer_length: Option<u32>,
         allow_duplicate_answers: bool,
         allow_hidden_votes: bool,
+        multiple_choice_only: bool,
     ) {
         self.imp().set_limits(
             max_answers,
             max_answer_length,
             allow_duplicate_answers,
             allow_hidden_votes,
+            multiple_choice_only,
         );
     }
 
@@ -477,5 +517,14 @@ mod tests {
         assert_eq!(poll_kind(true, true), PollKind::Disclosed);
         assert_eq!(poll_kind(false, false), PollKind::Disclosed);
         assert_eq!(poll_kind(true, false), PollKind::Disclosed);
+    }
+
+    #[test]
+    fn max_selections_covers_every_answer_when_multiple_choice() {
+        let n = |switch, only| u64::from(max_selections(switch, only, 3));
+        assert_eq!(n(false, false), 1);
+        assert_eq!(n(true, false), 3);
+        assert_eq!(n(false, true), 3);
+        assert_eq!(n(true, true), 3);
     }
 }

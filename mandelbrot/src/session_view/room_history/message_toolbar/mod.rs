@@ -1610,6 +1610,7 @@ mod imp {
                 features.poll_option_max_length(),
                 features.poll_allows_duplicate_options(),
                 features.poll_allows_hidden_votes(),
+                features.poll_requires_multiple_choice(),
             );
             let Some(content) = dialog.response_future(&*obj).await else {
                 return;

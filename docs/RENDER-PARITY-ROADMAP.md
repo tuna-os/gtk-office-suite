@@ -690,6 +690,19 @@ recorded here and are not being fixed under #3010:
 - **Layout-inherited autofit** shrinks a box that has no `normAutofit` of
   its own, where LibreOffice draws it at full size.
 
+Grow-to-fit (`a:spAutoFit`) has one too, where Decks follows PowerPoint
+rather than LibreOffice (#3647):
+
+- **Multi-column boxes grown by their insets.** LibreOffice 24.2 draws such a
+  box taller than its text needs, by about 2 × the top inset plus 4 × the
+  bottom one, so each column holds more lines. PowerPoint saves the box at its
+  text's height, and Decks draws it that way. In
+  `decks/real-2025-02-03-dashboard-overpayment-project-2018`, slide 2, this
+  affects the "Top right" box (3 columns: 67.86 px in the file, about 95 px in
+  LibreOffice) and the bullet columns of the "Middle" box. The fixture's pixel
+  difference there is expected: it is not a Decks bug, and its budget and
+  baseline stay as they are.
+
 ### Phase 3: Real documents
 
 - Build a real-world corpus: about 30 per app, with licences recorded, from

@@ -863,6 +863,40 @@ impl Anchor {
 /// 31 times. At 1,024 pieces a layout takes about a hundredth of a second.
 pub const MAX_UNDERLINE_SPANS: usize = 1024;
 
+/// The most runs of one paragraph a layout is given. Pango's layout takes
+/// time that grows with the square of the styled runs, and with its lines
+/// times its attributes: 32,000 runs, each with a size and a colour, took
+/// 3.5 s to lay out once, and a box that shrinks to fit is laid out up to
+/// 31 times (#2999). 1,024 runs on lines of their own take under 0.1 s.
+pub const MAX_STYLED_RUNS: usize = 1024;
+
+/// The most lines a paragraph is taken to hold: a slide has room for a few
+/// hundred, and the file states how many breaks there are (#2999). It bounds
+/// the lines spaced one by one and the breaks after a space that hang the
+/// space, which take attributes of their own in the layout. A paragraph of
+/// more breaks than this is laid out in one run, and a box of more is not
+/// searched for a fit.
+pub const MAX_SPACED_LINES: usize = 1024;
+
+/// One paragraph's `runs` as it is laid out: no more than
+/// `MAX_STYLED_RUNS`, and one where it breaks more than `MAX_SPACED_LINES`
+/// times, as every line costs every attribute. The text of the runs past
+/// that joins the last one, in its style, so that the layout is measured,
+/// spaced and drawn by the same runs. The joined run is no link or field,
+/// which no line breaks inside.
+pub fn bounded_runs(mut runs: Vec<Run>) -> Vec<Run> {
+    let breaks: usize = runs.iter().map(|r| r.text.matches(crate::engine::LINE_BREAK).count()).sum();
+    let most = if breaks > MAX_SPACED_LINES { 1 } else { MAX_STYLED_RUNS };
+    if runs.len() > most {
+        let rest: String = runs.drain(most..).map(|r| r.text).collect();
+        if let Some(last) = runs.last_mut() {
+            last.text.push_str(&rest);
+            (last.style.link, last.style.link_paint, last.style.field) = (None, None, false);
+        }
+    }
+    runs
+}
+
 /// The byte ranges of an underlined run's `text` to underline: the text
 /// between its tabs, empty ranges left out, as Impress underlines no tab.
 /// `left` is how many ranges the layout may still take, and this run's are
@@ -1509,6 +1543,34 @@ mod tests {
         assert_eq!(spans("\t\t"), []);
         assert_eq!(spans(""), []);
         assert_eq!(spans("a  b"), [(0, 4)], "spaces are underlined");
+    }
+
+    /// A paragraph is laid out in a bounded count of runs, whatever the
+    /// file holds, with all its text (#2999).
+    #[test]
+    fn a_paragraph_is_laid_out_in_a_bounded_count_of_runs() {
+        let within = vec![Run::plain("a"); MAX_STYLED_RUNS];
+        assert_eq!(bounded_runs(within.clone()), within);
+        let mut over = within;
+        over.last_mut().unwrap().style = RunStyle { bold: true, field: true, link: Some("u".into()), ..Default::default() };
+        over.extend([Run::plain("b"), Run::plain("c")]);
+        let out = bounded_runs(over);
+        assert_eq!(out.len(), MAX_STYLED_RUNS);
+        let last = &out[MAX_STYLED_RUNS - 1];
+        assert_eq!(last.text, "abc");
+        assert_eq!(last.style, RunStyle { bold: true, ..Default::default() });
+    }
+
+    /// A paragraph of more breaks than a slide holds lines is laid out in
+    /// one run: each of its lines costs each of the layout's attributes.
+    #[test]
+    fn a_paragraph_of_more_lines_than_a_slide_holds_is_laid_out_in_one_run() {
+        let br = crate::engine::LINE_BREAK;
+        let lines = |n: usize| vec![Run::plain("a"), Run::plain(String::from(br).repeat(n))];
+        assert_eq!(bounded_runs(lines(MAX_SPACED_LINES)).len(), 2);
+        let out = bounded_runs(lines(MAX_SPACED_LINES + 1));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].text.chars().count(), MAX_SPACED_LINES + 2);
     }
 
     /// One layout's underlines are cut into a bounded count of pieces,
