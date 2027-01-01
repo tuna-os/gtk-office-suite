@@ -41,6 +41,12 @@ incremental = false
 codegen-units = 16
 
 [features]
+default = ["client"]
+# Required by ruma's `request` and `response` macros, for the requests that we
+# define ourselves.
+client = []
+# Only has to exist for those macros: we are not a server.
+server = []
 # Media layer for native calls, using the LiveKit Rust SDK. Off by default
 # to keep local builds light; enabled in the Flatpak manifests.
 calls-media = ["mandelbrot-matrixrtc/livekit"]
@@ -216,6 +222,10 @@ oo7 = { version = "0.7", default-features = false, features = [
 rusqlite = { version = "0.43", default-features = false }
 strass = "0.2.2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "time"] }
+
+# The `request` and `response` macros of ruma check for a `cfg` of ruma's own.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ruma_unstable_exhaustive_types)"] }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }

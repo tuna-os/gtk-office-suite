@@ -12723,3 +12723,195 @@ class DecksSessionRestoreSmoke(SessionRestoreMixin, BaseGUITestCase):
         self.assertEqual([len(s["objects"]) for s in snap["slides"]], [1, 1, 2, 1])
         self.assertEqual(selected, 2)
 
+
+
+class _RelayClient:
+    """A small MCP client over `letters --mcp-relay`'s stdio (#1786). Every
+    read has a deadline, so a silent relay fails the journey instead of
+    hanging the lane."""
+
+    TIMEOUT = 10.0
+
+    def __init__(self, binary, env):
+        import subprocess
+        self.process = subprocess.Popen(
+            [binary, "--mcp-relay"], env=env, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self._buffer = b""
+        self._id = 0
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.communicate(timeout=self.TIMEOUT)
+
+    def send(self, method, params=None, notification=False):
+        message = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            message["params"] = params
+        if not notification:
+            self._id += 1
+            message["id"] = self._id
+        self.process.stdin.write(json.dumps(message).encode() + b"\n")
+        self.process.stdin.flush()
+
+    def read_line(self):
+        """The next line from the relay, or b"" once it has closed stdout."""
+        import select
+        deadline = time.monotonic() + self.TIMEOUT
+        while b"\n" not in self._buffer:
+            left = max(0.0, deadline - time.monotonic())
+            if not select.select([self.process.stdout], [], [], left)[0]:
+                raise AssertionError(f"the MCP relay did not answer in {self.TIMEOUT}s")
+            chunk = os.read(self.process.stdout.fileno(), 65536)
+            if not chunk:
+                rest, self._buffer = self._buffer, b""
+                return rest
+            self._buffer += chunk
+        line, self._buffer = self._buffer.split(b"\n", 1)
+        return line
+
+    def request(self, method, params=None):
+        self.send(method, params)
+        line = self.read_line()
+        if not line:
+            raise AssertionError(f"the MCP relay closed instead of answering {method}")
+        reply = json.loads(line)
+        if reply.get("id") != self._id or "result" not in reply:
+            raise AssertionError(f"{method} was answered with {reply!r}")
+        return reply["result"]
+
+    def context(self, **arguments):
+        result = self.request("tools/call", {"name": "office_get_context", "arguments": arguments})
+        return result["structuredContent"]
+
+
+class LettersLocalAgentShareSmoke(BaseGUITestCase):
+    """What a local MCP client reads through "Share with Local Agent" is what
+    the window shows (#1786, RFC-0006): the text, unsaved edits, the revision,
+    the dirty state and the selection, and nothing once sharing is off."""
+
+    app_name = "letters"
+    TEXT = "alpha bravo charlie\ndelta echo"
+    # The main menu opens with eight file commands (New to Print); the share
+    # toggle is the next item. GTK popover items have no accessible names.
+    SHARE_ITEM = 8
+
+    def setUp(self):
+        document = os.path.join(self.temp_dir(prefix="letters-agent-"), "memo.txt")
+        with open(document, "w", encoding="utf-8") as f:
+            f.write(self.TEXT)
+        # 0700 (mkdtemp) and short: a Unix socket path has about 100 bytes.
+        # The session and accessibility buses are reached by their addresses.
+        runtime = self.temp_dir(prefix="lmcp-")
+        self.socket = os.path.join(runtime, "app/org.tunaos.letters/context-mcp/context.sock")
+        self._capture_excluded = [runtime]
+        self.launch_env = {"XDG_RUNTIME_DIR": runtime}
+        self.launch_args = [document]
+        super().setUp()
+
+    def _view(self):
+        return self.app.child(name="Print Layout", roleName="text")
+
+    def _shown_text(self):
+        text = self._view().queryText()
+        return text.getText(0, text.characterCount)
+
+    def _shown_selection(self):
+        text = self._view().queryText()
+        if text.getNSelections() < 1:
+            return ""
+        return text.getText(*text.getSelection(0))
+
+    def _menu_items(self):
+        items = self.app.findChildren(
+            lambda n: n.roleName in ("menu item", "check menu item") and n.showing)
+        return sorted(items, key=lambda n: n.position[1])
+
+    def _toggle_sharing(self, shared):
+        """Press "Share with Local Agent" and wait for the socket to follow."""
+        import pyatspi
+        from dogtail import rawinput
+        self.app.child(name="Main Menu", roleName="toggle button").do_action(0)
+        item = self.wait_until(
+            self._menu_items,
+            lambda items: len(items) > self.SHARE_ITEM
+            and items[self.SHARE_ITEM].getState().contains(pyatspi.STATE_SENSITIVE),
+            description="the share item of the main menu")[self.SHARE_ITEM]
+        item.do_action(0)
+        self.wait_until(lambda: os.path.exists(self.socket), lambda there: there == shared,
+                        description=f"the socket to {'appear' if shared else 'go'}")
+        if self._menu_items():
+            rawinput.keyCombo("Escape")
+        self.wait_until(self._menu_items, lambda items: not items, description="the menu to close")
+
+    def _click_page(self):
+        """Give the page the keyboard back by clicking the middle of the window."""
+        import subprocess
+
+        from dogtail import rawinput
+        shell = subprocess.run(
+            ["xdotool", "getwindowgeometry", "--shell", str(self._win_id)],
+            capture_output=True, text=True, timeout=5, check=True).stdout
+        geometry = dict(line.split("=", 1) for line in shell.split())
+        # getwindowgeometry is in device pixels; click() takes logical ones.
+        scale = int(self.launch_env.get("GDK_SCALE", "1"))
+        rawinput.click((int(geometry["X"]) + int(geometry["WIDTH"]) // 2) // scale,
+                       (int(geometry["Y"]) + int(geometry["HEIGHT"]) // 2) // scale)
+
+    def test_an_mcp_client_reads_what_the_window_shows(self):
+        import subprocess
+
+        from dogtail import rawinput
+
+        self.wait_until(self._shown_text, lambda t: t == self.TEXT, description="the document to open")
+        self._toggle_sharing(True)
+
+        env = {**os.environ, **self.launch_env}
+        client = _RelayClient(self.bin_path, env)
+        self.addCleanup(client.close)
+        hello = client.request("initialize", {
+            "protocolVersion": "2024-11-05", "capabilities": {},
+            "clientInfo": {"name": "letters-smoke", "version": "1"}})
+        self.assertEqual(hello["protocolVersion"], "2024-11-05")
+        client.send("notifications/initialized", notification=True)
+        tools = client.request("tools/list")["tools"]
+        self.assertEqual({t["name"] for t in tools}, {"office_get_metadata", "office_get_context"})
+
+        before = client.context()
+        self.assertEqual(before["scope"], "document")
+        self.assertEqual(before["text"], self._shown_text())
+        self.assertFalse(before["dirty"])
+
+        self._click_page()
+        rawinput.keyCombo("<Control>End")
+        rawinput.typeText(" foxtrot")
+        edited = self.TEXT + " foxtrot"
+        self.wait_until(self._shown_text, lambda t: t == edited, description="the unsaved edit")
+        after = client.context()
+        self.assertEqual(after["text"], self._shown_text())
+        self.assertGreater(after["revision"], before["revision"])
+        self.assertTrue(after["dirty"])
+        self.assertEqual(client.context(expected_revision=before["revision"]).get("error"), "stale_revision")
+
+        rawinput.keyCombo("<Control>Home")
+        for _ in range(len("alpha")):
+            rawinput.keyCombo("<Shift>Right")
+        self.wait_until(self._shown_selection, lambda s: s == "alpha", description="a partial selection")
+        selected = client.context()
+        self.assertEqual(selected["scope"], "selection")
+        self.assertEqual(selected["text"], self._shown_selection())
+        self.assertEqual(selected["tables"], [])
+
+        self._toggle_sharing(False)
+        try:
+            client.send("tools/call", {"name": "office_get_context", "arguments": {}})
+        except OSError:
+            pass  # the relay has already gone
+        self.assertEqual(client.read_line(), b"", "content after sharing was turned off")
+        client.process.wait(timeout=client.TIMEOUT)
+        refused = subprocess.run([self.bin_path, "--mcp-relay"], env=env, stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=client.TIMEOUT)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(refused.stdout, b"")
+        self.assertIsNone(self.process.poll(), "letters exited")

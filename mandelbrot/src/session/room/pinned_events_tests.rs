@@ -48,6 +48,21 @@ struct ServerState {
     are_relations_failing: bool,
     /// The number of requests for the events of a thread.
     relations_requests: u32,
+    /// The unstable features that `/versions` advertises.
+    unstable_features: Vec<String>,
+    /// The paths and bodies of the requests that change read markers,
+    /// receipts or the unread flag, in order.
+    read_requests: Vec<(String, JsonValue)>,
+    /// Whether the next request to set the read markers fails.
+    fails_next_read_markers: bool,
+    /// The next request whose path contains this is not answered until
+    /// [`Server::release()`].
+    hold_next: Option<&'static str>,
+    /// Whether a request is being held.
+    is_holding: bool,
+    /// The messages before the ones of the syncs, for the next page of the
+    /// history.
+    older: Vec<JsonValue>,
 }
 
 /// The homeserver, that other clients can use too.
@@ -70,7 +85,15 @@ impl Server {
     /// The response to the given request, if the homeserver supports it.
     fn respond(&self, method: &str, path: &str, body: &[u8]) -> Option<JsonValue> {
         if path == "/_matrix/client/versions" {
-            return Some(json!({ "versions": ["v1.11"] }));
+            let features = self
+                .0
+                .lock()
+                .unwrap()
+                .unstable_features
+                .iter()
+                .map(|feature| (feature.clone(), JsonValue::Bool(true)))
+                .collect::<serde_json::Map<_, _>>();
+            return Some(json!({ "versions": ["v1.11"], "unstable_features": features }));
         }
         if path == "/_matrix/client/v3/sync" {
             let (pinned, own_power_level, syncs) = {
@@ -90,15 +113,31 @@ impl Server {
                 ),
                 self.state_event("m.room.pinned_events", "", &json!({ "pinned": pinned })),
             ];
+            let mut synced = json!({ "events": timeline });
+            if !self.0.lock().unwrap().older.is_empty() {
+                synced["limited"] = true.into();
+                synced["prev_batch"] = "older".into();
+            }
             let room_id = self.0.lock().unwrap().room_id.clone();
             let room_id = room_id.unwrap_or_else(|| test_room_id().to_owned());
             return Some(json!({
                 "next_batch": syncs.to_string(),
                 "rooms": { "join": { room_id.as_str(): {
                     "state": { "events": events },
-                    "timeline": { "events": timeline },
+                    "timeline": synced,
                 } } },
             }));
+        }
+        if path.ends_with("/read_markers")
+            || path.contains("/receipt/")
+            || (path.contains("/rooms/") && path.contains("/account_data/"))
+        {
+            let mut state = self.0.lock().unwrap();
+            let content = serde_json::from_slice(body).unwrap_or_default();
+            state.read_requests.push((path.to_owned(), content));
+            let fails = path.ends_with("/read_markers")
+                && std::mem::take(&mut state.fails_next_read_markers);
+            return (!fails).then(|| json!({}));
         }
         if path.contains("/state/m.room.pinned_events") {
             let mut state = self.0.lock().unwrap();
@@ -125,7 +164,8 @@ impl Server {
         }
 
         if path.ends_with("/messages") {
-            return Some(json!({ "chunk": [], "start": "start" }));
+            let older = std::mem::take(&mut self.0.lock().unwrap().older);
+            return Some(json!({ "chunk": older, "start": "start" }));
         }
 
         let message = |event_id: &str| {
@@ -191,6 +231,7 @@ impl Server {
             // The client never gets an answer.
             std::future::pending::<()>().await;
         }
+        self.wait_if_held(path).await;
         let (status, body) = match self.respond(method, path, &request[body_start..]) {
             Some(body) => ("200 OK", body),
             None => (
@@ -206,6 +247,21 @@ impl Server {
         );
         stream.write_all(response.as_bytes()).await.ok()?;
         stream.shutdown().await.ok()
+    }
+
+    /// Delay the answer of the given request, if it is the one to hold.
+    async fn wait_if_held(&self, path: &str) {
+        {
+            let mut state = self.0.lock().unwrap();
+            if state.hold_next.is_none_or(|part| !path.contains(part)) {
+                return;
+            }
+            state.hold_next = None;
+            state.is_holding = true;
+        }
+        while self.0.lock().unwrap().is_holding {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 
     /// Accept connections, and return the URL of the homeserver.
@@ -249,6 +305,18 @@ impl Server {
         self.push_event(event_type, event_id, 1000, content);
     }
 
+    /// Deliver the join of another user in the next sync, a state event that is
+    /// shown in the timeline.
+    pub(crate) fn receive_join(&self, event_id: &str) {
+        let user_id = "@bob:matrix.example";
+        let content = json!({ "membership": "join" });
+        self.push_event("m.room.member", event_id, 1000, &content);
+        let mut state = self.0.lock().unwrap();
+        let event = state.incoming.last_mut().unwrap();
+        event["sender"] = user_id.into();
+        event["state_key"] = user_id.into();
+    }
+
     /// Deliver a message of Alice that was sent at the given time, in
     /// milliseconds, in the next sync.
     pub(crate) fn receive_event_at(&self, event_id: &str, timestamp: u64, content: &JsonValue) {
@@ -262,6 +330,19 @@ impl Server {
             "sender": ALICE,
             "type": event_type,
             "content": content,
+        }));
+    }
+
+    /// Have a message with the given ID before the ones of the next sync, that
+    /// is only loaded with the history.
+    pub(crate) fn add_older_event(&self, event_id: &str) {
+        self.0.lock().unwrap().older.push(json!({
+            "event_id": event_id,
+            "room_id": test_room_id(),
+            "origin_server_ts": 500,
+            "sender": ALICE,
+            "type": "m.room.message",
+            "content": { "msgtype": "m.text", "body": event_id },
         }));
     }
 
@@ -283,6 +364,40 @@ impl Server {
     /// The number of requests for the events of a thread.
     pub(crate) fn relations_requests(&self) -> u32 {
         self.0.lock().unwrap().relations_requests
+    }
+
+    /// Advertise the given unstable feature in `/versions`.
+    pub(crate) fn advertise(&self, feature: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .unstable_features
+            .push(feature.to_owned());
+    }
+
+    /// Make the next request to set the read markers fail.
+    pub(crate) fn fail_next_read_markers(&self) {
+        self.0.lock().unwrap().fails_next_read_markers = true;
+    }
+
+    /// Delay the answer of the next request whose path contains the given part.
+    pub(crate) fn hold_next(&self, part: &'static str) {
+        self.0.lock().unwrap().hold_next = Some(part);
+    }
+
+    /// Whether a request is being held.
+    pub(crate) fn is_holding(&self) -> bool {
+        self.0.lock().unwrap().is_holding
+    }
+
+    /// Answer the request that is held.
+    pub(crate) fn release(&self) {
+        self.0.lock().unwrap().is_holding = false;
+    }
+
+    /// The requests that changed read markers, receipts or the unread flag.
+    pub(crate) fn read_requests(&self) -> Vec<(String, JsonValue)> {
+        self.0.lock().unwrap().read_requests.clone()
     }
 
     /// The content of the messages that were sent by our own user.

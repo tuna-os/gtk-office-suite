@@ -1,8 +1,9 @@
 # RFC-0006: a local, read-only MCP document-context adapter (evaluation)
 
 Status: evaluation with a prototype (#1786). Letters serves the adapter while
-the user shares a tab ("Share with Local Agent"). No real external MCP client
-has run against it, and agreement with the window is not yet shown.
+the user shares a tab ("Share with Local Agent"). A GUI journey compares what
+a client reads with the window. No third-party MCP client implementation has
+run against it.
 
 ## What was evaluated
 
@@ -93,19 +94,34 @@ The relay exits with an error on stderr when nothing is shared, so the user
 turns sharing on before the client starts it, and restarts it after a share
 ends.
 
+## Agreement with the window
+
+`LettersLocalAgentShareSmoke` (`tests/gui/test_smoke.py`, in the smoke lane)
+turns sharing on from the main menu, starts `letters --mcp-relay` as a separate
+process and compares its answers with what AT-SPI reads from the window:
+
+- the text is the text the page shows;
+- text typed and not saved is in the next answer, with a higher `revision` and
+  `dirty` true, and the earlier revision is then `stale_revision`;
+- with part of the text selected, the answer carries only that selection;
+- after sharing is turned off, the open client gets nothing more and a new
+  relay exits with an error.
+
+The client in the journey is our own, with hand-written JSON-RPC.
+
 ## Not done / open
 
-- The acceptance item "context agrees with the actual GUI document" is **not**
-  shown: it needs a GUI test that compares the answer with the window.
-- Tables and Decks have no `ContextSource` and share nothing.
+- No third-party MCP client implementation has run against the adapter.
+- Tables and Decks have no `ContextSource` and share nothing. Sharing from them
+  is outside #1786, whose first slice is Letters.
 - Letters' source shares only the selected characters when there is a
   selection (no tables). Footnote texts, text boxes, headers and footers are
   not shared. Neither is text marked as a tracked deletion (tracked insertions
   are). Paragraph breaks are not tracked, so a deletion across one keeps it.
-- No run against a real external MCP client; the prototype is tested over
-  in-memory pipes and a temporary Unix socket with hand-written JSON-RPC.
 - Only the MCP stdio basics are implemented (`initialize`, `ping`,
-  `tools/list`, `tools/call`). Version negotiation is not.
+  `tools/list`, `tools/call`). `initialize` answers with the client's protocol
+  version when it is 2025-06-18 or 2024-11-05, otherwise with 2025-06-18.
+  JSON-RPC batches (which 2025-03-26 requires) get an "invalid request" error.
 - Mutation stays out. Any later tool needs its own design: edits applied
   through the live model as one undo step, checked against `expected_revision`,
   attributed to the agent, and refused on a read-only or commenter role.
