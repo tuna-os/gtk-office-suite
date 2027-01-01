@@ -11,7 +11,7 @@ use suite_common_core::document::Run;
 #[test]
 fn a_boxs_columns_survive_a_pptx_save() {
     let mut d = Deck::new();
-    let body = TextBody { columns: Some(Columns { count: 2, gap: 18.0, grows: false }), ..Default::default() };
+    let body = TextBody { columns: Some(Columns { count: 2, gap: 18.0 }), ..Default::default() };
     d.slides[0].objects = vec![SlideObject::TextBox {
         text: "one\ntwo".into(),
         x: 50.0,
@@ -40,7 +40,7 @@ fn a_boxs_columns_survive_a_pptx_save() {
 #[test]
 fn a_growing_boxs_columns_survive_a_pptx_save() {
     let mut d = Deck::new();
-    let body = TextBody { columns: Some(Columns { count: 2, gap: 0.0, grows: true }), ..Default::default() };
+    let body = TextBody { columns: Some(Columns { count: 2, gap: 0.0 }), grows: true, ..Default::default() };
     d.slides[0].objects = vec![SlideObject::TextBox {
         text: "one\ntwo".into(),
         x: 50.0,
@@ -55,9 +55,9 @@ fn a_growing_boxs_columns_survive_a_pptx_save() {
     let path = dir.path().join("g.pptx");
     write_pptx(path.to_str().unwrap(), &d).unwrap();
     let back = read_pptx(path.to_str().unwrap()).unwrap();
-    let cols = back.slides[0].objects.iter().find_map(|o| match o {
-        SlideObject::TextBox { body, .. } => body.columns,
+    let body = back.slides[0].objects.iter().find_map(|o| match o {
+        SlideObject::TextBox { body, .. } => Some(body),
         _ => None,
     });
-    assert_eq!(cols.map(|c| (c.count, c.grows)), Some((2, true)));
+    assert_eq!(body.map(|b| (b.columns.map(|c| c.count), b.grows)), Some((Some(2), true)));
 }

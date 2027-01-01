@@ -451,6 +451,7 @@ pub(crate) struct SpText {
     pub columns: Option<super::text_body::Columns>,
     pub autofit: Option<Autofit>,
     pub no_wrap: bool,
+    pub grows: bool,
 }
 
 impl SpText {
@@ -470,6 +471,7 @@ impl SpText {
             // The slide's scale stamps this (SlideScale::text_body).
             text_factor: Default::default(),
             no_wrap: self.no_wrap,
+            grows: self.grows,
         }
     }
 }
@@ -566,8 +568,9 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
             let ins = Insets { left: emu(i(0)), top: i(1) * scale.y, right: emu(i(2)), bottom: i(3) * scale.y };
             (!ins.is_drawingml()).then_some(ins)
         },
-        columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)), grows: body.grows.unwrap_or(false) }),
+        columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)) }),
         no_wrap: body.no_wrap.unwrap_or(false),
+        grows: body.grows.unwrap_or(false),
         ..SpText::default()
     };
     let Some(tx) = tx else { return out };
