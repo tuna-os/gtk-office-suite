@@ -262,13 +262,32 @@ impl ParaStyle {
     /// needs them even with no explicit stop. A stop left of the text is
     /// left out. Empty where the layout's one repeating default stop will do.
     pub fn tab_stops_to_set(&self, file: FileTextFactor) -> Vec<TabStop> {
+        self.tab_stops_every(self.tab_interval_in(file))
+    }
+
+    /// Every stop a renderer sets on the layout of this paragraph, in model
+    /// units: `tab_stops_to_set`, or the one default stop the layout repeats,
+    /// at the interval `geometry` bounds for a line indented `indent` (the
+    /// layout's indent, hanging when negative). `geometry` and `indent` are
+    /// in the renderer's unit, `k` of them to a model unit.
+    pub fn layout_tab_stops(&self, file: FileTextFactor, k: f64, geometry: &ParaGeometry, indent: f64) -> Vec<TabStop> {
+        let interval = geometry.tab_interval(self.tab_interval_in(file) * k, indent) / k;
+        let mut stops = self.tab_stops_every(interval);
+        if stops.is_empty() {
+            // One stop: Pango repeats its distance from the line's start.
+            stops.push(TabStop { pos: interval, align: TabAlign::Left });
+        }
+        stops
+    }
+
+    /// `tab_stops_to_set`, its default stops `interval` apart.
+    fn tab_stops_every(&self, interval: f64) -> Vec<TabStop> {
         let marked = self.bullet != Bullet::None;
         if !self.draws_tab_stops() || (!marked && self.tab_stops.is_empty()) {
             return Vec::new();
         }
         // Where the text starts, measured as the stops are.
         let start = if marked { self.margin_left } else { 0.0 };
-        let interval = self.tab_interval_in(file);
         // Past any slide, two stops would land on one of the layout's
         // positions, leaving it no gap to repeat.
         let interval = interval.min(Self::MAX_TAB_POS);
@@ -728,6 +747,30 @@ impl ParaStyle {
     }
 }
 
+impl ParaGeometry {
+    /// The most default tab stops a line is let to cross. Pango finds a
+    /// tab's stop by counting stops from the layout's edge, and the indent
+    /// is part of that count (the first line's, or with a hanging indent
+    /// that of every line after it), so a line costs its reach (the indent
+    /// and the wrap width) over the interval. `ParaStyle::MIN_TAB` bounds
+    /// that for a line as wide as the slide, but the indent and the box
+    /// are the file's to state as well: an indent past what Pango holds,
+    /// with the interval at its floor, put four million stops in front of
+    /// the first tab of every paragraph, or of every line after a break.
+    pub const MAX_TAB_STOPS: f64 = 4096.0;
+
+    /// The interval to set default tab stops at for this geometry:
+    /// `interval`, or a longer one where a line indented `indent` (the
+    /// Pango indent, hanging when negative) would cross more than
+    /// `MAX_TAB_STOPS` of them. Both are in the geometry's own unit. No
+    /// slide-sized box with a stated interval comes near it: at `MIN_TAB`
+    /// it takes a line two slides long.
+    pub fn tab_interval(&self, interval: f64, indent: f64) -> f64 {
+        let reach = self.text_width.max(0.0) + indent.abs();
+        interval.max(reach / Self::MAX_TAB_STOPS)
+    }
+}
+
 impl Anchor {
     /// How far down the box the block of text starts, for content
     /// `content_h` tall in a box `inner_h` tall. Text that overflows a
@@ -934,6 +977,35 @@ mod tests {
         assert_eq!(tab(Some(10.0 / 9525.0)), ParaStyle::MIN_TAB);
         assert_eq!(tab(Some(0.0)), ParaStyle::DEFAULT_TAB);
         assert_eq!(tab(Some(f64::NAN)), ParaStyle::DEFAULT_TAB);
+    }
+
+    /// An indent or a box as long as a file may state does not put more
+    /// stops in a line than `MAX_TAB_STOPS`: the interval grows instead. A
+    /// paragraph of ordinary size keeps the interval it has.
+    #[test]
+    fn a_line_never_crosses_more_default_tab_stops_than_the_most_allowed() {
+        let stops = |g: ParaGeometry, indent: f64| (g.text_width + indent.abs()) / g.tab_interval(ParaStyle::MIN_TAB, indent);
+        // `indent="952500000000000"` on a ten-inch slide.
+        let far = ParaStyle { indent: 1.0e11, ..Default::default() }.geometry(600.0, 1.0, false);
+        assert_eq!(far.first_indent, 1.0e11);
+        assert!(stops(far, far.first_indent) <= ParaGeometry::MAX_TAB_STOPS);
+        // A marker with no room to hang in pushes the first line as far.
+        let hung = ParaStyle { indent: 1.0e11, ..Default::default() }.geometry(600.0, 1.0, true);
+        assert_eq!(hung.first_indent, 0.0);
+        assert!(stops(hung, hung.marker_x.unwrap_or(0.0)) <= ParaGeometry::MAX_TAB_STOPS);
+        // `marL` and a hanging `indent` as far: every line after the
+        // first is indented.
+        let hanging = ParaStyle { margin_left: 1.0e11, indent: -1.0e11, ..Default::default() }.geometry(600.0, 1.0, false);
+        assert_eq!(hanging.first_indent, -1.0e11);
+        assert!(stops(hanging, hanging.first_indent) <= ParaGeometry::MAX_TAB_STOPS);
+        let wide = ParaStyle::default().geometry(1.0e11, 1.0, false);
+        assert!(stops(wide, 0.0) <= ParaGeometry::MAX_TAB_STOPS);
+
+        let plain = ParaStyle { margin_left: 36.0, indent: 36.0, ..Default::default() }.geometry(600.0, 1.0, false);
+        assert_eq!(plain.tab_interval(ParaStyle::MIN_TAB, plain.first_indent), ParaStyle::MIN_TAB);
+        assert_eq!(plain.tab_interval(ParaStyle::DEFAULT_TAB, plain.first_indent), ParaStyle::DEFAULT_TAB);
+        assert_eq!(plain.tab_interval(ParaStyle::DEFAULT_TAB, -36.0), ParaStyle::DEFAULT_TAB);
+        assert_eq!(plain.tab_interval(ParaStyle::DEFAULT_TAB, f64::NAN), ParaStyle::DEFAULT_TAB);
     }
 
     #[test]

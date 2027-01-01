@@ -880,3 +880,56 @@ fn no_number_from_a_file_is_one_the_model_cannot_hold() {
     }
     assert!(kept.is_empty(), "{} numbers the model cannot hold:\n{}", kept.len(), kept.join("\n"));
 }
+
+/// #2999: the hostile-layout case. Reading a file is not laying it out:
+/// Pango places a tab by stepping from stop to stop from the layout's edge,
+/// through the indent, and past the last stop it repeats the last gap. Both
+/// numbers are the file's to state, so the case reads a file that states
+/// them badly, builds what the renderer asks Pango for, and counts the stops
+/// a line can cross. It times nothing.
+#[test]
+fn a_hostile_indent_and_tab_size_do_not_multiply_the_stops_a_line_crosses() {
+    // The renderer's Pango units: 1024 to a pixel, 2^31 of them.
+    let units = |px: f64| f64::from((px * 1024.0) as i32);
+    let file = Default::default();
+    // A plain first line, a hanging one, and a marker with no room to hang
+    // in, which pushes the first line on.
+    for properties in [
+        "indent=\"99999999999\" defTabSz=\"10\"><a:buNone/>",
+        "marL=\"99999999999\" indent=\"-99999999999\" defTabSz=\"10\"><a:buNone/>",
+        "indent=\"99999999999\" defTabSz=\"10\"><a:buChar char=\"-\"/>",
+    ] {
+        let slide = format!(
+            "<p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+             xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:cSld><p:spTree>\
+             <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"s\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/>\
+             <p:txBody><a:bodyPr/><a:p><a:pPr {properties}</a:pPr><a:r><a:t>\tx</a:t></a:r></a:p></p:txBody></p:sp>\
+             </p:spTree></p:cSld></p:sld>"
+        );
+        let deck = read_pptx_bytes(&pptx_with_slide(&slide));
+        let st = deck
+            .slides
+            .iter()
+            .flat_map(|s| &s.objects)
+            .find_map(|o| match o {
+                decks_core::SlideObject::TextBox { body, .. } => body.paras.first().cloned(),
+                _ => None,
+            })
+            .expect("a paragraph");
+        assert!(st.indent.abs() > 1.0e7, "the file states what the case is about: {}", st.indent);
+
+        let marked = properties.contains("buChar");
+        let g = st.geometry(600.0, 1.0, marked);
+        // The marker's own width is the font's; any width will do.
+        let indent = g.marker_x.map_or(g.first_indent, |x| g.first_indent + (x + 20.0 - g.text_x).max(0.0));
+        let stops = st.layout_tab_stops(file, 1.0, &g, indent);
+        let reach = (units(g.text_width) + units(indent).abs()).min(f64::from(i32::MAX));
+        let (last, gap) = match stops.as_slice() {
+            [] => panic!("no stops"),
+            [only] => (units(only.pos), units(only.pos)),
+            [.., a, b] => (units(b.pos), units(b.pos) - units(a.pos)),
+        };
+        let crossed = stops.len() as f64 + ((reach - last) / gap).max(0.0);
+        assert!(crossed <= 4100.0, "{properties}: a line can cross {crossed} stops");
+    }
+}

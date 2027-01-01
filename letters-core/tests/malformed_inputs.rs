@@ -720,3 +720,37 @@ fn run_deep_nesting_child(budget: std::time::Duration) {
         }
     }
 }
+
+/// #2999: the hostile-layout case. Reading a file is not laying it out:
+/// Pango places a tab by stepping from stop to stop from the layout's edge,
+/// through the indent, and past the last stop it repeats the last gap. Both
+/// numbers are the file's to state, so the case reads a file that states
+/// them badly, builds what the renderer asks Pango for, and counts the stops
+/// a line can cross. It times nothing.
+#[test]
+fn a_hostile_indent_and_tab_stops_do_not_multiply_the_stops_a_line_crosses() {
+    use letters_core::layout::{paragraph_request, LayoutOptions};
+    let content = "<office:document-content xmlns:office=\"o\" xmlns:text=\"t\" xmlns:style=\"s\" xmlns:fo=\"f\">\
+        <office:automatic-styles><style:style style:name=\"P1\" style:family=\"paragraph\">\
+        <style:paragraph-properties fo:text-indent=\"3000000pt\"><style:tab-stops>\
+        <style:tab-stop style:position=\"5000pt\"/><style:tab-stop style:position=\"5000.001pt\"/>\
+        </style:tab-stops></style:paragraph-properties></style:style></office:automatic-styles>\
+        <office:body><office:text><text:p text:style-name=\"P1\"><text:tab/>x</text:p></office:text></office:body>\
+        </office:document-content>";
+    let mut file = tempfile::Builder::new().suffix(".odt").tempfile().unwrap();
+    file.write_all(&package(content)).unwrap();
+    file.flush().unwrap();
+    let doc = letters_core::odt::read(file.path().to_str().unwrap()).expect("the file reads");
+    let p = doc.paragraphs.first().expect("a paragraph");
+    assert_eq!((p.style.first_line_indent_pt, p.style.tab_stops_pt.len()), (3_000_000.0, 2), "the file states what the case is about");
+
+    let opts = LayoutOptions::default();
+    let box_w = 468.0;
+    let req = paragraph_request(p, box_w, &opts);
+    // Pango's units: 1024 to a point, 2^31 of them.
+    let reach = (box_w + req.first_line_indent_pt.abs()).min(f64::from(i32::MAX) / 1024.0);
+    let [.., a, b] = req.tab_stops.as_slice() else { panic!("{:?}", req.tab_stops) };
+    let gap = ((b.pos_pt * 1024.0).round() - (a.pos_pt * 1024.0).round()) / 1024.0;
+    let crossed = req.tab_stops.len() as f64 + ((reach - b.pos_pt) / gap).max(0.0);
+    assert!(crossed <= 4096.0, "a line can cross {crossed} stops");
+}

@@ -873,6 +873,12 @@ pub const DEFAULT_TAB_PT: f64 = 36.0;
 /// still tabs on the same grid.
 const MAX_GRID_STOPS: u32 = 1024;
 
+/// The longest first-line indent (or hang) a shaping request carries: as
+/// far as the default grid runs. Pango counts a tab's stop from the
+/// layout's edge through the indent, so an indent is paid for in stops,
+/// and a file may state one of any length.
+const MAX_INDENT_PT: f64 = MAX_GRID_STOPS as f64 * DEFAULT_TAB_PT;
+
 /// A paragraph broken into lines, with the horizontal box it was shaped in.
 struct Shaped {
     lines: Vec<LineBox>,
@@ -1048,11 +1054,20 @@ pub fn paragraph_look(st: &crate::model::ParaStyle) -> Look {
 /// them. The grid runs from the column's (or cell's) left edge, not the
 /// indent: an item indented 0.25in tabs to 0.5in, as the Ofsted minutes'
 /// "2.1" items do. An explicit stop keeps its alignment and leader; a
-/// grid stop is plain left-aligned.
+/// grid stop is plain left-aligned. Only the first `MAX_GRID_STOPS` of the
+/// paragraph's own are kept.
+///
+/// Past the last stop Pango repeats the last gap (a lone stop's distance
+/// from the edge) one stop at a time, counting from the layout's edge
+/// through `indent_pt`, the request's first-line indent. So where that gap
+/// is shorter than a grid step and a line would cross more than
+/// `MAX_GRID_STOPS` of it, one more stop follows the last, a grid step
+/// away, and Pango repeats the grid instead.
 fn request_tabs(
     st: &crate::model::ParaStyle,
     box_x: f64,
     box_w: f64,
+    indent_pt: f64,
 ) -> Vec<crate::model::TabStop> {
     use crate::model::TabStop;
     let mut stops: Vec<TabStop> = st
@@ -1062,6 +1077,7 @@ fn request_tabs(
         .filter(|t| t.pos_pt > 0.0)
         .collect();
     stops.sort_by(|a, b| a.pos_pt.partial_cmp(&b.pos_pt).unwrap_or(std::cmp::Ordering::Equal));
+    stops.truncate(MAX_GRID_STOPS as usize);
     let last = stops.iter().map(|t| t.pos_pt).fold(0.0f64, f64::max);
     let first = ((last + box_x) / DEFAULT_TAB_PT).floor() * DEFAULT_TAB_PT + DEFAULT_TAB_PT;
     // Counted, not stepped until the box ends: the indent and the box's
@@ -1075,6 +1091,16 @@ fn request_tabs(
             .take_while(|pos| *pos < box_w)
             .map(TabStop::left),
     );
+    let floor = ((box_w.max(0.0) + indent_pt.abs()) / f64::from(MAX_GRID_STOPS)).min(DEFAULT_TAB_PT);
+    let gap = match stops.as_slice() {
+        // No stops: Pango's own default, eight spaces of the font.
+        [] => None,
+        [only] => Some((only.pos_pt, only.pos_pt)),
+        [.., a, b] => Some((b.pos_pt, b.pos_pt - a.pos_pt)),
+    };
+    if let Some((last, _)) = gap.filter(|(_, gap)| *gap < floor) {
+        stops.push(TabStop::left(last + DEFAULT_TAB_PT));
+    }
     stops
 }
 
@@ -1098,7 +1124,8 @@ fn paragraph_request_at<'a>(p: &'a Paragraph, box_w: f64, opts: &'a LayoutOption
     // A list item's first line starts at its text indent; the marker
     // hangs in front of it.
     let first_line_indent_pt = if st.list == ListKind::None { st.first_line_indent_pt } else { list_first_line_pt(p, box_x, opts, ordinal, label_width) };
-    let mut tab_stops = if st.toc.is_some() { Vec::new() } else { request_tabs(st, box_x, box_w) };
+    let first_line_indent_pt = first_line_indent_pt.clamp(-MAX_INDENT_PT, MAX_INDENT_PT);
+    let mut tab_stops = if st.toc.is_some() { Vec::new() } else { request_tabs(st, box_x, box_w, first_line_indent_pt) };
     // Pango measures a tab from its line's start. Where a list level's tab
     // starts the item's first line left of its box, the stops are as much
     // further along, so a tab in that line reaches the same place.
