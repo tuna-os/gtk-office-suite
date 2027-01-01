@@ -2413,7 +2413,6 @@ mod underline_tests {
             .collect();
         assert_eq!(underlined, [(0, 1), (2, 3), (3, 3 + many.len() as u32)]);
     }
-
 }
 
 #[cfg(test)]

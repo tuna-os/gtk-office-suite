@@ -533,7 +533,7 @@ fn later_slide_lines(
 /// Pango places a line by its logical extents, which an absolute line
 /// height grows or shrinks evenly above and below the font's; each
 /// line's height is solved so its baseline lands where Impress's would.
-/// Lines past `MAX_SPACED_LINES` are as tall as the last one within it.
+/// Lines past `MAX_SPACED_LINES` share one pitch.
 fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(usize, f64) -> f64) -> f64 {
     const BELOW: f64 = SINGLE_LINE - 1.0;
     let to_px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
@@ -556,22 +556,15 @@ fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(usize, f64
     // A copy: Pango keeps its lines when handed the list it already has.
     let attrs = layout.attributes().and_then(|a| a.copy()).unwrap_or_default();
     let spaced = lines.len().min(MAX_SPACED_LINES);
-    let end_of_text = lines[lines.len() - 1].1;
-    let seams = justified_seams(layout, &lines[..spaced]);
+    // The seams reach one line further, to where the shared height starts.
+    let seams = justified_seams(layout, &lines[..lines.len().min(spaced + 1)]);
     let mut more: Vec<pango::Attribute> = Vec::new();
-    let mut below = lines[0].3;
-    let mut total = 0.0;
-    for (n, &(start, end, ascent, descent)) in lines.iter().enumerate().take(spaced).skip(1) {
-        // The last one within the bound stands for all the lines after it.
-        let (end, standing_for) = if n + 1 == spaced { (end_of_text, lines.len() - n) } else { (end, 1) };
-        let own = height(n, sizes[n]);
-        total += own * standing_for as f64;
-        let gap = BELOW * sizes[n - 1] + own - BELOW * sizes[n];
-        let line_h = 2.0 * (gap - below) - ascent + descent;
-        below = (line_h - ascent + descent) / 2.0;
+    // A line-height attribute from line `n`'s start, or its seam, to `end`,
+    // and the strip over the seam before it.
+    let mut set = |n: usize, line_h: f64, end: u32| {
         let mut attr = pango::AttrInt::new_line_height_absolute((line_h * f64::from(pango::SCALE)).round() as i32);
-        attr.set_start_index(seams[n].map_or(start, |(_, after)| after));
-        attr.set_end_index(seams.get(n + 1).copied().flatten().map_or(end, |(before, _)| before));
+        attr.set_start_index(seams[n].map_or(lines[n].0, |(_, after)| after));
+        attr.set_end_index(end);
         more.push(attr.into());
         if let Some((before, after)) = seams[n] {
             // One unit tall: a thin strip at the middle of its font's box,
@@ -581,6 +574,25 @@ fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(usize, f64
             seam.set_end_index(after);
             more.push(seam.into());
         }
+    };
+    let mut below = lines[0].3;
+    let mut total = 0.0;
+    for (n, &(_, end, ascent, descent)) in lines.iter().enumerate().take(spaced).skip(1) {
+        let own = height(n, sizes[n]);
+        total += own;
+        let gap = BELOW * sizes[n - 1] + own - BELOW * sizes[n];
+        let line_h = 2.0 * (gap - below) - ascent + descent;
+        below = (line_h - ascent + descent) / 2.0;
+        set(n, line_h, seams.get(n + 1).copied().flatten().map_or(end, |(before, _)| before));
+    }
+    // The lines past the bound share one attribute, as tall as their pitch:
+    // a height solved against the line before is not that, and repeated it
+    // set them too close or too far apart. The largest of their types sizes
+    // it, so that none of them overlap.
+    if spaced < lines.len() {
+        let own = height(spaced, sizes[spaced..].iter().copied().fold(0.0, f64::max));
+        total += own * (lines.len() - spaced) as f64;
+        set(spaced, own, lines[lines.len() - 1].1);
     }
     layout.set_attributes(Some(&with_attributes(Some(attrs), more)));
     total
@@ -1438,6 +1450,79 @@ mod tests {
         let gaps: Vec<i32> = baselines.windows(2).map(|w| w[1] - w[0]).collect();
         let (low, high) = (*gaps.iter().min().unwrap(), *gaps.iter().max().unwrap());
         assert!(high - low <= pango::SCALE, "lines {low} to {high} units apart");
+    }
+
+    /// #2999: the lines past `MAX_SPACED_LINES` keep the pitch of those
+    /// before them, and the height measured is the height drawn: a box
+    /// anchored at its foot keeps its last line there.
+    #[test]
+    fn lines_past_the_spaced_lines_keep_the_pitch_and_the_foot() {
+        use decks_core::engine::text_body::{Anchor, MAX_SPACED_LINES};
+        use decks_core::engine::{ParaStyle, Spacing};
+        let br = decks_core::engine::LINE_BREAK;
+        let broken = |n: usize| vec![sized(&format!("x{br}").repeat(n - 1), 12), sized("x", 12)];
+        let wrapped = |n: usize| vec![sized(&"wwwwwwwwww ".repeat(n), 12)];
+        for spacing in [None, Some(0.9), Some(1.5)] {
+            let para = ParaStyle { line_spacing: spacing.map(Spacing::Lines), ..Default::default() };
+            let body = TextBody { anchor: Anchor::Bottom, paras: vec![para], ..Default::default() };
+            let baselines = |runs: &[Run], w: f64| {
+                let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+                let all = place(&ctx(), &text, runs, &body, (0.0, 0.0, w, 400.0), 1.0, &desc());
+                let mut iter = all[0].layout.iter();
+                let mut out = Vec::new();
+                loop {
+                    out.push(all[0].y + f64::from(iter.baseline()) / f64::from(pango::SCALE));
+                    if !iter.next_line() {
+                        return out;
+                    }
+                }
+            };
+            for (what, runs, short, w) in [
+                ("broken", broken(MAX_SPACED_LINES + 200), broken(10), 300.0),
+                ("wrapped", wrapped(MAX_SPACED_LINES + 200), wrapped(10), 90.0),
+            ] {
+                let long = baselines(&runs, w);
+                assert!(long.len() > MAX_SPACED_LINES + 100, "{what}: {} lines", long.len());
+                let pitch = long[1] - long[0];
+                // Under single spacing the lines before the bound already
+                // alternate between two pitches, so there only those after
+                // it are compared, and the foot is not.
+                let even = spacing != Some(0.9);
+                for (n, gap) in long.windows(2).map(|p| p[1] - p[0]).enumerate().skip(1) {
+                    if !even && n <= MAX_SPACED_LINES {
+                        continue;
+                    }
+                    // One line, where the shared height takes over, may be a
+                    // few pixels off.
+                    let slack = if n + 1 == MAX_SPACED_LINES { 5.0 } else { 0.5 };
+                    assert!((gap - pitch).abs() <= slack, "{what} {spacing:?} line {n}: {gap} for {pitch}");
+                }
+                if even {
+                    let (foot, short_foot) = (long[long.len() - 1], *baselines(&short, w).last().unwrap());
+                    assert!((foot - short_foot).abs() <= 5.0, "{what} {spacing:?}: last line at {foot}, not {short_foot}");
+                }
+            }
+        }
+    }
+
+    /// #2999: larger type past `MAX_SPACED_LINES` sizes the pitch the lines
+    /// there share, so that none of them overlap.
+    #[test]
+    fn larger_type_past_the_spaced_lines_does_not_overlap() {
+        let small = "wwwwwwwwww ".repeat(decks_core::engine::text_body::MAX_SPACED_LINES + 100);
+        let runs = [sized(&small, 12), sized(&"ww ".repeat(20), 36)];
+        let all = placed(&runs, 90.0);
+        let mut iter = all[0].layout.iter();
+        let mut baselines = Vec::new();
+        loop {
+            baselines.push(f64::from(iter.baseline()) / f64::from(pango::SCALE));
+            if !iter.next_line() {
+                break;
+            }
+        }
+        // A 36 pt line is 57.6 px tall.
+        let last = baselines[baselines.len() - 1] - baselines[baselines.len() - 2];
+        assert!(last >= 57.0, "{last}");
     }
 
     /// #2999: many runs on many lines add a bounded count of attributes to
