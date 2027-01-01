@@ -52,12 +52,13 @@ pub fn to_pdf_with_setup(
 }
 
 /// The cells a sheet prints, `(top, left, bottom, right)` inclusive: its
-/// print area, or else its used range, as Calc prints it. `None` for an
+/// print area, or else its used range and the empty cells painted past it,
+/// as Calc prints it. `None` for an
 /// empty sheet with no print area.
 pub fn printed_range(sheet: &SheetModel) -> Option<(usize, usize, usize, usize)> {
     sheet
         .print_area
-        .or_else(|| sheet.used_extent().map(|(r, c)| (0, 0, r, c)))
+        .or_else(|| sheet.painted_extent().map(|(r, c)| (0, 0, r, c)))
 }
 
 /// Pixels on the grid (1/96 in) to millimetres on paper.

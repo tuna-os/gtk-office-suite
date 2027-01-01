@@ -540,7 +540,8 @@
   },
   "tables/cell-indent": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/chart": {
     "A": "green",
@@ -579,7 +580,8 @@
   },
   "tables/column-strips": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/conditional": {
     "A": "green",
@@ -608,7 +610,7 @@
   "tables/fit-to-width": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/frozen": {
     "A": "green",
@@ -623,12 +625,12 @@
   "tables/hyperlink-overflow-unheaded": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/hyperlink-theme-colors": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/merged": {
     "A": "green",
@@ -637,7 +639,8 @@
   },
   "tables/narrow-text-columns": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/number-formats": {
     "A": "green",
@@ -651,42 +654,55 @@
   },
   "tables/paginated": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/paginated-columns": {
     "A": "green",
     "B": "green",
-    "C": "red"
+    "C": "green"
   },
   "tables/paginated-default-col-width": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/paginated-letter": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/paginated-manual-breaks": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/paginated-margins": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/paginated-ods-header-margin": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/paginated-ods-optimal-height": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/paginated-ods-optimal-height-long": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/paginated-sheets": {
+    "A": "green",
+    "B": "green",
+    "C": "green"
+  },
+  "tables/painted-empty-cells": {
     "A": "green",
     "B": "green"
   },
@@ -703,15 +719,17 @@
   "tables/print-scale": {
     "A": "green",
     "B": "green",
-    "C": "red"
+    "C": "green"
   },
   "tables/row-height-without-custom-height": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/row-pitch-optimal": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/tall-unheaded-postcodes": {
     "A": "green",
@@ -721,16 +739,17 @@
   "tables/tall-unprinted-sheet": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/unheaded-bordered-musts": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/unprinted-headings": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/values": {
     "A": "green",
@@ -745,12 +764,12 @@
   "tables/wide-column-no-headings": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/wide-column-right-align": {
     "A": "green",
     "B": "green",
-    "C": "red"
+    "C": "green"
   },
   "tables/wide-unheaded-complaint-log": {
     "A": "green",
@@ -760,12 +779,12 @@
   "tables/wide-unheaded-consumption-estimates": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/wide-unheaded-contact-list": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/wide-unheaded-deep-sea-stock": {
     "A": "green",
@@ -775,7 +794,7 @@
   "tables/wide-unheaded-transactions": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/worksheet-image": {
     "A": "green",
@@ -799,6 +818,7 @@
   },
   "tables/wrapped-row-without-custom-height": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   }
 }
