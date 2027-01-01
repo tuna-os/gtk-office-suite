@@ -51,7 +51,8 @@ below), single PDF page — not the current viewport.** The printed range is
 `grid_render::printed_extent`: the used range, widened to the empty columns
 that a cell's text overflows into, as Calc prints them (#1620). It is not
 widened for a sheet with a print area, and text in a frozen column widens it
-only to the edge of its pane. Rationale:
+only to the edge of its pane. Text of a cell scrolled off to the left widens
+it too, as far as it runs into the view. Rationale:
 
 - The existing `test-render-dump` action in `tables/src/window.rs`
   restores the saved view (`grid_render::restore_saved_view`), computes
