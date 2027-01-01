@@ -6,8 +6,11 @@
 # development profile) is not a dependency and keeps its own lockfile; without
 # the exclude, cargo refuses to build it inside this workspace. third_party/
 # holds patched releases, which are dependencies rather than members.
+# mandelbrot-core (core/) is what the Rune port shares (docs/RUNE_PORT.md), and
+# is built and tested here. The Rune app (rune/) is its own workspace.
 [workspace]
-exclude = ["hooks/checks", "third_party/aperture"]
+members = ["core"]
+exclude = ["hooks/checks", "rune", "third_party/aperture"]
 
 [package]
 name = "fractal"

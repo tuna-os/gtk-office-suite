@@ -253,6 +253,8 @@ spec:
                   cargo test --manifest-path mandelbrot/matrixrtc/Cargo.toml
                   cargo clippy --manifest-path mandelbrot/bridges/Cargo.toml --all-targets -- -D warnings
                   cargo test --manifest-path mandelbrot/bridges/Cargo.toml
+                  cargo clippy --manifest-path mandelbrot/Cargo.toml -p mandelbrot-core --all-targets -- -D warnings
+                  cargo test --manifest-path mandelbrot/Cargo.toml -p mandelbrot-core
                 }
                 checks() {
                   export RUSTUP_TOOLCHAIN="$CHECKS_TOOLCHAIN" RUST_BACKTRACE=1
