@@ -46,6 +46,14 @@ menu event-actions-menu {
       action: "event.unpin";
       hidden-when: "action-missing";
     }
+
+    item {
+      // Translators: In this string, 'Mark' is a verb, this is to mark this
+      // message and the ones after it as unread.
+      label: _("Mar_k Unread From Here");
+      action: "event.mark-unread-from-here";
+      hidden-when: "action-missing";
+    }
   }
 
   section {
