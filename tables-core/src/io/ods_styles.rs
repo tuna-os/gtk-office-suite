@@ -133,12 +133,18 @@ fn style_body<'a>(block: &'a str, close: &str) -> &'a str {
     }
 }
 
+/// A font family without the quotes LibreOffice puts round a name with a
+/// space in it: `&apos;Liberation Sans&apos;`, `&quot;Aptos Narrow&quot;`.
+fn unquote_family(family: &str) -> String {
+    family.replace("&apos;", "").replace("&quot;", "").replace(['\'', '"'], "")
+}
+
 /// The family a `style:text-properties` tag names: its `style:font-name`,
 /// resolved through `faces`, else its `fo:font-family`.
 fn font_family(text: &str, faces: &HashMap<String, String>) -> Option<String> {
     attr(text, "style:font-name")
         .map(|n| faces.get(n).cloned().unwrap_or_else(|| n.to_string()))
-        .or_else(|| attr(text, "fo:font-family").map(|f| f.replace("&apos;", "").replace('\'', "")))
+        .or_else(|| attr(text, "fo:font-family").map(unquote_family))
 }
 
 /// Font face name → family, from `office:font-face-decls`.
@@ -148,8 +154,7 @@ fn font_faces(xml: &str) -> HashMap<String, String> {
         .filter_map(|f| {
             let tag = format!(" {}", f.split('>').next()?);
             let name = attr(&tag, "style:name")?;
-            // Quoted when it has a space: svg:font-family="&apos;Liberation Sans&apos;".
-            let family = attr(&tag, "svg:font-family").unwrap_or(name).replace("&apos;", "").replace('\'', "");
+            let family = unquote_family(attr(&tag, "svg:font-family").unwrap_or(name));
             Some((name.to_string(), family.trim().to_string()))
         })
         .collect()
@@ -315,6 +320,15 @@ mod tests {
 
     /// Calc's own documents default to Liberation Sans 10, set on the
     /// Default cell style in styles.xml (trimmed from a Calc-saved file).
+    /// LibreOffice quotes a family with a space in it either way; the quotes
+    /// are not part of the name (hmt-annual-report's `&quot;Aptos Narrow&quot;`).
+    #[test]
+    fn a_family_is_unquoted_from_either_quote() {
+        for quoted in ["&quot;Aptos Narrow&quot;", "&apos;Aptos Narrow&apos;", "'Aptos Narrow'", "Aptos Narrow"] {
+            assert_eq!(unquote_family(quoted), "Aptos Narrow");
+        }
+    }
+
     #[test]
     fn the_document_default_font_comes_from_the_default_cell_style() {
         let styles = r#"<office:document-styles>
