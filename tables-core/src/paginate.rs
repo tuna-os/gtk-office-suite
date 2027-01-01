@@ -7,6 +7,7 @@
 
 use crate::export::{print_scale, printed_range};
 use crate::sheet::{SheetModel, ROW_HEADER_WIDTH};
+use std::collections::BTreeSet;
 
 /// Grid pixels (1/96 in) per millimetre.
 const PX_PER_MM: f64 = 96.0 / 25.4;
@@ -36,7 +37,7 @@ const FIT_SLACK: f64 = 1e-6;
 fn runs(
     first: usize,
     lens: &[f64],
-    breaks: &std::collections::BTreeSet<usize>,
+    breaks: &BTreeSet<usize>,
     limit: impl Fn(usize) -> f64,
 ) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
@@ -55,6 +56,28 @@ fn runs(
         out.push((start, first + lens.len() - 1));
     }
     out
+}
+
+/// The manual breaks that split a direction: none when the sheet is fitted
+/// to `fitted` pages that way (`0` means no limit), as Calc prints it.
+fn manual(breaks: &BTreeSet<usize>, fitted: Option<u32>) -> &BTreeSet<usize> {
+    static NONE: BTreeSet<usize> = BTreeSet::new();
+    if fitted.is_some_and(|pages| pages > 0) { &NONE } else { breaks }
+}
+
+/// The narrowest page, in grid pixels, that holds columns `widths` on at
+/// most `pages` pages, each column whole.
+pub(crate) fn narrowest_page(widths: &[f64], pages: u32) -> f64 {
+    let (mut low, mut high) = (0.0, widths.iter().sum::<f64>());
+    for _ in 0..64 {
+        let mid = (low + high) / 2.0;
+        if runs(0, widths, &BTreeSet::new(), |_| mid).len() > pages as usize {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    high
 }
 
 /// The pages `sheet` prints on: its printed range cut by the page's
@@ -95,9 +118,10 @@ pub fn pages(sheet: &SheetModel) -> Vec<PageTile> {
         .print_title_rows
         .map_or(0.0, |(t0, t1)| (t0..=t1).filter(|&r| !sheet.is_row_hidden(r)).map(|r| sheet.row_height(r)).sum());
     let row_limit = |start: usize| if title_rows(sheet, start).is_some() { area_h - titles_h } else { area_h };
+    let (wide, tall) = sheet.page_setup.fit_to_pages.unzip();
     let (row_runs, col_runs) = (
-        runs(top, &heights, &sheet.row_breaks, row_limit),
-        runs(left, &widths, &sheet.col_breaks, |_| area_w),
+        runs(top, &heights, manual(&sheet.row_breaks, tall), row_limit),
+        runs(left, &widths, manual(&sheet.col_breaks, wide), |_| area_w),
     );
     let mut out = Vec::with_capacity(row_runs.len() * col_runs.len());
     for &(col_start, col_end) in &col_runs {
@@ -117,7 +141,8 @@ pub(crate) fn column_runs(sheet: &SheetModel, left: usize, right: usize) -> Vec<
         .map(|c| if sheet.is_col_hidden(c) { 0.0 } else { sheet.col_width(c) })
         .collect();
     let area_w = if area_w > 0.0 { area_w } else { f64::INFINITY };
-    runs(left, &widths, &sheet.col_breaks, |_| area_w)
+    let wide = sheet.page_setup.fit_to_pages.map(|(wide, _)| wide);
+    runs(left, &widths, manual(&sheet.col_breaks, wide), |_| area_w)
 }
 
 /// The pages a workbook prints, in order: each visible sheet's [`pages`],
@@ -333,6 +358,53 @@ mod tests {
                 PageTile { row_start: 4, row_end: 9, col_start: 2, col_end: 3 },
             ]
         );
+    }
+
+    /// As Calc prints: a manual break does not split a direction the sheet
+    /// is fitted in, and still splits one it is not.
+    #[test]
+    fn a_fitted_direction_ignores_its_manual_breaks() {
+        let tiles = |fit| {
+            let mut s = sheet(10, 4, PageSetup { fit_to_pages: Some(fit), ..PageSetup::default() });
+            s.row_breaks.insert(4);
+            s.col_breaks.insert(2);
+            let p = pages(&s);
+            let cols = p.iter().filter(|t| t.row_start == 0).count();
+            (p.len() / cols, cols, column_runs(&s, 0, 3).len())
+        };
+        // (pages down, pages across, the export's column runs)
+        assert_eq!(tiles((1, 1)), (1, 1, 1));
+        assert_eq!(tiles((1, 0)), (2, 1, 1));
+        assert_eq!(tiles((0, 1)), (1, 2, 2));
+        assert_eq!(tiles((2, 0)), (2, 1, 1));
+        assert_eq!(tiles((0, 0)), (2, 2, 2));
+    }
+
+    /// The fitted scale fills the page exactly, and rounding can leave the
+    /// room a hair narrower than the columns, which must not split them.
+    #[test]
+    fn columns_fitted_to_one_page_wide_never_spill_by_rounding() {
+        // Past 500 px a column the 10% minimum scale stops the fit.
+        for width in 60..500 {
+            // 0.75 in side margins, openpyxl's default.
+            let setup = PageSetup { margin_left_mm: 19.05, margin_right_mm: 19.05, fit_to_pages: Some((1, 0)), ..PageSetup::default() };
+            let mut s = sheet(1, 12, setup);
+            for (c, w) in s.col_widths[..12].iter_mut().enumerate() {
+                *w = f64::from(width) + c as f64 / 7.0;
+            }
+            assert_eq!(column_runs(&s, 0, 11), [(0, 11)], "width {width}");
+        }
+    }
+
+    /// Whole columns go on a page, so fitting to N pages wide can need a
+    /// smaller scale than the total width alone does. Calc 26.2 prints
+    /// these five on two pages.
+    #[test]
+    fn fit_to_two_pages_wide_keeps_to_two() {
+        let mut s = sheet(5, 5, PageSetup { fit_to_pages: Some((2, 0)), ..PageSetup::default() });
+        s.col_widths[..5].fill(355.0);
+        assert_eq!(column_runs(&s, 0, 4), [(0, 2), (3, 4)]);
+        assert_eq!(pages(&s).len(), 2);
     }
 
     #[test]

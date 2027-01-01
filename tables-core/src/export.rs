@@ -92,7 +92,20 @@ pub fn print_scale(sheet: &SheetModel) -> f64 {
 /// [`print_scale`] for a `range` other than the sheet's printed one.
 pub fn print_scale_of(sheet: &SheetModel, range: (usize, usize, usize, usize)) -> f64 {
     let (w, h) = printed_size_mm(sheet, range);
-    sheet.page_setup.print_scale_for(w, h)
+    let scale = sheet.page_setup.print_scale_for(w, h);
+    // Whole columns go on a page (#2839), so fitting to several pages wide
+    // can need them smaller than their total width alone does.
+    let Some((wide @ 2.., _)) = sheet.page_setup.fit_to_pages else {
+        return scale;
+    };
+    let widths: Vec<f64> = printed_rows_cols(sheet, range).1.iter().map(|&c| sheet.col_width(c)).collect();
+    let page = crate::paginate::narrowest_page(&widths, wide) * MM_PER_PX;
+    let (area_w, _) = sheet.page_setup.content_area_mm();
+    if page > 0.0 && area_w > 0.0 {
+        scale.min(area_w / page).max(suite_common_core::print::MIN_PRINT_SCALE)
+    } else {
+        scale
+    }
 }
 
 /// Typst source for printing `sheet`, the engine's active sheet: the
