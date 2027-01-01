@@ -372,6 +372,11 @@ Folder…** makes one; so do **New Smart Folder…** in the row's right-click
 menu and in the command palette. Right-clicking a smart folder edits or
 deletes it. Deleting one takes only the search away, never the mail.
 
+- **Icon:** an emoji (**Emoji…**) or a symbol (**Symbol…**) shown in place
+  of the folder icon, in the sidebar and in Settings, so smart folders can
+  be told apart when the sidebar is collapsed to icons. The emoji chooser's
+  **Color / One Color** switch decides the emoji's look: in one color it
+  takes the color of the text around it, like the icons.
 - **Account:** one account, or all accounts, meaning those in the unified
   section.
 - **Folders:** one kind of folder (Inbox, Sent, Drafts, Archive, Junk or
@@ -1250,7 +1255,8 @@ it. **Create Event…** in a message's menu writes to the same calendars.
 **Settings → Calendars** sets the first day of the week, whether Week shows
 seven days or five, week numbers, whether events that have ended are drawn
 faded, the working hours (shaded outside them), a new event's length, alert
-and calendar, and whether declined meetings show. **Show reminders** decides who shows an event's alerts: **Automatic**
+and calendar, and whether declined meetings show. A declined meeting is drawn
+faded and struck through. **Show reminders** decides who shows an event's alerts: **Automatic**
 leaves them to Evolution Data Server's alarm service where it runs, as it
 does on GNOME, and shows them here otherwise; **Always** and **Never** do
 what they say.
@@ -1950,6 +1956,11 @@ rest of what a mail can carry:
   under the one above it.
 - **Insert emoji** (also <kbd>Ctrl+.</kbd>) and **Insert picture**, which puts
   pictures in the message at the cursor, as dropping or pasting them does.
+  Every emoji chooser in Hylki, here and in any text field, has **Color /
+  One Color** beside its search field: One Color puts the emoji in as an
+  outline (followed by U+FE0E, the request for text presentation, which
+  the recipient's mail program honours if it has a one-color emoji font).
+  The last choice is remembered.
 
 Colors, fonts and sizes go out as inline styles, which every mail client keeps.
 Markdown has no words for them, so switching such a message to Markdown or
@@ -2236,8 +2247,9 @@ here needs a terminal.
   `systemctl --user enable --now gpg-agent.socket` once so the computer's
   agent is always there.
 - A Flatpak that mounts `~/.gnupg` read-only, such as FlatPark's repackage
-  of Hylki, cannot start that agent. Settings → Encryption and the message's
-  OpenPGP details then give the command that allows it,
+  of Hylki, cannot start that agent or import a key. Settings → Encryption,
+  the message's OpenPGP details and a failed import then give the command
+  that allows it,
   `flatpak override --user --filesystem=~/.gnupg co.hyprlab.Hylki`; restart
   Hylki after running it.
 - Hylki never stores a decrypted message on disk: an encrypted message is
@@ -2505,6 +2517,9 @@ signature** or **Signed, unknown key**.
 - *No passphrase prompt appears when you expect one*: gpg-agent remembers a
   passphrase for a while after you type it. `gpg-connect-agent reloadagent /bye`
   clears it, or shorten `default-cache-ttl` in `~/.gnupg/gpg-agent.conf`.
+- *The passphrase prompt was cancelled*: cancelling the prompt answers for
+  the whole conversation, so the other messages in it are not asked for
+  again. Open the conversation again to be asked once more.
 - *Could not be decrypted*: the message was encrypted to a key you do not
   have. Ask the sender to use the public key you exported in step 2.
 - *Nothing to encrypt with for an address*: that person's key is missing;
@@ -3030,6 +3045,15 @@ ellipsis, as in "Ann … Carol, me", keeping as many of the latest as fit.
 The name's tooltip lists everyone in full and who started the
 conversation. The names of those with unread mail in the folder are bold. **Settings → Conversations → Show all senders**, on
 by default, switched off, shows only who wrote last.
+
+A conversation sits in the list by the newest message the folder holds.
+With **Settings → Conversations → Show your own replies in the message
+list** on, its row describes the newest message anywhere in the account,
+usually your reply in Sent. **Move conversations up when you reply**, below
+it and off by default, places the conversation by that reply too, so one you
+answered today sits with today's mail. It applies when the list is sorted by
+date, newest first, and reads the newest 5,000 messages of each account's
+Sent folder.
 
 **Settings → Message List → Columns** chooses what a single line shows and
 in what order: drag a column between **Shown** and **Not shown**, or along

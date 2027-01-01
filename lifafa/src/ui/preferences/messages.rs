@@ -70,6 +70,8 @@ pub(crate) struct PrefInit {
     /// A conversation's row speaks for the newest message anywhere in the
     /// account, the replies you sent included (#236).
     pub(crate) thread_row_newest: bool,
+    /// A reply you sent moves its conversation up the list (#809).
+    pub(crate) thread_sort_replies: bool,
     /// A conversation's row names everyone who wrote in it (#752).
     pub(crate) thread_senders: bool,
     /// Deleting a whole selected conversation asks for confirmation.
@@ -465,6 +467,8 @@ pub(crate) enum PrefInput {
     EditAccountEncryption(String),
     /// Message List, scrolled to its Columns group (#443).
     RevealColumns,
+    /// System, with Customize Shortcuts open over it (#803).
+    OpenKeysEditor,
     /// An accounts-panel editor subpage (account, filter or tag) opened on
     /// the named settings page, or closed — hide/show the shared header so
     /// the editor's own header takes over the window.
@@ -541,6 +545,7 @@ pub(crate) enum PrefOutput {
     SetPreviewerPictures(bool),
     SetThreadExpansion(bool),
     SetThreadRowNewest(bool),
+    SetThreadSortReplies(bool),
     SetThreadSenders(bool),
     SetConfirmThreadDelete(bool),
     SetSwipeEnabled(bool),
@@ -671,6 +676,9 @@ pub(crate) enum PrefOutput {
     SetSingleKey(bool),
     SetStartFullscreen(bool),
     SetGmailKeys(bool),
+    /// A single key changed in Settings → System → Customize Shortcuts
+    /// (#803); the keymap holds it, and the app saves it.
+    KeysChanged,
     /// How many days downloaded mail is kept; 0 keeps it (#394).
     SetKeepDownloads(u32),
     SetRunInBackground(bool),

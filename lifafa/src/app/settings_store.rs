@@ -35,6 +35,7 @@ impl AppModel {
             threads_expanded: self.threads_expanded,
             thread_expansion: self.thread_expansion,
             thread_row_newest: self.thread_row_newest,
+            thread_sort_replies: self.thread_sort_replies,
             thread_senders: self.thread_senders,
             thread_newest_first: self.thread_newest_first,
             fold_messages: self.fold_messages,
@@ -136,6 +137,7 @@ impl AppModel {
             list_column_widths: config::list_column_widths_to(&self.list_column_widths),
             single_key_shortcuts: self.single_key.get(),
             gmail_keys: self.gmail_keys.get(),
+            key_changes: crate::ui::keymap::key_changes(),
             keep_downloads_days: self.keep_downloads_days,
             run_in_background: self.run_in_background.get(),
             autostart: self.autostart,
@@ -256,6 +258,8 @@ impl AppModel {
             .emit(MessageListInput::SetThreadExpansion(self.thread_expansion));
         self.message_list
             .emit(MessageListInput::SetThreadRowNewest(self.thread_row_newest));
+        self.message_list
+            .emit(MessageListInput::SetThreadSortReplies(self.thread_sort_replies));
         self.message_list
             .emit(MessageListInput::SetThreadSenders(self.thread_senders));
         self.message_list
