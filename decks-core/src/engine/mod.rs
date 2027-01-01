@@ -42,7 +42,7 @@ mod text_xml;
 mod timing;
 mod write;
 
-pub use model::{BackgroundPicture, Crop, Deck, FillRect, MasterSlide, SkippedSlide, Slide, SlideObject, Transition, LINE_BREAK, MODEL_UNITS_PER_INCH, shown_slides, slide_page_size_pt};
+pub use model::{BackgroundPaint, BackgroundPicture, Crop, Deck, FillRect, MasterSlide, PictureTile, SkippedSlide, Slide, SlideObject, Transition, LINE_BREAK, MODEL_UNITS_PER_INCH, shown_slides, slide_page_size_pt};
 pub use text_body::{fit_like_impress, shrink_font_to_fit, Anchor, Autofit, Bullet, Columns, Insets, MarkerSize, MarkerStyle, ParaAlign, ParaGeometry, ParaStyle, Spacing, TabAlign, TabStop, TextBody};
 // `SlideObject::TextBox` carries `Vec<Run>`, so `Run`/`RunStyle` are already
 // part of this crate's public surface; re-exported so a consumer can name

@@ -23,7 +23,7 @@ fn slide(title: &str, objects: Vec<SlideObject>) -> Slide {
     Slide { hidden: false, fields: Default::default(),
         title: title.to_string(),
         background: "#ffffff".into(),
-        background_picture: None,
+        background_picture: None, background_gradient: None,
         objects,
         notes: String::new(),
         master_id: None,

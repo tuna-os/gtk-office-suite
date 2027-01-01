@@ -128,7 +128,7 @@ fn opaque_dependency_survives_unrelated_edit() {
         decks_core::engine::Slide { hidden: false, fields: Default::default(),
             title: "added".into(),
             background: "#ffffff".into(),
-            background_picture: None,
+            background_picture: None, background_gradient: None,
             objects: vec![],
             notes: String::new(),
             master_id: None,

@@ -1,0 +1,1 @@
+- Letters: pages no longer turn blank when you scroll while the keyboard is somewhere else, such as in the Find bar.

@@ -52,7 +52,7 @@ Ten crates, and the `collab/` workspace beside them. Line counts are indicative 
 
 | Crate | GTK? | Published | Holds |
 |---|---|---|---|
-| `suite-common-core` | no | yes | Undo, number formats, styles, property pool, search, print, units, atomic saves, autosave, ZIP bounds, interop reports, shared document primitives (ADR 0012) |
+| `suite-common-core` | no | yes | Undo, number formats, styles, property pool, search, print, units, atomic saves, autosave, the record of open documents (`session.rs`), ZIP bounds, interop reports, shared document primitives (ADR 0012) |
 | `suite-common` | yes | no | Command palette, shortcuts dialog, file dialogs, toasts, GTK test helpers |
 | `suite-export` | no | yes | PDF export |
 | `suite-collab` | no | no | The shell-to-sidecar protocol of collaboration (`Command`, `Event`, a JSON-lines codec, `SessionClient`, and `DocSession`, one shared document's GTK-free session state machine); `serde` and `serde_json` only. The sidecar that speaks to Matrix and Durable Streams is `collab/collabd`, a separate cargo workspace (RFC-0005 option B), so the apps' lockfile and default build are unchanged |

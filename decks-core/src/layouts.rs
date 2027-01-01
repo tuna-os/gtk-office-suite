@@ -266,6 +266,7 @@ pub fn effective_master(master: &MasterSlide, layout_id: Option<u64>) -> MasterS
     let mut m = master.clone();
     if let Some(bg) = &l.background {
         m.background = bg.clone();
+        m.background_paint = Default::default();
     }
     if !l.show_master_shapes {
         m.shapes.clear();
@@ -287,6 +288,17 @@ pub const FALLBACK_BACKGROUND: &str = "#ffffff";
 /// An explicit white slide on a coloured master stays white.
 pub fn resolve_background<'a>(slide_bg: &'a str, layout_bg: Option<&'a str>, master_bg: &'a str) -> &'a str {
     crate::engine::resolver::stated_background(slide_bg, layout_bg, master_bg).unwrap_or(FALLBACK_BACKGROUND)
+}
+
+/// What a slide's background is drawn with over its colour: its own, or,
+/// when it states no background at all, that of `master` (its
+/// [`effective_master`]).
+pub fn background_paint<'a>(slide: &'a Slide, master: Option<&'a MasterSlide>) -> (Option<&'a crate::engine::shape::LinearGradient>, Option<&'a crate::engine::BackgroundPicture>) {
+    if slide.background.is_empty() && slide.background_picture.is_none() && slide.background_gradient.is_none() {
+        let paint = master.map(|m| &m.background_paint);
+        return (paint.and_then(|p| p.gradient.as_ref()), paint.and_then(|p| p.picture.as_ref()));
+    }
+    (slide.background_gradient.as_ref(), slide.background_picture.as_ref())
 }
 
 /// The placeholder a slide object fills, if any.
@@ -411,7 +423,7 @@ mod tests {
         Slide { hidden: false, fields: Default::default(),
             title: "s".into(),
             background: "#ffffff".into(),
-            background_picture: None,
+            background_picture: None, background_gradient: None,
             objects,
             notes: String::new(),
             master_id: Some(7),
@@ -461,7 +473,7 @@ mod tests {
             default_font: "Sans".into(),
             shapes: vec![SlideObject::Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0, rotation: 0.0 }],
             theme_id: None,
-            color_map: Default::default(),
+            color_map: Default::default(), background_paint: Default::default(),
             layouts: standard(),
         };
         let mut masters = vec![m];
@@ -488,7 +500,7 @@ mod tests {
             default_font: "Sans".into(),
             shapes: vec![SlideObject::Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0, rotation: 0.0 }],
             theme_id: None,
-            color_map: Default::default(),
+            color_map: Default::default(), background_paint: Default::default(),
             layouts: standard(),
         };
         let mut masters = vec![m];

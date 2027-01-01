@@ -58,7 +58,7 @@ fn slide(title: &str, xs: &[f64]) -> Slide {
     Slide { hidden: false, fields: Default::default(),
         title: title.into(),
         background: "#ffffff".into(),
-        background_picture: None,
+        background_picture: None, background_gradient: None,
         objects: xs.iter().map(|x| rect(*x)).collect(),
         notes: String::new(),
         master_id: None,

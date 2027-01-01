@@ -13,6 +13,7 @@ use crate::doc_tab::{
 };
 
 mod import_article;
+mod restoring;
 mod saving;
 use saving::{close_all_dirty_pages, do_save, SaveOutcome};
 
@@ -836,6 +837,16 @@ impl LettersWindow {
             });
         }
 
+        {
+            let (tv, notices) = (tab_view.clone(), autosave_notices.clone());
+            let documents = tab_view.clone();
+            suite_common::open_documents::track(
+                &suite_win.window,
+                move || autosave_all_tabs(&tv, &notices),
+                move || restoring::open_documents(&documents),
+            );
+        }
+
         LettersWindow { window: suite_win.window, tab_view, stack, word_count_label, style_label, settings }
     }
 
@@ -889,13 +900,14 @@ impl LettersWindow {
     /// have several dirty tabs open at once, and a crash with N of them
     /// dirty leaves N orphans; recovering only the first would silently
     /// drop the rest. Call once, right after construction, before any
-    /// explicit CLI-open. Returns the number of tabs recovered.
-    pub fn recover_from_snapshot(&self) -> usize {
+    /// explicit CLI-open. Returns each recovered tab with the id of the
+    /// document it was.
+    pub fn recover_from_snapshot(&self) -> Vec<(String, adw::TabPage)> {
         let state_dir = autosave_state_dir();
         let orphan_ids = suite_common::autosave::find_orphaned_snapshots(&state_dir);
-        let mut recovered = 0;
+        let mut recovered = Vec::new();
         for orphan_id in orphan_ids {
-            let orphan = suite_common::autosave::AutosaveSlot::new(state_dir.clone(), orphan_id);
+            let orphan = suite_common::autosave::AutosaveSlot::new(state_dir.clone(), orphan_id.clone());
             let Some((bytes, meta)) = orphan.read() else { continue };
             let Ok(doc) = serde_json::from_slice::<letters_core::model::Document>(&bytes) else { continue };
 
@@ -948,9 +960,9 @@ impl LettersWindow {
             if protected {
                 orphan.clear_or_report();
             }
-            recovered += 1;
+            recovered.push((orphan_id, page));
         }
-        if recovered > 0 {
+        if !recovered.is_empty() {
             self.window.set_title(Some("Letters — Recovered documents"));
         }
         recovered

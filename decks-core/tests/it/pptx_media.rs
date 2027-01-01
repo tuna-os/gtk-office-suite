@@ -74,7 +74,7 @@ fn a_picture_used_on_many_slides_is_stored_once() {
     let mut deck = Deck::new();
     let mut slide = deck.slides[0].clone();
     slide.objects = vec![image(&logo), image(&logo)];
-    slide.background_picture = Some(BackgroundPicture { path: logo.clone(), fill: Default::default() });
+    slide.background_picture = Some(BackgroundPicture { path: logo.clone(), fill: Default::default(), tile: None, alpha: None });
     deck.slides = vec![slide.clone(), slide.clone(), slide];
     deck.slides[2].objects.push(image(other.to_str().unwrap()));
     deck.masters[0].shapes.push(image(&logo));

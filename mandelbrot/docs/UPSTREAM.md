@@ -54,7 +54,8 @@ Mandelbrot links the suite's shared `suite-common` crate (`../suite-common`)
 for a few pieces only, chosen for what users see against what they cost a
 sync (#2848). Each is a deliberate edit to a file upstream also changes; when
 a sync conflicts in one, keep the suite's call and take upstream's change
-around it. The suite's first-run welcome and toasts are not adopted yet.
+around it. The suite's first-run welcome and toasts are not used (see the decision
+below the table).
 
 | Touchpoint | Files | What it does |
 | --- | --- | --- |
@@ -74,6 +75,22 @@ around it. The suite's first-run welcome and toasts are not adopted yet.
 | Link previews | `src/session/url_previews.rs`, `src/session_view/room_history/message_row/bridge_extras.rs`, `src/session_view/room_history/message_row/url_preview_tests.rs`, `src/session/room/mod.rs` (`is_unencrypted`), `src/session/session_settings.rs` and `src/account_settings/safety_page/` (`url_previews_enabled`) | Previews made by the homeserver, only in rooms known not to be encrypted (#3267). See `docs/PRIVACY.md`. |
 | Spell checking | `src/utils/spell.rs` and `message_toolbar/spell_underline.rs` (ours), `message_toolbar/mod.rs` and `mod.blp`, `data/org.tunaos.mandelbrot.gschema.xml.in` (`spell-checking-enabled`, `spell-checking-language`), both Flatpak manifests (`hunspell-en-us`, `hunspell-en-gb`) | `suite_common_core::language::Checker` over zspell (#3268): misspelled words in the composer are underlined, with suggestions in the context menu and a choice of language; mentions, links and code are not checked. |
 | Build | `Cargo.toml`, `Cargo.lock`, `deny.toml`, `org.tunaos.mandelbrot.json`, `build-aux/org.tunaos.mandelbrot.Devel.json`, `hooks/checks/src/main.rs` | The path dependencies; the Flatpak builds the whole repository from `subdir: mandelbrot` so `../suite-common` and `../suite-common-core` exist; `cargo fmt` checks only Mandelbrot's own packages. |
+
+### Not adopted: the suite welcome and toasts (#3576)
+
+* **First-run welcome** (`suite_common::welcome::install`): not adopted. The sync cost is
+  small (one call in `src/application.rs` and a row above), but Fractal's login greeter
+  already welcomes a new person ("Welcome to Mandelbrot"), and the suite's dialog would open
+  over it with a second welcome about other apps and mail accounts, neither of which is needed
+  to sign in. In the Flatpak it also cannot do its job well: the sandbox does not list the
+  host's desktop files, so installed suite apps can be named as missing; online accounts
+  cannot be read; and `welcome-shown` is private to each app, so it is not shown once for the
+  whole suite.
+* **Toasts** (`suite_common::toast_manager`): not adopted. Fractal's `toast!`
+  (`src/utils/toast.rs`) already does more: it finds the dialog or window to show on, and
+  puts named values and user or room pills into translated text. The suite's helpers take
+  plain text only. Moving its few hundred calls, in dozens of files upstream also changes,
+  would make syncs conflict for a change in little more than how long a toast stays.
 
 ## Synchronization Process
 
