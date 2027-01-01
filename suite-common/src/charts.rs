@@ -90,6 +90,9 @@ pub struct Options<'a> {
     /// A column chart's series stacked in each category, one on another,
     /// instead of side by side.
     pub stacked: bool,
+    /// Stacked to a whole: each category's values drawn as their shares of
+    /// it, on an axis from 0 to 100%.
+    pub percent_stacked: bool,
     /// Each column's value written on it: in the middle of a stacked
     /// segment, over a clustered column.
     pub labels: bool,
@@ -522,6 +525,28 @@ fn draw_legend(cr: &Context, x: f64, mid: f64, entries: &[(&str, (f64, f64, f64)
     }
 }
 
+/// A bar chart's value axis: to the tallest category's sum of positives
+/// when stacked, to 100% by tenths when stacked to a whole, else to the
+/// largest value.
+fn bar_axis(categories: &[String], series: &[Series], opts: &Options) -> ValueAxis {
+    if opts.stacked && opts.percent_stacked {
+        return ValueAxis { top: 1.0, step: 0.1 };
+    }
+    ValueAxis::new(if opts.stacked { (0..categories.len()).map(|i| positive_sum(series, i)).fold(0.0, f64::max) } else { max_of(series) })
+}
+
+/// A category's positive values added up.
+fn positive_sum(series: &[Series], i: usize) -> f64 {
+    series.iter().filter_map(|s| s.at(i)).filter(|v| *v > 0.0).sum()
+}
+
+/// What one unit of a category's value is on the axis: its share of the
+/// category's whole when stacked to a whole, else itself.
+fn whole_share(series: &[Series], opts: &Options, i: usize) -> f64 {
+    let whole = positive_sum(series, i);
+    if opts.stacked && opts.percent_stacked && whole > 0.0 { 1.0 / whole } else { 1.0 }
+}
+
 /// A value axis from 0: where its ticks are and how they're labelled.
 struct ValueAxis {
     top: f64,
@@ -640,15 +665,8 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
     if opts.horizontal {
         return draw_horizontal_bars(cr, categories, series, w, h, opts);
     }
-    // Stacked, the axis reaches the tallest category's sum of positives.
-    let max = if opts.stacked {
-        (0..categories.len())
-            .map(|i| series.iter().filter_map(|s| s.at(i)).filter(|v| *v > 0.0).sum::<f64>())
-            .fold(0.0, f64::max)
-    } else {
-        max_of(series)
-    };
-    let axis = ValueAxis::new(max);
+    let axis = bar_axis(categories, series, opts);
+    let share = |i: usize| whole_share(series, opts, i);
     let legend = if opts.no_legend { Vec::new() } else { legend_in(series, opts) };
     let legend_w = legend.iter().map(|(n, _)| text_w(cr, n) + 30.0).fold(0.0, f64::max);
     let axis_w = if opts.hide_value_axis { 0.0 } else { axis.widest(cr) + 4.0 };
@@ -680,7 +698,7 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
             let Some(val) = s.at(i) else { continue };
             let (x, from, to) = if opts.stacked {
                 let from = base;
-                base += val.max(0.0);
+                base += val.max(0.0) * share(i);
                 (start, from, base)
             } else {
                 (start + k as f64 * bar_w, 0.0, val)
@@ -740,14 +758,8 @@ fn wrap_to(cr: &Context, text: &str, max_w: f64) -> Vec<String> {
 /// gridlines, and each bar's label just past its end. The first category is
 /// at the bottom, as Excel draws it, unless the chart is reversed.
 fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: f64, opts: &Options) {
-    let max = if opts.stacked {
-        (0..categories.len())
-            .map(|i| series.iter().filter_map(|s| s.at(i)).filter(|v| *v > 0.0).sum::<f64>())
-            .fold(0.0, f64::max)
-    } else {
-        max_of(series)
-    };
-    let axis = ValueAxis::new(max);
+    let axis = bar_axis(categories, series, opts);
+    let share = |i: usize| whole_share(series, opts, i);
     let legend = if opts.no_legend { Vec::new() } else { legend_in(series, opts) };
     let legend_w = legend.iter().map(|(n, _)| text_w(cr, n) + 30.0).fold(0.0, f64::max);
     // Category labels wrap at spaces to fit 45% of the width, as Calc and
@@ -797,7 +809,7 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
             let Some(val) = s.at(i) else { continue };
             let (y, from, to) = if opts.stacked {
                 let from = base;
-                base += val.max(0.0);
+                base += val.max(0.0) * share(i);
                 (start, from, base)
             } else {
                 (start + k as f64 * bar_h, 0.0, val)
@@ -1189,6 +1201,27 @@ mod tests {
         assert_eq!(point_label(0, 1, 150439.0, &opts), "150439");
         assert_eq!(point_label(1, 0, 3.0, &opts), "3");
         assert_eq!(point_label(0, 0, 0.5, &Options { percent: true, ..Options::default() }), "50%");
+    }
+
+    /// A chart stacked to a whole fills its axis to 100% in every category,
+    /// whatever its values add up to: the infographic deck's 41/24/22/12%
+    /// (99%) reaches the end, and so would an exact 100%, which a plain
+    /// stacked axis takes to 120%.
+    #[test]
+    fn a_percent_stacked_bar_fills_its_axis() {
+        let cats: Vec<String> = vec!["a".into(), "b".into()];
+        let (x, y) = ([0.41, 0.5], [0.58, 0.5]);
+        let series = [Series { name: None, values: &x }, Series { name: None, values: &y }];
+        let opts = Options { stacked: true, percent_stacked: true, ..Options::default() };
+        let axis = bar_axis(&cats, &series, &opts);
+        assert_eq!((axis.top, axis.step), (1.0, 0.1));
+        for i in 0..2 {
+            let filled = positive_sum(&series, i) * whole_share(&series, &opts, i);
+            assert!((filled - 1.0).abs() < 1e-12, "category {i} fills {filled}");
+        }
+        let plain = Options { stacked: true, ..Options::default() };
+        assert_eq!(bar_axis(&cats, &series, &plain).top, 1.2, "plain stacked keeps its headroom");
+        assert_eq!(whole_share(&series, &plain, 0), 1.0);
     }
 
     #[test]

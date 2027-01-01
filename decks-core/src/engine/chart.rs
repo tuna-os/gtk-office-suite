@@ -36,6 +36,11 @@ pub struct ChartData {
     /// side (`c:grouping val="stacked"`, `chart:stacked`).
     #[serde(default)]
     pub stacked: bool,
+    /// Stacked to a whole in each category (`c:grouping
+    /// val="percentStacked"`): each bar is its category's shares of 100%,
+    /// on an axis from 0 to 100%.
+    #[serde(default)]
+    pub percent_stacked: bool,
     /// Each value written on its bar or point (`c:dLbls/c:showVal`,
     /// `chart:data-label-number="value"`).
     #[serde(default)]
@@ -167,6 +172,7 @@ impl ChartData {
             points,
             more: Vec::new(),
             stacked: false,
+            percent_stacked: false,
             labels: false,
             hide_value_axis: false,
             hole: 0,
@@ -930,6 +936,7 @@ pub fn parse_chart_space(xml: &str) -> Option<ChartData> {
     let transparent = root.child("spPr").or_else(|| root.find("chartSpace").and_then(|c| c.child("spPr"))).is_some_and(|sp| sp.child("noFill").is_some());
     let grouping = group.child("grouping").and_then(|g| g.attr("val")).unwrap_or("");
     let stacked = kind == ChartKind::Bar && matches!(grouping, "stacked" | "percentStacked");
+    let percent_stacked = kind == ChartKind::Bar && grouping == "percentStacked";
     // Labels shown for the chart group, or for every series of it.
     // A DrawingML boolean (`CT_Boolean`) with no `val` is true.
     let on = |e: &El| e.attr("val").is_none_or(|v| v == "1" || v == "true");
@@ -987,6 +994,7 @@ pub fn parse_chart_space(xml: &str) -> Option<ChartData> {
         points,
         more,
         stacked,
+        percent_stacked,
         labels,
         hide_value_axis,
         hole,
@@ -1425,6 +1433,7 @@ pub fn parse_odf_chart(xml: &str) -> Option<ChartData> {
         points,
         more,
         stacked,
+        percent_stacked: false,
         labels,
         hide_value_axis,
         hole,
