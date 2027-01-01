@@ -1,0 +1,1 @@
+- **Mandelbrot's room list says when the latest message was sent**, and has a line for calls, invites and your own messages, including the ones that could not be sent.

@@ -1,5 +1,6 @@
 using Gtk 4.0;
 using Adw 1;
+using GtkSource 5;
 
 template $AttachmentDialog: Adw.Dialog {
   content-width: 400;
@@ -30,5 +31,115 @@ template $AttachmentDialog: Adw.Dialog {
     }
 
     content: $MediaContentViewer media {};
+
+    [bottom]
+    Gtk.ListBox live_location_list {
+      visible: false;
+      selection-mode: none;
+      margin-top: 12;
+      margin-bottom: 12;
+      margin-start: 12;
+      margin-end: 12;
+
+      styles [
+        "boxed-list",
+      ]
+
+      Adw.SwitchRow live_location_row {
+        title: _("Share Live Location");
+        notify::active => $update_live_location_rows() swapped;
+      }
+
+      Adw.ComboRow duration_row {
+        title: _("Duration");
+        visible: bind live_location_row.active;
+        notify::selected => $update_live_location_rows() swapped;
+
+        model: Gtk.StringList {
+          strings [
+            _("15 minutes"),
+            _("1 hour"),
+            _("8 hours"),
+          ]
+        };
+      }
+
+      Adw.EntryRow description_row {
+        title: _("Description (optional)");
+        visible: bind live_location_row.active;
+        entry-activated => $send() swapped;
+      }
+    }
+
+    [bottom]
+    Gtk.Box caption_box {
+      visible: false;
+      orientation: vertical;
+      spacing: 6;
+      margin-top: 12;
+      margin-bottom: 12;
+      margin-start: 12;
+      margin-end: 12;
+
+      Gtk.Label {
+        label: _("Caption");
+        xalign: 0;
+        mnemonic-widget: caption_view;
+      }
+
+      Gtk.Frame {
+        Gtk.ScrolledWindow {
+          hscrollbar-policy: never;
+          max-content-height: 100;
+          propagate-natural-height: true;
+
+          GtkSource.View caption_view {
+            accepts-tab: false;
+            wrap-mode: word;
+            top-margin: 7;
+            bottom-margin: 7;
+            left-margin: 9;
+            right-margin: 9;
+
+            accessibility {
+              label: _("Caption");
+            }
+
+            Gtk.EventControllerKey {
+              key-pressed => $caption_key_pressed() swapped;
+            }
+          }
+        }
+      }
+
+      Gtk.Label caption_error_label {
+        visible: false;
+        wrap: true;
+        xalign: 0;
+
+        styles [
+          "error",
+        ]
+      }
+    }
+
+    [bottom]
+    Gtk.ListBox document_preview_list {
+      visible: false;
+      selection-mode: none;
+      margin-top: 12;
+      margin-bottom: 12;
+      margin-start: 12;
+      margin-end: 12;
+
+      styles [
+        "boxed-list",
+      ]
+
+      Adw.SwitchRow include_preview_row {
+        title: _("Include Preview");
+        active: true;
+      }
+    }
   };
 }

@@ -17,7 +17,7 @@ The feature list and the order to build it in is
 | Lifafa (mail) | `lifafa/`, imported from tuna-os/lifafa | AGPL-3.0-or-later | gtk4 0.11 and libadwaita 0.9; a component runtime vendored from relm4 under `lifafa/src/relm`, no `relm4` crate (#2101-#2110) | built and tested in CI (`lifafa.yml`); upstream Hylki synced weekly |
 | Mandelbrot (chat, calls) | `mandelbrot/`, imported from tuna-os/mandelbrot | GPL-3.0-or-later | gtk4 0.11, libadwaita 0.9 | built in CI (`mandelbrot.yml`); Fractal releases pulled in by `sync-upstream.sh` |
 
-Both are still published from their standalone repositories until the cutover.
+Both are released from this repository (`lifafa-v*` and `mandelbrot-v*` tags).
 [CUTOVER-LIFAFA-MANDELBROT.md](CUTOVER-LIFAFA-MANDELBROT.md) is the one place
 that tracks the move (publishing, issues, upstream tracking, archiving); this
 page and the others point there rather than restating it.

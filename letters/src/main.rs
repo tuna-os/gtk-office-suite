@@ -3,7 +3,7 @@ use adw::prelude::AdwDialogExt;
 use gtk4::{gio, prelude::*};
 mod bridge;
 mod mail_ui;
-mod mcp_context;
+mod context_share;
 mod window;
 mod doc_tab;
 mod dialogs;
@@ -28,6 +28,7 @@ mod review_ui;
 mod comments_ui;
 mod link_ui;
 mod toc_ui;
+mod theme_ui;
 // Live collaboration (RFC-0005 P5), feature `collab`, off by default.
 #[cfg(feature = "collab")]
 mod collab_actions;
@@ -41,6 +42,10 @@ mod collab_session;
 mod collab_status;
 
 fn main() {
+    // Before any GTK or application setup: an MCP client's relay (RFC-0006).
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--mcp-relay") {
+        context_share::run_relay();
+    }
     let suite = suite_common::SuiteApp::new("org.tunaos.letters");
 
     // Headless `--export-pdf <out>` (docs/EXPORT-PARITY-SPEC.md item 1): a
@@ -112,6 +117,8 @@ fn main() {
     suite.app.add_action(&act_shortcuts);
     suite.app.set_accels_for_action("app.show-shortcuts", &["<Primary>question"]);
 
+    suite_common::open_documents::install(&suite.app, doc_tab::autosave_state_dir());
+
     let win_store: std::rc::Rc<std::cell::RefCell<Option<window::LettersWindow>>> =
         std::rc::Rc::new(std::cell::RefCell::new(None));
 
@@ -121,7 +128,7 @@ fn main() {
         let mut store = ws.borrow_mut();
         if store.is_none() {
             let win = window::LettersWindow::new(gtk_app, s.clone());
-            win.recover_from_snapshot();
+            win.restore();
             *store = Some(win);
         }
         store.as_ref().unwrap().present();
@@ -138,6 +145,7 @@ fn main() {
         {
             let mut store = ws.borrow_mut();
             if store.is_none() {
+                suite_common::open_documents::discard(&doc_tab::autosave_state_dir());
                 *store = Some(window::LettersWindow::new(gtk_app, s.clone()));
             }
         }

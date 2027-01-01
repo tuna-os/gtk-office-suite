@@ -1,0 +1,77 @@
+name: CI metrics
+
+# CI cost (#3135), artifact retention (#3116) or job durations (#3199) over a
+# manual UTC window, cache restore hits or a snapshot of the Actions cache (#3117).
+# Select one report per run so they do not share an API request budget.
+# How to compare: docs/CI-QUALITY-GATES.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: First day, YYYY-MM-DD (UTC)
+        type: string
+        required: true
+      until:
+        description: Last day, YYYY-MM-DD (UTC, included)
+        type: string
+        required: true
+      report:
+        description: Report to generate (cache is a snapshot and ignores since and until)
+        type: choice
+        options:
+          - cost
+          - artifacts
+          - cache
+          - cache-hits
+          - job-durations
+        default: cost
+        required: true
+
+permissions:
+  contents: read
+  actions: read  # lists workflow runs and their jobs
+
+jobs:
+  report:
+    name: CI metrics report
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Report
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SINCE: ${{ inputs.since }}
+          UNTIL: ${{ inputs.until }}
+          REPORT: ${{ inputs.report }}
+        # pipefail: without it, tee's success would hide a failed report.
+        run: |
+          set -euo pipefail
+          for day in "$SINCE" "$UNTIL"; do
+            if ! [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || ! date -d "$day" > /dev/null; then
+              echo "::error::since and until must be dates, YYYY-MM-DD"
+              exit 1
+            fi
+          done
+          case "$REPORT" in
+            cost) report_option=--cost-report ;;
+            artifacts) report_option=--artifact-report ;;
+            cache) report_option=--cache-report ;;
+            cache-hits) report_option=--cache-hit-report ;;
+            job-durations) report_option=--job-durations-report ;;
+            *) echo "::error::report must be cost, artifacts, cache, cache-hits or job-durations"; exit 1 ;;
+          esac
+          python3 scripts/ci_queue_metrics.py --repo "$GITHUB_REPOSITORY" \
+            --since "$SINCE" --until "$UNTIL" "$report_option" > ci-metrics-report.md
+          cat ci-metrics-report.md | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Save report
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ci-metrics-report
+          path: ci-metrics-report.md
+          retention-days: 30

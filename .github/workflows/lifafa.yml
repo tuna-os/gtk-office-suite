@@ -65,7 +65,7 @@ jobs:
     name: Lifafa (check, tests)
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 25
     container:
       image: docker.io/library/fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
     steps:
@@ -75,9 +75,10 @@ jobs:
             gcc gcc-c++ make git pkgconf-pkg-config glib2-devel \
             gtk4-devel libadwaita-devel webkitgtk6.0-devel poppler-glib-devel \
             gstreamer1-devel gstreamer1-plugins-base-devel \
-            cairo-devel pango-devel openssl-devel dbus-devel gettext \
+            cairo-devel pango-devel openssl-devel clang-devel dbus-devel gettext \
             xorg-x11-server-Xvfb mesa-dri-drivers \
-            dbus-daemon gnome-keyring libsecret util-linux-core
+            dbus-daemon gnome-keyring libsecret util-linux-core \
+            gnupg2 gnupg2-smime gnupg2-dirmngr openssl
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -90,6 +91,7 @@ jobs:
           workspaces: lifafa
           shared-key: lifafa
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version
@@ -101,6 +103,8 @@ jobs:
         run: cargo check --all-targets --locked
       # GSK_RENDERER=cairo: Xvfb has no GPU, and the widget tests only need
       # GTK and libadwaita to initialise.
+      # The gpgsm tests (ADR 0019) fail rather than skip when CI is set,
+      # as Actions sets it, and a tool is missing.
       - name: cargo test --locked
         working-directory: lifafa
         env:
@@ -132,6 +136,7 @@ jobs:
   advisories:
     name: Lifafa RustSec advisory gate
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:

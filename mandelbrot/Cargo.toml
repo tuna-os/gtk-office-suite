@@ -4,9 +4,13 @@
 # as a path dependency, so this directory's Cargo.lock is the only one it
 # resolves from. hooks/checks (the pre-commit binary meson builds for the
 # development profile) is not a dependency and keeps its own lockfile; without
-# the exclude, cargo refuses to build it inside this workspace.
+# the exclude, cargo refuses to build it inside this workspace. third_party/
+# holds patched releases, which are dependencies rather than members.
+# mandelbrot-core (core/) is what the Rune port shares (docs/RUNE_PORT.md), and
+# is built and tested here. The Rune app (rune/) is its own workspace.
 [workspace]
-exclude = ["hooks/checks"]
+members = ["core"]
+exclude = ["hooks/checks", "rune", "third_party/aperture"]
 
 [package]
 name = "fractal"
@@ -56,7 +60,7 @@ linkify = "0.11"
 mime = "0.3"
 mime_guess = "2"
 pulldown-cmark = "0.13"
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 quick_cache = "0.7"
 rand = "0.10"
 regex = "1"
@@ -70,13 +74,18 @@ serde_json = "1"
 tempfile = "3"
 thiserror = "2"
 tld = "2"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync"] }
+tokio = { version = "1", features = ["io-util", "process", "rt", "rt-multi-thread", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
 webp = { version = "0.3", default-features = false }
 zeroize = "1"
+# The thumbnail embedded in a document to send. The reads are bounded by
+# `suite_common_core::zip_guard`, which has the same dependency.
+zip = { version = "9", default-features = false }
+# Spell checking in the composer (#3268), the engine Letters uses.
+zspell = "0.5"
 
 # gtk-rs project and dependents. These usually need to be updated together.
 # libadwaita 0.9.2 put a `#[cfg(feature = "gtk_v4_10")]` gate on the widget
@@ -116,13 +125,15 @@ path = "bridges"
 path = "matrixrtc"
 
 [dependencies.matrix-sdk]
-version = "0.20"
+version = "0.21"
 # git = "https://github.com/matrix-org/matrix-rust-sdk.git"
 # rev = "1d7d6c943bda979b4d48e5af3e8af22dbe2434b8"
 default-features = false
 features = [
     "automatic-room-key-forwarding",
     "e2e-encryption",
+    # The message search index, kept in memory (#3262).
+    "experimental-search",
     # Olm-encrypted custom to-device events, used for MatrixRTC media keys.
     "experimental-send-custom-to-device",
     "markdown",
@@ -133,17 +144,17 @@ features = [
 ]
 
 [dependencies.matrix-sdk-base]
-version = "0.20"
+version = "0.21"
 default-features = false
 features = ["e2e-encryption"]
 
 [dependencies.matrix-sdk-store-encryption]
-version = "0.20"
+version = "0.21"
 # git = "https://github.com/matrix-org/matrix-rust-sdk.git"
 # rev = "1d7d6c943bda979b4d48e5af3e8af22dbe2434b8"
 
 [dependencies.matrix-sdk-ui]
-version = "0.20"
+version = "0.21"
 # git = "https://github.com/matrix-org/matrix-rust-sdk.git"
 # rev = "1d7d6c943bda979b4d48e5af3e8af22dbe2434b8"
 default-features = false
@@ -174,6 +185,11 @@ features = [
 [dependencies.suite-common]
 path = "../suite-common"
 
+# The bounded ZIP reader (`zip_guard`), used directly because `suite-common`
+# does not re-export it.
+[dependencies.suite-common-core]
+path = "../suite-common-core"
+
 # Linux-only dependencies.
 [target.'cfg(target_os = "linux")'.dependencies]
 aperture = "0.12"
@@ -181,6 +197,8 @@ ashpd = { version = "0.14.0", default-features = false, features = [
     "background",
     "camera",
     "location",
+    # Open a received file in another app.
+    "open_uri",
     # Share Screen in calls (INTEGRATION-PLAN A5, ADR 0016).
     "screencast",
     "settings",
@@ -194,8 +212,10 @@ oo7 = { version = "0.7", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+# Only to read `last_access` in the store tests; matrix-sdk-sqlite's version.
+rusqlite = { version = "0.43", default-features = false }
 strass = "0.2.2"
-tokio = { version = "1", features = ["io-util", "net", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "time"] }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
@@ -207,3 +227,8 @@ new_without_default = "allow"
 struct_field_names = "allow"
 unsafe_derive_deserialize = "allow"
 wildcard_imports = "allow"
+
+# aperture's QR code detector decodes with zxing-cpp instead of rqrr, which could
+# not read sign-in codes from a webcam; see third_party/README.md.
+[patch.crates-io]
+aperture = { path = "third_party/aperture" }

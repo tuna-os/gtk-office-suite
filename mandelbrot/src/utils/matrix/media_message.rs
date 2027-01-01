@@ -1,20 +1,34 @@
+use std::path::PathBuf;
+
+use adw::prelude::{AlertDialogExt, AlertDialogExtManual};
 use gettextrs::gettext;
 use gtk::{gio, glib, prelude::*};
-use matrix_sdk::Client;
-use ruma::events::{
-    room::message::{
-        AudioMessageEventContent, FileMessageEventContent, FormattedBody, ImageMessageEventContent,
-        MessageType, VideoMessageEventContent,
+use mandelbrot_bridges::floe;
+use matrix_sdk::{
+    Client, Media,
+    media::{MediaFormat, MediaRequestParameters},
+};
+use ruma::{
+    MxcUri,
+    events::{
+        room::{
+            MediaSource as CommonMediaSource,
+            message::{
+                AudioMessageEventContent, FileMessageEventContent, FormattedBody,
+                ImageMessageEventContent, MessageType, VideoMessageEventContent,
+            },
+        },
+        sticker::StickerEventContent,
     },
-    sticker::StickerEventContent,
 };
 use tracing::{debug, error};
 
 use crate::{
+    PROFILE,
     components::ContentType,
     gettext_f,
     prelude::*,
-    toast,
+    spawn_tokio, toast,
     utils::{
         File,
         media::{
@@ -25,7 +39,7 @@ use crate::{
                 ThumbnailDownloader, ThumbnailSettings,
             },
         },
-        save_data_to_tmp_file,
+        received_file, save_data_to_tmp_file,
     },
 };
 
@@ -46,6 +60,36 @@ macro_rules! filename {
             filename
         }
     }};
+}
+
+/// Download the media of a request, using the cache, and decrypt it.
+///
+/// This is `Media::get_media_content()`, which does not know the encryption of
+/// Beeper's bridges (FLOE): those files are fetched as they are and decrypted
+/// here.
+pub(crate) async fn media_content(
+    media: &Media,
+    request: &MediaRequestParameters,
+) -> Result<Vec<u8>, matrix_sdk::Error> {
+    let CommonMediaSource::Encrypted(file) = &request.source else {
+        return media.get_media_content(request, true).await;
+    };
+    if !floe::is_floe(file) {
+        return media.get_media_content(request, true).await;
+    }
+
+    let data = media
+        .get_media_content(
+            &MediaRequestParameters {
+                source: CommonMediaSource::Plain(file.url.clone()),
+                format: MediaFormat::File,
+            },
+            true,
+        )
+        .await?;
+
+    floe::decrypt_file(file, &data)
+        .map_err(|error| matrix_sdk::Error::UnknownError(Box::new(error)))
 }
 
 /// A media message.
@@ -173,18 +217,23 @@ impl MediaMessage {
     ///
     /// Returns an error if something occurred while fetching the content.
     pub(crate) async fn into_content(self, client: &Client) -> Result<Vec<u8>, matrix_sdk::Error> {
+        // Only here: it has a `thumbnail_source` of its own, as
+        // `FileMessageExt` does.
+        use matrix_sdk::media::MediaEventContent as _;
+
         let media = client.media();
 
         macro_rules! content {
             ($event_content:expr) => {{
-                Ok(
-                    $crate::spawn_tokio!(
-                        async move { media.get_file(&$event_content, true).await }
-                    )
+                let request = MediaRequestParameters {
+                    source: $event_content
+                        .source()
+                        .expect("All media message types have a file"),
+                    format: MediaFormat::File,
+                };
+                $crate::spawn_tokio!(async move { media_content(&media, &request).await })
                     .await
-                    .unwrap()?
-                    .expect("All media message types have a file"),
-                )
+                    .unwrap()
             }};
         }
 
@@ -204,6 +253,36 @@ impl MediaMessage {
     pub(crate) async fn into_tmp_file(self, client: &Client) -> Result<File, MediaFileError> {
         let data = self.into_content(client).await?;
         Ok(save_data_to_tmp_file(data).await?)
+    }
+
+    /// Open a decrypted, read-only copy of the media in the default app.
+    ///
+    /// Asks first if the file could run code.
+    pub(crate) async fn open(
+        self,
+        timestamp: &glib::DateTime,
+        client: &Client,
+        parent: &impl IsA<gtk::Widget>,
+    ) {
+        let filename = self.filename(timestamp);
+
+        let data = match self.into_content(client).await {
+            Ok(data) => data,
+            Err(error) => {
+                error!("Could not retrieve media file: {error}");
+                toast!(parent, error.to_user_facing());
+
+                return;
+            }
+        };
+
+        if received_file::needs_warning(&filename, &data)
+            && !confirm_open(&received_file::file_name(&filename), parent).await
+        {
+            return;
+        }
+
+        open_data_in_default_app(&filename, &data, parent).await;
     }
 
     /// Save the content of the media to a file selected by the user.
@@ -239,13 +318,16 @@ impl MediaMessage {
             .await
         {
             Ok(file) => {
-                if let Err(error) = file.replace_contents(
-                    &data,
-                    None,
-                    false,
-                    gio::FileCreateFlags::REPLACE_DESTINATION,
-                    gio::Cancellable::NONE,
-                ) {
+                // The file can be big or on a slow disk, do not block the UI.
+                if let Err((_, error)) = file
+                    .replace_contents_future(
+                        data,
+                        None,
+                        false,
+                        gio::FileCreateFlags::REPLACE_DESTINATION,
+                    )
+                    .await
+                {
                     error!("Could not save file: {error}");
                     toast!(parent, gettext("Could not save file"));
                 }
@@ -260,6 +342,88 @@ impl MediaMessage {
             }
         }
     }
+}
+
+/// The directory of the decrypted copies that other apps were given.
+fn opened_files_dir() -> PathBuf {
+    received_file::staging_root(
+        std::env::var("FLATPAK_ID").ok().as_deref(),
+        &glib::user_runtime_dir(),
+        PROFILE.dir_name().as_ref(),
+    )
+}
+
+/// Remove the decrypted copies that other apps were given.
+pub(crate) fn remove_opened_files() {
+    received_file::purge(&opened_files_dir());
+}
+
+/// Warn that the file could run code, and ask whether to open it.
+async fn confirm_open(filename: &str, parent: &impl IsA<gtk::Widget>) -> bool {
+    let dialog = adw::AlertDialog::builder()
+        .default_response("cancel")
+        .heading(gettext("Open This File?"))
+        .body(gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name.
+            "“{filename}” may be a program or contain code that can harm your computer. Only open it if you trust the sender.",
+            &[("filename", filename)],
+        ))
+        .build();
+    dialog.add_responses(&[
+        ("cancel", &gettext("Cancel")),
+        ("open", &gettext("Open Anyway")),
+    ]);
+    dialog.set_response_appearance("open", adw::ResponseAppearance::Destructive);
+
+    dialog.choose_future(Some(parent)).await == "open"
+}
+
+/// Open a read-only copy of `data`, called `filename`, in the default app.
+///
+/// This does not warn first: the caller has to have checked that the file
+/// cannot run code, as for a calendar file that was read as one.
+pub(crate) async fn open_data_in_default_app(
+    filename: &str,
+    data: &[u8],
+    parent: &impl IsA<gtk::Widget>,
+) {
+    let path = match received_file::stage(&opened_files_dir(), filename, data) {
+        Ok(path) => path,
+        Err(error) => {
+            error!("Could not write file to open: {error}");
+            toast!(parent, gettext("Could not open file"));
+
+            return;
+        }
+    };
+
+    if let Err(error) = open_with_default_app(path.clone()).await {
+        received_file::unstage(&path);
+
+        if matches!(
+            error,
+            ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)
+        ) {
+            debug!("App chooser dismissed by user");
+        } else {
+            error!("Could not open file: {error}");
+            toast!(parent, gettext("Could not open file"));
+        }
+    }
+}
+
+/// Hand the file to the default app through the `OpenURI` portal, read-only.
+async fn open_with_default_app(path: PathBuf) -> Result<(), ashpd::Error> {
+    spawn_tokio!(async move {
+        let file = std::fs::File::open(path)?;
+        ashpd::desktop::open_uri::OpenFileRequest::default()
+            .send_file(&file)
+            .await?
+            .response()
+    })
+    .await
+    .expect("task was not aborted")
 }
 
 impl From<AudioMessageEventContent> for MediaMessage {
@@ -320,6 +484,24 @@ impl VisualMediaMessage {
             Self::Sticker(c) => (c.info.width, c.info.height),
         };
         FrameDimensions::from_options(width, height)
+    }
+
+    /// Whether this is a video with a thumbnail that can be shown without
+    /// downloading the video.
+    ///
+    /// Returns `false` if the source of the thumbnail is the video itself.
+    pub(crate) fn has_video_thumbnail(&self) -> bool {
+        let Self::Video(content) = self else {
+            return false;
+        };
+
+        content
+            .info
+            .as_ref()
+            .and_then(|info| info.thumbnail_source.as_ref())
+            .is_some_and(|thumbnail| {
+                media_source_uri(thumbnail) != media_source_uri(&content.source)
+            })
     }
 
     /// The type of the media.
@@ -511,5 +693,155 @@ impl AudioMessageExt for AudioMessageEventContent {
                 .map(|amplitude| u64::from(amplitude.get()) as f64)
                 .collect(),
         ))
+    }
+}
+
+/// Extension trait for file messages.
+pub(crate) trait FileMessageExt {
+    /// The image that the sender attached to this file message as a preview of
+    /// the file, if any.
+    ///
+    /// Returns `None` if the source of the preview is the file itself, so that
+    /// the file is never downloaded to make a preview.
+    fn thumbnail_source(&self) -> Option<ImageSource<'_>>;
+}
+
+impl FileMessageExt for FileMessageEventContent {
+    fn thumbnail_source(&self) -> Option<ImageSource<'_>> {
+        let info = self.info.as_deref()?;
+        let source = info.thumbnail_source.as_ref()?;
+
+        if media_source_uri(source) == media_source_uri(&self.source) {
+            return None;
+        }
+
+        Some(ImageSource {
+            source: source.into(),
+            info: info.thumbnail_info.as_deref().map(Into::into),
+        })
+    }
+}
+
+/// The URI of the given media source.
+fn media_source_uri(source: &CommonMediaSource) -> &MxcUri {
+    match source {
+        CommonMediaSource::Plain(uri) => uri,
+        CommonMediaSource::Encrypted(file) => &file.url,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value as JsonValue, json};
+
+    use super::*;
+    use crate::utils::media::image::MediaSource;
+
+    /// Construct an encrypted file with the given URI, as found in an event.
+    fn encrypted_file(uri: &str) -> JsonValue {
+        json!({
+            "url": uri,
+            "key": {
+                "kty": "oct",
+                "key_ops": ["encrypt", "decrypt"],
+                "alg": "A256CTR",
+                "k": "aWF6-32KGYaC3A_FEUCk1Bt0JA37zP0wrStgmdCaW-0",
+                "ext": true,
+            },
+            "iv": "w+sE15fzSc0AAAAAAAAAAA",
+            "hashes": { "sha256": "fdSLu/YkRx3Wyh3KQabP3rd6+SFiKg5lsJZQHtkSAYA" },
+            "v": "v2",
+        })
+    }
+
+    /// Construct the content of an `m.file` event with the given info.
+    fn file_message(info: &JsonValue) -> FileMessageEventContent {
+        let content = json!({
+            "msgtype": "m.file",
+            "body": "report.odt",
+            "url": "mxc://localhost/document",
+            "info": info,
+        });
+
+        match serde_json::from_value(content).expect("content should be valid") {
+            MessageType::File(content) => content,
+            msgtype => panic!("unexpected message type: {msgtype:?}"),
+        }
+    }
+
+    /// Construct an `m.video` message with the given info.
+    fn video_message(info: &JsonValue) -> VisualMediaMessage {
+        let content = json!({
+            "msgtype": "m.video",
+            "body": "clip.webm",
+            "url": "mxc://localhost/video",
+            "info": info,
+        });
+        let msgtype = serde_json::from_value(content).expect("content should be valid");
+
+        VisualMediaMessage::from_message(&msgtype).expect("message should be visual media")
+    }
+
+    #[test]
+    fn video_thumbnail() {
+        let message = video_message(&json!({ "thumbnail_url": "mxc://localhost/thumbnail" }));
+        assert!(message.has_video_thumbnail());
+
+        let message = video_message(&json!({
+            "thumbnail_file": encrypted_file("mxc://localhost/thumbnail"),
+        }));
+        assert!(message.has_video_thumbnail());
+
+        let message = video_message(&json!({ "size": 1024 }));
+        assert!(!message.has_video_thumbnail());
+
+        let message = video_message(&json!({ "thumbnail_url": "mxc://localhost/video" }));
+        assert!(!message.has_video_thumbnail());
+    }
+
+    #[test]
+    fn file_plain_thumbnail() {
+        let message = file_message(&json!({
+            "thumbnail_url": "mxc://localhost/thumbnail",
+            "thumbnail_info": { "mimetype": "image/png", "w": 181, "h": 256 },
+        }));
+
+        let thumbnail = message.thumbnail_source().expect("thumbnail should be set");
+        assert!(thumbnail.info.is_some());
+        let MediaSource::Common(CommonMediaSource::Plain(uri)) = thumbnail.source else {
+            panic!("unexpected source: {:?}", thumbnail.source);
+        };
+        assert_eq!(uri, "mxc://localhost/thumbnail");
+    }
+
+    #[test]
+    fn file_encrypted_thumbnail() {
+        let message = file_message(&json!({
+            "thumbnail_file": encrypted_file("mxc://localhost/thumbnail"),
+        }));
+
+        let thumbnail = message.thumbnail_source().expect("thumbnail should be set");
+        assert!(thumbnail.info.is_none());
+        let MediaSource::Common(CommonMediaSource::Encrypted(file)) = thumbnail.source else {
+            panic!("unexpected source: {:?}", thumbnail.source);
+        };
+        assert_eq!(file.url, "mxc://localhost/thumbnail");
+    }
+
+    #[test]
+    fn file_no_thumbnail() {
+        let message = file_message(&json!({ "mimetype": "application/pdf", "size": 1024 }));
+        assert!(message.thumbnail_source().is_none());
+    }
+
+    #[test]
+    fn file_thumbnail_is_not_the_document() {
+        let message = file_message(&json!({ "thumbnail_url": "mxc://localhost/document" }));
+        assert!(message.thumbnail_source().is_none());
+
+        let message = file_message(&json!({
+            "thumbnail_file": encrypted_file("mxc://localhost/document"),
+        }));
+        assert!(message.thumbnail_source().is_none());
     }
 }

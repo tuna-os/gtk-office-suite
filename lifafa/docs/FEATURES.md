@@ -176,6 +176,10 @@ The full list. The [README](../README.md) carries a shorter one.
 - **S/MIME signing:** sign the mail an account sends with its S/MIME
   certificate, through gpgsm. See
   [S/MIME](DOCUMENTATION.md#smime-signed-mail).
+- **Signed PDFs:** sign an attached PDF with that certificate, with a visible
+  stamp on the page and at the spot you choose, then send it or save a copy.
+  See
+  [Signing a PDF](DOCUMENTATION.md#signing-a-pdf).
 - **Sender identity:** DKIM, SPF and DMARC checked on arrival, with BIMI
   logos where a domain publishes one.
 - **Message previews:** the first one to three lines of each message under
@@ -208,6 +212,9 @@ The full list. The [README](../README.md) carries a shorter one.
 - **Swipe actions** on message rows, with an adjustable sensitivity.
 - **Single-key shortcuts:** Gmail-style `j`/`k`, `r`, `a`, `d` and friends,
   without a modifier. See [Keyboard shortcuts](KEYBOARD_SHORTCUTS.md).
+- **Updates from the app:** the Flatpak, AppImage and RPM and DEB packages
+  say when a newer version is out. The Flatpak and the AppImage install it
+  and restart. See [Updates](DOCUMENTATION.md#updates).
 - **Runs in the background** (optional): closing the window keeps mail
   arriving; Hylki appears under *Background Apps* in the GNOME system menu,
   and can start at login without opening a window.
@@ -229,6 +236,12 @@ The full list. The [README](../README.md) carries a shorter one.
   sentence, moved and stretched by dragging, and repeat by any rule; an
   invitation is answered, and sent, by mail from your own account. See
   [Calendar](DOCUMENTATION.md#calendar).
+- **Tasks:** Google Tasks, Microsoft To Do and CalDAV task lists in a panel
+  beside the mail, grouped by when they are due. Tasks are added in a line,
+  completed with a click, and changed or moved to another list. With a
+  setting on, the calendar's views show them on their days too, where they
+  are completed and dragged to another day like events. See
+  [Tasks](DOCUMENTATION.md#tasks).
 - **CalDAV and CardDAV accounts:** the calendars and address books of
   Nextcloud, iCloud, Fastmail or any CalDAV and CardDAV server, set up in
   Hylki, through Evolution Data Server, listed with the mail accounts in

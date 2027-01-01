@@ -1,0 +1,1 @@
+- Mandelbrot: a room's pinned messages are listed in a side panel, from which you can jump to one in the history, and messages can be pinned and unpinned from their menu when the room's power levels allow it (#3261).

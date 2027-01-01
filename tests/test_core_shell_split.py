@@ -83,9 +83,10 @@ DOCUMENTED_OPTIONAL = {"letters-core": {"render"}}
 
 # A core crate is GTK-free by contract. Derived from the workspace member
 # list (C4) rather than named: a `*-core` crate is a core crate, plus
-# suite-export, which ADR-0001 places on the same side of the split.
+# suite-export, which ADR-0001 places on the same side of the split, and
+# suite-context-mcp, which letters-core links.
 CORE_SUFFIX = "-core"
-EXTRA_CORE = ("suite-export",)
+EXTRA_CORE = ("suite-export", "suite-context-mcp")
 
 # Sibling application core crates (ADR 0012, issue #284): peer persistence
 # adapters that must remain mutually independent.

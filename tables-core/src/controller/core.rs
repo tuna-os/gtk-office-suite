@@ -39,8 +39,6 @@ pub struct WorkbookController {
     /// Canonical document identity (#103) — window.rs reads/writes this
     /// shared cell rather than tracking its own copy.
     pub file_path: Rc<RefCell<Option<std::path::PathBuf>>>,
-    /// Monotonic edit counter, bumped on every recorded edit, undo, redo, or open.
-    revision: u64,
 }
 
 impl WorkbookController {
@@ -55,7 +53,6 @@ impl WorkbookController {
             protection_rejections: 0,
             read_only: false,
             file_path: Rc::new(RefCell::new(None)),
-            revision: 0,
         })
     }
 
@@ -75,7 +72,6 @@ impl WorkbookController {
         self.names.0.push(name);
         self.names.1.clear();
         self.dirty = true;
-        self.revision += 1;
         self.notify();
     }
 
@@ -96,7 +92,6 @@ impl WorkbookController {
         if did {
             to.extend(from.pop());
             self.dirty = true;
-            self.revision += 1;
         } else {
             // Nothing to step (no name either), or a step that no longer
             // applied: the history dropped that step alone, and its name
@@ -161,15 +156,5 @@ impl WorkbookController {
 
     pub fn redo_description(&self) -> Option<&str> {
         self.names.1.last().map(String::as_str)
-    }
-
-    /// Monotonic edit counter for this controller session.
-    pub fn revision(&self) -> u64 {
-        self.revision
-    }
-
-    /// Advance the revision counter when replacing the workbook outside an op (e.g. open).
-    pub fn bump_revision(&mut self) {
-        self.revision += 1;
     }
 }

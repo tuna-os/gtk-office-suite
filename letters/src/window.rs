@@ -13,6 +13,7 @@ use crate::doc_tab::{
 };
 
 mod import_article;
+mod restoring;
 mod saving;
 use saving::{close_all_dirty_pages, do_save, SaveOutcome};
 
@@ -41,9 +42,9 @@ impl LettersWindow {
         stack.set_transition_duration(200);
         let empty_page = suite_common::make_empty_state(
             "Letters",
-            "Create a new document (Ctrl+N), or open an existing one (Ctrl+O)",
+            "Create a document or open an existing one",
             "accessories-text-editor-symbolic",
-            "Open File\u{2026}",
+            &suite_common::i18n("_New Document"),
         );
         stack.add_titled(&empty_page, Some("empty"), "Empty");
         stack.set_visible_child_name("empty");
@@ -66,9 +67,20 @@ impl LettersWindow {
         let zoom_slider = gtk4::Scale::new(gtk4::Orientation::Horizontal, Some(&zoom_adj));
         zoom_slider.set_width_request(120);
         zoom_slider.set_draw_value(false);
+        zoom_slider.set_tooltip_text(Some(&suite_common::i18n("Zoom")));
+        zoom_slider.update_property(&[gtk4::accessible::Property::Label(&suite_common::i18n("Zoom"))]);
+        // The view's controls at the end, apart from the document's figures
+        // at the start. "Normal" and "100%" side by side read as one phrase.
+        zoom_slider.set_halign(gtk4::Align::End);
+        zoom_slider.set_hexpand(true);
         let zoom_label = gtk4::Label::new(Some(&crate::page_container::zoom_text(stored_zoom)));
-        status_bar.append(&zoom_label);
+        zoom_label.add_css_class("caption");
+        zoom_label.add_css_class("numeric");
+        // Wide enough for "200%", so the slider stays put as it moves.
+        zoom_label.set_width_chars(5);
+        zoom_label.set_margin_end(6);
         status_bar.append(&zoom_slider);
+        status_bar.append(&zoom_label);
         // Wire zoom slider to update all PageContainers
         {
             let tv = tab_view.clone();
@@ -155,24 +167,30 @@ impl LettersWindow {
             ("app.autosave-now", &suite_common::i18n("Save Crash-Recovery Snapshot Now")),
         ]);
 
-        let primary_toolbar: Vec<suite_common::ToolbarItem> = vec![
-            ("format-text-bold-symbolic", "Bold (Ctrl+B)", "app.bold"),
-            ("format-text-italic-symbolic", "Italic (Ctrl+I)", "app.italic"),
-            ("format-text-underline-symbolic", "Underline (Ctrl+U)", "app.underline"),
+        use suite_common::ToolbarItem::{Button, Separator, Toggle};
+        let primary_toolbar = vec![
+            Toggle("format-text-bold-symbolic", "Bold (Ctrl+B)", "app.bold"),
+            Toggle("format-text-italic-symbolic", "Italic (Ctrl+I)", "app.italic"),
+            Toggle("format-text-underline-symbolic", "Underline (Ctrl+U)", "app.underline"),
         ];
 
-        let extended_toolbar: Vec<suite_common::ToolbarItem> = vec![
-            ("format-text-strikethrough-symbolic", "Strikethrough", "app.strikethrough"),
-            ("office-highlight-symbolic", "Highlight", "app.highlight"),
-            ("view-list-bullet-symbolic", "Bullet List (Ctrl+Shift+8)", "app.bullet-list"),
-            ("view-list-ordered-symbolic", "Numbered List (Ctrl+Shift+7)", "app.numbered-list"),
-            ("format-justify-left-symbolic", "Align Left (Ctrl+L)", "app.align-left"),
-            ("format-justify-center-symbolic", "Align Center (Ctrl+E)", "app.align-center"),
-            ("format-justify-right-symbolic", "Align Right (Ctrl+R)", "app.align-right"),
-            ("format-justify-fill-symbolic", "Justify (Ctrl+J)", "app.align-justify"),
-            ("insert-link-symbolic", "Insert Link (Ctrl+Shift+K)", "app.insertlink"),
-            ("office-line-spacing-symbolic", "Line Spacing", "app.cycle-line-spacing"),
-            ("office-columns-symbolic", "Column Layout", "app.cycle-columns"),
+        let extended_toolbar = vec![
+            Toggle("format-text-strikethrough-symbolic", "Strikethrough", "app.strikethrough"),
+            Toggle("office-highlight-symbolic", "Highlight", "app.highlight"),
+            Separator,
+            Toggle("view-list-bullet-symbolic", "Bullet List (Ctrl+Shift+8)", "app.bullet-list"),
+            Toggle("view-list-ordered-symbolic", "Numbered List (Ctrl+Shift+7)", "app.numbered-list"),
+            Separator,
+            Toggle("format-justify-left-symbolic", "Align Left (Ctrl+L)", "app.align-left"),
+            Toggle("format-justify-center-symbolic", "Align Center (Ctrl+E)", "app.align-center"),
+            Toggle("format-justify-right-symbolic", "Align Right (Ctrl+R)", "app.align-right"),
+            Toggle("format-justify-fill-symbolic", "Justify (Ctrl+J)", "app.align-justify"),
+            Separator,
+            Button("office-line-spacing-symbolic", "Line Spacing", "app.cycle-line-spacing"),
+            Button("office-columns-symbolic", "Column Layout", "app.cycle-columns"),
+            Button("office-theme-symbolic", "Document Theme", "app.document-theme"),
+            Separator,
+            Button("insert-link-symbolic", "Insert Link (Ctrl+Shift+K)", "app.insertlink"),
         ];
 
         let suite_win = suite_common::SuiteWindow::new(app, "Letters", primary_toolbar, extended_toolbar);
@@ -189,13 +207,14 @@ impl LettersWindow {
         // is open (GNOME Text Editor's layout). It used to be the header
         // bar's title widget, and a tab bar with one tab hides itself, so
         // a lone document's name was shown nowhere.
+        // The editing bars show only while a document does.
         suite_win.toolbar_view.remove(&suite_win.toolbar.container);
         suite_win.add_top_bar(&tab_bar);
-        suite_win.add_top_bar(&suite_win.toolbar.container);
+        suite_win.add_document_top_bar(&stack, &suite_win.toolbar.container);
         // Content is set below, after wrapping toast_overlay in the find/replace
         // gtk::Overlay — setting it here would give toast_overlay a parent and
         // make the later Overlay::set_child fail, orphaning the whole editor UI.
-        suite_win.add_bottom_bar(&status_bar);
+        suite_win.add_document_bottom_bar(&stack, &status_bar);
 
         // ── Ruler ──────────────────────────────────────────────────
         let ruler_widget = crate::ruler::Ruler::new();
@@ -224,7 +243,7 @@ impl LettersWindow {
                 }
             });
         }
-        suite_win.add_top_bar(&ruler_widget);
+        suite_win.add_document_top_bar(&stack, &ruler_widget);
         // Rulers are opt-in (DESIGN-UI): hidden by default, toggled via
         // the palette / Ctrl+Shift+R.
         ruler_widget.set_visible(false);
@@ -264,6 +283,7 @@ impl LettersWindow {
         crate::review_ui::register_actions(app, &tab_view, &status_bar);
         crate::comments_ui::register_actions(app, &tab_view);
         crate::toc_ui::register_actions(app, &tab_view);
+        crate::theme_ui::register_actions(app, &tab_view, &settings);
 
         // ── Paragraph styles, previewed; the headings outline ─────
         let style_picker = crate::style_picker::build(&tab_view);
@@ -273,7 +293,7 @@ impl LettersWindow {
         // the toolbar's extended section folds into More it fits a 360px
         // window beside the rest.
         let breakpoints = [&suite_win.medium_breakpoint, &suite_win.narrow_breakpoint];
-        let outline = crate::outline::build(&tab_view, &tab_view, &suite_win.header_bar, app, &breakpoints);
+        let outline = crate::outline::build(&tab_view, &tab_view, &suite_win.header_bar, app, &breakpoints, &stack);
         stack.add_titled(&outline, Some("editor"), "Editor");
 
         let win = suite_win.window.clone();
@@ -490,7 +510,9 @@ impl LettersWindow {
 
         // ── Send by Email (mail_ui.rs) ─────────────────────────────
         crate::mail_ui::register(app, &win, &tab_view, &suite_win.header_bar);
-        crate::mcp_context::register(app, &win, &tab_view, &suite_win.header_bar, &toast_overlay);
+
+        // ── Share with Local Agent (context_share.rs, RFC-0006) ────
+        crate::context_share::install(app, &win, &tab_view, &toast_overlay, &suite_win.header_bar);
 
         // ── Drag and Drop file opening ────────────────────────────
         // A dropped file opens the way one from the file manager does,
@@ -835,6 +857,16 @@ impl LettersWindow {
             });
         }
 
+        {
+            let (tv, notices) = (tab_view.clone(), autosave_notices.clone());
+            let documents = tab_view.clone();
+            suite_common::open_documents::track(
+                &suite_win.window,
+                move || autosave_all_tabs(&tv, &notices),
+                move || restoring::open_documents(&documents),
+            );
+        }
+
         LettersWindow { window: suite_win.window, tab_view, stack, word_count_label, style_label, settings }
     }
 
@@ -881,78 +913,6 @@ impl LettersWindow {
         connect_style_readout(&buf, &sl);
         update_style_readout(&buf, &sl);
         self.tab_view.set_selected_page(&page);
-    }
-
-    /// Recover every snapshot orphaned by a crash, each into its own new
-    /// tab — unlike Tables/Decks (one document per window), Letters can
-    /// have several dirty tabs open at once, and a crash with N of them
-    /// dirty leaves N orphans; recovering only the first would silently
-    /// drop the rest. Call once, right after construction, before any
-    /// explicit CLI-open. Returns the number of tabs recovered.
-    pub fn recover_from_snapshot(&self) -> usize {
-        let state_dir = autosave_state_dir();
-        let orphan_ids = suite_common::autosave::find_orphaned_snapshots(&state_dir);
-        let mut recovered = 0;
-        for orphan_id in orphan_ids {
-            let orphan = suite_common::autosave::AutosaveSlot::new(state_dir.clone(), orphan_id);
-            let Some((bytes, meta)) = orphan.read() else { continue };
-            let Ok(doc) = serde_json::from_slice::<letters_core::model::Document>(&bytes) else { continue };
-
-            let (container, buf) = make_doc_widget(Some(&self.settings));
-            crate::bridge::load_document(&doc, &buf);
-            apply_page_setup_from_buffer(&container, &buf);
-            // render_to_buffer ends with buf.set_modified(false) (it's also
-            // used for a normal file open); recovered content is unsaved by
-            // definition, so mark it dirty right back so the close guard
-            // protects it and autosave keeps snapshotting it under this
-            // tab's own doc_id.
-            buf.set_modified(true);
-
-            let td = TabData::new();
-            td.0.borrow_mut().file = meta.original_path.clone();
-            // A recovered tab's content comes from the snapshot, but its
-            // unmodelled parts, if any are still recoverable, live in the original
-            // path as it reads now — pin to that, so a save neither warns about
-            // bytes from before the crash nor carries them silently (LET-001).
-            if let Some(original) = meta.original_path.as_ref() {
-                td.0.borrow_mut().set_import_context(crate::bridge::import_context_for(
-                    &original.to_string_lossy(),
-                ));
-            }
-            // See AutosaveSlot::adopt_recovered for why this precedes the
-            // clear. It mattered most here: Letters shipped with its autosave
-            // timer switched off, so "the next tick will re-snapshot it" was
-            // never going to happen at all.
-            let protected = td.0.borrow().autosave_slot.adopt_recovered(&bytes, &meta);
-            tab_data_set(&container, td);
-            let page = self.tab_view.append(&container);
-            let name = meta.original_path.as_ref()
-                .and_then(|p| p.file_name())
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "Untitled Document".to_string());
-            page.set_title(&format!("{name} (Recovered)"));
-            page.set_needs_attention(true);
-            self.stack.set_visible_child_name("editor");
-            let wc = self.word_count_label.clone();
-            let sl = self.style_label.clone();
-            buf.connect_modified_changed({
-                let p = page.clone();
-                move |b| { p.set_needs_attention(b.is_modified()); }
-            });
-            connect_word_count(&buf, &wc);
-            update_word_count(&buf, &wc);
-            connect_style_readout(&buf, &sl);
-            update_style_readout(&buf, &sl);
-
-            if protected {
-                orphan.clear_or_report();
-            }
-            recovered += 1;
-        }
-        if recovered > 0 {
-            self.window.set_title(Some("Letters — Recovered documents"));
-        }
-        recovered
     }
 
     fn register_actions(tv: &adw::TabView, st: &gtk4::Stack, wc: &gtk4::Label, sl: &gtk4::Label, win: &adw::ApplicationWindow, app: &adw::Application, settings: &gio::Settings) {
@@ -1187,6 +1147,33 @@ fn update_style_readout(buf: &gtk::TextBuffer, label: &gtk4::Label) {
 }
 
 fn connect_style_readout(buf: &gtk::TextBuffer, label: &gtk4::Label) {
+    // The toolbar's toggles say the same as the readout. Idle, as the word
+    // count is: these signals fire while the live model is borrowed.
+    let idle = std::rc::Rc::new(crate::idle::IdleOnce::default());
+    let toggles = move |b: &gtk::TextBuffer| {
+        let b = b.clone();
+        idle.schedule(move || crate::actions::sync_toggles(&b));
+    };
+    {
+        let toggles = toggles.clone();
+        buf.connect_notify_local(Some("cursor-position"), move |b, _| toggles(b));
+    }
+    {
+        // The selection's other end, which moves without the cursor.
+        let toggles = toggles.clone();
+        buf.connect_notify_local(Some("has-selection"), move |b, _| toggles(b));
+    }
+    {
+        let toggles = toggles.clone();
+        buf.connect_apply_tag(move |b, _, _, _| toggles(b));
+    }
+    {
+        let toggles = toggles.clone();
+        buf.connect_remove_tag(move |b, _, _, _| toggles(b));
+    }
+    toggles(buf);
+    buf.connect_changed(move |b| toggles(b));
+
     let l = label.clone();
     buf.connect_notify_local(Some("cursor-position"), move |b, _| {
         update_style_readout(b, &l);

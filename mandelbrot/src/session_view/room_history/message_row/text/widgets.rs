@@ -9,7 +9,10 @@ use ruma::html::{
 use sourceview::prelude::*;
 use tracing::debug;
 
-use super::{SUPPORTED_BLOCK_ELEMENTS, inline_html::InlineHtmlBuilder};
+use super::{
+    SUPPORTED_BLOCK_ELEMENTS,
+    inline_html::{InlineHtmlBuilder, is_ignored_image},
+};
 use crate::{
     components::{AtRoom, LabelWithWidgets},
     prelude::*,
@@ -61,7 +64,10 @@ pub(super) fn widget_for_html_nodes(
     add_ellipsis: bool,
     sender_name: &mut Option<&str>,
 ) -> Option<gtk::Widget> {
-    let nodes = nodes.into_iter().collect::<Vec<_>>();
+    let nodes = nodes
+        .into_iter()
+        .filter(|node| !is_ignored_image(node))
+        .collect::<Vec<_>>();
 
     if nodes.is_empty() {
         return None;

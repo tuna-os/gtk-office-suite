@@ -430,6 +430,31 @@ impl<E: Fn(WorkerEvent)> ProtonWorker<E> {
                 }
                 (self.emit)(WorkerEvent::TagSettled { path, uid, keyword });
             }
+            MailRequest::SetKeywordMany {
+                path,
+                uids,
+                message_ids,
+                keyword,
+                add,
+            } => {
+                if let Some(c) = self.cache.as_ref() {
+                    c.in_one_transaction(|c| {
+                        for (&uid, message_id) in uids.iter().zip(&message_ids) {
+                            if message_id.is_empty() {
+                                c.set_keyword(account_id, &path, uid, &keyword, add);
+                            } else {
+                                c.set_local_tag(account_id, message_id, &keyword, add);
+                            }
+                        }
+                    });
+                }
+                (self.emit)(WorkerEvent::TagsSettled {
+                    path,
+                    uids,
+                    keyword,
+                    ok: true,
+                });
+            }
             MailRequest::MarkAllRead { folder_id, path } => {
                 self.on_mark_all_read(folder_id, path).await
             }
@@ -437,32 +462,34 @@ impl<E: Fn(WorkerEvent)> ProtonWorker<E> {
                 self.move_to(path, vec![uid], dest, |e| {
                     i18n_f("Could not move message: {e}", &[("e", e)])
                 })
-                .await
+                .await;
             }
             MailRequest::MarkSpam { path, uid, dest } => self.on_mark_spam(path, uid, dest).await,
             MailRequest::MarkHam { path, uid, dest } => {
                 self.move_to(path, vec![uid], dest, |e| {
                     i18n_f("Could not mark as not spam: {e}", &[("e", e)])
                 })
-                .await
+                .await;
             }
             MailRequest::MarkHamMany { path, uids, dest } => {
                 let len = uids.len().to_string();
-                self.move_to(path, uids, dest, |e| {
+                let ok = self
+                    .move_to(path.clone(), uids.clone(), dest, |e| {
                     i18n_f(
                         "Could not mark {len} messages as not spam: {e}",
                         &[("len", &len), ("e", e)],
                     )
                 })
                 .await;
-                (self.emit)(WorkerEvent::BulkComplete);
+                (self.emit)(WorkerEvent::BulkSettled { path, uids, ok });
             }
             MailRequest::MoveMessages { path, uids, dest } => {
-                self.move_to(path, uids, dest, |e| {
+                let ok = self
+                    .move_to(path.clone(), uids.clone(), dest, |e| {
                     i18n_f("Could not move messages: {e}", &[("e", e)])
                 })
                 .await;
-                (self.emit)(WorkerEvent::BulkComplete);
+                (self.emit)(WorkerEvent::BulkSettled { path, uids, ok });
             }
             MailRequest::PurgeMessages { path, uids } => self.on_purge_messages(path, uids).await,
             MailRequest::EmptyFolder { .. } => {

@@ -1,0 +1,1 @@
+- The render lab can render Office Open XML fixtures with the Craft engines (WordCraft, GridCraft, DeckCraft) as a second reference beside LibreOffice, and `pixel_diff.py --ref craft` scores our pages, or LibreOffice's, against them.

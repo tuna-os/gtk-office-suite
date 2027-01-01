@@ -21,7 +21,7 @@ use ruma::{
     int,
     room_version_rules::AuthorizationRules,
 };
-use tracing::error;
+use tracing::{debug, error};
 
 use super::{Member, Membership, Room};
 use crate::{prelude::*, spawn, spawn_tokio};
@@ -122,9 +122,15 @@ mod imp {
         /// Whether our own member can send a message.
         #[property(get)]
         can_send_message: Cell<bool>,
+        /// Whether our own member can share their live location.
+        #[property(get)]
+        can_send_live_location: Cell<bool>,
         /// Whether our own member can send a reaction.
         #[property(get)]
         can_send_reaction: Cell<bool>,
+        /// Whether our own member can send a sticker.
+        #[property(get)]
+        can_send_sticker: Cell<bool>,
         /// Whether our own member can redact their own event.
         #[property(get)]
         can_redact_own: Cell<bool>,
@@ -156,7 +162,9 @@ mod imp {
                 can_change_topic: Default::default(),
                 can_invite: Default::default(),
                 can_send_message: Default::default(),
+                can_send_live_location: Default::default(),
                 can_send_reaction: Default::default(),
+                can_send_sticker: Default::default(),
                 can_redact_own: Default::default(),
                 can_redact_other: Default::default(),
                 can_notify_room: Default::default(),
@@ -267,7 +275,7 @@ mod imp {
             let power_levels = match handle.await.expect("task was not aborted") {
                 Ok(power_levels) => power_levels,
                 Err(error) => {
-                    error!("Could not load room power levels: {error}");
+                    log_power_levels_error(&error);
                     return;
                 }
             };
@@ -295,7 +303,9 @@ mod imp {
             self.update_can_change_topic();
             self.update_can_invite();
             self.update_can_send_message();
+            self.update_can_send_live_location();
             self.update_can_send_reaction();
+            self.update_can_send_sticker();
             self.update_can_redact_own();
             self.update_can_redact_other();
             self.update_can_notify_room();
@@ -474,6 +484,20 @@ mod imp {
             self.obj().notify_can_send_message();
         }
 
+        /// Update whether our own member can share their live location.
+        fn update_can_send_live_location(&self) {
+            let can_send_live_location = self
+                .is_allowed_to(PowerLevelAction::SendState(StateEventType::BeaconInfo))
+                && self.is_allowed_to(PowerLevelAction::SendMessage(MessageLikeEventType::Beacon));
+
+            if self.can_send_live_location.get() == can_send_live_location {
+                return;
+            }
+
+            self.can_send_live_location.set(can_send_live_location);
+            self.obj().notify_can_send_live_location();
+        }
+
         /// Update whether our own member can send a reaction.
         fn update_can_send_reaction(&self) {
             let can_send_reaction = self.is_allowed_to(PowerLevelAction::SendMessage(
@@ -486,6 +510,19 @@ mod imp {
 
             self.can_send_reaction.set(can_send_reaction);
             self.obj().notify_can_send_reaction();
+        }
+
+        /// Update whether our own member can send a sticker.
+        fn update_can_send_sticker(&self) {
+            let can_send_sticker =
+                self.is_allowed_to(PowerLevelAction::SendMessage(MessageLikeEventType::Sticker));
+
+            if self.can_send_sticker.get() == can_send_sticker {
+                return;
+            }
+
+            self.can_send_sticker.set(can_send_sticker);
+            self.obj().notify_can_send_sticker();
         }
 
         /// Update whether our own member can redact their own event.
@@ -745,5 +782,60 @@ impl Permissions {
 impl Default for Permissions {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Log why the power levels of a room could not be loaded.
+fn log_power_levels_error(error: &matrix_sdk_base::Error) {
+    if matches!(error, matrix_sdk_base::Error::InsufficientData) {
+        // They are not in the store before the first sync of the room, which
+        // the event handler for them picks up.
+        debug!("Room power levels are not known yet");
+    } else {
+        error!("Could not load room power levels: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io,
+        sync::{Arc, Mutex},
+    };
+
+    use super::log_power_levels_error;
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Log {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().expect("lock").extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Before the first sync of a room, its power levels are not in the store
+    /// yet. That is not an error of the app.
+    #[test]
+    fn power_levels_that_are_not_synced_yet_are_not_an_error() {
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(move || writer.clone())
+            .finish();
+
+        tracing::subscriber::with_default(subscriber, || {
+            log_power_levels_error(&matrix_sdk_base::Error::InsufficientData);
+        });
+
+        let text = String::from_utf8(log.0.lock().expect("lock").clone()).expect("UTF-8");
+        assert!(text.contains("power levels"), "{text}");
+        assert!(!text.contains("ERROR"), "{text}");
     }
 }

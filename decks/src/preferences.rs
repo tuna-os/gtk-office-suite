@@ -27,7 +27,6 @@ impl DecksPreferences {
         group.add(&row);
         page.add(&group);
         page.add(&presentation_group(settings));
-        page.add(&suite_common::mcp_context::preferences_group());
         prefs.add(&page);
         DecksPreferences { window: prefs }
     }

@@ -33,6 +33,7 @@ mod imp {
         shortcut_controller: RefCell<Option<gtk::ShortcutController>>,
         permissions_handler: RefCell<Option<glib::SignalHandlerId>>,
         target_user_handler: RefCell<Option<glib::SignalHandlerId>>,
+        pinned_events_handler: RefCell<Option<glib::SignalHandlerId>>,
     }
 
     #[glib::object_subclass]
@@ -204,6 +205,10 @@ mod imp {
                     event.room().permissions().disconnect(handler);
                 }
 
+                if let Some(handler) = self.pinned_events_handler.take() {
+                    event.room().disconnect(handler);
+                }
+
                 if let Some(handler) = self.target_user_handler.take()
                     && let Some(target_user) = event.target_user()
                 {
@@ -229,6 +234,16 @@ mod imp {
                     }
                 ));
                 self.permissions_handler.replace(Some(permissions_handler));
+
+                let pinned_events_handler = event.room().connect_pinned_events_changed(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_actions();
+                    }
+                ));
+                self.pinned_events_handler
+                    .replace(Some(pinned_events_handler));
 
                 if let Some(target_user) = event.target_user() {
                     let target_user_handler = target_user.connect_membership_notify(clone!(

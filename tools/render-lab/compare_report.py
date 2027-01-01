@@ -139,6 +139,46 @@ document.querySelectorAll('.fx').forEach(s=>{{s.style.display=(f==='all'||s.data
     return totals
 
 
+def deltas(rows):
+    return "".join(f"\n  {r['fixture']} {r['tier']}: {r['from']} -> {r['to']}" for r in rows)
+
+
+def annotation(title, text):
+    """A GitHub Actions error annotation. One per kind of change, not per
+    fixture: GitHub keeps only the first few of a step."""
+    escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return f"::error title={title}::{escaped}"
+
+
+def summary_markdown(summary, agreement):
+    """summary.md from summary.json's contents; `agreement` is {fixture: grey levels}."""
+    counts, disagree = summary["counts"], summary["tier_disagreements"]
+    regressed, improved = summary["regressed"], summary["improved"]
+    icon = {"green": "🟢", "amber": "🟠", "red": "🔴", "missing": "⚪"}
+    md = ["## Render parity vs LibreOffice", ""]
+    md.append("| tier | " + " | ".join(f"{icon[v]} {v}" for v in ("green", "amber", "red", "missing")) + " |")
+    md.append("|---|---|---|---|---|")
+    for t, c in counts.items():
+        md.append(f"| {t} | " + " | ".join(str(c[v]) for v in ("green", "amber", "red", "missing")) + " |")
+    for title, rows in (("Regressed", regressed), ("Improved", improved)):
+        if rows:
+            md += ["", f"**{title}:**", ""]
+            md += [
+                f"- `{r['fixture']}` tier {r['tier']}: {icon[r['from']]} {r['from']} → {icon[r['to']]} {r['to']}"
+                for r in rows
+            ]
+    if not regressed and not improved:
+        md += ["", "No verdict changes against the committed baseline."]
+    if disagree:
+        md += [
+            "",
+            f"**Tier A/B disagree** (> {TIER_AGREE:g} grey levels between the app's own render and the browser):",
+            "",
+        ]
+        md += [f"- `{k}`: {agreement[k]:.1f}" for k in disagree]
+    return "\n".join(md) + "\n"
+
+
 def ratchet(args, manifest, card, agreement, printed=None):
     printed = printed or {}
     """Compare verdicts with the committed baseline, write the machine-
@@ -212,30 +252,8 @@ def ratchet(args, manifest, card, agreement, printed=None):
     with open(os.path.join(args.out, "summary.json"), "w") as f:
         json.dump(summary, f, indent=2, sort_keys=True)
 
-    icon = {"green": "🟢", "amber": "🟠", "red": "🔴", "missing": "⚪"}
-    md = ["## Render parity vs LibreOffice", ""]
-    md.append("| tier | " + " | ".join(f"{icon[v]} {v}" for v in ("green", "amber", "red", "missing")) + " |")
-    md.append("|---|---|---|---|---|")
-    for t, c in counts.items():
-        md.append(f"| {t} | " + " | ".join(str(c[v]) for v in ("green", "amber", "red", "missing")) + " |")
-    for title, rows in (("Regressed", regressed), ("Improved", improved)):
-        if rows:
-            md += ["", f"**{title}:**", ""]
-            md += [
-                f"- `{r['fixture']}` tier {r['tier']}: {icon[r['from']]} {r['from']} → {icon[r['to']]} {r['to']}"
-                for r in rows
-            ]
-    if not regressed and not improved:
-        md += ["", "No verdict changes against the committed baseline."]
-    if disagree:
-        md += [
-            "",
-            f"**Tier A/B disagree** (> {TIER_AGREE:g} grey levels between the app's own render and the browser):",
-            "",
-        ]
-        md += [f"- `{k}`: {agreement[k]:.1f}" for k in disagree]
     with open(os.path.join(args.out, "summary.md"), "w") as f:
-        f.write("\n".join(md) + "\n")
+        f.write(summary_markdown(summary, agreement))
 
     # Merge per fixture *and* tier, so a single-app run (--app) keeps the
     # other apps, and a run of one tier (the nightly Tier C job) keeps each
@@ -266,17 +284,23 @@ def ratchet(args, manifest, card, agreement, printed=None):
         return
     if not args.baseline:
         return
+    changes = []
     if regressed:
-        print(
-            "RATCHET FAILED: rendering got worse:\n  "
-            + "\n  ".join(f"{r['fixture']} {r['tier']}: {r['from']} -> {r['to']}" for r in regressed),
-            file=sys.stderr,
-        )
+        changes.append(("Render ratchet failed", "RATCHET FAILED: rendering got worse:" + deltas(regressed)))
     if improved:
-        print(
-            f"RATCHET STALE: improved or new fixtures are not in the baseline; lock them in with\n  tools/render-lab/run.sh --update-baseline\nand commit tools/render-lab/{os.path.basename(args.baseline)}:\n  "
-            + "\n  ".join(f"{r['fixture']} {r['tier']}: {r['from']} -> {r['to']}" for r in improved),
-            file=sys.stderr,
-        )
-    if regressed or improved:
+        changes.append((
+            "Render ratchet stale",
+            "RATCHET STALE: improved or new fixtures are not in the baseline; lock them in with\n"
+            "  tools/render-lab/run.sh --update-baseline\n"
+            f"and commit tools/render-lab/{os.path.basename(args.baseline)}:" + deltas(improved),
+        ))
+    # run.sh prints this file last, where a truncated CI log still shows it.
+    with open(os.path.join(args.out, "ratchet.txt"), "w") as f:
+        f.write("\n".join(text for _, text in changes) or "No verdict changes against the committed baseline.")
+        f.write("\n")
+    for title, text in changes:
+        print(text, file=sys.stderr)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(annotation(title, text))
+    if changes:
         sys.exit(1)

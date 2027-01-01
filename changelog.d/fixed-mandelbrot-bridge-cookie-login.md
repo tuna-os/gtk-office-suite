@@ -1,0 +1,1 @@
+- Mandelbrot: signing in to a network on its website follows more of what the bridge asks for: every value is checked against the bridge's pattern, steps the bridge marks as hidden run behind a spinner instead of a window, a sign-in script runs once per page and reports when it fails, and newer options such as a start-up script are supported (#2588).

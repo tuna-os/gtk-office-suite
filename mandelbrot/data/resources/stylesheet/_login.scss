@@ -9,6 +9,12 @@ qrcode {
   padding: 12px;
 }
 
+// The sign-in code is scanned by a phone: give it the four blocks of quiet zone
+// that scanners expect, which dark style does not provide around the widget.
+qrcode.sign-in {
+  padding: 20px;
+}
+
 .check-code {
   font-size: 64px;
   font-weight: 800;

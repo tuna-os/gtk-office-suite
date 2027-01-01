@@ -6,6 +6,9 @@
 //! providers (generic IMAP/SMTP) have their password retrieved from GOA and stored
 //! in Hylki's keyring on import; OAuth2 providers (Gmail, Microsoft) authenticate
 //! with a GOA-issued access token (XOAUTH2) fetched fresh at connect time.
+//! Tuta accounts that export `org.gnome.OnlineAccounts.TunaTuta` leave their
+//! session and helper inside `goa-daemon`: Lifafa imports them without reading
+//! any password or keyring session and forwards mail operations over D-Bus.
 
 use std::collections::{HashMap, HashSet};
 
@@ -13,12 +16,18 @@ use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue};
 
 use crate::config::{AccountConfig, Protocol};
 
-const GOA_DEST: &str = "org.gnome.OnlineAccounts";
+pub(crate) const GOA_DEST: &str = "org.gnome.OnlineAccounts";
 const GOA_PATH: &str = "/org/gnome/OnlineAccounts";
 const IFACE_ACCOUNT: &str = "org.gnome.OnlineAccounts.Account";
 const IFACE_MAIL: &str = "org.gnome.OnlineAccounts.Mail";
 const IFACE_PASSWORD: &str = "org.gnome.OnlineAccounts.PasswordBased";
 const IFACE_OAUTH2: &str = "org.gnome.OnlineAccounts.OAuth2Based";
+pub(crate) const IFACE_TUNA_TUTA: &str = "org.gnome.OnlineAccounts.TunaTuta";
+
+/// D-Bus object path for a GNOME Online Accounts entry by `goa_id`.
+pub(crate) fn account_path(goa_id: &str) -> String {
+    format!("/org/gnome/OnlineAccounts/Accounts/{goa_id}")
+}
 
 /// A mail account discovered in GNOME Online Accounts.
 #[derive(Debug, Clone)]
@@ -46,14 +55,20 @@ pub(crate) struct GoaMailAccount {
     pub(crate) provider_type: String,
     /// The TLS modes and certificate choices GOA holds for the servers.
     pub(crate) security: crate::config::ServerSecurity,
+    /// Whether the GOA object exports `org.gnome.OnlineAccounts.TunaTuta`
+    /// (mail operations forwarded to `goa-daemon` over D-Bus).
+    pub(crate) tuta: bool,
 }
 
 impl GoaMailAccount {
-    /// Whether Hylki can reach this account's mail: over IMAP, or over Graph
-    /// for Microsoft 365. An Exchange (EWS) account fills in the address
-    /// and nothing else, and an import of it would only fail to connect (#316).
+    /// Whether Hylki can reach this account's mail: over IMAP, over Graph
+    /// for Microsoft 365, or over D-Bus for a GOA-backed Tuta account. An
+    /// Exchange (EWS) account fills in the address and nothing else, and an
+    /// import of it would only fail to connect (#316).
     pub(crate) fn can_connect(&self) -> bool {
-        !self.imap_host.is_empty() || (self.oauth2 && self.provider_type == "ms_graph")
+        self.tuta
+            || !self.imap_host.is_empty()
+            || (self.oauth2 && self.provider_type == "ms_graph")
     }
 
     /// Turn a discovered GOA account into a Hylki [`AccountConfig`]. Pass the
@@ -82,6 +97,7 @@ impl GoaMailAccount {
             unconfidential_by_default: false,
             autocrypt: false,
             autocrypt_mutual: false,
+            encrypt_with_keys: false,
             graph_directory: false,
             graph_directory_only: false,
             graph_label_names: false,
@@ -93,28 +109,50 @@ impl GoaMailAccount {
             },
             email: self.email.clone(),
             // Microsoft 365 (`ms_graph`) has no IMAP — mail goes over the Graph
-            // API with the GOA token (issue #36).
-            protocol: if self.provider_type == "ms_graph" {
+            // API with the GOA token (issue #36). A GOA-backed Tuta account
+            // routes its mail operations through `org.gnome.OnlineAccounts.TunaTuta`
+            // without local servers or credentials.
+            protocol: if self.tuta {
+                Protocol::Tuta
+            } else if self.provider_type == "ms_graph" {
                 Protocol::Graph
             } else {
                 Protocol::Imap
             },
-            imap_host: self.imap_host.clone(),
-            imap_port: self.imap_port,
-            smtp_host: self.smtp_host.clone(),
-            smtp_port: self.smtp_port,
-            username: if self.imap_user.is_empty() {
+            imap_host: if self.tuta {
+                String::new()
+            } else {
+                self.imap_host.clone()
+            },
+            imap_port: if self.tuta { 0 } else { self.imap_port },
+            smtp_host: if self.tuta {
+                String::new()
+            } else {
+                self.smtp_host.clone()
+            },
+            smtp_port: if self.tuta { 0 } else { self.smtp_port },
+            username: if self.tuta {
+                String::new()
+            } else if self.imap_user.is_empty() {
                 self.email.clone()
             } else {
                 self.imap_user.clone()
             },
-            password,
-            smtp_separate: self.smtp_separate,
+            password: if self.tuta { String::new() } else { password },
+            smtp_separate: !self.tuta && self.smtp_separate,
             jmap_token: false,
             jmap_generic: false,
             tls_accept_hostname_mismatch: false,
-            security: Some(self.security.clone()),
-            smtp_username: self.smtp_user.clone(),
+            security: if self.tuta {
+                None
+            } else {
+                Some(self.security.clone())
+            },
+            smtp_username: if self.tuta {
+                String::new()
+            } else {
+                self.smtp_user.clone()
+            },
             smtp_password: String::new(),
             color: None,
             emoji: None,
@@ -130,11 +168,12 @@ impl GoaMailAccount {
             goa_id: Some(self.id.clone()),
             goa_mail_disabled: false,
             goa_enabled_before_mail_disabled: true,
-            oauth,
+            oauth: !self.tuta && oauth,
             oauth_settings: None,
             oauth_refresh: String::new(),
             helper_session: String::new(),
             push: None,
+            goa_tuta: self.tuta,
         }
     }
 }
@@ -144,8 +183,12 @@ impl GoaMailAccount {
     /// changed in GNOME Settings reaches Hylki, and an import from before
     /// GOA's security settings were read picks them up (#254). Returns
     /// whether anything changed. The protocol stays as it is: a Microsoft
-    /// 365 account runs over Graph whatever GOA lists.
+    /// 365 account runs over Graph whatever GOA lists, and a GOA-backed Tuta
+    /// account has no IMAP/SMTP servers.
     pub(crate) fn apply_servers(&self, account: &mut AccountConfig) -> bool {
+        if self.tuta {
+            return false;
+        }
         let fresh = self.to_config(String::new(), account.oauth);
         let before = (
             account.imap_host.clone(),
@@ -231,9 +274,19 @@ pub(crate) fn list_mail_accounts() -> Vec<GoaMailAccount> {
 
 fn try_list() -> Result<Vec<GoaMailAccount>, String> {
     let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
+    list_mail_accounts_on(&conn, Some(GOA_DEST))
+}
+
+/// Discover mail-capable GOA accounts on an already-open D-Bus connection.
+/// Used on the session bus in production (`dest = Some(GOA_DEST)`) and on an
+/// in-process peer bus in tests (`dest = None`).
+pub(crate) fn list_mail_accounts_on(
+    conn: &crate::dbus::Connection,
+    dest: Option<&str>,
+) -> Result<Vec<GoaMailAccount>, String> {
     let reply = conn
         .call_method(
-            Some(GOA_DEST),
+            dest,
             GOA_PATH,
             Some("org.freedesktop.DBus.ObjectManager"),
             "GetManagedObjects",
@@ -245,25 +298,25 @@ fn try_list() -> Result<Vec<GoaMailAccount>, String> {
     Ok(objects.values().filter_map(mail_account).collect())
 }
 
-/// The mail account one GOA object describes, if it is one and its Mail
-/// service is on.
+/// The mail account one GOA object describes, if it is one (either exporting
+/// `org.gnome.OnlineAccounts.Mail` or `org.gnome.OnlineAccounts.TunaTuta`) and
+/// its Mail service is on.
 fn mail_account(ifaces: &HashMap<String, HashMap<String, OwnedValue>>) -> Option<GoaMailAccount> {
-    let (Some(account), Some(mail)) = (ifaces.get(IFACE_ACCOUNT), ifaces.get(IFACE_MAIL)) else {
+    let account = ifaces.get(IFACE_ACCOUNT)?;
+    let tuta = ifaces.contains_key(IFACE_TUNA_TUTA);
+    let mail = ifaces.get(IFACE_MAIL);
+    if mail.is_none() && !tuta {
         return None;
-    };
+    }
     // Skip accounts whose Mail service is turned off in GNOME Settings.
     if get_bool(account, "MailDisabled") {
         return None;
     }
-    // `UseSsl` is TLS from the first byte, `UseTls` a STARTTLS upgrade. GOA
-    // never lets a mail account go unencrypted: with neither set, its own
-    // sign-in check opens with TLS, and so does Hylki.
-    let imap_ssl = get_bool(mail, "ImapUseSsl");
-    let imap_starttls = !imap_ssl && get_bool(mail, "ImapUseTls");
-    let smtp_ssl = get_bool(mail, "SmtpUseSsl");
-    let smtp_starttls = !smtp_ssl && get_bool(mail, "SmtpUseTls");
+    let mail_str = |key: &str| mail.map(|m| get_str(m, key)).unwrap_or_default();
+    let mail_bool = |key: &str| mail.is_some_and(|m| get_bool(m, key));
+    let mail_has = |key: &str| mail.is_some_and(|m| m.contains_key(key));
     let email = {
-        let e = get_str(mail, "EmailAddress");
+        let e = mail_str("EmailAddress");
         if e.is_empty() {
             get_str(account, "PresentationIdentity")
         } else {
@@ -273,31 +326,59 @@ fn mail_account(ifaces: &HashMap<String, HashMap<String, OwnedValue>>) -> Option
     if email.is_empty() {
         return None;
     }
-    let imap_user = get_str(mail, "ImapUserName");
-    let smtp_user = get_str(mail, "SmtpUserName");
+    let name = {
+        let n = mail_str("Name");
+        if n.is_empty() {
+            get_str(account, "PresentationIdentity")
+        } else {
+            n
+        }
+    };
+    if tuta {
+        return Some(GoaMailAccount {
+            id: get_str(account, "Id"),
+            email,
+            name,
+            provider: get_str(account, "ProviderName"),
+            imap_host: String::new(),
+            imap_port: 0,
+            imap_user: String::new(),
+            smtp_host: String::new(),
+            smtp_port: 0,
+            smtp_user: String::new(),
+            smtp_separate: false,
+            password_based: false,
+            oauth2: false,
+            provider_type: get_str(account, "ProviderType"),
+            security: crate::config::ServerSecurity::default(),
+            tuta: true,
+        });
+    }
+    // `UseSsl` is TLS from the first byte, `UseTls` a STARTTLS upgrade. GOA
+    // never lets a mail account go unencrypted: with neither set, its own
+    // sign-in check opens with TLS, and so does Hylki.
+    let imap_ssl = mail_bool("ImapUseSsl");
+    let imap_starttls = !imap_ssl && mail_bool("ImapUseTls");
+    let smtp_ssl = mail_bool("SmtpUseSsl");
+    let smtp_starttls = !smtp_ssl && mail_bool("SmtpUseTls");
+    let imap_user = mail_str("ImapUserName");
+    let smtp_user = mail_str("SmtpUserName");
     // The host strings may carry a custom port ("host:1143"); without one,
     // the conventional port for the advertised transport applies (143 for
     // STARTTLS IMAP, else 993; 587 for STARTTLS SMTP, else 465).
     let (imap_host, imap_port) = host_and_port(
-        get_str(mail, "ImapHost"),
+        mail_str("ImapHost"),
         if imap_starttls { 143 } else { 993 },
     );
     let (smtp_host, smtp_port) = host_and_port(
-        get_str(mail, "SmtpHost"),
+        mail_str("SmtpHost"),
         if smtp_starttls { 587 } else { 465 },
     );
     let oauth2 = ifaces.contains_key(IFACE_OAUTH2);
     Some(GoaMailAccount {
         id: get_str(account, "Id"),
         email,
-        name: {
-            let n = get_str(mail, "Name");
-            if n.is_empty() {
-                get_str(account, "PresentationIdentity")
-            } else {
-                n
-            }
-        },
+        name,
         provider: get_str(account, "ProviderName"),
         imap_host,
         imap_port,
@@ -312,13 +393,14 @@ fn mail_account(ifaces: &HashMap<String, HashMap<String, OwnedValue>>) -> Option
         security: crate::config::ServerSecurity {
             imap_starttls,
             smtp_starttls,
-            imap_accept_invalid_certs: get_bool(mail, "ImapAcceptSslErrors"),
-            smtp_accept_invalid_certs: get_bool(mail, "SmtpAcceptSslErrors"),
+            imap_accept_invalid_certs: mail_bool("ImapAcceptSslErrors"),
+            smtp_accept_invalid_certs: mail_bool("SmtpAcceptSslErrors"),
             // An OAuth provider always signs in with its token.
             smtp_no_auth: !oauth2
-                && mail.contains_key("SmtpUseAuth")
-                && !get_bool(mail, "SmtpUseAuth"),
+                && mail_has("SmtpUseAuth")
+                && !mail_bool("SmtpUseAuth"),
         },
+        tuta: false,
     })
 }
 
@@ -660,7 +742,7 @@ pub(crate) fn oauth_token(goa_id: &str) -> Option<String> {
 
 fn try_oauth_token(goa_id: &str) -> Result<String, String> {
     let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
-    let path = format!("/org/gnome/OnlineAccounts/Accounts/{goa_id}");
+    let path = account_path(goa_id);
     let reply = conn
         .call_method(
             Some(GOA_DEST),
@@ -730,7 +812,7 @@ pub(crate) fn mail_passwords(goa_id: &str) -> (Option<String>, Option<String>) {
         tracing::warn!("GOA passwords unavailable: no session bus");
         return (None, None);
     };
-    let path = format!("/org/gnome/OnlineAccounts/Accounts/{goa_id}");
+    let path = account_path(goa_id);
     let first = |ids: &[&str]| ids.iter().find_map(|id| password_by_id(&conn, &path, id));
     // This runs at every connect (#254), and EnsureCredentials signs in to
     // both servers to check: only ask for it when GOA had nothing to give.
@@ -870,6 +952,256 @@ mod tests {
         assert_eq!(
             host_and_port("mail.example.com:imaps".into(), 993),
             ("mail.example.com".into(), 993)
+        );
+    }
+
+    struct FakeAccount {
+        id: String,
+        provider_type: String,
+        provider_name: String,
+        identity: String,
+        mail_disabled: bool,
+    }
+
+    #[zbus::interface(name = "org.gnome.OnlineAccounts.Account")]
+    impl FakeAccount {
+        #[zbus(property)]
+        fn id(&self) -> String {
+            self.id.clone()
+        }
+
+        #[zbus(property)]
+        fn provider_type(&self) -> String {
+            self.provider_type.clone()
+        }
+
+        #[zbus(property)]
+        fn provider_name(&self) -> String {
+            self.provider_name.clone()
+        }
+
+        #[zbus(property)]
+        fn presentation_identity(&self) -> String {
+            self.identity.clone()
+        }
+
+        #[zbus(property)]
+        fn mail_disabled(&self) -> bool {
+            self.mail_disabled
+        }
+    }
+
+    struct FakeMail {
+        email: String,
+        imap_host: String,
+    }
+
+    #[zbus::interface(name = "org.gnome.OnlineAccounts.Mail")]
+    impl FakeMail {
+        #[zbus(property)]
+        fn email_address(&self) -> String {
+            self.email.clone()
+        }
+
+        #[zbus(property)]
+        fn name(&self) -> String {
+            "User".to_string()
+        }
+
+        #[zbus(property)]
+        fn imap_host(&self) -> String {
+            self.imap_host.clone()
+        }
+
+        #[zbus(property)]
+        fn imap_user_name(&self) -> String {
+            self.email.clone()
+        }
+
+        #[zbus(property)]
+        fn imap_use_ssl(&self) -> bool {
+            true
+        }
+
+        #[zbus(property)]
+        fn smtp_host(&self) -> String {
+            self.imap_host.replacen("imap.", "smtp.", 1)
+        }
+
+        #[zbus(property)]
+        fn smtp_user_name(&self) -> String {
+            self.email.clone()
+        }
+
+        #[zbus(property)]
+        fn smtp_use_tls(&self) -> bool {
+            true
+        }
+    }
+
+    struct FakeTunaTuta;
+
+    #[zbus::interface(name = "org.gnome.OnlineAccounts.TunaTuta")]
+    impl FakeTunaTuta {
+        fn call(&self, _op: &str, _params_json: &str) -> zbus::fdo::Result<String> {
+            Ok("{}".to_string())
+        }
+    }
+
+    struct FakeObject {
+        id: &'static str,
+        provider_type: &'static str,
+        provider_name: &'static str,
+        identity: &'static str,
+        mail_disabled: bool,
+        mail: Option<(&'static str, &'static str)>,
+        tuna_tuta: bool,
+    }
+
+    fn with_fake_goa(objects: Vec<FakeObject>, check: impl FnOnce(&crate::dbus::Connection)) {
+        let (p0, p1) = std::os::unix::net::UnixStream::pair().expect("unix pair");
+        let guid = zbus::Guid::generate();
+        let (server, client) = zbus::block_on(async {
+            let server_builder = zbus::connection::Builder::unix_stream(p0)
+                .server(guid)
+                .p2p()
+                .serve_at(super::GOA_PATH, zbus::fdo::ObjectManager);
+            let client_builder = zbus::connection::Builder::unix_stream(p1).p2p();
+            let (server, client) =
+                futures::try_join!(server_builder.build(), client_builder.build())
+                    .expect("p2p GOA connection");
+            let objs = server.object_server();
+            for obj in objects {
+                let path = super::account_path(obj.id);
+                objs.at(
+                    path.as_str(),
+                    FakeAccount {
+                        id: obj.id.into(),
+                        provider_type: obj.provider_type.into(),
+                        provider_name: obj.provider_name.into(),
+                        identity: obj.identity.into(),
+                        mail_disabled: obj.mail_disabled,
+                    },
+                )
+                .await
+                .unwrap();
+                if let Some((email, imap_host)) = obj.mail {
+                    objs.at(
+                        path.as_str(),
+                        FakeMail {
+                            email: email.into(),
+                            imap_host: imap_host.into(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                }
+                if obj.tuna_tuta {
+                    objs.at(path.as_str(), FakeTunaTuta).await.unwrap();
+                }
+            }
+            (server, client)
+        });
+        let conn = crate::dbus::Connection::from_zbus(client);
+        check(&conn);
+        drop(server);
+    }
+
+    #[test]
+    fn peer_discovery_without_tuna_tuta_keeps_existing_behavior() {
+        with_fake_goa(
+            vec![
+                FakeObject {
+                    id: "account_imap",
+                    provider_type: "imap_smtp",
+                    provider_name: "IMAP",
+                    identity: "imap@example.org",
+                    mail_disabled: false,
+                    mail: Some(("imap@example.org", "imap.example.org")),
+                    tuna_tuta: false,
+                },
+                // An account with Mail but no IMAP host (e.g. unconnectable EWS):
+                // still returned by list_mail_accounts_on with can_connect() == false.
+                FakeObject {
+                    id: "account_empty",
+                    provider_type: "exchange",
+                    provider_name: "Exchange",
+                    identity: "ews@example.org",
+                    mail_disabled: false,
+                    mail: Some(("ews@example.org", "")),
+                    tuna_tuta: false,
+                },
+            ],
+            |conn| {
+                let found = super::list_mail_accounts_on(conn, None).unwrap();
+                assert_eq!(found.len(), 2);
+                assert!(found.iter().all(|a| !a.tuta));
+                let imap = found.iter().find(|a| a.id == "account_imap").unwrap();
+                assert!(imap.can_connect());
+                let cfg = imap.to_config("pw".into(), false);
+                assert_eq!(cfg.protocol, crate::config::Protocol::Imap);
+                assert!(!cfg.goa_tuta);
+                assert!(!cfg.is_goa_tuta());
+                let ews = found.iter().find(|a| a.id == "account_empty").unwrap();
+                assert!(!ews.can_connect());
+            },
+        );
+    }
+
+    #[test]
+    fn peer_discovery_offers_tuna_tuta_and_skips_mail_disabled() {
+        with_fake_goa(
+            vec![
+                FakeObject {
+                    id: "account_imap",
+                    provider_type: "imap_smtp",
+                    provider_name: "IMAP",
+                    identity: "imap@example.org",
+                    mail_disabled: false,
+                    mail: Some(("imap@example.org", "imap.example.org")),
+                    tuna_tuta: false,
+                },
+                // Tuta account exporting Account + TunaTuta (without Mail interface).
+                FakeObject {
+                    id: "account_tuta",
+                    provider_type: "tuna_tuta",
+                    provider_name: "Tuta",
+                    identity: "me@tuta.com",
+                    mail_disabled: false,
+                    mail: None,
+                    tuna_tuta: true,
+                },
+                // Tuta account with MailDisabled = true must be skipped.
+                FakeObject {
+                    id: "account_tuta_off",
+                    provider_type: "tuna_tuta",
+                    provider_name: "Tuta",
+                    identity: "off@tuta.com",
+                    mail_disabled: true,
+                    mail: None,
+                    tuna_tuta: true,
+                },
+            ],
+            |conn| {
+                let found = super::list_mail_accounts_on(conn, None).unwrap();
+                assert_eq!(found.len(), 2, "expected IMAP and enabled Tuta: {found:?}");
+                let tuta = found.iter().find(|a| a.id == "account_tuta").unwrap();
+                assert!(tuta.tuta);
+                assert!(tuta.can_connect());
+                assert_eq!(tuta.email, "me@tuta.com");
+                assert!(!tuta.password_based && !tuta.oauth2);
+
+                let mut cfg = tuta.to_config("ignored".into(), true);
+                assert_eq!(cfg.protocol, crate::config::Protocol::Tuta);
+                assert_eq!(cfg.goa_id.as_deref(), Some("account_tuta"));
+                assert!(cfg.goa_tuta);
+                assert!(cfg.is_goa_tuta());
+                assert!(!cfg.oauth);
+                assert!(cfg.password.is_empty());
+                assert!(cfg.helper_session.is_empty());
+                assert!(cfg.imap_host.is_empty() && cfg.imap_port == 0);
+                assert!(!tuta.apply_servers(&mut cfg));
+            },
         );
     }
 }

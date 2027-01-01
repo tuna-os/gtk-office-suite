@@ -7,7 +7,6 @@ mod persistence;
 mod export;
 mod export_ui;
 mod call_ui;
-mod mcp_context;
 mod file_pick;
 mod loss_ui;
 mod canvas;
@@ -19,6 +18,7 @@ mod layout_picker;
 mod master_view;
 mod template_chooser;
 mod notes_pane;
+mod page_fields_inspector;
 mod presenter_window;
 mod canvas_area;
 mod canvas_input;
@@ -96,27 +96,15 @@ fn main() {
     // One window per deck (#1422): a crash with two decks open brings both
     // back, and a file opened from the file manager no longer replaces the
     // one already open.
+    suite_common::open_documents::install(&suite.app, persistence::autosave_state_dir());
     let windows: Windows = Rc::new(RefCell::new(Vec::new()));
     let ws = windows.clone();
     suite.app.connect_activate(move |app| {
         if let Some(active) = app.active_window() {
             active.present();
         } else {
-            // Every orphan comes back in a window of its own. The bound
-            // stops a snapshot that recovers but cannot be cleared from
-            // being offered again and again.
-            let orphans = suite_common::autosave::find_orphaned_snapshots(&persistence::autosave_state_dir()).len();
-            let mut recovered = 0;
-            for _ in 0..orphans {
-                let win = new_window(app, &ws);
-                if !win.recover_from_snapshot() {
-                    win.window.destroy();
-                    break;
-                }
-                win.present();
-                recovered += 1;
-            }
-            if recovered == 0 {
+            restore(app, &ws);
+            if ws.borrow().is_empty() {
                 new_window(app, &ws).present();
             }
         }
@@ -152,6 +140,9 @@ fn main() {
     // window otherwise.
     let ws = windows.clone();
     suite.app.connect_open(move |app, files, _hint| {
+        if ws.borrow().is_empty() {
+            suite_common::open_documents::discard(&persistence::autosave_state_dir());
+        }
         let mut reuse = app.active_window().and_then(|active| {
             ws.borrow().iter().find(|w| w.window.upcast_ref::<gtk4::Window>() == &active && w.is_pristine()).cloned()
         });
@@ -190,6 +181,51 @@ fn main() {
 }
 
 type Windows = Rc<RefCell<Vec<Rc<window::DecksWindow>>>>;
+
+/// Bring back what a logout or a crash took, each document in a window of
+/// its own: unsaved work from its snapshots, the other open files from disk,
+/// each at the place it was left.
+fn restore(app: &libadwaita::Application, windows: &Windows) {
+    let state_dir = persistence::autosave_state_dir();
+    let documents = suite_common::open_documents::take(&state_dir);
+    let mut restored: Vec<(String, Rc<window::DecksWindow>)> = Vec::new();
+    // The bound stops a snapshot that recovers but cannot be cleared from
+    // being offered again and again.
+    for _ in 0..suite_common::autosave::find_orphaned_snapshots(&state_dir).len() {
+        let win = new_window(app, windows);
+        let Some(doc_id) = win.recover_from_snapshot() else {
+            win.window.destroy();
+            break;
+        };
+        win.present();
+        restored.push((doc_id, win));
+    }
+    let mut front = None;
+    for document in documents {
+        let win = match restored.iter().find(|(id, _)| *id == document.doc_id) {
+            Some((_, win)) => win.clone(),
+            None => {
+                let Some(path) = document.path else { continue };
+                let win = new_window(app, windows);
+                if let Err(e) = win.open_path(&path.to_string_lossy()) {
+                    // Nobody asked for this file just now, so no dialog.
+                    eprintln!("decks: could not reopen {}: {e}", path.display());
+                    win.window.destroy();
+                    continue;
+                }
+                win.present();
+                win
+            }
+        };
+        win.go_to(&document.place);
+        if document.active {
+            front = Some(win);
+        }
+    }
+    if let Some(win) = front {
+        win.present();
+    }
+}
 
 /// A new deck window. The application's document actions (`app.save-file`
 /// and the rest) act on whichever window is active, and the window is

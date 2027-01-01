@@ -10,6 +10,13 @@ on:
     branches: [main]
     paths:
       - 'mandelbrot/**'
+      # Mandelbrot links the suite's shared crates (#2848): their code, the
+      # root workspace they inherit lints and dependencies from, and the
+      # metainfo files suite-common's About embeds.
+      - 'suite-common/**'
+      - 'suite-common-core/**'
+      - 'Cargo.toml'
+      - 'flatpak/*.metainfo.xml'
       - '.github/workflows/mandelbrot.yml'
   # Pull requests: the unprivileged jobs (MatrixRTC and bridges clippy and
   # tests, the code checks, the coverage floor) run on the tuna-os cluster,
@@ -17,9 +24,17 @@ on:
   # "Pipelines as Code CI / gtk-office-suite-mandelbrot". What stays here
   # needs a privileged container (the Flatpak sandbox), Docker (bridges e2e)
   # or is advisory, so it runs only on the pull requests it can judge.
+  # ready_for_review on top of the default types: a draft runs no job here
+  # (the `changes` job below), so marking it ready has to start the run that does.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'mandelbrot/**'
+      # The shared crates and what they embed, as for a push above.
+      - 'suite-common/**'
+      - 'suite-common-core/**'
+      - 'Cargo.toml'
+      - 'flatpak/*.metainfo.xml'
       - '.github/workflows/mandelbrot.yml'
   # A new advisory against Mandelbrot's lock lands with no change in this
   # repository, so the advisory gate also runs on a schedule. The build jobs
@@ -41,8 +56,11 @@ jobs:
   changes:
     name: Mandelbrot changes
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       mandelbrot: ${{ steps.diff.outputs.mandelbrot }}
+      # What a call depends on, for the gui-call job.
+      calls: ${{ steps.diff.outputs.calls }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -53,16 +71,29 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
           set -euo pipefail
           changed=true
-          if [ "$EVENT" = pull_request ]; then
-            if ! git diff --name-only "$BASE...$HEAD" |
-                grep -Eq '^(mandelbrot/|\.github/workflows/mandelbrot\.yml$)'; then
+          calls=true
+          # A draft runs nothing here without the `full-ci` label, as in
+          # ci.yml and gui-tests.yml (#3521).
+          if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ] && [ "$FULL_CI" != true ]; then
+            changed=false
+            calls=false
+            echo "A draft pull request skips Mandelbrot's jobs here; mark it ready for review, or add the \`full-ci\` label and push, to run them." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only "$BASE...$HEAD")
+            if ! grep -Eq '^(mandelbrot/|suite-common/|suite-common-core/|Cargo\.toml$|flatpak/[^/]*\.metainfo\.xml$|\.github/workflows/mandelbrot\.yml$)' <<<"$files"; then
               changed=false
+            fi
+            if ! grep -Eq '^(mandelbrot/(src/session/call/|src/session_view/call/|matrixrtc/|tests/e2e/|tests/gui/|Cargo\.toml$|Cargo\.lock$|org\.tunaos\.mandelbrot\.json$)|\.github/workflows/mandelbrot\.yml$)' <<<"$files"; then
+              calls=false
             fi
           fi
           echo "mandelbrot=$changed" >> "$GITHUB_OUTPUT"
+          echo "calls=$calls" >> "$GITHUB_OUTPUT"
 
   matrixrtc:
     needs: changes
@@ -70,6 +101,8 @@ jobs:
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule' && github.event_name != 'pull_request'
     name: Mandelbrot MatrixRTC engine (clippy, tests)
     runs-on: ubuntu-24.04
+    # only 3 runs in 30 days (p95 3.6 min): provisional (#3199).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -108,7 +141,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: nightly-2026-11-12
+          toolchain: nightly-2026-12-07
           components: rustfmt, clippy
       # The nightly rustfmt.toml is pinned to, installed up front: the checks
       # tool only adds the rustfmt component to it.
@@ -117,9 +150,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: mandelbrot/hooks/checks
+          shared-key: rust-nightly-2026-12-07-mandelbrot-checks
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Prebuilt: the checks tool installs typos, cargo-machete, cargo-deny,
       # cargo-sort and rumdl with it instead of compiling them.
-      - uses: taiki-e/install-action@v2.90.11
+      - uses: taiki-e/install-action@v2.90.16
         with:
           tool: cargo-binstall
       - name: Run the pre-commit checks
@@ -137,7 +172,8 @@ jobs:
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
     name: Mandelbrot app (clippy, tests)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # Kept: p95 37.8 min, 8 measured jobs, 2026-12-01..30, run 52734082845; too few to lower (#3199).
+    timeout-minutes: 105
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:78d969b18225ae107ca29497bf09c4a3f791e5f1838a9a912a529d0024fb6210
       options: --privileged
@@ -175,7 +211,8 @@ jobs:
       # login::local_server::tests loads the compiled resource bundles from
       # the meson build directory, so build those first. Without a display a
       # #[gtk::test] prints a GTK init panic and reports "ok" without running
-      # its body, so serve a Broadway display.
+      # its body, so serve a Broadway display. In a sandbox GTK asks a portal
+      # for its file dialogs and there is none here, so turn portals off.
       - name: tests
         run: |
           flatpak-builder --disable-rofiles-fuse --build-shell=fractal \
@@ -185,7 +222,7 @@ jobs:
           pwd
           ninja -C _flatpak_build data/resources/resources.gresource src/ui-resources.gresource
           gtk4-broadwayd :5 >/dev/null 2>&1 &
-          export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5
+          export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5 GDK_DEBUG=no-portals
           cargo test --workspace --features calls-media
           EOF
 
@@ -199,6 +236,8 @@ jobs:
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule' && github.event_name != 'pull_request'
     name: Mandelbrot MatrixRTC coverage floor
     runs-on: ubuntu-24.04
+    # only 3 runs in 30 days (p95 2.2 min): provisional (#3199).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -207,7 +246,7 @@ jobs:
         with:
           toolchain: stable
           components: llvm-tools-preview
-      - uses: taiki-e/install-action@v2.90.11
+      - uses: taiki-e/install-action@v2.90.16
         with:
           tool: cargo-llvm-cov
       - name: tests, instrumented
@@ -267,6 +306,7 @@ jobs:
     if: needs.changes.outputs.mandelbrot == 'true'
     name: Mandelbrot RustSec advisory gate
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -283,6 +323,8 @@ jobs:
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
     name: Mandelbrot Flatpak build
     runs-on: ubuntu-24.04
+    # 1.5x p95 57.6 min (also the Max) over 11 measured jobs, 2026-12-01..30, run 52734082845 (#3199).
+    timeout-minutes: 90
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:78d969b18225ae107ca29497bf09c4a3f791e5f1838a9a912a529d0024fb6210
       options: --privileged
@@ -314,7 +356,7 @@ jobs:
           cache: false
           upload-artifact: false
 
-      # For the smoke job below.
+      # For the smoke and gui-call jobs below.
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: Mandelbrot-CI
@@ -365,11 +407,254 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # The built bundle joins a real call, driven through its UI, against a local
+  # Synapse, lk-jwt-service and LiveKit (mandelbrot/tests/e2e/run-gui-call.sh),
+  # then two instances of it join an encrypted call (run-gui-call-e2ee.sh).
+  # On ubuntu-26.04 for the reasons given at the smoke job. Not one of the
+  # gate's `needs`: like bridges-e2e it reports separately, until it has a
+  # record of stable runs.
+  gui-call:
+    needs: [changes, flatpak]
+    if: needs.changes.outputs.calls == 'true' && github.event_name != 'schedule'
+    name: Mandelbrot GUI call journey
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: Mandelbrot-CI
+      # The smoke job's packages, then what the call journey and the bot's
+      # build need. The libwebrtc headers need Clang 21 or newer
+      # (mandelbrot/docs/DEVELOPMENT.md).
+      - name: Install flatpak, a headless compositor and the build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak mutter dbus jq \
+            gnome-keyring libsecret-tools xdg-desktop-portal xdg-desktop-portal-gnome \
+            xdg-desktop-portal-gtk at-spi2-core \
+            python3-gi gir1.2-atspi-2.0 pulseaudio curl \
+            libglib2.0-dev pkg-config clang-21
+          # As in the smoke job.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Build the call bot
+        env:
+          CC: clang-21
+          CXX: clang++-21
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path mandelbrot/matrixrtc/Cargo.toml \
+            --features livekit --example join_call
+          # matrixrtc is a member of the mandelbrot/ workspace, so the binary
+          # is in that workspace's target directory.
+          target=$(cargo metadata --format-version 1 --no-deps \
+            --manifest-path mandelbrot/matrixrtc/Cargo.toml | jq -r .target_directory)
+          test -x "$target/debug/examples/join_call"
+          echo "JOIN_CALL_BIN=$target/debug/examples/join_call" >> "$GITHUB_ENV"
+      - name: Run the call journey
+        env:
+          # The runner also has podman; the stack belongs to Docker.
+          COMPOSE: docker compose
+        run: mandelbrot/tests/e2e/run-gui-call.sh "$GITHUB_WORKSPACE/Mandelbrot-CI.flatpak"
+      # Two instances of the app in an encrypted room: the Olm key exchange
+      # and decrypted media, which the bot above cannot show.
+      - name: Run the encrypted two-app call journey
+        env:
+          COMPOSE: docker compose
+        run: mandelbrot/tests/e2e/run-gui-call-e2ee.sh "$GITHUB_WORKSPACE/Mandelbrot-CI.flatpak"
+      - name: Print the journey's logs
+        if: failure()
+        run: |
+          logs=mandelbrot/tests/e2e/logs
+          if [ ! -d "$logs" ]; then
+            echo "no logs: $logs does not exist"
+            exit 0
+          fi
+          find "$logs" -type f -print0 | sort -z | while IFS= read -r -d '' file; do
+            echo "::group::$file"
+            tail -n 80 "$file" || true
+            # A last line without a newline would swallow the endgroup command.
+            echo
+            echo "::endgroup::"
+          done
+      - name: Upload the journey's logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mandelbrot-gui-call-logs
+          path: mandelbrot/tests/e2e/logs
+          if-no-files-found: warn
+          retention-days: 7
+
+  # Done-when check for #1966; non-gating until it has been stable.
+  gui-background-notification:
+    needs: flatpak
+    name: Mandelbrot background-notification e2e
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: Mandelbrot-CI
+      - name: Install Flatpak, headless GUI, and e2e dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak mutter dbus jq \
+            gnome-keyring libsecret-tools xdg-desktop-portal xdg-desktop-portal-gnome \
+            xdg-desktop-portal-gtk at-spi2-core python3-gi gir1.2-atspi-2.0 \
+            curl dbus-x11
+          # bubblewrap needs unprivileged user namespaces, which Ubuntu's
+          # AppArmor policy denies to unconfined programs by default.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Run background-notification e2e
+        env:
+          COMPOSE: docker compose
+          ENGINE: docker
+        run: mandelbrot/tests/e2e/run-gui-background-notification.sh "$GITHUB_WORKSPACE/Mandelbrot-CI.flatpak"
+      - name: Upload background-notification logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mandelbrot-background-notification-logs
+          path: mandelbrot/tests/e2e/logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+  # UnifiedPush against a real distributor, KUnifiedPush's from Ubuntu's
+  # archive (#3175); non-gating until it has been stable.
+  gui-unifiedpush:
+    needs: flatpak
+    name: Mandelbrot UnifiedPush e2e
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: Mandelbrot-CI
+      - name: Install Flatpak, headless GUI, and e2e dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak mutter dbus jq \
+            gnome-keyring libsecret-tools xdg-desktop-portal xdg-desktop-portal-gnome \
+            xdg-desktop-portal-gtk at-spi2-core python3-gi gir1.2-atspi-2.0 \
+            curl dbus-x11 kunifiedpush
+          # bubblewrap needs unprivileged user namespaces, which Ubuntu's
+          # AppArmor policy denies to unconfined programs by default.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Run UnifiedPush e2e
+        env:
+          COMPOSE: docker compose
+          ENGINE: docker
+        run: mandelbrot/tests/e2e/run-gui-unifiedpush.sh "$GITHUB_WORKSPACE/Mandelbrot-CI.flatpak"
+      - name: Upload UnifiedPush logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mandelbrot-unifiedpush-logs
+          path: mandelbrot/tests/e2e/logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+  # The dock icon, end to end (#3291): the bundle from the flatpak job, logged
+  # in to a local Synapse (tests/e2e/compose.yml), and a listener on the
+  # session bus that is told about ringing calls and uploads as a dock is.
+  # Not one of the gate's `needs` yet. The same runner and packages as the
+  # smoke job, for the same reasons, plus what drives the UI and listens.
+  launcher-entry-e2e:
+    needs: flatpak
+    name: Mandelbrot dock icon e2e (calls, uploads)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: Mandelbrot-CI
+      - name: Install flatpak, a headless compositor and the UI driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak mutter dbus jq \
+            gnome-keyring libsecret-tools xdg-desktop-portal xdg-desktop-portal-gnome \
+            xdg-desktop-portal-gtk at-spi2-core python3-gi gir1.2-atspi-2.0
+          # As in the smoke job.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Ring and upload, watched from the session bus
+        env:
+          COMPOSE: docker compose
+        run: mandelbrot/tests/e2e/run-gui-launcher-entry.sh Mandelbrot-CI.flatpak
+      - name: Upload the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mandelbrot-launcher-entry-logs
+          path: mandelbrot/tests/e2e/logs
+          if-no-files-found: warn
+          retention-days: 7
+
+  # Opening received files, end to end (#3281): the bundle from the flatpak
+  # job sends files to an unencrypted and an encrypted room on a local Synapse
+  # (tests/e2e/compose.yml) and opens them through the portal in a stub default
+  # app. Not one of the gate's `needs` yet.
+  open-file-e2e:
+    needs: flatpak
+    name: Mandelbrot open-file e2e
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: Mandelbrot-CI
+      - name: Install flatpak, a headless compositor and the UI driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak mutter dbus jq \
+            gnome-keyring libsecret-tools xdg-desktop-portal xdg-desktop-portal-gnome \
+            xdg-desktop-portal-gtk at-spi2-core python3-gi gir1.2-atspi-2.0 \
+            libglib2.0-bin shared-mime-info
+          # As in the smoke job.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Open received files in the default app
+        env:
+          COMPOSE: docker compose
+        run: mandelbrot/tests/e2e/run-gui-open-file.sh Mandelbrot-CI.flatpak
+      - name: Upload the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mandelbrot-open-file-logs
+          path: mandelbrot/tests/e2e/logs
+          if-no-files-found: warn
+          retention-days: 7
+
   gate:
     name: Mandelbrot gate
     if: always()
     needs: [changes, matrixrtc, checks, app, matrixrtc-coverage, flatpak, smoke]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: All Mandelbrot jobs passed or were skipped
         env:

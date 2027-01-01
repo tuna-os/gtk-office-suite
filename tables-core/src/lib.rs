@@ -6,7 +6,6 @@
 // renders and wires signals; it must not grow logic that belongs here.
 
 pub mod controller;
-pub mod context;
 pub mod engine;
 pub mod export;
 pub mod fill;
@@ -16,10 +15,12 @@ pub mod fragment;
 pub mod io;
 pub mod paginate;
 mod protection;
+pub mod row_fit;
 pub mod sheet;
 pub mod snapshot;
 pub mod sparse;
 pub mod style;
+pub mod table_style;
 
 pub use engine::TablesEngine;
 pub use sheet::SheetModel;

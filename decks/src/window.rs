@@ -10,10 +10,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use suite_common::SuiteWindow;
 use crate::sidebar::rebuild_slide_list;
-use crate::toolbar::{find_toolbar_child, build_decks_toolbar};
+use crate::toolbar::build_decks_toolbar;
 use crate::transition::{TransitionState, TransitionType, draw_transition};
 
-use decks_core::engine::{Slide, SlideObject, MasterSlide, Deck};
+use decks_core::engine::{Slide, SlideObject, Deck};
 use decks_core::{read_deck_with_context, write_deck_with_context, DecksController};
 
 /// Late-bound thumbnail-refresh callback (the slide list is built after
@@ -21,6 +21,7 @@ use decks_core::{read_deck_with_context, write_deck_with_context, DecksControlle
 type ThumbUpdater = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 
 use crate::persistence::{autosave_state_dir, next_doc_id};
+use suite_common::open_documents::{OpenDocument, Place};
 
 
 // ── DecksWindow ──────────────────────────────────────────────────────────
@@ -51,30 +52,8 @@ pub struct DecksWindow {
 impl DecksWindow {
     #[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
     pub fn new(app: &adw::Application) -> Self {
-        let controller = Rc::new(DecksController::new(
-            vec![Slide { hidden: false,
-                title: "Slide 1".into(),
-                background: "#ffffff".into(),
-                background_picture: None,
-                objects: vec![],
-                notes: String::new(),
-                master_id: None,
-                transition: Default::default(),
-                builds: Vec::new(),
-                ids: Default::default(),
-                layout_id: None,
-            }],
-            vec![MasterSlide {
-                id: 0,
-                name: "Default".into(),
-                background: "#ffffff".into(),
-                default_font: MasterSlide::DEFAULT_FONT.into(),
-                shapes: vec![],
-                theme_id: None,
-                color_map: Default::default(),
-                layouts: Vec::new(),
-            }],
-        ));
+        let (slides, masters) = decks_core::templates::blank_deck();
+        let controller = Rc::new(DecksController::new(slides, masters));
         let slides = controller.slides.clone();
         let masters = controller.masters.clone();
         let dirty = controller.dirty.clone();
@@ -128,8 +107,8 @@ impl DecksWindow {
             // Render lab Tier A (docs/RENDER-PARITY-ROADMAP.md): every shown
             // slide drawn through the export path (`render_slide_png` with
             // `Chrome::Export`, so no selection or placeholder chrome),
-            // 1280 px wide (13.33 in at 96 DPI, the size LibreOffice's
-            // reference PNGs come out at). A hidden
+            // on the deck's own page at 96 DPI, the size LibreOffice's
+            // reference PNGs come out at, at least 1280 px wide. A hidden
             // slide gets no page, as LibreOffice prints none, so pages are
             // numbered consecutively and line up with its reference.
             let ctl = controller.clone();
@@ -163,11 +142,10 @@ impl DecksWindow {
                 if let Err(e) = suite_common::render_dump::widget_to_png(&dump_canvas, Some(slide), &screen) {
                     eprintln!("render-dump: on-screen slide: {e}");
                 }
-                let slides = ctl.slides.borrow();
-                let masters = ctl.masters.borrow();
-                for (page, i) in decks_core::engine::shown_slides(&slides).into_iter().enumerate() {
+                let deck = ctl.deck();
+                for (page, i) in decks_core::engine::shown_slides(&deck.slides).into_iter().enumerate() {
                     let path = suite_common::render_dump::page_path(&dir, page);
-                    if let Err(e) = crate::canvas::render_slide_png(&slides, &masters, i, 1280, &path) {
+                    if let Err(e) = crate::canvas::render_slide_png(&deck, i, &path) {
                         eprintln!("render-dump: slide {}: {e}", i + 1);
                     }
                 }
@@ -203,6 +181,7 @@ impl DecksWindow {
             let m = masters.clone();
             let gd = guides.clone();
             canvas.set_draw_func(move |area, cr, width, height| {
+                crate::canvas::set_page_size(ctl.page_size.get());
                 let t = ts.borrow();
                 if draw_transition(cr, &t, width as f64, height as f64) {
                     return; // transition is active, skip normal rendering
@@ -256,12 +235,22 @@ impl DecksWindow {
             });
         }
 
+        {
+            // The backdrop follows the style; the draw function reads it.
+            let canvas = canvas.downgrade();
+            adw::StyleManager::default().connect_dark_notify(move |_| {
+                if let Some(canvas) = canvas.upgrade() {
+                    canvas.queue_draw();
+                }
+            });
+        }
+
         let canvas_scroll = gtk::ScrolledWindow::new();
         canvas_scroll.set_child(Some(&canvas));
         canvas_scroll.set_vexpand(true);
         canvas_scroll.set_hexpand(true);
         canvas_scroll.set_min_content_width(400);
-        canvas_scroll.set_min_content_height(300);
+        canvas_scroll.set_min_content_height(240);
 
         // The Format inspector (right sidebar) is built once the HUD
         // refresh exists; it and the HUD refresh each other.
@@ -272,15 +261,11 @@ impl DecksWindow {
         let status_label = gtk::Label::new(None);
         status_label.add_css_class("caption");
         status_label.add_css_class("dim-label");
+        status_label.add_css_class("numeric");
 
-        // Presenter pill: bottom-center prev / present / next.
-        let pill = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        pill.add_css_class("linked");
-        pill.add_css_class("osd");
-        pill.add_css_class("toolbar");
-        pill.set_halign(gtk::Align::Center);
-        pill.set_valign(gtk::Align::End);
-        pill.set_margin_bottom(12);
+        // The slide bar under the canvas: previous, where you are, next, and
+        // Present at the end. It was an OSD pill floating over the canvas,
+        // where it covered the bottom of the slide being edited.
         let prev_btn = gtk::Button::from_icon_name("go-previous-symbolic");
         prev_btn.set_tooltip_text(Some(&suite_common::i18n("Previous Slide")));
         let present_btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
@@ -288,18 +273,27 @@ impl DecksWindow {
         present_btn.set_action_name(Some("app.present"));
         let next_btn = gtk::Button::from_icon_name("go-next-symbolic");
         next_btn.set_tooltip_text(Some(&suite_common::i18n("Next Slide")));
-        pill.append(&prev_btn);
-        pill.append(&present_btn);
-        pill.append(&next_btn);
-
+        // The toolbar has Present; this one stands in for it in a narrow
+        // window, which hides the toolbar.
+        present_btn.set_visible(false);
+        for btn in [&prev_btn, &present_btn, &next_btn] {
+            btn.add_css_class("flat");
+        }
+        let position = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        position.append(&prev_btn);
+        position.append(&status_label);
+        position.append(&next_btn);
+        let slide_bar = gtk::CenterBox::new();
+        slide_bar.add_css_class("toolbar");
+        slide_bar.set_center_widget(Some(&position));
+        slide_bar.set_end_widget(Some(&present_btn));
+        let slide_view = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        // In-place text editing puts its widgets over the canvas
+        // (canvas_keys.rs).
         let canvas_overlay = gtk::Overlay::new();
         canvas_overlay.set_child(Some(&canvas_scroll));
-        canvas_overlay.add_overlay(&pill);
-        status_label.set_halign(gtk::Align::End);
-        status_label.set_valign(gtk::Align::End);
-        status_label.set_margin_end(12);
-        status_label.set_margin_bottom(12);
-        canvas_overlay.add_overlay(&status_label);
+        slide_view.append(&canvas_overlay);
+        slide_view.append(&slide_bar);
 
         // Speaker notes under the slide (notes_pane.rs), the divider
         // between them dragged to size the pane; extra height goes to the
@@ -308,7 +302,7 @@ impl DecksWindow {
         let notes_buffer = notes.buffer.clone();
         let slide_and_notes = gtk::Paned::builder()
             .orientation(gtk::Orientation::Vertical)
-            .start_child(&canvas_overlay)
+            .start_child(&slide_view)
             .end_child(&notes.widget)
             .resize_end_child(false)
             .shrink_start_child(false)
@@ -388,11 +382,14 @@ impl DecksWindow {
 
         let empty_page = suite_common::make_empty_state(
             "Decks",
-            "Create a new presentation or open an existing one",
+            "Create a presentation or open an existing one",
             "x-office-presentation-symbolic",
-            "Open File\u{2026}",
+            &suite_common::i18n("_New Presentation"),
         );
-        content_stack.add_titled(&empty_page, Some("empty"), "Empty");
+        // The start page takes the whole window, not the place of the slide
+        // beside a strip of slides no deck has yet: `views`, below, follows
+        // this stack, whose own first page is only a stand-in.
+        content_stack.add_named(&adw::Bin::new(), Some("empty"));
 
         // We'll add the canvas to the stack when the user creates/opens a deck
         // For now, it starts with just the empty state
@@ -404,11 +401,8 @@ impl DecksWindow {
         slide_list.set_activate_on_single_click(false); // we handle selection manually
 
 
-        let sidebar_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        sidebar_controls.set_margin_start(6);
-        sidebar_controls.set_margin_end(6);
-        sidebar_controls.set_margin_top(6);
-        sidebar_controls.set_margin_bottom(6);
+        let sidebar_controls = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        sidebar_controls.add_css_class("toolbar");
 
         let add_btn = gtk::Button::builder()
             .icon_name("list-add-symbolic").tooltip_text("Add Slide").build();
@@ -431,8 +425,6 @@ impl DecksWindow {
 
         for btn in [&add_btn, &del_btn, &dup_btn, &up_btn, &down_btn] {
             btn.add_css_class("flat");
-            btn.set_has_frame(true);
-            btn.set_size_request(36, 36);
         }
 
         sidebar_controls.append(&add_btn);
@@ -466,6 +458,7 @@ impl DecksWindow {
         // ── SuiteWindow chrome ────────────────────────────────────────────
         let suite_win = SuiteWindow::new(app, "Decks", vec![], vec![]);
         suite_win.header_bar.pack_end(&format_toggle);
+        suite_common::show_with_document(&content_stack, &format_toggle);
         suite_common::bind_window_geometry(&suite_win.window, &settings);
 
         // ── File Drag and Drop Support ────────────────────────────────────
@@ -621,8 +614,6 @@ impl DecksWindow {
         mbp.add_setter(&editor_split, "collapsed", Some(&t));
         mbp.add_setter(&editor_split, "show-sidebar", Some(&f));
         mbp.add_setter(&canvas_scroll, "min-content-width", Some(&glib::Value::from(&240i32)));
-        // The status caption collides with the centered presenter pill.
-        mbp.add_setter(&status_label, "visible", Some(&f));
 
         // Narrow breakpoint (≤ 500sp): hide sidebars and reduce
         // minimum canvas width further.  The toolbar is hidden below
@@ -633,24 +624,30 @@ impl DecksWindow {
         nbp.add_setter(&editor_split, "collapsed", Some(&t));
         nbp.add_setter(&editor_split, "show-sidebar", Some(&f));
         nbp.add_setter(&canvas_scroll, "min-content-width", Some(&glib::Value::from(&180i32)));
-        nbp.add_setter(&status_label, "visible", Some(&f));
+        nbp.add_setter(&present_btn, "visible", Some(&t));
         // The notes stay: hiding them left a narrow window no way to read
         // or write a slide's notes at all, and the pane is a divider the
         // user drags, so it costs the slide only what they give it.
 
         let main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        main_box.append(&split_view);
+        let views = gtk::Stack::new();
+        views.set_transition_type(gtk::StackTransitionType::Crossfade);
+        views.set_transition_duration(200);
+        views.set_vexpand(true);
+        views.add_named(&empty_page, Some("empty"));
+        views.add_named(&split_view, Some("editor"));
+        content_stack.bind_property("visible-child-name", &views, "visible-child-name").sync_create().build();
+        main_box.append(&views);
         let toast_overlay = adw::ToastOverlay::new();
         toast_overlay.set_child(Some(&main_box));
         suite_win.set_content(&toast_overlay);
         let autosave_notices = suite_common::autosave_notice::AutosaveNotifier::new(&toast_overlay);
 
         let toolbar = build_decks_toolbar();
-        suite_win.add_top_bar(&toolbar);
+        suite_win.add_document_top_bar(&content_stack, &toolbar);
         // Export as PDF, handouts and PNG, and their menu section (export_ui.rs).
         crate::export_ui::register(app, &suite_win.window, &suite_win.header_bar, &controller);
         crate::call_ui::register(app, &suite_win.window, &suite_win.header_bar);
-        crate::mcp_context::register(app, &suite_win.window, &suite_win.header_bar, &toast_overlay, &controller);
         let handles = crate::canvas_keys::EditorHandles {
             window: &suite_win.window,
             canvas: &canvas,
@@ -796,18 +793,10 @@ impl DecksWindow {
             let masters = masters.clone();
             add_btn.connect_clicked(move |_| {
                 let idx = ss.borrow().len();
-                let new_slide = Slide { hidden: false,
-                    title: format!("Slide {}", idx + 1),
-                    background: "#ffffff".into(),
-                    background_picture: None,
-                    objects: vec![],
-                    notes: String::new(),
-                    master_id: None,
-                    transition: Default::default(),
-                    builds: Vec::new(),
-                    ids: Default::default(),
-                    layout_id: None,
-                };
+                // Its slide number, footer and date follow the slide before
+                // it, as in Impress.
+                let fields = ss.borrow().last().map(|s| s.fields.clone()).unwrap_or_default();
+                let new_slide = Slide { fields, ..decks_core::templates::blank_slide(&format!("Slide {}", idx + 1)) };
                 let Some(id) = controller.add_slide(idx, new_slide) else { return };
                 controller.select_slide(id);
                 let to = controller.slide_index(id).unwrap_or(idx);
@@ -845,6 +834,12 @@ impl DecksWindow {
             ("app.rehearse", "Rehearse Presentation"),
             ("app.undo", "Undo"),
             ("app.redo", "Redo"),
+            ("app.insert-table", &suite_common::i18n("Insert Table")),
+            ("app.export-png", &suite_common::i18n("Export Slide as PNG…")),
+            ("app.preview-transition", &suite_common::i18n("Preview Transition")),
+            ("app.focus-notes", &suite_common::i18n("Go to Speaker Notes")),
+            ("app.edit-master", &suite_common::i18n("Edit Slide Master")),
+            ("app.finish-master", &suite_common::i18n("Finish Editing Master")),
         ]);
 
         // Expose the canonical controller history to Gio automation as well
@@ -943,9 +938,6 @@ impl DecksWindow {
                 refresh();
             });
             app.add_action(&act);
-            if let Some(btn) = find_toolbar_child(&toolbar, "insert-text-symbolic") {
-                btn.set_action_name(Some("app.add-text-box"));
-            }
         }
 
         // "Add Shape" — cycles through Rect → Circle
@@ -979,9 +971,6 @@ impl DecksWindow {
                 refresh();
             });
             app.add_action(&act);
-            if let Some(btn) = find_toolbar_child(&toolbar, "insert-object-symbolic") {
-                btn.set_action_name(Some("app.add-shape"));
-            }
         }
 
         // "Add Image"
@@ -1019,9 +1008,6 @@ impl DecksWindow {
                 );
             });
             app.add_action(&act);
-            if let Some(btn) = find_toolbar_child(&toolbar, "insert-image-symbolic") {
-                btn.set_action_name(Some("app.add-image"));
-            }
         }
 
         // Present
@@ -1039,9 +1025,6 @@ impl DecksWindow {
                 app.add_action(&act);
             }
             app.set_accels_for_action("app.present", &["F5"]);
-            if let Some(btn) = find_toolbar_child(&toolbar, "view-fullscreen-symbolic") {
-                btn.set_action_name(Some("app.present"));
-            }
         }
 
         // "Go to slide N" (0-based), for the command line and automation:
@@ -1082,7 +1065,8 @@ impl DecksWindow {
                 let blank = Slide { objects: vec![], ..to.clone() };
                 let from = idx.checked_sub(1).and_then(|i| slides.get(i)).unwrap_or(&blank);
                 let kind = TransitionType::of(to.transition);
-                TransitionState::start(&ts, kind, from, to, &m.borrow(), &cs);
+                let at = [idx.saturating_sub(1), idx].map(|i| decks_core::page_fields::SlidePosition::of(i, &slides));
+                TransitionState::start(&ts, kind, from, to, at, &m.borrow(), &cs);
                 crate::transition::dump_midpoint(&ts.borrow(), &cs);
             });
             app.add_action(&act);
@@ -1134,21 +1118,10 @@ impl DecksWindow {
                     cs.add_titled(&cs_scroll, Some("editor"), "Editor");
                 }
                 cs.set_visible_child_name("editor");
-                {
-                    let mut slides = ss.borrow_mut();
-                    *slides = vec![Slide { hidden: false,
-                        title: "Slide 1".into(),
-                        background: "#ffffff".into(),
-                        background_picture: None,
-                        objects: vec![],
-                        notes: String::new(),
-                        master_id: None,
-                        transition: Default::default(),
-                        builds: Vec::new(),
-                        ids: Default::default(),
-                        layout_id: None,
-                    }];
-                }
+                // The master too: a theme's would stay on the blank deck.
+                let (blank_slides, blank_masters) = decks_core::templates::blank_deck();
+                *ss.borrow_mut() = blank_slides;
+                *masters.borrow_mut() = blank_masters;
                 // Fresh literals carry no ids; mint them so the
                 // controller's selection can name the first slide.
                 decks_core::ops::ensure_all_ids(&mut ss.borrow_mut(), &mut masters.borrow_mut());
@@ -1416,6 +1389,32 @@ impl DecksWindow {
             }
         }
 
+        {
+            // The action just registered is this window's own.
+            let autosave = app.lookup_action("autosave-now");
+            let (slot, path, ctl) = (autosave_slot.clone(), file_path.clone(), controller.clone());
+            suite_common::open_documents::track(
+                &suite_win.window,
+                move || {
+                    if let Some(autosave) = &autosave {
+                        autosave.activate(None);
+                    }
+                },
+                move || {
+                    let path = suite_common::open_documents::reopenable(path.borrow().clone().map(Into::into));
+                    if path.is_none() && !ctl.dirty.get() {
+                        return Vec::new(); // Nothing to come back to.
+                    }
+                    vec![OpenDocument {
+                        doc_id: slot.doc_id().to_owned(),
+                        path,
+                        place: Place::Slide(ctl.selected_slide_index().unwrap_or(0)),
+                        active: true,
+                    }]
+                },
+            );
+        }
+
         Self {
             _autosave_owner: autosave_slot.claim(),
             autosave_slot: autosave_slot.clone(),
@@ -1432,10 +1431,19 @@ impl DecksWindow {
 
     pub fn present(&self) { self.window.present(); }
 
+    /// Go back to `place`, if the deck still has it.
+    pub fn go_to(&self, place: &Place) {
+        let Place::Slide(index) = *place else { return };
+        // Selecting its row shows the slide, as a click on it does.
+        if let Some(row) = i32::try_from(index).ok().and_then(|i| self.slide_list.row_at_index(i)) {
+            self.slide_list.select_row(Some(&row));
+        }
+    }
+
     /// Check for a snapshot orphaned by a crash and load it if found. Call
     /// once, right after construction, before any explicit CLI-open — an
     /// explicit open target should win over recovering an unrelated
-    /// document. Returns true if a snapshot was recovered.
+    /// document. Returns the id of the document it was, if one was recovered.
     ///
     /// A window holds one deck, so this recovers the newest snapshot —
     /// `find_orphaned_snapshots` orders them — and tries each candidate in
@@ -1443,10 +1451,10 @@ impl DecksWindow {
     /// and giving up on the first failure left a snapshot that never loads
     /// burying the rest on every launch. The ones not recovered here stay on
     /// disk for the next launch. Same shape as Tables; see that one.
-    pub fn recover_from_snapshot(&self) -> bool {
+    pub fn recover_from_snapshot(&self) -> Option<String> {
         let state_dir = autosave_state_dir();
         for orphan_id in suite_common::autosave::find_orphaned_snapshots(&state_dir) {
-            let orphan = suite_common::autosave::AutosaveSlot::new(state_dir.clone(), orphan_id);
+            let orphan = suite_common::autosave::AutosaveSlot::new(state_dir.clone(), orphan_id.clone());
             let Some((bytes, meta)) = orphan.read() else { continue };
             let ext = if meta.kind == "odp" { "odp" } else { "pptx" };
             // One versioned payload or a package-shaped migration input —
@@ -1472,6 +1480,8 @@ impl DecksWindow {
                 }
                 decks_core::recovery::SnapshotKind::Unreadable => continue,
             };
+            self.show_editor();
+            (self.refresh_hud)();
             // Recovered content targets the *original* path (or none) and
             // is dirty, so the close guard offers to save it.
             match meta.original_path.as_ref().map(|p| p.to_str()) {
@@ -1516,9 +1526,9 @@ impl DecksWindow {
             if self.autosave_slot.adopt_recovered(&bytes, &meta) {
                 orphan.clear_or_report();
             }
-            return true;
+            return Some(orphan_id);
         }
-        false
+        None
     }
 
     /// Open a .pptx or .odp directly (CLI / file-manager open). Mirrors the
@@ -1532,6 +1542,17 @@ impl DecksWindow {
     /// takes its window rather than a new one.
     pub fn is_pristine(&self) -> bool {
         self.file_path.borrow().is_none() && !self.is_dirty()
+    }
+
+    /// Show the controller's deck, just replaced, from its first slide.
+    fn show_editor(&self) {
+        if self.content_stack.child_by_name("editor").is_none() {
+            self.content_stack.add_titled(&self.editor_split, Some("editor"), "Editor");
+        }
+        self.content_stack.set_visible_child_name("editor");
+        let slides = self.controller.slides.borrow().clone();
+        rebuild_slide_list(&self.slide_list, &slides, &self.controller.masters.borrow(), 0);
+        self.canvas.queue_draw();
     }
 
     pub fn open_path(&self, path: &str) -> Result<(), String> {
@@ -1548,11 +1569,7 @@ impl DecksWindow {
             self.controller.select_slide(id);
         }
         *self.file_path.borrow_mut() = Some(path.to_string());
-        if self.content_stack.child_by_name("editor").is_none() {
-            self.content_stack.add_titled(&self.editor_split, Some("editor"), "Editor");
-        }
-        self.content_stack.set_visible_child_name("editor");
-        rebuild_slide_list(&self.slide_list, &self.controller.slides.borrow().clone(), &self.controller.masters.borrow(), 0);
+        self.show_editor();
         if let Some(name) = std::path::Path::new(path).file_name() {
             self.window
                 .set_title(Some(&format!("{} — Decks", name.to_string_lossy())));

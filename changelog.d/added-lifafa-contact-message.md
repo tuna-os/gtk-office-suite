@@ -1,0 +1,1 @@
+- Lifafa: **Message** on a contact with a Matrix ID, shown while Mandelbrot is installed, opens the existing direct chat in Mandelbrot or shows the person's profile dialog there before creating one (#3287).

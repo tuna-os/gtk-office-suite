@@ -1,0 +1,1 @@
+- Decks made from a built-in theme show the theme's background. Every slide stated a white of its own, so Basic Black opened as white text on white, and Paper's slides were white. Slides added to a themed deck follow the theme too, and New goes back to a plain white deck instead of keeping the last theme.

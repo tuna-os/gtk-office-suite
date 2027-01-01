@@ -113,9 +113,12 @@ def _ocr_crop_text(grey, psm, scale):
     segmentation mode `psm`, normalized as ocr_words, or ""."""
     import tempfile
 
+    import observation
+
     with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
         grey.resize((grey.width * scale, grey.height * scale), Image.LANCZOS).save(tmp.name)
-        r = subprocess.run(["tesseract", tmp.name, "-", "--psm", str(psm), "tsv"], capture_output=True, text=True)
+        argv = ["tesseract", tmp.name, "-", "--psm", str(psm), *observation.KERNEL_ARGS, "tsv"]
+        r = subprocess.run(argv, capture_output=True, text=True)
     for line in r.stdout.splitlines()[1:]:
         f = line.split("\t")
         if len(f) < 12 or not f[11].strip():
@@ -146,24 +149,35 @@ def ocr_line_text(grey):
 # A row or column of a rescue crop inked along this much of its length is a
 # rule (a cell border, a frame), not part of a glyph: a word's strokes span
 # its x-height or cap height, which the crop's padding keeps well under it.
-# Ink is anything off-white: grid lines are drawn light (217 on 255).
+# Ink is anything this many grey levels off the crop's own background: grid
+# lines are drawn light (217 on 255), and the paper may be a coloured fill.
 RESCUE_RULE_SPAN = 0.9
 
-RESCUE_RULE_INK = 245
+RESCUE_RULE_CONTRAST = 10
 
 
 def blank_rules(grey):
     """`grey`, a rescue crop, with its rules (rows and columns inked along
-    RESCUE_RULE_SPAN of the crop) painted white. A grid line beside a lone
-    digit stops tesseract's single-word mode reading the digit at all
-    (tables/chart-pie in Tier C, #1199), and a rule is never the text being
-    rescued. erase_rules can't do this: a crop is shorter than RULE_MIN, and
-    a light grid line is not ink by its measure."""
-    arr = np.asarray(grey).copy()
-    ink = arr < RESCUE_RULE_INK
+    RESCUE_RULE_SPAN of the crop) painted over with its background. A grid
+    line beside a lone digit stops tesseract's single-word mode reading the
+    digit at all (tables/chart-pie in Tier C, #1199), and a rule is never the
+    text being rescued. erase_rules can't do this: a crop is shorter than
+    RULE_MIN, and a light grid line is not ink by its measure.
+
+    The background is the crop's commonest grey, so a word on a coloured
+    fill is read against that fill. Measured against white, every row and
+    column of a grey fill was a rule: the whole crop was painted white on
+    both renderings and no word on a fill was ever rescued (#2862, #3015).
+    Not the median: strokes and a border can crowd a crop until its median
+    is well off the paper."""
+    arr = np.array(grey)
+    if not arr.size:
+        return Image.fromarray(arr)
+    background = int(np.bincount(arr.ravel(), minlength=256).argmax())
+    ink = np.abs(arr.astype(np.int16) - background) > RESCUE_RULE_CONTRAST
     rows, cols = ink.mean(axis=1) >= RESCUE_RULE_SPAN, ink.mean(axis=0) >= RESCUE_RULE_SPAN
-    arr[rows, :] = 255
-    arr[:, cols] = 255
+    arr[rows, :] = background
+    arr[:, cols] = background
     return Image.fromarray(arr)
 
 
@@ -179,8 +193,7 @@ DARK_FILL_NOISE = 4.0
 def invert_dark_fill(grey):
     """Invert a light-on-dark-fill crop so its dark background maps to white
     (255) and its light text maps toward black (0), or return None if the crop
-    is not dark-filled. Lifting the background to 255 also stops blank_rules
-    from treating the dark fill itself as full-span ink."""
+    is not dark-filled."""
     arr = np.asarray(grey, dtype=np.float32)
     if not arr.size:
         return None
@@ -193,16 +206,25 @@ def invert_dark_fill(grey):
     return Image.fromarray(norm.astype(np.uint8))
 
 
-def rescue_unread(ref_grey, ours_grey, box):
-    """The magnified crop of `box` (in either image's pixels) reads as the
-    same non-empty word on both sides, or None. The box comes from the
-    reference's own word, so both crops show the same location: agreement
-    means both renderings draw the same text there, read closely. It only
+def rescue_unread(ref_grey, ours_grey, box, glyph_fallback=True):
+    """The word the magnified crop of `box` (in either image's pixels) shows
+    on the reference when our page shows it too, or None. The box comes from
+    the reference's own word, so both crops show the same location. It only
     ever adds a match the page-wide pass missed; no budget changes.
 
-    When both crops are dark-filled (light text on a dark band) and the
-    uninverted read does not agree, invert both so the background lifts to
-    white and retry."""
+    A non-None result does not always mean OCR agreed on both sides. It is
+    returned in two cases:
+
+    - Both crops read the same non-empty word. When both are dark-filled
+      (light text on a dark band) and the uninverted read does not agree,
+      both are inverted so the background lifts to white and read again.
+    - `glyph_fallback` is on, neither crop is dark-filled, OCR read a word
+      on the reference crop but a different word or nothing on ours, and
+      `same_glyphs` finds the pixels of both crops the same. The result is
+      then the reference's read. This fallback never applies when either
+      crop is dark-filled. `match_words` turns it off for a reference word
+      marked unprinted: OCR never printed it, and rescuing it by pixels
+      alone could turn its line into a lost one."""
     l, t, w, h = box
     area = (
         max(0, int(l - RESCUE_PAD)),
@@ -210,12 +232,16 @@ def rescue_unread(ref_grey, ours_grey, box):
         min(ref_grey.width, int(l + w + RESCUE_PAD)),
         min(ref_grey.height, int(t + h + RESCUE_PAD)),
     )
+    ref_reads = []
+
     def agree(r, o):
         r, o = blank_rules(r), blank_rules(o)
         for read in (ocr_crop_text, ocr_line_text):
             text = read(r)
-            if text and read(o) == text:
-                return text
+            if text:
+                ref_reads.append(text)
+                if read(o) == text:
+                    return text
         return None
 
     ref_crop = ref_grey.crop(area)
@@ -225,9 +251,11 @@ def rescue_unread(ref_grey, ours_grey, box):
         return matched
     ref_inv = invert_dark_fill(ref_crop)
     ours_inv = invert_dark_fill(ours_crop)
-    if ref_inv is None or ours_inv is None:
-        return None
-    return agree(ref_inv, ours_inv)
+    if ref_inv is not None and ours_inv is not None:
+        return agree(ref_inv, ours_inv)
+    if ref_inv is None and ours_inv is None and glyph_fallback and ref_reads and same_glyphs(ref_grey, ours_grey, box):
+        return ref_reads[0]
+    return None
 
 
 # How many neighbouring reads may join to one read on the other side, how
@@ -319,7 +347,127 @@ def join_matches(ref, ours, dist, taken):
             taken.update(run)
 
 
-def match_words(ref, ours, reread=None, detail=None):
+# Two reads of the reference are of the same glyphs when their boxes overlap
+# this much (intersection over union), and ours is at the same place within
+# the distance union_words calls the same word (1x px).
+ALTERNATE_MIN_IOU = 0.7
+
+ALTERNATE_TOL = 6.0
+
+
+def box_iou(a, b):
+    """Intersection over union of two (left, top, width, height) boxes."""
+    w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    return w * h / (a[2] * a[3] + b[2] * b[3] - w * h)
+
+
+# The reference's crop of a word and ours show the same glyphs when no stretch
+# of it differs by more than GLYPH_MAX_DIFF of the ink a stretch that long
+# holds on average. Judged per stretch, about one glyph (GLYPH_SPAN of the
+# box's height) long: over a whole word, one wrong letter in four is diluted
+# by three right ones. The two renderers place glyphs on different fractions
+# of a pixel, so crops are compared at GLYPH_K times their size, ours slid by
+# up to GLYPH_SLIDE 1x px, and each stretch by GLYPH_WIGGLE magnified px more.
+#
+# Measured on the Tables fixtures (2026-12): the cells of tables/fit-to-width
+# differ by at most 0.19 from ours; pairs of words that do differ in one
+# character ("q2"/"q3", "038"/"036") by at least 0.26; and that fixture's row
+# 9 redrawn by Tables as "RIC2", "ric2", "R1C2" or "R0C2" by at least 0.37.
+GLYPH_MAX_DIFF = 0.22
+
+GLYPH_SPAN = 0.7
+
+GLYPH_K = 4
+
+GLYPH_PAD = 2
+
+GLYPH_SLIDE = 3
+
+GLYPH_WIGGLE = 2
+
+
+def glyph_difference(ref_grey, ours_grey, box):
+    """How far apart the glyphs both renderings draw in `box` (in either
+    image's pixels) are: the difference in their worst stretch, as a share of
+    a stretch's ink. None when it cannot be told (nothing drawn, or `box` at
+    the image's edge)."""
+
+    def signal(img, pad):
+        area = (left - pad, top - pad, left + width + pad, top + height + pad)
+        if area[0] < 0 or area[1] < 0 or area[2] > img.width or area[3] > img.height:
+            return None
+        crop = blank_rules(img.crop(area))
+        crop = crop.resize((crop.width * GLYPH_K, crop.height * GLYPH_K), Image.BICUBIC)
+        grey = np.asarray(crop, dtype=np.float64)
+        return np.median(grey) - grey
+
+    left, top = int(box[0]), int(box[1])
+    width, height = int(np.ceil(box[2])) + 1, int(np.ceil(box[3])) + 1
+    ref, ours = signal(ref_grey, GLYPH_PAD), signal(ours_grey, GLYPH_PAD + GLYPH_SLIDE)
+    if ref is None or ours is None or not np.abs(ref).sum():
+        return None
+    rows, cols = ref.shape
+    span = min(cols, max(3 * GLYPH_K, round(GLYPH_SPAN * box[3] * GLYPH_K)))
+    # Twice the ink: the difference of two disjoint glyphs is both their inks.
+    ink = 2 * np.abs(ref).sum() * span / (width * GLYPH_K)
+    steps = 2 * GLYPH_SLIDE * GLYPH_K + 1
+    diff = np.empty((steps, steps, cols - span + 1))
+    for dy in range(steps):
+        for dx in range(steps):
+            by_col = np.abs(ref - ours[dy : dy + rows, dx : dx + cols]).sum(axis=0)
+            total = np.concatenate([[0.0], np.cumsum(by_col)])
+            diff[dy, dx] = (total[span:] - total[:-span]) / ink
+    y, x = np.unravel_index(diff.mean(axis=2).argmin(), (steps, steps))
+    near = diff[
+        max(0, y - GLYPH_WIGGLE) : y + GLYPH_WIGGLE + 1,
+        max(0, x - GLYPH_WIGGLE) : x + GLYPH_WIGGLE + 1,
+    ]
+    return float(near.min(axis=(0, 1)).max())
+
+
+def same_glyphs(ref_grey, ours_grey, box):
+    """Whether both renderings draw the same glyphs in `box`, judged on the
+    pixels alone: OCR reading the same text on both sides is no evidence when
+    that text is a misread of one of them. False when it cannot be told."""
+    diff = glyph_difference(ref_grey, ours_grey, box)
+    return diff is not None and diff <= GLYPH_MAX_DIFF
+
+
+def alternate_read(i, ref, dist, glyphs_agree):
+    """The distance at which ours matched a misread of the printed reference
+    word `ref[i]`, or None. The union of two OCR scales can hold one cell
+    twice, as the printed "r9c2" and the misread "ric2" (tables/fit-to-width,
+    #1937), and ours can match the misread alone.
+
+    The misread must be marked unprinted (`mark_printed`), as long as the
+    word, over the same box, and paired (`dist`) within ALTERNATE_TOL. That
+    alone is also what a page of ours really showing "ric2" looks like, so
+    `glyphs_agree`, called with the word's box, must find the same glyphs
+    drawn there on both sides (`same_glyphs`)."""
+    word = ref[i]
+    if len(word) <= 5 or not word[5]:
+        return None
+    at = min(
+        (
+            dist[j]
+            for j, other in enumerate(ref)
+            if j in dist
+            and dist[j] <= ALTERNATE_TOL
+            and len(other) > 5
+            and not other[5]
+            and other[0] != word[0]
+            and len(other[0]) == len(word[0])
+            and box_iou(word[4], other[4]) >= ALTERNATE_MIN_IOU
+        ),
+        default=None,
+    )
+    return at if at is not None and glyphs_agree(word[4]) else None
+
+
+def match_words(ref, ours, reread=None, detail=None, glyphs_agree=None):
     """(fraction of `ref`'s words found in `ours`, median displacement in
     points, lost lines: `ref` lines of LOST_LINE_MIN_WORDS or more words
     with half or more of them not found).
@@ -335,9 +483,19 @@ def match_words(ref, ours, reread=None, detail=None):
     side matches is left out altogether: a misread of the reference is
     never held against us. Matched, it counts like any other.
 
-    `reread`, when given, is called with an unmatched reference word's box
-    and returns the word both sides read there on a closer look, or None;
-    a rescued word counts as found where it stands (displacement 0).
+    `glyphs_agree`, when given, is called with a reference word's box and
+    says whether both sides draw the same glyphs there. A printed reference
+    word nothing matches is then still found when ours matched a misread of
+    it (`alternate_read`) and the glyphs agree, at that read's distance.
+
+    `reread`, when given, is called with a still unmatched reference word's box
+    and returns a word when our page shows the same text there on a closer
+    look, or None. The word is the one both sides read, or the reference's
+    read when only the glyphs agree (see `rescue_unread`);
+    a rescued word counts as found where it stands (displacement 0). A
+    reference word marked unprinted is reread with the glyph-only fallback
+    turned off (`glyph_fallback=False`): OCR never printed it, so it may only
+    count where both sides read it alike.
 
     `detail`, when a dict, is filled with `missed_words` (the text of each
     counted reference word not found, in reading order) and
@@ -363,9 +521,19 @@ def match_words(ref, ours, reread=None, detail=None):
     missed = []
     for i, w in enumerate(ref):
         line, box = w[3], w[4]
-        hit = i in dist
-        rescued = not hit and reread is not None and reread(box) is not None
-        if not (hit or rescued) and len(w) > 5 and not w[5]:
+        at = dist.get(i)
+        if at is None and glyphs_agree is not None:
+            at = alternate_read(i, ref, dist, glyphs_agree)
+        hit = at is not None
+        unprinted = len(w) > 5 and not w[5]
+        rescued = False
+        if not hit and reread is not None:
+            if unprinted:
+                # An unprinted read may count only where both sides' OCR agrees.
+                rescued = reread(box, glyph_fallback=False) is not None
+            else:
+                rescued = reread(box) is not None
+        if not (hit or rescued) and unprinted:
             continue
         counted += 1
         total, hits = per_line.get(line, (0, 0))
@@ -375,7 +543,7 @@ def match_words(ref, ours, reread=None, detail=None):
             missed.append(w[0])
         if hit:
             found += 1
-            disp.append(dist[i])
+            disp.append(at)
         elif rescued:
             found += 1
             disp.append(0.0)

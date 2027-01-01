@@ -1,6 +1,7 @@
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, glib, glib::clone};
+use mandelbrot_bridges::floe::FloeContent;
 use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::timeline::{
     EncryptedMessage, MsgLikeKind, TimelineDetails, TimelineEventItemId, TimelineItemContent,
@@ -24,11 +25,12 @@ use super::{
 };
 use crate::{
     components::AudioPlayerMessage,
+    gettext_f,
     prelude::*,
     session::{Event, Member, Room},
     session_view::room_history::message_toolbar::MessageEventSource,
     spawn,
-    utils::matrix::{MediaMessage, MessageCacheKey, utd::UtdAdvice},
+    utils::matrix::{MediaMessage, MessageCacheKey, failed_message::fallback_body, utd::UtdAdvice},
 };
 
 #[derive(Debug, Default, Hash, Eq, PartialEq, Clone, Copy, glib::Enum)]
@@ -222,9 +224,18 @@ impl MessageContent {
                     });
 
                     let reply = MessageReply::new();
-                    reply.set_show_related_content_header(
-                        replied_to_event.content.can_show_header(),
-                    );
+                    // A quoted message that the SDK couldn't read is built from
+                    // its raw content, like its own row.
+                    let unparsed_event = quoted_event.as_ref().filter(|quoted| {
+                        matches!(
+                            quoted.content(),
+                            TimelineItemContent::FailedToParseMessageLike { .. }
+                        )
+                    });
+                    reply.set_show_related_content_header(unparsed_event.map_or_else(
+                        || replied_to_event.content.can_show_header(),
+                        Event::can_show_header,
+                    ));
                     reply.set_related_content_sender(
                         replied_to_sender.upcast_ref(),
                         quoted_event
@@ -235,16 +246,24 @@ impl MessageContent {
                     // The quote of a relayed message shows the relayed name as
                     // its sender too, so its fallback prefix goes as well.
                     PROFILE_FALLBACK.replace(
-                        quoted_event.and_then(|quoted| quoted.per_message_fallback_name()),
+                        quoted_event
+                            .as_ref()
+                            .and_then(Event::per_message_fallback_name),
                     );
-                    reply.related_content().build_content(
-                        replied_to_event.content,
-                        ContentFormat::Compact,
-                        &replied_to_sender,
-                        replied_to_detect_at_room,
-                        None,
-                        event.reply_to_id(),
-                    );
+                    if let Some(quoted) = unparsed_event {
+                        reply
+                            .related_content()
+                            .build_unparsed_content(quoted, ContentFormat::Compact);
+                    } else {
+                        reply.related_content().build_content(
+                            replied_to_event.content,
+                            ContentFormat::Compact,
+                            &replied_to_sender,
+                            replied_to_detect_at_room,
+                            None,
+                            event.reply_to_id(),
+                        );
+                    }
                     PROFILE_FALLBACK.replace(event.per_message_fallback_name());
                     reply.content().build_content(
                         event.content(),
@@ -266,14 +285,21 @@ impl MessageContent {
         }
 
         PROFILE_FALLBACK.replace(event.per_message_fallback_name());
-        self.build_content(
+        if matches!(
             event.content(),
-            format,
-            &event.sender(),
-            detect_at_room,
-            event.transaction_id(),
-            event.event_id(),
-        );
+            TimelineItemContent::FailedToParseMessageLike { .. }
+        ) {
+            self.build_unparsed_content(event, format);
+        } else {
+            self.build_content(
+                event.content(),
+                format,
+                &event.sender(),
+                detect_at_room,
+                event.transaction_id(),
+                event.event_id(),
+            );
+        }
         PROFILE_FALLBACK.take();
 
         self.imp().update_visual_media_widget();
@@ -351,6 +377,10 @@ trait MessageContentContainer: ChildPropertyExt {
                     let child = self.child_or_default::<MessagePoll>();
                     child.set_poll(&room, event_id, &poll_state, format);
                 }
+                MsgLikeKind::LiveLocation(live_location) => {
+                    let child = self.child_or_default::<MessageLocation>();
+                    child.set_live_location(&live_location, format);
+                }
                 MsgLikeKind::UnableToDecrypt(encrypted) => {
                     let advice = match encrypted {
                         EncryptedMessage::MegolmV1AesSha2 { cause, .. } => {
@@ -372,10 +402,90 @@ trait MessageContentContainer: ChildPropertyExt {
                     child.set_info(MessageInfoIcon::Warning, &gettext("Unsupported event"));
                 }
             },
+            TimelineItemContent::FailedToParseMessageLike { .. }
+            | TimelineItemContent::FailedToParseState { .. } => {
+                let child = self.child_or_default::<MessageInfo>();
+                child.set_info(
+                    MessageInfoIcon::Warning,
+                    &gettext("This message could not be displayed."),
+                );
+            }
             content => {
                 warn!("Unsupported event content: {content:?}");
                 let child = self.child_or_default::<MessageInfo>();
                 child.set_info(MessageInfoIcon::Warning, &gettext("Unsupported event"));
+            }
+        }
+    }
+
+    /// Build the content widget of an event that failed SDK deserialization.
+    ///
+    /// What Mandelbrot can read of it is displayed normally. Otherwise, show an
+    /// explicit fallback instead of letting the message disappear (#2853).
+    fn build_unparsed_content(&self, event: &Event, format: ContentFormat) {
+        if let Some(content) = event.recovered_content() {
+            let sender = event.sender();
+            self.build_recovered_content(
+                content,
+                format,
+                &sender,
+                sender.can_notify_room(),
+                MessageCacheKey {
+                    transaction_id: event.transaction_id(),
+                    event_id: event.event_id(),
+                    is_edited: false,
+                },
+            );
+            return;
+        }
+
+        if let TimelineItemContent::FailedToParseMessageLike { event_type, error } = event.content()
+        {
+            warn!("Rendering fallback for failed-to-parse timeline event ({event_type}): {error}");
+        }
+        let text = match event.raw().as_ref().and_then(fallback_body) {
+            Some(body) => gettext_f(
+                // Translators: Do NOT translate the content between '{' and '}',
+                // this is a variable name.
+                "This message could not be displayed: {body}",
+                &[("body", &body)],
+            ),
+            None => gettext("This message could not be displayed."),
+        };
+        let child = self.child_or_default::<MessageInfo>();
+        child.set_info(MessageInfoIcon::Warning, &text);
+    }
+
+    /// Build the content widget of a message that only Mandelbrot can read as a
+    /// child of this widget.
+    fn build_recovered_content(
+        &self,
+        content: FloeContent,
+        format: ContentFormat,
+        sender: &Member,
+        detect_at_room: bool,
+        cache_key: MessageCacheKey,
+    ) {
+        match content {
+            FloeContent::Message(content) => {
+                let detect_at_room =
+                    detect_at_room && content.mentions.as_ref().is_none_or(|m| m.room);
+                self.build_message_content(
+                    &content.msgtype,
+                    format,
+                    sender,
+                    detect_at_room,
+                    cache_key,
+                );
+            }
+            FloeContent::Sticker(content) => {
+                self.build_media_message_content(
+                    (*content).into(),
+                    format,
+                    &sender.room(),
+                    detect_at_room,
+                    cache_key,
+                );
             }
         }
     }
@@ -498,10 +608,7 @@ trait MessageContentContainer: ChildPropertyExt {
             }
             MediaMessage::File(file) => {
                 let widget = self.child_or_default::<MessageFile>();
-
-                let media_message = MediaMessage::from(file);
-                widget.set_filename(Some(media_message.display_name()));
-                widget.set_format(format);
+                widget.set_file_message(file, room, format, cache_key);
             }
             MediaMessage::Image(image) => {
                 let widget = self.child_or_default::<MessageVisualMedia>();

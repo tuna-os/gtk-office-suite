@@ -20,7 +20,7 @@ use std::fs::File;
 use std::path::Path;
 use quick_xml::events::Event;
 use quick_xml::Reader;
-use suite_common_core::document::{Run, RunStyle};
+use suite_common_core::document::{LinkPaint, Run, RunStyle};
 use suite_common_core::zip_guard::{BoundedArchive, ZipBudget};
 #[path = "parse/geometry.rs"]
 mod geometry;
@@ -101,6 +101,8 @@ struct PendingShape {
     paras_seen: usize,
     /// `a:r`/`a:fld` elements seen so far.
     runs_seen: usize,
+    /// Whether the run being read is a field (`a:fld`), not an `a:r`.
+    in_field: bool,
     /// For each line of text, the `a:p` it came from. Empty paragraphs at
     /// the start and end make no line, so this is not simply 0..n.
     line_paras: Vec<usize>,
@@ -179,7 +181,7 @@ impl PendingShape {
         }
         close_paragraphs(&mut self.runs, self.pending_breaks);
         self.pending_breaks = 0;
-        self.runs.push(Run { text, style: self.cur_style.clone() });
+        self.runs.push(Run { text, style: RunStyle { field: self.in_field, ..self.cur_style.clone() } });
         self.run_refs.push(self.runs_seen.checked_sub(1));
         self.run_scheme_mod.push(self.cur_scheme_mod);
     }
@@ -204,6 +206,8 @@ impl PendingShape {
                     text: r.text.clone(),
                     style: RunStyle {
                         link: r.style.link.clone(),
+                        link_paint: r.style.link_paint.clone(),
+                        field: r.style.field,
                         color: if r.style.link.is_some() && !self.run_scheme_mod.get(k).copied().unwrap_or(false) { r.style.color.clone().or_else(|| style.color.clone()) } else { style.color.clone() },
                         ..style.clone()
                     },
@@ -256,11 +260,17 @@ fn note_scheme_run_colour(style: &mut RunStyle, e: &quick_xml::events::BytesStar
 /// `a:schemeClr`), as Impress does. Whether it gave that colour.
 fn apply_run_link(style: &mut RunStyle, e: &quick_xml::events::BytesStart, rels: &std::collections::HashMap<String, String>, theme: &Theme) -> bool {
     style.link = run_link(e, rels);
+    style.link_paint = if style.link.is_some() { theme_link_paint(theme) } else { None };
     let hued = style.link.is_some() && style.color.is_none();
     if hued {
         style.color = theme.slot("hlink").map(|c| c.to_hex().to_lowercase());
     }
     hued
+}
+
+/// A link's paint unless it asks for its text's colour: the theme's.
+pub(super) fn theme_link_paint(theme: &Theme) -> Option<LinkPaint> {
+    theme.slot("hlink").map(|c| LinkPaint::Theme(c.to_hex().to_lowercase()))
 }
 
 /// An Office 2019 hyperlink colour (`ahyp:hlinkClr`, in the link's
@@ -270,6 +280,16 @@ fn apply_run_link(style: &mut RunStyle, e: &quick_xml::events::BytesStart, rels:
 /// theme's dark blue, all but unreadable.
 fn link_keeps_text_colour(e: &quick_xml::events::BytesStart) -> bool {
     e.local_name().as_ref() == "hlinkClr" && e.attributes().filter_map(|a| a.ok()).any(|a| a.key.as_ref() == "val" && a.value.as_ref() == "tx")
+}
+
+fn apply_link_text_colour(shape: &mut PendingShape) {
+    if shape.cur_style.link.is_some() {
+        shape.cur_style.link_paint = Some(LinkPaint::Text);
+        if shape.cur_link_hued {
+            shape.cur_style.color = None;
+            shape.cur_link_hued = false;
+        }
+    }
 }
 
 /// The placeholders of a slide layout and of the master it belongs to, for
@@ -520,6 +540,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
             // recolour) belongs to the picture, not the background.
             let mut in_bg_blip = false;
             let mut in_rpr = false;
+            let mut in_solid_fill = false;
             // The groups (p:grpSp) the walker is inside, outermost first:
             // a shape in one is placed in the group's child frame.
             let mut groups: Vec<GroupFrame> = Vec::new();
@@ -534,6 +555,11 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                 }
                 match reader.read_event_into(&mut buf) {
                     Ok(Event::Start(ref e)) => {
+                        if in_rpr && link_keeps_text_colour(e) {
+                            if let Some(shape) = current_shape.as_mut() {
+                                apply_link_text_colour(shape);
+                            }
+                        }
                         let name = e.name();
                         match name.as_ref() {
                             "p:bg" => in_bg = true,
@@ -576,6 +602,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     runs_seen: 0,
                                     line_paras: Vec::new(),
                                     run_refs: Vec::new(),
+                                    in_field: false,
                                     run_scheme_mod: Vec::new(),
                                     cur_scheme_mod: false,
                                     cur_link_hued: false,
@@ -699,9 +726,11 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             "a:r" | "a:fld" => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.runs_seen += 1;
+                                    shape.in_field = name.as_ref() == "a:fld";
                                     // A link is the run's own: a next run
                                     // with no properties is not linked.
                                     shape.cur_style.link = None;
+                                    shape.cur_style.link_paint = None;
                                 }
                             }
                             "a:rPr" => {
@@ -713,7 +742,8 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                 }
                                 in_rpr = true;
                             }
-                            "a:schemeClr" if in_rpr => {
+                            "a:solidFill" => in_solid_fill = true,
+                            "a:schemeClr" if in_rpr && in_solid_fill => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     note_scheme_run_colour(&mut shape.cur_style, e, &slide_theme);
                                     shape.cur_scheme_mod = true;
@@ -729,9 +759,8 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                     }
                     Ok(Event::Empty(ref e)) => {
                         if in_rpr && link_keeps_text_colour(e) {
-                            if let Some(shape) = current_shape.as_mut().filter(|s| s.cur_link_hued) {
-                                shape.cur_style.color = None;
-                                shape.cur_link_hued = false;
+                            if let Some(shape) = current_shape.as_mut() {
+                                apply_link_text_colour(shape);
                             }
                         }
                         let name = e.name();
@@ -757,6 +786,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.runs_seen += 1;
                                     shape.cur_style.link = None;
+                                    shape.cur_style.link_paint = None;
                                 }
                             }
                             "a:rPr" => {
@@ -767,7 +797,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     shape.note_break_look();
                                 }
                             }
-                            "a:schemeClr" if in_rpr => {
+                            "a:schemeClr" if in_rpr && in_solid_fill => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     note_scheme_run_colour(&mut shape.cur_style, e, &slide_theme);
                                 }
@@ -777,7 +807,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     shape.cur_link_hued = apply_run_link(&mut shape.cur_style, e, &slide_link_rels, &slide_theme);
                                 }
                             }
-                            "a:srgbClr" if in_rpr || (in_bg && !in_bg_blip) => {
+                            "a:srgbClr" if (in_rpr && in_solid_fill) || (in_bg && !in_bg_blip) => {
                                 if let Some(val) = e
                                     .attributes()
                                     .filter_map(|a| a.ok())
@@ -785,7 +815,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                 {
                                     let hex =
                                         val.value.to_lowercase();
-                                    if in_rpr {
+                                    if in_rpr && in_solid_fill {
                                         if let Some(shape) = current_shape.as_mut() {
                                             shape.cur_style.color = Some(hex);
                                         }
@@ -915,6 +945,9 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                         if name.as_ref() == "a:rPr" {
                             in_rpr = false;
                         }
+                        if name.as_ref() == "a:solidFill" {
+                            in_solid_fill = false;
+                        }
                         if name.as_ref() == "a:br" {
                             if let Some(shape) = current_shape.as_mut() {
                                 shape.in_br = false;
@@ -1037,13 +1070,17 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             }
                         } else if name.as_ref() == "p:graphicFrame" {
                             if let Some(t) = tables.iter().find(|t| t.index == frame_index) {
+                                // A growing text box before the table makes
+                                // Impress fit the table's rows to its frame
+                                // (`TableData::laid_out_rows`).
+                                let fills_frame = objects.iter().any(|o| matches!(o, SlideObject::TextBox { body, .. } if body.grows));
                                 objects.push(SlideObject::Table {
                                     x: t.x * scale.x,
                                     y: t.y * scale.y,
                                     w: t.w * scale.x,
                                     h: t.h * scale.y,
                                     rotation: 0.0,
-                                    table: t.table.clone(),
+                                    table: super::table::TableData { fills_frame, ..t.table.clone() },
                                 });
                             } else if let Some(c) = charts.iter().find(|c| c.index == frame_index) {
                                 // The chart part the frame's relationship
@@ -1062,6 +1099,9 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     let k = scale.text_factor();
                                     let onto = |v: u32| ((v as f64) * k).round().max(1.0) as u32;
                                     chart.text_size = chart.text_size.map(onto);
+                                    // A bare pie's inset is a fixed length
+                                    // on the page, so it scales like text.
+                                    chart.pie_inset = ((k - 1.0).abs() > 1e-6).then_some(super::chart::ChartData::PIE_INSET * k);
                                     if let Some(t) = chart.title.as_mut() {
                                         t.size = t.size.map(onto);
                                     }
@@ -1180,8 +1220,9 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
         let background_picture = background_blip
             .as_deref()
             .and_then(|id| part_picture(&mut archive, &mut budget, &target_path, &slide_rels_xml, id))
-            .map(|path| crate::engine::BackgroundPicture { path, fill: background_fill });
+            .map(|path| crate::engine::BackgroundPicture { path, fill: background_fill, tile: None, alpha: None });
         slides.push(Slide {
+            fields: Default::default(),
             // The name the slide carries, falling back to a positional
             // label. The fallback is why the loss was invisible: the reader
             // synthesised a plausible "Slide 1" and never looked for the
@@ -1194,6 +1235,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                 .unwrap_or_else(|| format!("Slide {}", slide_index + 1)),
             background,
             background_picture,
+            background_gradient: None,
             objects,
             notes,
             // Resolved to a master id once the master parts below are
@@ -1332,6 +1374,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                     default_font: theme_font.unwrap_or_default(),
                     shapes,
                     theme_id,
+                    background_paint: Default::default(),
                     color_map,
                     layouts,
                 });
@@ -1373,16 +1416,16 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
             default_font: MasterSlide::DEFAULT_FONT.into(),
             shapes: vec![],
             theme_id: None,
-            color_map: Default::default(),
+            color_map: Default::default(), background_paint: Default::default(),
             layouts: Vec::new(),
         });
     }
 
     if slides.is_empty() {
-        slides.push(Slide { hidden: false,
+        slides.push(Slide { hidden: false, fields: Default::default(),
             title: "Slide 1".into(),
             background: "#ffffff".into(),
-            background_picture: None,
+            background_picture: None, background_gradient: None,
             objects: vec![],
             notes: String::new(),
             master_id: None,

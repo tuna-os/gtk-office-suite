@@ -774,7 +774,11 @@ mod tests {
     #[test]
     fn a_window_records_a_peak_of_what_was_allocated_and_freed_inside_it() {
         let size = 8 * 1024 * 1024;
+        // Stands in for what a parallel test frees inside the window.
+        let held_before = vec![1u8; 64 * 1024];
+        std::hint::black_box(&held_before);
         let mark = begin_cycle();
+        drop(held_before);
         let v = vec![1u8; size];
         std::hint::black_box(&v);
         drop(v);
@@ -784,7 +788,9 @@ mod tests {
             .iter()
             .find(|c| c.backend == "test-window-backend")
             .expect("the cycle is recorded");
-        // Parallel tests may add allocations, never remove this one.
-        assert!(c.peak >= size, "peak {} below {size}", c.peak);
+        // The counter is process-wide: what parallel tests free after the
+        // window began lowers the peak above its baseline, so allow a margin.
+        let least = size - size / 8;
+        assert!(c.peak >= least, "peak {} below {least}", c.peak);
     }
 }

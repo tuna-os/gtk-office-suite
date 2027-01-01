@@ -13,11 +13,13 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
-# Only pull requests cancel a superseded run; main, the schedule and a
-# dispatch always finish.
+# A newer push supersedes the running one, on a pull request and on main
+# (#3135): a push to main runs every app's journeys, so the newest run covers
+# what a cancelled one would have. The group carries the event, so a push
+# never cancels the schedule or a dispatch.
 concurrency:
-  group: gui-tests-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: gui-tests-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 # Least privilege: these jobs only read the repository (#349).
 # Lean dev builds, as in ci.yml: backtraces keep file and line, and the
@@ -34,8 +36,12 @@ jobs:
   # Deterministic AT-SPI smoke tests. These GATE: no `|| true`, no VLM.
   # If they fail, an app does not launch or basic input is broken.
   smoke:
+    permissions:
+      contents: read
+      actions: read   # schedule-gate lists this workflow's runs
     runs-on: ubuntu-24.04
-    timeout-minutes: 90  # 30 runs: median 13 min, p90 36, max 61 (full journeys on main and the schedule)
+    # Kept: max 61 min over 30 runs (full journeys), 1.5x rounds up to 95; p95 34.1 min, 37 measured jobs, 2026-12-01..30, run 52734082845 (#3199).
+    timeout-minutes: 90
     # The GUI test image release-soak and gui-stress already run in. Its GTK
     # carries the icon-cache race fix (#2226, #2237); the runner's stock
     # libgtk-4-1 4.14.5 does not, and that race crashed Decks and Letters in
@@ -58,10 +64,18 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # A scheduled run of a commit this workflow already passed on a
+      # schedule does nothing more (#3198).
+      - id: gate
+        if: github.event.schedule != '0 6 * * 1'
+        uses: $/.github/actions/schedule-gate
+        with:
+          workflow: gui-tests.yml
 
       # The checkout belongs to the runner's user and the container runs as
       # root, so the git commands below would refuse it as dubious.
       - name: Trust the checkout
+        if: steps.gate.outputs.skip != 'true'
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       # A change that cannot reach the apps (prose nothing includes, Lifafa's
@@ -72,6 +86,7 @@ jobs:
       # A draft runs no journey unless it carries the `full-ci` label, as
       # ci.yml's Flatpak builds and the render labs (#2903) do.
       - name: Does the change reach the apps?
+        if: steps.gate.outputs.skip != 'true'
         id: scope
         env:
           DRAFT: ${{ github.event.pull_request.draft }}
@@ -101,9 +116,14 @@ jobs:
       # fail to classify — fall back to running everything. Silence here
       # would mean silently losing coverage, so "unsure" always means
       # "run it all," never "skip it."
+      #
+      # Only a pull request is filtered. A push to main runs every app,
+      # because a newer push cancels it (concurrency, above): filtered by
+      # its own diff, a Letters push cancelled by a Decks push would leave
+      # the Letters journeys unrun until the nightly (#3135).
       - name: Determine affected apps
         id: affected
-        if: steps.scope.outputs.heavy == 'true'
+        if: steps.scope.outputs.heavy == 'true' && steps.gate.outputs.skip != 'true'
         # Every GitHub context value arrives through the environment. A
         # `${{ }}` expression inside the script is pasted in before bash
         # parses it, so a ref or event field containing shell
@@ -111,56 +131,48 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
-          case "$EVENT_NAME" in
-            schedule|workflow_dispatch)
-              echo "filter=" >> "$GITHUB_OUTPUT"
-              echo "Scheduled/manual run: testing all apps." ;;
-            *)
-              if [ "$EVENT_NAME" = "pull_request" ]; then
-                base="$PR_BASE_SHA"
-              else
-                base="$PUSH_BEFORE"
-              fi
-              if [ -z "$base" ] || ! git cat-file -e "$base" 2>/dev/null; then
-                echo "filter=" >> "$GITHUB_OUTPUT"
-                echo "No usable base commit: testing all apps."
-              else
-                changed=$(git diff --name-only "$base" "$HEAD_SHA")
-                echo "Changed files:"; echo "$changed"
-                # The classification lives in a script rather than inline
-                # here so that its conservative fallbacks can be tested:
-                # picking too few apps produces a green run that never
-                # launched the app the change broke, which no amount of
-                # reading this YAML would catch. See
-                # tests/test_journey_selection.py. It prints the -k
-                # expression on stdout (empty means every app) and the
-                # reason on stderr, so the log still says what it decided.
-                filter=$(printf '%s\n' "$changed" | tests/gui/select_journeys.sh)
-                echo "filter=$filter" >> "$GITHUB_OUTPUT"
-              fi ;;
-          esac
+          if [ "$EVENT_NAME" != pull_request ]; then
+            echo "filter=" >> "$GITHUB_OUTPUT"
+            echo "Not a pull request ($EVENT_NAME): testing all apps."
+          elif [ -z "$PR_BASE_SHA" ] || ! git cat-file -e "$PR_BASE_SHA" 2>/dev/null; then
+            echo "filter=" >> "$GITHUB_OUTPUT"
+            echo "No usable base commit: testing all apps."
+          else
+            changed=$(git diff --name-only "$PR_BASE_SHA" "$HEAD_SHA")
+            echo "Changed files:"; echo "$changed"
+            # The classification lives in a script rather than inline
+            # here so that its conservative fallbacks can be tested:
+            # picking too few apps produces a green run that never
+            # launched the app the change broke, which no amount of
+            # reading this YAML would catch. See
+            # tests/test_journey_selection.py. It prints the -k
+            # expression on stdout (empty means every app) and the
+            # reason on stderr, so the log still says what it decided.
+            filter=$(printf '%s\n' "$changed" | tests/gui/select_journeys.sh)
+            echo "filter=$filter" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: dtolnay/rust-toolchain@master
-        if: steps.scope.outputs.heavy == 'true'
+        if: steps.scope.outputs.heavy == 'true' && steps.gate.outputs.skip != 'true'
         with:
           toolchain: stable
       # Pull requests restore main's cache and do not save their own (ci.yml).
       - uses: Swatinem/rust-cache@v2.9.3
-        if: steps.scope.outputs.heavy == 'true'
+        if: steps.scope.outputs.heavy == 'true' && steps.gate.outputs.skip != 'true'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: rust-stable-gui-container-smoke
 
       - name: Build app binaries
-        if: steps.scope.outputs.heavy == 'true'
+        if: steps.scope.outputs.heavy == 'true' && steps.gate.outputs.skip != 'true'
         run: cargo build --bin letters --bin tables --bin decks
 
       # The image has the apt packages; mss comes from the hashed file, as
       # in every other lane, so its version does not depend on the image.
       - name: Install GUI test dependencies
-        if: steps.scope.outputs.heavy == 'true'
+        if: steps.scope.outputs.heavy == 'true' && steps.gate.outputs.skip != 'true'
         run: python3 -m pip install --break-system-packages --require-hashes -r tests/gui/requirements-capture.txt
 
       # GUI_TEST_VIDEO=failures records every journey and keeps only the
@@ -169,7 +181,7 @@ jobs:
       # and thirty seconds of video usually does. Recording is free of
       # verdicts: a missing ffmpeg would warn, not fail.
       - name: Run smoke tests
-        if: steps.scope.outputs.heavy == 'true'
+        if: steps.scope.outputs.heavy == 'true' && steps.gate.outputs.skip != 'true'
         env:
           GUI_TEST_VIDEO: failures
           GUI_TEST_VIDEO_DIR: ${{ github.workspace }}/tests/gui/videos
@@ -201,7 +213,7 @@ jobs:
       # below would otherwise find no harness report and could judge none
       # of the other cited journeys either.
       - name: Harness retains evidence when a journey fails before its body
-        if: ${{ !cancelled() && steps.scope.outputs.heavy == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.heavy == 'true' && steps.gate.outputs.skip != 'true' }}
         env:
           GUI_TEST_VIDEO: failures
           GUI_TEST_VIDEO_DIR: ${{ github.workspace }}/tests/gui/videos
@@ -226,7 +238,7 @@ jobs:
       # ledger failure rather than as evidence that quietly stopped meaning
       # anything.
       - name: Capability ledger vs. collected and completed journeys
-        if: always() && steps.scope.outputs.heavy == 'true'
+        if: always() && steps.scope.outputs.heavy == 'true' && steps.gate.outputs.skip != 'true'
         env:
           JOURNEY_FILTER: ${{ steps.affected.outputs.filter }}
         run: |
@@ -262,7 +274,7 @@ jobs:
             --candidate "$GITHUB_SHA"
 
       - name: Keep the journeys' outcomes and inventory
-        if: always() && steps.scope.outputs.heavy == 'true'
+        if: always() && steps.scope.outputs.heavy == 'true' && steps.gate.outputs.skip != 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: smoke-ledger-evidence
@@ -275,7 +287,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload failure artifacts
-        if: failure() && steps.scope.outputs.heavy == 'true'
+        if: failure() && steps.scope.outputs.heavy == 'true' && steps.gate.outputs.skip != 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: smoke-failure-artifacts
@@ -286,7 +298,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload GTK diagnostics
-        if: always() && steps.scope.outputs.heavy == 'true'
+        if: always() && steps.scope.outputs.heavy == 'true' && steps.gate.outputs.skip != 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gtk-diagnostics
@@ -295,7 +307,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Run buffer-bridge round-trip tests (Xvfb)
-        if: steps.scope.outputs.heavy == 'true'
+        if: steps.scope.outputs.heavy == 'true' && steps.gate.outputs.skip != 'true'
         run: scripts/with-display.sh cargo test -p letters bridge
 
   # VLM-judged visual audit. Non-gating (continue-on-error): screenshot
@@ -326,11 +338,14 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: rust-stable-app-bins
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Build binary
-        env:
-          APP: ${{ matrix.app }}
-        run: cargo build --bin "$APP"
+      # All three apps in every leg: the legs and file-corpus share one cache
+      # entry, and whichever saves first must save the whole set.
+      - name: Build binaries
+        run: cargo build --bin letters --bin tables --bin decks
 
       - name: Install GUI test dependencies
         run: |

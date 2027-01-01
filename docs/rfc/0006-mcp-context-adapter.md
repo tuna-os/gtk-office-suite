@@ -1,6 +1,9 @@
 # RFC-0006: a local, read-only MCP document-context adapter (evaluation)
 
-Status: evaluation + prototype (`suite-context-mcp`) + core/app wiring (#1786).
+Status: evaluation with a prototype (#1786). Letters serves the adapter while
+the user shares a tab ("Share with Local Agent"). A GUI journey compares what
+a client reads with the window. No third-party MCP client implementation has
+run against it.
 
 ## What was evaluated
 
@@ -17,16 +20,27 @@ Three ideas carry over; one does not.
 
 ## Design
 
-- **Transport:** stdio only, started by the app (or a launcher the user starts).
-  No listener, no remote endpoint, no external model call. The crate depends on
-  `serde_json` alone.
+- **Transport:** stdio to the client, a Unix socket to the app. An external MCP
+  client spawns its own stdio server, so it cannot use the running app's
+  stdio. The client starts a small relay (`suite_context_mcp::relay`) that
+  copies bytes between its stdio and the app's socket, and opens no document.
+  The app listens only while a document is shared, on a socket in a user-only
+  (0700) directory under `$XDG_RUNTIME_DIR/app/org.tunaos.letters/`, and runs
+  `serve` on each accepted connection. There is no network listener, no remote
+  endpoint, no new Flatpak permission and no external model call. The crate
+  depends on `serde_json` alone.
+- **Who can connect:** any process of the same user can connect while sharing
+  is on; the socket does not tell the chosen agent from another program.
+  Revoking or stopping the share must close the socket and every connection
+  accepted on it, not only refuse later calls.
 - **Off by default:** `Config::default().enabled == false`; `serve` returns
   `Disabled` before reading a byte. No background discovery: the adapter has no
   way to enumerate documents.
 - **Explicit grant:** the agent never supplies a path. The user's action
   ("share this document with my agent") builds a `Grant` from the path the
   app already holds. `Grant::new` refuses symlinks (including symlinked parent
-  directories) and non-files; every call re-validates it, so revoking,
+  directories) and non-files, apart from the two system links named under
+  "Sharing from Letters", which the app resolves first; every call re-validates it, so revoking,
   replacing the file with a link, or closing/switching the document fails
   closed (`selection_revoked`, `selection_invalid`, `document_not_open`).
 - **Live model, not the file:** content comes from `ContextSource`, implemented
@@ -43,26 +57,71 @@ Three ideas carry over; one does not.
 - **Tools:** `office_get_metadata`, `office_get_context` (selection when there is
   one, otherwise the document), both `readOnlyHint`.
 
-## App integration & verification
+## Sharing from Letters
 
-- **GTK-free `ContextSource` extraction:** implemented in `letters-core::context`,
-  `tables-core::context`, and `decks-core::context` over each crate's live
-  document model (`Document`, `WorkbookController`, `DecksController`).
-- **Opt-in & explicit share:** `org.tunaos.suite` key `mcp-context-enabled`
-  defaults to `false` (exposed in Preferences across Letters, Tables, and Decks).
-  `--mcp-stdio` refuses before reading stdin while disabled. Primary menu /
-  command-palette actions (`app.share-mcp-context`, `app.revoke-mcp-context`)
-  grant and revoke a single saved regular document; closing, switching tabs/files,
-  or toggling off the preference revokes the `GrantSlot` immediately.
-- **Protocol version negotiation:** `initialize` negotiates against
-  `SUPPORTED_PROTOCOL_VERSIONS` (`2025-06-18`, `2025-03-26`, `2024-11-05`).
-- **GUI & external client test:** `LettersMcpContextSmoke` in `tests/gui/test_smoke.py`
-  verifies disabled-by-default refusal, external stdio MCP client handshake,
-  unsaved live GUI edits agreeing with the GTK editor, selection scope,
-  `stale_revision`, and `selection_revoked`.
+"Share with Local Agent" (`win.share-with-agent`, `letters/src/context_share.rs`)
+is in the main menu. It is off at every start and never restored, shares the
+tab that is current when it is turned on (one share at a time), and is not
+offered for an untitled document. The share ends when it is turned off, when
+that tab or its window closes, when a document is loaded into the tab, and on
+Save As. The socket is
+`$XDG_RUNTIME_DIR/app/org.tunaos.letters/context-mcp/context.sock`.
 
-## Remaining open / deferred
+Two directories on the way to a document can be links that the system made and
+the user cannot avoid. Letters resolves these two before it builds the grant
+(`letters_core::context::grant_path`):
 
+- `$XDG_RUNTIME_DIR/doc`: in the Flatpak, a file chosen outside the folders the
+  app may read appears there, through the document portal.
+- `/home`: a link to `var/home` on Fedora Atomic and other bootc systems.
+
+A document reached through any other link is refused, also below these two.
+
+A client starts the relay as its stdio MCP server. Natively:
+
+```json
+{"mcpServers": {"letters": {"command": "letters", "args": ["--mcp-relay"]}}}
+```
+
+With the Flatpak:
+
+```json
+{"mcpServers": {"letters": {"command": "flatpak",
+  "args": ["run", "--command=letters", "org.tunaos.letters", "--mcp-relay"]}}}
+```
+
+The relay exits with an error on stderr when nothing is shared, so the user
+turns sharing on before the client starts it, and restarts it after a share
+ends.
+
+## Agreement with the window
+
+`LettersLocalAgentShareSmoke` (`tests/gui/test_smoke.py`, in the smoke lane)
+turns sharing on from the main menu, starts `letters --mcp-relay` as a separate
+process and compares its answers with what AT-SPI reads from the window:
+
+- the text is the text the page shows;
+- text typed and not saved is in the next answer, with a higher `revision` and
+  `dirty` true, and the earlier revision is then `stale_revision`;
+- with part of the text selected, the answer carries only that selection;
+- after sharing is turned off, the open client gets nothing more and a new
+  relay exits with an error.
+
+The client in the journey is our own, with hand-written JSON-RPC.
+
+## Not done / open
+
+- No third-party MCP client implementation has run against the adapter.
+- Tables and Decks have no `ContextSource` and share nothing. Sharing from them
+  is outside #1786, whose first slice is Letters.
+- Letters' source shares only the selected characters when there is a
+  selection (no tables). Footnote texts, text boxes, headers and footers are
+  not shared. Neither is text marked as a tracked deletion (tracked insertions
+  are). Paragraph breaks are not tracked, so a deletion across one keeps it.
+- Only the MCP stdio basics are implemented (`initialize`, `ping`,
+  `tools/list`, `tools/call`). `initialize` answers with the client's protocol
+  version when it is 2025-06-18, 2025-03-26 or 2024-11-05, otherwise with
+  2025-06-18.
 - Mutation stays out. Any later tool needs its own design: edits applied
   through the live model as one undo step, checked against `expected_revision`,
   attributed to the agent, and refused on a read-only or commenter role.

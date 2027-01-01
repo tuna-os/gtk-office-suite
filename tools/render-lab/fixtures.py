@@ -9,9 +9,10 @@ our own writers, so our reader is exercised on foreign input) and listed in
 manifest.json with the app, the feature id, and a one-line statement of
 what must be visible on screen.
 
-Usage: fixtures.py <out-dir>
+Usage: fixtures.py <out-dir> [--shard I/N]
 """
 
+import argparse
 import json
 import os
 import re
@@ -20,6 +21,11 @@ import sys
 import zipfile
 
 from PIL import Image, ImageDraw
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from fetch_real_corpus import parse_shard  # noqa: E402
+from shards import fixture_shard  # noqa: E402
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "render-lab-out/fixtures"
 MANIFEST = []
@@ -270,19 +276,30 @@ def tables(img=None):
 
     wb, ws = book()
     # Reduced from the Planning Inspectorate workbook (#1328): an underlined
-    # hyperlink in B11 (no wrap, left aligned, column B narrower than the
-    # text, C11 onward empty) on an unheaded sheet, with short labels above.
+    # hyperlink (no wrap, left aligned, column B narrower than the text,
+    # C onward empty) on an unheaded sheet, with short labels above.
     ws.sheet_format.defaultRowHeight = 14.5
-    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["A"].width = 40
     ws.column_dimensions["B"].width = 18
     for row, text in ((1, "Heading"), (4, "Notes"), (7, "Other information"),
                       (10, "Contacts")):
         ws.cell(row, 1, text)
-    c = ws.cell(11, 2, "https://www.gov.uk/government/publications/planning-inspectorate-ad-hoc-analysis-and-statistics")
-    c.hyperlink = "https://www.gov.uk/government/publications/planning-inspectorate-ad-hoc-analysis-and-statistics"
-    c.font = Font(color="0563C1", underline="single")
+    # Much wider than column B, so it runs past the used range, but ending
+    # well inside the printed page: a link the page edge cuts leaves part of
+    # a word that OCR reads differently on each side. Its underline must also
+    # stay under half the printed width (column A sets that), or compare.py
+    # takes it for a cell border and leaves our headings in the compared
+    # image. Keep B the last used column: a cell further right would print
+    # those columns whether or not the link's overflow is counted.
+    url = "https://www.gov.uk/government/planning"
+    # Two rows of it: one link's colour is right at the 0.3% of the image
+    # that compare.py needs before it counts a colour.
+    for row in (11, 12):
+        c = ws.cell(row, 2, url)
+        c.hyperlink = url
+        c.font = Font(color="0563C1", underline="single")
     save(wb, "hyperlink-overflow-unheaded",
-         "A long underlined hyperlink in B11, wider than column B with empty cells to its right, on an unheaded sheet",
+         "Long underlined hyperlinks in B11 and B12, wider than column B with empty cells to their right, on an unheaded sheet",
          headings=False)
 
     # Reduced from Hampshire Public Review: additional postcodes (#1347):
@@ -902,6 +919,46 @@ def tables(img=None):
             ws.cell(r, c, f"R{r}C{c}")
     save(wb, "paginated", "A 120-row, 3-column sheet at 100% on A4 portrait: printed on several pages, one image per page")
 
+    # #2922: LibreOffice's reference prints without the file's print scale
+    # or fit to page (lo_render.py unscaled_copy), so the paged dump must
+    # cut at 100% too (paginate::print_unscaled). Each sheet takes fewer
+    # pages with its setting than without, so a dump that kept it would
+    # have the wrong page count. The two settings are separate fields.
+    for feature, columns, setting, note in (
+        ("paginated-print-scale", 3, "scale", "a 67% print scale (2 pages with it, 3 without)"),
+        ("paginated-fit-width", 6, "fit", "fit to one page wide (1 page with it, 4 without)"),
+    ):
+        wb, ws = book()
+        ws.page_setup.paperSize = ws.PAPERSIZE_A4
+        ws.page_setup.orientation = "portrait"
+        if setting == "scale":
+            ws.page_setup.scale = 67
+        else:
+            ws.page_setup.fitToWidth = 1
+            ws.page_setup.fitToHeight = 0
+            ws.sheet_properties.pageSetUpPr.fitToPage = True
+        rows = 120 if setting == "scale" else 60
+        for c, col in enumerate("ABCDEF"[:columns], start=1):
+            ws.column_dimensions[col].width = 22
+            for r in range(1, rows + 1):
+                ws.cell(r, c, f"Item {col}{r:03d}")
+        save(wb, feature, f"A {rows}-row, {columns}-column sheet with {note}; the paged dump prints it at 100%")
+
+    wb, ws = book()
+    # Reduced from real-schedule-of-musts-2026 (#2922): the long notes in
+    # column A run past the page break, and LibreOffice 24.2 (the lab's)
+    # prints their ends on the next page of columns.
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.orientation = "portrait"
+    for col in "ABCDEF":
+        ws.column_dimensions[col].width = 22
+    # A word of each row's own, for Tier B to place page 1 by.
+    for r, topic in enumerate(("Budget", "Audit", "Pension", "Payroll", "Energy", "Lease", "Reserve", "Contract"), 1):
+        ws.cell(r, 1, f"{topic} {r:03d}: this sentence starts in the first column and runs on across the empty "
+                      "cells, past the page break, to finish on the following page")
+        ws.cell(r, 6, f"Status {r:02d}")
+    save(wb, "paginated-overflow", "Text overflowing from column A across a column page break: page 2 prints its end")
+
     wb, ws = book()
     # Reduced from the Contents sheet of the DPA return (#1330): Calc's
     # printed page is smaller than the editor's unscaled grid. Keep this
@@ -971,6 +1028,61 @@ def tables(img=None):
     )
 
     wb, ws = book()
+    # Reduced from real-july-2026-fiscal-risks-and-sustainability-charts: the
+    # box round a contents list ends in an empty bordered row, and a filled
+    # empty column stands beside it. Calc prints both; we stopped at the last
+    # value and cut the box open.
+    ws.column_dimensions["A"].width = 44
+    ws.column_dimensions["B"].width = 10
+    fill = PatternFill("solid", fgColor="99C5BF")
+    side = Side(style="medium", color="006D5B")
+    lines = ["Contents of this workbook", "Chart 1: Spending by year", "Chart 2: Receipts by year", None]
+    for r, text in enumerate(lines, 1):
+        cell = ws.cell(r, 1, text)
+        cell.border = Border(left=side, right=side, top=side if r == 1 else None, bottom=side if r == len(lines) else None)
+        ws.cell(r, 2).fill = fill
+    save(wb, "painted-empty-cells", "A box whose last row is empty and a filled empty column print past the last value")
+
+    wb, ws = book()
+    # Reduced from real-fruit-and-vegetable-aid-scheme-annual-stats-2025
+    # (#3120): wrapped rows storing ht without customHeight="1" refitted on
+    # open without WRAP_ROW_PAD, leaving each 2-line row 3-4 px shorter
+    # than Calc's and causing cumulative vertical drift down the sheet.
+    ws.sheet_format.defaultRowHeight = 14.5
+    ws.column_dimensions["A"].width = 44.8
+    ws.column_dimensions["B"].width = 14.0
+    box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    wrap_rows = (
+        (2, "First wrapped section label stored with row height and no custom height flag"),
+        (4, "Second wrapped category entry stored with row height and no custom height flag"),
+        (6, "Third wrapped summary line stored with row height and no custom height flag"),
+    )
+    for r, label in (
+        (1, "Header Alpha"),
+        wrap_rows[0],
+        (3, "Single line Beta"),
+        wrap_rows[1],
+        (5, "Single line Gamma"),
+        wrap_rows[2],
+        (7, "Single line Delta"),
+        (8, "End Omega"),
+    ):
+        cell = ws.cell(r, 1, label)
+        cell.font = Font(name="Aptos Narrow", size=11)
+        cell.border = box
+        ws.cell(r, 2, r * 10).font = Font(name="Aptos Narrow", size=11)
+        ws.cell(r, 2).border = box
+    for r, _ in wrap_rows:
+        ws.cell(r, 1).alignment = Alignment(wrap_text=True, vertical="top")
+        ws.row_dimensions[r].height = 29
+    save(
+        wb,
+        "wrapped-row-without-custom-height",
+        "Wrapped rows 2/4/6 with ht=29 and no customHeight keep wrapped row padding so End Omega in A8 aligns with Calc",
+        post=lambda p: strip_custom_height(p, (2, 4, 6)),
+    )
+
+    wb, ws = book()
     # Reduced from real-ukhsa-government-procurement-card-gpc-transactio
     # (#2922): <pageSetup orientation="portrait"/> without paperSize
     # defaults to US Letter per ECMA-376, not A4, so row 43 spills onto
@@ -1024,10 +1136,15 @@ def tables(img=None):
     ws.page_setup.orientation = ws.ORIENTATION_PORTRAIT
     for col in "ABCD":
         ws.column_dimensions[col].width = 12
+    # A word of its own in each row (#1936): Tier B sees the whole sheet,
+    # and compare.py finds page 1 in it from the words both sides read
+    # exactly once. "Left 01" repeated row 1's number, so none were, page 1
+    # was not found and all four pages were squeezed onto it (#3244).
+    probes = "alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima".split()
     for r in range(1, 13):
         ws.row_dimensions[r].height = 18
         ws.cell(r, 1, f"Break item {r:02d}")
-        ws.cell(r, 2, f"Left {r:02d}")
+        ws.cell(r, 2, f"Left {probes[r - 1]}")
         ws.cell(r, 3, f"Right {r:02d}")
         ws.cell(r, 4, r * 10)
     ws.row_breaks.append(Break(id=6))
@@ -1036,6 +1153,29 @@ def tables(img=None):
         wb,
         "paginated-manual-breaks",
         "Manual row break after row 6 and column break after column B split a compact sheet into four pages",
+    )
+
+    wb, ws = book()
+    # LibreOffice prints every visible sheet, in workbook order, and most
+    # real workbooks have several (#2922). The hidden sheet between the two
+    # prints no page, and the second visible one runs onto two.
+    ws.title = "Summary"
+    hidden = wb.create_sheet("Scratch")
+    hidden.sheet_state = "hidden"
+    detail = wb.create_sheet("Detail")
+    for sheet, rows, label in ((ws, 8, "Summary total"), (hidden, 5, "Hidden scratch"), (detail, 60, "Detail entry")):
+        sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
+        sheet.page_setup.orientation = "portrait"
+        sheet.column_dimensions["A"].width = 24
+        sheet.column_dimensions["B"].width = 16
+        for r in range(1, rows + 1):
+            sheet.row_dimensions[r].height = 18
+            sheet.cell(r, 1, f"{label} {r:03d}")
+            sheet.cell(r, 2, f"{label.split()[0]} {r * 10}")
+    save(
+        wb,
+        "paginated-sheets",
+        "Two visible sheets around a hidden one print three pages: Summary on one, Detail on two, the hidden sheet none",
     )
 
     # Reduced from real-hmt-annual-report-and-accounts-core-tables-2025
@@ -1121,6 +1261,135 @@ def tables(img=None):
         "Active ODS header and footer reserve fo:min-height + margin on top of page margins, pushing rows 48..50 to page 2",
     )
 
+    # Reduced from real-hampshire-public-review-additional-postcodes (#2922):
+    # optimal-height ODS rows carry a stored 15.76pt height larger than Calc's
+    # fit for their 11 pt text (about 13.8 pt). Calc refits them to 50 rows on
+    # each of three A4 pages (1in margins), whereas the stored height would
+    # hold 44 rows a page on four pages with different breaks. Tables fits
+    # these rows when it loads the file (SheetModel::fit_unwrapped_rows).
+    ods_path = os.path.join(d, "paginated-ods-optimal-height.ods")
+    ods_styles = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">'
+        "<office:styles>"
+        '<style:default-style style:family="table-cell">'
+        '<style:text-properties style:font-name="Liberation Sans" fo:font-size="11pt"/>'
+        "</style:default-style>"
+        "</office:styles>"
+        "<office:automatic-styles>"
+        '<style:page-layout style:name="Mpm1">'
+        '<style:page-layout-properties fo:page-width="210mm" fo:page-height="297mm" '
+        'style:print-orientation="portrait" fo:margin-top="1in" fo:margin-bottom="1in" '
+        'fo:margin-left="0.7in" fo:margin-right="0.7in" style:print="charts objects drawings"/>'
+        "</style:page-layout>"
+        "</office:automatic-styles>"
+        "<office:master-styles>"
+        '<style:master-page style:name="Default" style:page-layout-name="Mpm1"/>'
+        "</office:master-styles>"
+        "</office:document-styles>"
+    )
+    ods_rows = "".join(
+        '<table:table-row table:style-name="ro1">'
+        f'<table:table-cell table:style-name="ce1" office:value-type="string"><text:p>Optimal row {r:03d}</text:p></table:table-cell>'
+        f'<table:table-cell office:value-type="float" office:value="{r * 10}"><text:p>{r * 10}</text:p></table:table-cell>'
+        "</table:table-row>"
+        for r in range(1, 151)
+    )
+    ods_content = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+        'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">'
+        "<office:automatic-styles>"
+        '<style:style style:name="co1" style:family="table-column">'
+        '<style:table-column-properties style:column-width="4cm"/></style:style>'
+        '<style:style style:name="co2" style:family="table-column">'
+        '<style:table-column-properties style:column-width="2.5cm"/></style:style>'
+        '<style:style style:name="ro1" style:family="table-row">'
+        '<style:table-row-properties style:row-height="15.76pt" style:use-optimal-row-height="true"/></style:style>'
+        '<style:style style:name="ce1" style:family="table-cell">'
+        '<style:text-properties style:font-name="Liberation Sans" fo:font-size="11pt"/></style:style>'
+        '<style:style style:name="ta1" style:family="table" style:master-page-name="Default">'
+        '<style:table-properties table:display="true"/></style:style>'
+        "</office:automatic-styles>"
+        "<office:body><office:spreadsheet>"
+        '<table:table table:name="Sheet1" table:style-name="ta1">'
+        '<table:table-column table:style-name="co1"/>'
+        '<table:table-column table:style-name="co2"/>'
+        f"{ods_rows}"
+        "</table:table>"
+        "</office:spreadsheet></office:body>"
+        "</office:document-content>"
+    )
+    with zipfile.ZipFile(ods_path, "w") as zf:
+        zf.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet", compress_type=zipfile.ZIP_STORED)
+        zf.writestr("META-INF/manifest.xml", ods_manifest)
+        zf.writestr("styles.xml", ods_styles)
+        zf.writestr("content.xml", ods_content)
+    add(
+        "tables",
+        "paginated-ods-optimal-height",
+        ods_path,
+        "Optimal-height ODS rows with stored 15.76pt refit to their 11pt font height (~18.4px), 50 rows per page over three A4 pages",
+    )
+
+    # The same rows past Calc's import cutoff (#2922): LibreOffice refits
+    # only the first 201 optimal-height rows of an ODS sheet on load. Those
+    # are fitted, 50 a page; rows 202-260 keep the stored 15.76 pt (21 px),
+    # 44 a page. Calc prints 50/50/50/50/44/16 over six A4 pages.
+    ods_path = os.path.join(d, "paginated-ods-optimal-height-long.ods")
+    ods_rows = "".join(
+        '<table:table-row table:style-name="ro1">'
+        f'<table:table-cell table:style-name="ce1" office:value-type="string"><text:p>Optimal row {r:03d}</text:p></table:table-cell>'
+        f'<table:table-cell office:value-type="float" office:value="{r * 10}"><text:p>{r * 10}</text:p></table:table-cell>'
+        "</table:table-row>"
+        for r in range(1, 261)
+    )
+    ods_content = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+        'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">'
+        "<office:automatic-styles>"
+        '<style:style style:name="co1" style:family="table-column">'
+        '<style:table-column-properties style:column-width="4cm"/></style:style>'
+        '<style:style style:name="co2" style:family="table-column">'
+        '<style:table-column-properties style:column-width="2.5cm"/></style:style>'
+        '<style:style style:name="ro1" style:family="table-row">'
+        '<style:table-row-properties style:row-height="15.76pt" style:use-optimal-row-height="true"/></style:style>'
+        '<style:style style:name="ce1" style:family="table-cell">'
+        '<style:text-properties style:font-name="Liberation Sans" fo:font-size="11pt"/></style:style>'
+        '<style:style style:name="ta1" style:family="table" style:master-page-name="Default">'
+        '<style:table-properties table:display="true"/></style:style>'
+        "</office:automatic-styles>"
+        "<office:body><office:spreadsheet>"
+        '<table:table table:name="Sheet1" table:style-name="ta1">'
+        '<table:table-column table:style-name="co1"/>'
+        '<table:table-column table:style-name="co2"/>'
+        f"{ods_rows}"
+        "</table:table>"
+        "</office:spreadsheet></office:body>"
+        "</office:document-content>"
+    )
+    with zipfile.ZipFile(ods_path, "w") as zf:
+        zf.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet", compress_type=zipfile.ZIP_STORED)
+        zf.writestr("META-INF/manifest.xml", ods_manifest)
+        zf.writestr("styles.xml", ods_styles)
+        zf.writestr("content.xml", ods_content)
+    add(
+        "tables",
+        "paginated-ods-optimal-height-long",
+        ods_path,
+        "Calc refits optimal-height ODS rows only through row 201; rows 202-260 keep 15.76pt, so 50/50/50/50/44/16 rows over six A4 pages",
+    )
+
     wb, ws = book()
     # #1352: the reservoir list's reference PDF splits a wide sheet across
     # pages, while the editor capture includes columns from the next page.
@@ -1200,6 +1469,16 @@ def tables(img=None):
     )
 
     wb, ws = book()
+    ws["A1"] = "Financial statements"
+    ws["A1"].font = Font(name="Liberation Sans", size=24)
+    ws["A4"] = "Income"
+    ws["B4"] = "Statement of income"
+    ws.column_dimensions["B"].width = 40
+    save(wb, "unprinted-headings",
+         "Text-only sheet without printed headings; screen headings and trailing whitespace are excluded from comparison",
+         headings=False)
+
+    wb, ws = book()
     pivot_rows = [
         ("Region", "Apparel - Sum of Sales", "Electronics - Sum of Sales"),
         ("North", 50, 100),
@@ -1242,6 +1521,19 @@ def tables(img=None):
         cell = ws.cell(row, 1, text)
         cell.font = font(color=Color(theme=theme), underline="single")
     save(wb, "hyperlink-theme-colors", "Underlined hyperlink blue and followed-hyperlink purple text")
+
+    wb, ws = book()
+    # #3120, reduced from the July 2026 fiscal-risks contents list: indent
+    # levels are measured in the workbook's default font, not the cell's.
+    ws.column_dimensions["A"].width = 44
+    for row, (text, levels, size) in enumerate(
+        (("No indent", 0, 11), ("Indent one", 1, 11), ("Indent two", 2, 11), ("Indent six", 6, 11), ("Indent two, 20 pt", 2, 20)),
+        start=1,
+    ):
+        cell = ws.cell(row, 1, text)
+        cell.font = font(size=size)
+        cell.alignment = Alignment(horizontal="left", indent=levels)
+    save(wb, "cell-indent", "Each indent level moves text about one and a half characters right; A5 starts where A3 does")
 
     wb, ws = book()
     for i, color in enumerate(("FFC7CE", "C6EFCE", "FFEB9C", "BDD7EE"), start=1):
@@ -1661,18 +1953,34 @@ letters = fixtures_letters.letters
 letters_floating_image_gap = fixtures_letters.letters_floating_image_gap
 letters_odt_page_break_spacing = fixtures_letters.letters_odt_page_break_spacing
 letters_odt_list_hanging = fixtures_letters.letters_odt_list_hanging
+letters_odt_footer_box_height = fixtures_letters.letters_odt_footer_box_height
+letters_odt_footer_master_switch = fixtures_letters.letters_odt_footer_master_switch
 decks = fixtures_decks.decks
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out", nargs="?")  # read above, as OUT
+    ap.add_argument("--shard", type=parse_shard, help="I/N: list only this shard of the fixtures")
+    args = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
     img = test_image(os.path.join(OUT, "test-image.png"))
     letters(img)
     letters_odt_page_break_spacing()
     letters_odt_list_hanging()
+    letters_odt_footer_box_height()
+    letters_odt_footer_master_switch()
     letters_floating_image_gap(img)
     tables(img)
     decks(img)
+    # Every fixture, whatever the shard: compare.py reports a baselined id
+    # that is not among them (#3022). The journeys of an earlier run are gone.
+    with open(os.path.join(OUT, "generated.json"), "w") as f:
+        json.dump([f"{fx['app']}/{fx['feature']}" for fx in MANIFEST], f, indent=2)
+    if os.path.exists(os.path.join(OUT, "journeys.json")):
+        os.remove(os.path.join(OUT, "journeys.json"))
+    if args.shard:  # every file is written; the lab runs what is listed
+        MANIFEST[:] = fixture_shard(MANIFEST, *args.shard)
     with open(os.path.join(OUT, "manifest.json"), "w") as f:
         json.dump(MANIFEST, f, indent=2)
     print(f"{len(MANIFEST)} fixtures -> {OUT}")

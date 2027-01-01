@@ -108,6 +108,51 @@ impl Spacing {
     }
 }
 
+/// How text sits at a tab stop (`a:tab algn`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum TabAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+    Decimal,
+}
+
+impl TabAlign {
+    /// From a DrawingML `algn` value.
+    pub fn from_drawingml(v: &str) -> Option<Self> {
+        Some(match v {
+            "l" => TabAlign::Left,
+            "ctr" => TabAlign::Center,
+            "r" => TabAlign::Right,
+            "dec" => TabAlign::Decimal,
+            _ => return None,
+        })
+    }
+
+    /// As a DrawingML `algn` value.
+    pub fn to_drawingml(self) -> &'static str {
+        match self {
+            TabAlign::Left => "l",
+            TabAlign::Center => "ctr",
+            TabAlign::Right => "r",
+            TabAlign::Decimal => "dec",
+        }
+    }
+}
+
+/// An explicit tab stop (`a:pPr/a:tabLst/a:tab`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct TabStop {
+    /// In model units, as Impress measures it: from the box's inner left
+    /// edge in a paragraph with a bullet or number, from `margin_left` in
+    /// one without.
+    pub pos: f64,
+    pub align: TabAlign,
+}
+
 /// One paragraph's layout.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -145,6 +190,19 @@ pub struct ParaStyle {
     /// the file states one; `None` is one inch of the model slide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab_size: Option<f64>,
+    /// The explicit tab stops, in order of position; the default stops
+    /// resume after the last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tab_stops: Vec<TabStop>,
+    /// Its lines are as tall as the font makes them, as in a deck made in
+    /// Impress (`style:font-independent-line-spacing="false"`), rather than
+    /// 1.2 times the type's size as in one from PowerPoint.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub font_line: bool,
+    /// The file states an `indent`, at any level, for a paragraph with
+    /// `tab_stops`. Only they need to know: see `draws_tab_stops`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub indent_stated: bool,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -183,6 +241,69 @@ impl ParaStyle {
             Some(size) if size > 0.0 => size.max(Self::MIN_TAB),
             _ => Self::DEFAULT_TAB * file.get(),
         }
+    }
+
+    /// A stop further on than this, in model units, is not laid out.
+    const MAX_TAB_POS: f64 = 100_000.0;
+
+    /// Whether `tab_stops` are drawn. Impress draws them in every paragraph
+    /// with a bullet or number, and in one without only where no level
+    /// states an `indent`, 0 included (measured on LibreOffice 24.2 and
+    /// 26.2, #2992). The second rule looks like a bug in its pptx import; we
+    /// follow it because Impress is the reference. To stop following it,
+    /// return true here.
+    ///
+    /// Asked of the paragraph as it is now, so that an edit and a reopened
+    /// save agree: a non-zero `indent` is always saved.
+    pub fn draws_tab_stops(&self) -> bool {
+        self.bullet != Bullet::None || (!self.indent_stated && self.indent == 0.0)
+    }
+
+    /// The stops a layout of this paragraph sets, in model units from where
+    /// its text starts, `margin_left`: the explicit ones, then the next two
+    /// default stops, whose gap the layout repeats from there on (as Pango
+    /// does with a tab array's last two). Both kinds are counted from the
+    /// same origin (`TabStop::pos`), so a paragraph with a bullet or number
+    /// needs them even with no explicit stop. A stop left of the text is
+    /// left out. Empty where the layout's one repeating default stop will do.
+    pub fn tab_stops_to_set(&self, file: FileTextFactor) -> Vec<TabStop> {
+        self.tab_stops_every(self.tab_interval_in(file))
+    }
+
+    /// Every stop a renderer sets on the layout of this paragraph, in model
+    /// units: `tab_stops_to_set`, or the one default stop the layout repeats,
+    /// at the interval `geometry` bounds for a line indented `indent` (the
+    /// layout's indent, hanging when negative). `geometry` and `indent` are
+    /// in the renderer's unit, `k` of them to a model unit.
+    pub fn layout_tab_stops(&self, file: FileTextFactor, k: f64, geometry: &ParaGeometry, indent: f64) -> Vec<TabStop> {
+        let interval = geometry.tab_interval(self.tab_interval_in(file) * k, indent) / k;
+        let mut stops = self.tab_stops_every(interval);
+        if stops.is_empty() {
+            // One stop: Pango repeats its distance from the line's start.
+            stops.push(TabStop { pos: interval, align: TabAlign::Left });
+        }
+        stops
+    }
+
+    /// `tab_stops_to_set`, its default stops `interval` apart.
+    fn tab_stops_every(&self, interval: f64) -> Vec<TabStop> {
+        let marked = self.bullet != Bullet::None;
+        if !self.draws_tab_stops() || (!marked && self.tab_stops.is_empty()) {
+            return Vec::new();
+        }
+        // Where the text starts, measured as the stops are.
+        let start = if marked { self.margin_left } else { 0.0 };
+        // Past any slide, two stops would land on one of the layout's
+        // positions, leaving it no gap to repeat.
+        let interval = interval.min(Self::MAX_TAB_POS);
+        let stops = || self.tab_stops.iter().copied().filter(|t| t.pos <= Self::MAX_TAB_POS);
+        let last = stops().fold(start, |m, t| m.max(t.pos));
+        let next = (last / interval).floor() + 1.0;
+        stops()
+            .chain([next, next + 1.0].map(|n| TabStop { pos: n * interval, align: TabAlign::Left }))
+            .map(|t| TabStop { pos: t.pos - start, ..t })
+            .filter(|t| t.pos >= 0.0)
+            .collect()
     }
 }
 
@@ -325,9 +446,10 @@ pub fn shrink_font_to_fit(inner_h: f64, measure: &mut dyn FnMut(f64) -> f64) -> 
 /// Shrink-to-fit for a `normAutofit` box as Impress computes it
 /// (LibreOffice 24.2, `SdrTextObj::autoFitTextForCompatibility`): ten
 /// halvings of the font scale between 0 and 100%, each candidate's font
-/// height floored to 0.1 pt for the search (`base_pt`, the box's text size
-/// in the file's points, when known) and laid out with each run rounded to
-/// the nearest whole point, as editeng's `roundToNearestPt` draws it (a
+/// height floored to 0.1 pt for the search (`base_pt`, the box's default
+/// size in the file's points, [`TextBody::fit_base_pt`]) and laid out with
+/// each run rounded to the nearest whole point ([`TextBody::shrunk_pt`]), as
+/// editeng's `roundToNearestPt` draws it (a
 /// 44 pt title in a 140.9 pt box is drawn at 41 pt, where 41.8 fits),
 /// and at each one the line spacing tried at 100%, 90% and 80% until the
 /// text fits. The answer is the tightest combination that fits (the
@@ -409,13 +531,43 @@ pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, stor
 /// own pptx of an odp deck carries 907 where the odp read gave none, as
 /// its file's points differ. So it compares equal to any other, prints as
 /// `_`, and is not saved; a reader sets it and the fit reads it.
+///
+/// `stretch` is that factor over the one the box's height took, also in
+/// thousandths (`None` is 1): the model's slide is always 16:9, so on a
+/// file's slide of another shape a box comes out shorter for its type
+/// than the file made it, 1.079 on the overpayment dashboard's (#1407).
 #[derive(Clone, Copy, Default)]
-pub struct FileTextFactor(pub Option<u16>);
+pub struct FileTextFactor {
+    pub type_size: Option<u16>,
+    pub stretch: Option<u16>,
+}
 
 impl FileTextFactor {
     /// The factor as a number, 1 where none was recorded.
     pub fn get(self) -> f64 {
-        self.0.filter(|k| *k > 0).map_or(1.0, |k| f64::from(k) / 1000.0)
+        Self::number(self.type_size)
+    }
+
+    /// The stretch as a number, 1 where none was recorded.
+    pub fn stretch(self) -> f64 {
+        Self::number(self.stretch)
+    }
+
+    fn number(thousandths: Option<u16>) -> f64 {
+        thousandths.filter(|k| *k > 0).map_or(1.0, |k| f64::from(k) / 1000.0)
+    }
+
+    /// The factor for a box drawn in a slide frame `w` by `h`: a frame of
+    /// the file's own shape (a PDF export's page) gives the box back the
+    /// height the 16:9 model took, so no stretch is left in it.
+    pub fn in_frame(self, (w, h): (f64, f64)) -> Self {
+        let stretch = self.stretch() * (540.0 / 960.0) / (h / w);
+        FileTextFactor { stretch: Some(Self::thousandths(stretch)), ..self }
+    }
+
+    /// `k` in the thousandths the fields hold.
+    pub fn thousandths(k: f64) -> u16 {
+        (k * 1000.0).round().clamp(1.0, f64::from(u16::MAX)) as u16
     }
 }
 
@@ -477,6 +629,65 @@ pub struct TextBody {
     /// out of it on the side its alignment leaves open.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_wrap: bool,
+    /// The box grows to hold its text (`a:spAutoFit`). Set in columns,
+    /// its columns are as tall as the text needs where the box as saved
+    /// would not hold it; a table after it on the slide fills its frame
+    /// (`TableData::fills_frame`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grows: bool,
+    /// The text set on its side (`a:bodyPr vert`): its lines run down the
+    /// box (`Turn::Clockwise`, `vert`) or up it (`Turn::Anticlockwise`,
+    /// `vert270`), each inset staying on its side of the box. `None` is
+    /// horizontal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<Turn>,
+}
+
+/// Which way a text body's lines are turned in their box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Turn {
+    /// A quarter turn clockwise (`vert`): the lines read downwards.
+    Clockwise,
+    /// A quarter turn anticlockwise (`vert270`): the lines read upwards.
+    Anticlockwise,
+}
+
+impl Turn {
+    /// From `a:bodyPr vert`: `Some(None)` for horizontal (`horz`), `None`
+    /// for the East Asian and WordArt settings, which are not drawn.
+    pub fn from_drawingml(v: &str) -> Option<Option<Turn>> {
+        match v {
+            "horz" => Some(None),
+            "vert" => Some(Some(Turn::Clockwise)),
+            "vert270" => Some(Some(Turn::Anticlockwise)),
+            _ => None,
+        }
+    }
+
+    pub fn to_drawingml(self) -> &'static str {
+        match self {
+            Turn::Clockwise => "vert",
+            Turn::Anticlockwise => "vert270",
+        }
+    }
+
+    /// The angle, in radians clockwise, the lines are turned by.
+    pub fn radians(self) -> f64 {
+        match self {
+            Turn::Clockwise => std::f64::consts::FRAC_PI_2,
+            Turn::Anticlockwise => -std::f64::consts::FRAC_PI_2,
+        }
+    }
+
+    /// `insets`, given on the box's sides, on the turned lines' sides: the
+    /// lines' top is the box's right when turned clockwise.
+    pub fn insets(self, i: Insets) -> Insets {
+        match self {
+            Turn::Clockwise => Insets { left: i.top, top: i.right, right: i.bottom, bottom: i.left },
+            Turn::Anticlockwise => Insets { left: i.bottom, top: i.left, right: i.top, bottom: i.right },
+        }
+    }
 }
 
 /// A text body's columns.
@@ -498,6 +709,50 @@ pub struct Frame {
 }
 
 impl TextBody {
+    /// Whether the box is a plain text box, filling no placeholder.
+    pub fn is_text_box(&self) -> bool {
+        self.placeholder.is_none() && self.placeholder_key.is_none()
+    }
+
+    /// The size [`fit_like_impress`] takes its 0.1 pt steps from, in a box
+    /// whose first sized text is `first_run`. A plain text box's is its own
+    /// default, 18 pt, whatever its text states: stepping from a 26 pt first
+    /// run tried 74.96% for 75%, which fitted where 75% does not, and drew
+    /// the text two points larger than Impress (#3343).
+    ///
+    /// A placeholder other than a title steps from 32 pt, Impress's own
+    /// outline size, whatever its master says. Measured on LibreOffice
+    /// 24.2.7.2 (#3010), a body placeholder of 40 pt runs drew the same at
+    /// 140 box heights whether its master's level-1 default was 18, 32, 44
+    /// or 60 pt, and stepping from 32 pt matched 128 of those heights
+    /// against 129 from the first run: a tie. The inclusion committee deck's
+    /// annex breaks it. Its 17, 16 and 13 pt runs are drawn at 14, 14 and
+    /// 11 pt at 90% spacing. From 32 pt the search tries 81.25%, which
+    /// draws those sizes; from the first run's 17 pt it tries 80.59%, which
+    /// draws the 13 pt bullets at 10. A title is still stepped from its
+    /// first run: stepping from 44 pt moved no fixture's verdict.
+    pub fn fit_base_pt(&self, first_run: Option<f64>) -> Option<f64> {
+        let title = matches!(self.placeholder, Some(crate::layouts::Placeholder::Title));
+        first_run.map(|pt| if self.is_text_box() { 18.0 } else if title { pt } else { 32.0 })
+    }
+
+    /// The whole points the box, shrunk to `font_scale`, draws `pt` point
+    /// type at. Impress keeps a font's height in whole hundredths of a
+    /// millimetre and rounds the scaled height to one before taking the
+    /// nearest point: in a text box 22 pt at 75% is 582, 16.498 pt, drawn at
+    /// 16 (#3343). A placeholder's is rounded from the points themselves:
+    /// the PCM deck's title, 48 pt at 38.5/48, is drawn at 39 (#3010), and
+    /// the scale Impress had there is not known closer than that.
+    pub fn shrunk_pt(&self, pt: f64, font_scale: f64) -> f64 {
+        let drawn = if self.is_text_box() {
+            let mm100 = (pt * 2540.0 / 72.0).round();
+            (mm100 * font_scale).round() * 72.0 / 2540.0
+        } else {
+            pt * font_scale
+        };
+        drawn.round().max(1.0)
+    }
+
     /// Nothing but defaults: drawn and written exactly as a box was before
     /// paragraph styles existed.
     pub fn is_plain(&self) -> bool {
@@ -506,6 +761,7 @@ impl TextBody {
             && self.autofit.is_none()
             && self.columns.is_none()
             && !self.no_wrap
+            && self.turn.is_none()
             && self.paras.iter().all(|p| *p == ParaStyle::default())
     }
 
@@ -562,6 +818,30 @@ impl ParaStyle {
     }
 }
 
+impl ParaGeometry {
+    /// The most default tab stops a line is let to cross. Pango finds a
+    /// tab's stop by counting stops from the layout's edge, and the indent
+    /// is part of that count (the first line's, or with a hanging indent
+    /// that of every line after it), so a line costs its reach (the indent
+    /// and the wrap width) over the interval. `ParaStyle::MIN_TAB` bounds
+    /// that for a line as wide as the slide, but the indent and the box
+    /// are the file's to state as well: an indent past what Pango holds,
+    /// with the interval at its floor, put four million stops in front of
+    /// the first tab of every paragraph, or of every line after a break.
+    pub const MAX_TAB_STOPS: f64 = 4096.0;
+
+    /// The interval to set default tab stops at for this geometry:
+    /// `interval`, or a longer one where a line indented `indent` (the
+    /// Pango indent, hanging when negative) would cross more than
+    /// `MAX_TAB_STOPS` of them. Both are in the geometry's own unit. No
+    /// slide-sized box with a stated interval comes near it: at `MIN_TAB`
+    /// it takes a line two slides long.
+    pub fn tab_interval(&self, interval: f64, indent: f64) -> f64 {
+        let reach = self.text_width.max(0.0) + indent.abs();
+        interval.max(reach / Self::MAX_TAB_STOPS)
+    }
+}
+
 impl Anchor {
     /// How far down the box the block of text starts, for content
     /// `content_h` tall in a box `inner_h` tall. Text that overflows a
@@ -573,6 +853,72 @@ impl Anchor {
             Anchor::Bottom => inner_h - content_h,
         }
     }
+}
+
+/// The most pieces one layout's underlines are cut into at tabs. Pango
+/// keeps an attribute for each piece, and its layout takes time that grows
+/// with the square of their count: a 5 KB .pptx whose one underlined run
+/// holds 32,000 tabs took 8.8 s to lay out once, against 0.07 s with the
+/// run underlined whole, and a box that shrinks to fit is laid out up to
+/// 31 times. At 1,024 pieces a layout takes about a hundredth of a second.
+pub const MAX_UNDERLINE_SPANS: usize = 1024;
+
+/// The most runs of one paragraph a layout is given. Pango's layout takes
+/// time that grows with the square of the styled runs, and with its lines
+/// times its attributes: 32,000 runs, each with a size and a colour, took
+/// 3.5 s to lay out once, and a box that shrinks to fit is laid out up to
+/// 31 times (#2999). 1,024 runs on lines of their own take under 0.1 s.
+pub const MAX_STYLED_RUNS: usize = 1024;
+
+/// The most lines a paragraph is taken to hold: a slide has room for a few
+/// hundred, and the file states how many breaks there are (#2999). It bounds
+/// the lines spaced one by one and the breaks after a space that hang the
+/// space, which take attributes of their own in the layout. A paragraph of
+/// more breaks than this is laid out in one run, and a box of more is not
+/// searched for a fit.
+pub const MAX_SPACED_LINES: usize = 1024;
+
+/// One paragraph's `runs` as it is laid out: no more than
+/// `MAX_STYLED_RUNS`, and one where it breaks more than `MAX_SPACED_LINES`
+/// times, as every line costs every attribute. The text of the runs past
+/// that joins the last one, in its style, so that the layout is measured,
+/// spaced and drawn by the same runs. The joined run is no link or field,
+/// which no line breaks inside.
+pub fn bounded_runs(mut runs: Vec<Run>) -> Vec<Run> {
+    let breaks: usize = runs.iter().map(|r| r.text.matches(crate::engine::LINE_BREAK).count()).sum();
+    let most = if breaks > MAX_SPACED_LINES { 1 } else { MAX_STYLED_RUNS };
+    if runs.len() > most {
+        let rest: String = runs.drain(most..).map(|r| r.text).collect();
+        if let Some(last) = runs.last_mut() {
+            last.text.push_str(&rest);
+            (last.style.link, last.style.link_paint, last.style.field) = (None, None, false);
+        }
+    }
+    runs
+}
+
+/// The byte ranges of an underlined run's `text` to underline: the text
+/// between its tabs, empty ranges left out, as Impress underlines no tab.
+/// `left` is how many ranges the layout may still take, and this run's are
+/// taken off it. A run with more ranges than are left is underlined whole,
+/// its tabs too, as every run was before tabs were left out (#3007); `left`
+/// then stays as it is, since one range costs no more than the run does.
+/// The count is the layout's and not the run's, so that a paragraph of
+/// many runs cannot add up what one run may not hold.
+pub fn underline_spans(text: &str, left: &mut usize) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut from = 0;
+    for (at, _) in text.match_indices('\t').chain(std::iter::once((text.len(), ""))) {
+        if at > from {
+            if spans.len() == *left {
+                return vec![(0, text.len())];
+            }
+            spans.push((from, at));
+        }
+        from = at + 1;
+    }
+    *left -= spans.len();
+    spans
 }
 
 /// `runs` cut into paragraphs at every `'\n'`, the breaks themselves
@@ -720,11 +1066,39 @@ mod tests {
     /// 0.714 of the model's on a 14-inch slide (the overpayment dashboard,
     /// #1407), the model's own where the file's size is unrecorded. A
     /// stated interval is the file's whatever the slide.
+    /// A bulleted paragraph's stops are from the box's edge, whatever its
+    /// `indent`; the layout, which starts at the margin, gets none left of
+    /// that and none it cannot hold (#2992).
+    #[test]
+    fn tab_stops_are_laid_out_from_where_the_text_starts() {
+        let st = |positions: &[f64]| ParaStyle {
+            margin_left: 30.0,
+            indent: -30.0,
+            indent_stated: true,
+            bullet: Bullet::Char("•".into()),
+            tab_size: Some(40.0),
+            tab_stops: positions.iter().map(|&pos| TabStop { pos, ..Default::default() }).collect(),
+            ..Default::default()
+        };
+        let at = |st: ParaStyle| st.tab_stops_to_set(FileTextFactor::default()).iter().map(|t| t.pos).collect::<Vec<_>>();
+        assert_eq!(at(st(&[100.0])), [70.0, 90.0, 130.0]);
+        assert_eq!(at(st(&[])), [10.0, 50.0], "no stops: the default ones, from the edge");
+        // Left of the text: left out, the default stops still from the edge.
+        assert_eq!(at(st(&[-500.0, 10.0])), [10.0, 50.0]);
+        assert_eq!(at(st(&[1e12])), [10.0, 50.0]);
+        assert_eq!(at(ParaStyle { tab_size: Some(1e12), ..st(&[100.0]) }).len(), 3);
+        assert!(at(ParaStyle { tab_size: Some(1e12), ..st(&[100.0]) }).windows(2).all(|w| w[0] < w[1]));
+        let plain = |positions: &[f64]| ParaStyle { bullet: Bullet::None, indent: 0.0, indent_stated: false, ..st(positions) };
+        assert_eq!(at(plain(&[100.0])), [100.0, 120.0, 160.0]);
+        assert_eq!(at(plain(&[-500.0])), [40.0, 80.0]);
+        assert!(at(ParaStyle { indent: 5.0, ..plain(&[100.0]) }).is_empty(), "as it reopens");
+    }
+
     #[test]
     fn an_unstated_tab_interval_is_an_inch_of_the_files_slide() {
-        let wide = FileTextFactor(Some(714));
+        let wide = FileTextFactor { type_size: Some(714), stretch: None };
         assert!((ParaStyle::default().tab_interval_in(wide) - 96.0 * 0.714).abs() < 1e-9);
-        assert_eq!(ParaStyle::default().tab_interval_in(FileTextFactor(None)), ParaStyle::DEFAULT_TAB);
+        assert_eq!(ParaStyle::default().tab_interval_in(FileTextFactor::default()), ParaStyle::DEFAULT_TAB);
         assert_eq!(ParaStyle { tab_size: Some(48.0), ..Default::default() }.tab_interval_in(wide), 48.0);
     }
 
@@ -740,6 +1114,35 @@ mod tests {
         assert_eq!(tab(Some(10.0 / 9525.0)), ParaStyle::MIN_TAB);
         assert_eq!(tab(Some(0.0)), ParaStyle::DEFAULT_TAB);
         assert_eq!(tab(Some(f64::NAN)), ParaStyle::DEFAULT_TAB);
+    }
+
+    /// An indent or a box as long as a file may state does not put more
+    /// stops in a line than `MAX_TAB_STOPS`: the interval grows instead. A
+    /// paragraph of ordinary size keeps the interval it has.
+    #[test]
+    fn a_line_never_crosses_more_default_tab_stops_than_the_most_allowed() {
+        let stops = |g: ParaGeometry, indent: f64| (g.text_width + indent.abs()) / g.tab_interval(ParaStyle::MIN_TAB, indent);
+        // `indent="952500000000000"` on a ten-inch slide.
+        let far = ParaStyle { indent: 1.0e11, ..Default::default() }.geometry(600.0, 1.0, false);
+        assert_eq!(far.first_indent, 1.0e11);
+        assert!(stops(far, far.first_indent) <= ParaGeometry::MAX_TAB_STOPS);
+        // A marker with no room to hang in pushes the first line as far.
+        let hung = ParaStyle { indent: 1.0e11, ..Default::default() }.geometry(600.0, 1.0, true);
+        assert_eq!(hung.first_indent, 0.0);
+        assert!(stops(hung, hung.marker_x.unwrap_or(0.0)) <= ParaGeometry::MAX_TAB_STOPS);
+        // `marL` and a hanging `indent` as far: every line after the
+        // first is indented.
+        let hanging = ParaStyle { margin_left: 1.0e11, indent: -1.0e11, ..Default::default() }.geometry(600.0, 1.0, false);
+        assert_eq!(hanging.first_indent, -1.0e11);
+        assert!(stops(hanging, hanging.first_indent) <= ParaGeometry::MAX_TAB_STOPS);
+        let wide = ParaStyle::default().geometry(1.0e11, 1.0, false);
+        assert!(stops(wide, 0.0) <= ParaGeometry::MAX_TAB_STOPS);
+
+        let plain = ParaStyle { margin_left: 36.0, indent: 36.0, ..Default::default() }.geometry(600.0, 1.0, false);
+        assert_eq!(plain.tab_interval(ParaStyle::MIN_TAB, plain.first_indent), ParaStyle::MIN_TAB);
+        assert_eq!(plain.tab_interval(ParaStyle::DEFAULT_TAB, plain.first_indent), ParaStyle::DEFAULT_TAB);
+        assert_eq!(plain.tab_interval(ParaStyle::DEFAULT_TAB, -36.0), ParaStyle::DEFAULT_TAB);
+        assert_eq!(plain.tab_interval(ParaStyle::DEFAULT_TAB, f64::NAN), ParaStyle::DEFAULT_TAB);
     }
 
     #[test]
@@ -809,11 +1212,24 @@ mod tests {
         // only in the factor; the deck round-trips equal (the smoke test's
         // rich deck through talk.pptx).
         let a = TextBody::default();
-        let b = TextBody { text_factor: FileTextFactor(Some(907)), ..TextBody::default() };
+        let b = TextBody { text_factor: FileTextFactor { type_size: Some(907), stretch: Some(1079) }, ..TextBody::default() };
         assert_eq!(a, b);
         assert_eq!(format!("{a:?}"), format!("{b:?}"));
         assert!((b.text_factor.get() - 0.907).abs() < 1e-9);
         assert!((a.text_factor.get() - 1.0).abs() < 1e-9);
+        assert!((b.text_factor.stretch() - 1.079).abs() < 1e-9);
+        assert!((a.text_factor.stretch() - 1.0).abs() < 1e-9);
+    }
+
+    /// A 16:9 frame leaves the stretch as read; one of the file's own
+    /// shape has none left, so the box isn't corrected twice (#1407).
+    #[test]
+    fn a_frame_of_the_files_own_shape_leaves_no_stretch() {
+        let read = FileTextFactor { type_size: Some(714), stretch: Some(1079) };
+        assert!((read.in_frame((1280.0, 720.0)).stretch() - 1.079).abs() < 1e-9);
+        let own = read.in_frame((960.0, 960.0 * 7_772_400.0 / 12_801_600.0));
+        assert!((own.stretch() - 1.0).abs() < 1e-9, "{}", own.stretch());
+        assert!((own.get() - 0.714).abs() < 1e-9, "the type's factor stays");
     }
 
     #[test]
@@ -896,6 +1312,87 @@ mod tests {
             assert!(measure(got) - 1.417 <= inner_h, "fits: {got:?}");
             assert!(got.font_scale < 0.9, "shrinks: {got:?}");
             assert!(got.font_scale > 0.3, "not needlessly small: {got:?}");
+        }
+    }
+
+    /// LibreOffice 24.2 rounds a text box's run height in whole hundredths
+    /// of a millimetre: 22 pt at 75% is 582, 16.498 pt, drawn at 16. A
+    /// placeholder keeps the rounding the PCM deck's title was measured by.
+    #[test]
+    fn a_shrunk_size_is_rounded_as_impress_rounds_it() {
+        let text_box = TextBody::default();
+        for (pt, scale, drawn) in [(26.0, 0.75, 20.0), (22.0, 0.75, 16.0), (28.0, 0.804, 23.0), (44.0, 1.0, 44.0)] {
+            assert_eq!(text_box.shrunk_pt(pt, scale), drawn, "{pt} pt at {scale}");
+        }
+        let title = TextBody { placeholder: Some(crate::layouts::Placeholder::Title), ..TextBody::default() };
+        assert_eq!(title.shrunk_pt(48.0, 38.5 / 48.0), 39.0);
+        assert_eq!(title.fit_base_pt(Some(48.0)), Some(48.0));
+    }
+
+    /// The inclusion committee deck's annex (a body placeholder of 17, 16
+    /// and 13 pt runs), as LibreOffice 24.2.7.2 draws it: the 17 pt at 14
+    /// and the 13 pt at 11, at 90% spacing. The search only tries a scale
+    /// that draws both if it steps from 32 pt (81.25%); from the first
+    /// run's 17 pt it tries 80.59%, which draws the 13 pt at 10. Here the
+    /// text fits only at those sizes and spacing, or with room to spare
+    /// once the 17 pt runs are 13 pt, so the tightest fit is Impress's.
+    #[test]
+    fn a_body_placeholder_is_fitted_from_the_outline_size() {
+        let body = TextBody { placeholder: Some(crate::layouts::Placeholder::Body), ..TextBody::default() };
+        assert_eq!(body.fit_base_pt(Some(17.0)), Some(32.0));
+        let mut measure = |a: Autofit| {
+            let (lead, bullet) = (body.shrunk_pt(17.0, a.font_scale), body.shrunk_pt(13.0, a.font_scale));
+            if lead == 14.0 && bullet == 11.0 && a.line_reduction > 0.05 {
+                // Closer still, the lines leave more room.
+                500.0 - 100.0 * (a.line_reduction - 0.1)
+            } else if lead <= 13.0 {
+                470.0 - 20.0 * (13.0 - lead)
+            } else {
+                600.0
+            }
+        };
+        let got = fit_like_impress(508.0, 0.0, body.fit_base_pt(Some(17.0)), None, &mut measure);
+        let drawn = (body.shrunk_pt(17.0, got.font_scale), body.shrunk_pt(13.0, got.font_scale), (got.line_reduction * 10.0).round());
+        assert_eq!(drawn, (14.0, 11.0, 1.0), "{got:?}");
+        let from_first_run = fit_like_impress(508.0, 0.0, Some(17.0), None, &mut measure);
+        assert_eq!(body.shrunk_pt(17.0, from_first_run.font_scale), 13.0, "the first run's steps miss it: {from_first_run:?}");
+    }
+
+    /// `decks/autofit-stakeholders` (#3343) against LibreOffice 24.2: a
+    /// text box of a 26 pt lead over twelve lines of 22 pt type, 6 pt
+    /// between paragraphs, stored at 92.5% and 20%, at five heights. Its
+    /// search steps from the 18 pt a text box states no size for, so 75%
+    /// is tried as such, overflows, and nothing larger is tried.
+    #[test]
+    fn a_text_box_is_fitted_from_its_own_default_size() {
+        let body = TextBody::default();
+        let measured = [(373.0, 19, 16, 0), (384.0, 20, 16, 0), (400.0, 21, 17, 0), (416.0, 22, 18, 0), (432.0, 23, 19, 0)];
+        for (box_h, lead, rest, reduction) in measured {
+            let mut measure = |a: Autofit| {
+                let (l, r) = (body.shrunk_pt(26.0, a.font_scale), body.shrunk_pt(22.0, a.font_scale));
+                // The lead wraps from 20 pt up.
+                let lead_lines = if l >= 20.0 { 2.0 } else { 1.0 };
+                (1.2 * (lead_lines * l + 12.0 * r) + 8.0 * 12.0) * (1.0 - a.line_reduction)
+            };
+            let stored = Autofit { font_scale: 0.925, line_reduction: 0.2 };
+            let got = fit_like_impress(box_h - 7.2, 1.417, body.fit_base_pt(Some(26.0)), Some(stored), &mut measure);
+            let drawn = (body.shrunk_pt(26.0, got.font_scale) as u32, body.shrunk_pt(22.0, got.font_scale) as u32, (got.line_reduction * 10.0).round() as u32);
+            assert_eq!(drawn, (lead, rest, reduction), "a {box_h} pt box: {got:?}");
+        }
+    }
+
+    /// Five 20 pt paragraphs with 6 pt before and after each, in boxes of
+    /// 100 to 200 pt, against LibreOffice 24.2: the space above the first
+    /// and below the last is not counted.
+    #[test]
+    fn the_fit_counts_the_space_between_paragraphs_as_impress_does() {
+        let sizes = [9, 10, 9, 10, 11, 11, 15, 13, 14, 15, 16, 16, 17, 18, 19, 20, 20, 20, 20, 20, 20];
+        let body = TextBody::default();
+        for (n, size) in sizes.into_iter().enumerate() {
+            let box_h = 100.0 + 5.0 * n as f64;
+            let got = fit_like_impress(box_h - 7.2, 1.417, body.fit_base_pt(Some(20.0)), None, &mut |a| (6.0 * body.shrunk_pt(20.0, a.font_scale) + 48.0) * (1.0 - a.line_reduction));
+            let reduction = match n { 0 | 1 | 6 => 1, _ => 0 };
+            assert_eq!((body.shrunk_pt(20.0, got.font_scale) as u32, (got.line_reduction * 10.0).round() as u32), (size, reduction), "a {box_h} pt box: {got:?}");
         }
     }
 
@@ -1033,5 +1530,78 @@ mod tests {
         }
         assert_eq!(Spacing::Lines(0.2).resolve(50.0), 10.0);
         assert_eq!(Spacing::Units(7.0).resolve(50.0), 7.0);
+    }
+
+    #[test]
+    fn a_runs_spans_between_tabs_leave_the_tabs_out() {
+        let spans = |text: &str| {
+            let mut left = MAX_UNDERLINE_SPANS;
+            underline_spans(text, &mut left)
+        };
+        assert_eq!(spans("UL\t"), [(0, 2)]);
+        assert_eq!(spans("A\tB"), [(0, 1), (2, 3)]);
+        assert_eq!(spans("\t\t"), []);
+        assert_eq!(spans(""), []);
+        assert_eq!(spans("a  b"), [(0, 4)], "spaces are underlined");
+    }
+
+    /// A paragraph is laid out in a bounded count of runs, whatever the
+    /// file holds, with all its text (#2999).
+    #[test]
+    fn a_paragraph_is_laid_out_in_a_bounded_count_of_runs() {
+        let within = vec![Run::plain("a"); MAX_STYLED_RUNS];
+        assert_eq!(bounded_runs(within.clone()), within);
+        let mut over = within;
+        over.last_mut().unwrap().style = RunStyle { bold: true, field: true, link: Some("u".into()), ..Default::default() };
+        over.extend([Run::plain("b"), Run::plain("c")]);
+        let out = bounded_runs(over);
+        assert_eq!(out.len(), MAX_STYLED_RUNS);
+        let last = &out[MAX_STYLED_RUNS - 1];
+        assert_eq!(last.text, "abc");
+        assert_eq!(last.style, RunStyle { bold: true, ..Default::default() });
+    }
+
+    /// A paragraph of more breaks than a slide holds lines is laid out in
+    /// one run: each of its lines costs each of the layout's attributes.
+    #[test]
+    fn a_paragraph_of_more_lines_than_a_slide_holds_is_laid_out_in_one_run() {
+        let br = crate::engine::LINE_BREAK;
+        let lines = |n: usize| vec![Run::plain("a"), Run::plain(String::from(br).repeat(n))];
+        assert_eq!(bounded_runs(lines(MAX_SPACED_LINES)).len(), 2);
+        let out = bounded_runs(lines(MAX_SPACED_LINES + 1));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].text.chars().count(), MAX_SPACED_LINES + 2);
+    }
+
+    /// One layout's underlines are cut into a bounded count of pieces,
+    /// whatever the file holds: a run with more tabs than that is
+    /// underlined whole, and the runs before it count against the runs
+    /// after. Pango's layout slows with the square of the pieces, so a
+    /// 5 KB .pptx of one underlined run and 32,000 tabs took 8.8 s for each
+    /// layout of its box (#2999).
+    #[test]
+    fn a_layouts_underlines_are_cut_into_a_bounded_count_of_pieces() {
+        let many = "a\t".repeat(1_000_000);
+        let mut left = MAX_UNDERLINE_SPANS;
+        assert_eq!(underline_spans(&many, &mut left), [(0, many.len())]);
+        assert_eq!(left, MAX_UNDERLINE_SPANS, "a run underlined whole takes nothing off the count");
+
+        // The count is shared by the runs of one layout: each run here is
+        // small, and together they get no more pieces than one run would.
+        let mut pieces = 0;
+        for _ in 0..1_000 {
+            pieces += underline_spans("a\tb\tc\td\te\tf\tg\th", &mut left).len();
+        }
+        assert_eq!(pieces, MAX_UNDERLINE_SPANS + (1_000 - MAX_UNDERLINE_SPANS / 8), "eight to a run, then one");
+        assert_eq!(left, 0);
+        assert_eq!(underline_spans("a\tb", &mut left), [(0, 3)], "nothing is left: the run is underlined whole");
+
+        // A run that fits exactly is cut; one piece more is not.
+        let fits = "a\t".repeat(MAX_UNDERLINE_SPANS);
+        let mut left = MAX_UNDERLINE_SPANS;
+        assert_eq!(underline_spans(&fits, &mut left).len(), MAX_UNDERLINE_SPANS);
+        assert_eq!(left, 0);
+        let mut left = MAX_UNDERLINE_SPANS;
+        assert_eq!(underline_spans(&format!("{fits}a"), &mut left), [(0, fits.len() + 1)]);
     }
 }

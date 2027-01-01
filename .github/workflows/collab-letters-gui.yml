@@ -69,7 +69,7 @@ jobs:
   journeys:
     name: Letters live collaboration, two instances through Durable Streams (GUI journeys)
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 35
     env:
       COLLABD_BIN: ${{ github.workspace }}/collab/target/debug/collabd
     steps:

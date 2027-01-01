@@ -8,10 +8,11 @@ use matrix_sdk_ui::{
     room_list_service,
     sync_service::{self, SyncService},
 };
-use ruma::api::error::ErrorKind;
+use ruma::{api::error::ErrorKind, presence::PresenceState};
 use tokio::task::AbortHandle;
 use tracing::{debug, error};
 
+mod bridge_bot_flags;
 // TODO: Remove the allow when the call UI is mounted in the room view and
 // uses the join/leave API.
 pub(crate) mod bridges;
@@ -20,7 +21,13 @@ mod call;
 mod global_account_data;
 mod ignored_users;
 mod lifecycle;
+mod live_location;
 mod notifications;
+#[cfg(test)]
+mod offline_start_tests;
+mod presence;
+#[cfg(test)]
+pub(crate) mod presence_sharing_tests;
 mod profile;
 mod recovery_screen;
 mod remote;
@@ -32,16 +39,26 @@ mod sidebar_data;
 mod space_hierarchy;
 mod storage;
 mod sync;
+mod url_previews;
 mod user;
 mod user_sessions_list;
 mod verification;
 
+use self::bridge_bot_flags::BridgeBotFlags;
+#[cfg(test)]
+pub(crate) use self::notifications::SessionBus;
+#[cfg(test)]
+pub(crate) use self::presence_sharing_tests::client as recorded_client_for_tests;
+#[cfg(test)]
+pub(crate) use self::room::pinned_events_tests;
 pub(crate) use self::{
     bridges::{Bridge, BridgeHealth, BridgeLogin, BridgeManager},
     call::*,
     global_account_data::*,
     ignored_users::*,
+    live_location::*,
     notifications::*,
+    presence::{LastActive, Presence},
     recovery_screen::*,
     remote::*,
     room::*,
@@ -54,6 +71,7 @@ pub(crate) use self::{
         MEDIA_CACHE_LIMIT_CHOICES_MIB, choice_index as media_cache_limit_choice_index,
         choice_limit as media_cache_limit_choice_mib,
     },
+    url_previews::*,
     user::*,
     user_sessions_list::*,
     verification::*,
@@ -163,6 +181,11 @@ mod imp {
         /// Whether this session is synchronized with the homeserver.
         #[property(get)]
         pub(super) is_offline: Cell<bool>,
+        /// Whether rooms were restored from the store when this session was
+        /// prepared.
+        pub(super) has_cached_rooms: Cell<bool>,
+        /// Whether a sync succeeded since this session was prepared.
+        pub(super) has_synced: Cell<bool>,
         /// The current settings for this session.
         #[property(get, construct_only)]
         pub(super) settings: OnceCell<SessionSettings>,
@@ -175,6 +198,9 @@ mod imp {
         /// The native calls API for this session.
         #[property(get)]
         call_manager: CallManager,
+        /// The live locations that we share.
+        #[property(get)]
+        live_location: LiveLocationManager,
         /// The ignored users API for this session.
         #[property(get)]
         ignored_users: IgnoredUsers,
@@ -193,6 +219,10 @@ mod imp {
         pub(super) bridge_state_follower: RefCell<Option<super::sync::AbortOnDrop>>,
         /// The cache for remote data.
         remote_cache: OnceCell<RemoteCache>,
+        /// The bridge bot flags of the members of direct chats.
+        pub(super) bridge_bot_flags: Arc<BridgeBotFlags>,
+        /// The previews of links that the homeserver made.
+        pub(super) url_previews: UrlPreviews,
         pub(super) session_changes_handle: RefCell<Option<AbortHandle>>,
         pub(super) sync_handle: RefCell<Option<AbortHandle>>,
         /// The method used to synchronize this session with the homeserver.
@@ -209,6 +239,13 @@ mod imp {
         ///
         /// Capped at `MISSED_SYNC_DELAYS.len() - 1`.
         pub(super) missed_sync_count: Cell<usize>,
+        /// Keeps the requests that set the user's presence in order.
+        pub(super) presence_lock: Mutex<()>,
+        /// The timer that renews the user's online status.
+        pub(super) presence_renewal_source: RefCell<Option<glib::SourceId>>,
+        /// A shorter interval between renewals, for tests.
+        #[cfg(test)]
+        pub(super) presence_renewal_interval: Cell<Option<std::time::Duration>>,
     }
 
     #[glib::object_subclass]
@@ -238,6 +275,8 @@ mod imp {
                 handle.abort();
             }
 
+            self.live_location.clear();
+            self.stop_presence_renewal();
             self.stop_sliding_sync();
         }
     }
@@ -262,6 +301,8 @@ mod imp {
             self.call_manager.set_session(Some(obj.clone()));
             self.user_sessions.init(&obj, obj.user_id().clone());
 
+            self.watch_presence_sharing();
+
             let monitor = gio::NetworkMonitor::default();
             let handler_id = monitor.connect_network_changed(clone!(
                 #[weak(rename_to = imp)]
@@ -273,6 +314,33 @@ mod imp {
                 }
             ));
             self.network_monitor_handler_id.replace(Some(handler_id));
+        }
+
+        /// Tell the homeserver when the user changes whether they share their
+        /// presence.
+        fn watch_presence_sharing(&self) {
+            self.obj()
+                .settings()
+                .connect_share_presence_enabled_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.apply_presence_sharing();
+                    }
+                ));
+        }
+
+        /// Set the Matrix client for this session, and only initialize the
+        /// notifications with it.
+        ///
+        /// The list of user sessions needs a running `Application`.
+        #[cfg(test)]
+        pub(super) fn set_client_for_tests(&self, client: Client) {
+            self.client
+                .set(TokioDrop::new(client))
+                .expect("client should be uninitialized");
+            self.notifications.set_session(Some(self.obj().clone()));
+            self.watch_presence_sharing();
         }
 
         /// The Matrix client for this session.
@@ -322,7 +390,17 @@ mod imp {
                 return;
             }
 
+            if state == SessionState::LoggedOut {
+                // The session list drops this session now, so the application
+                // does not reach its calls anymore when it shuts down.
+                self.call_manager.close_inhibitor();
+                self.live_location.clear();
+            }
+
             self.state.set(state);
+            if state == SessionState::LoggedOut {
+                self.stop_presence_renewal();
+            }
             self.obj().notify_state();
         }
 
@@ -365,20 +443,11 @@ impl Session {
 
         let stored_session_clone = stored_session.clone();
         let media_cache_limit_mib = settings.media_cache_limit_mib();
+        let own_presence = presence::shared_state(settings.share_presence_enabled());
         let client = spawn_tokio!(async move {
             let client = matrix::client_with_stored_session(stored_session_clone, tokens).await?;
 
-            // Make sure that we use the proper retention policy.
-            let media = client.media();
-            let used_media_retention_policy = media.media_retention_policy().await?;
-            let wanted_media_retention_policy =
-                storage::media_retention_policy(media_cache_limit_mib);
-
-            if used_media_retention_policy != wanted_media_retention_policy {
-                media
-                    .set_media_retention_policy(wanted_media_retention_policy)
-                    .await?;
-            }
+            set_up_client(&client, own_presence, media_cache_limit_mib).await?;
 
             Ok::<_, ClientSetupError>(client)
         })
@@ -442,6 +511,11 @@ impl Session {
             .clone()
     }
 
+    /// The bridge bot flags of the members of direct chats.
+    fn bridge_bot_flags(&self) -> Arc<BridgeBotFlags> {
+        self.imp().bridge_bot_flags.clone()
+    }
+
     /// The cache for remote data.
     pub(crate) fn remote_cache(&self) -> &RemoteCache {
         self.imp().remote_cache()
@@ -453,6 +527,19 @@ impl Session {
             session = self.session_id(),
             "The session is about to be logged out"
         );
+
+        // While the access token is still valid (#3175).
+        let app = Application::default();
+        crate::unified_push::lifecycle::disable(
+            app.dbus_connection().as_ref(),
+            app.push_registrations(),
+            &self.client(),
+            self.session_id(),
+        )
+        .await;
+
+        // While the access token is still valid.
+        self.live_location().stop_all().await;
 
         let client = self.client();
         let handle = spawn_tokio!(async move { client.logout().await });
@@ -499,6 +586,29 @@ impl Session {
     }
 }
 
+/// Configure a restored client, before anything syncs with it.
+async fn set_up_client(
+    client: &Client,
+    own_presence: PresenceState,
+    media_cache_limit_mib: u32,
+) -> Result<(), ClientSetupError> {
+    // The SDK defaults to online.
+    client.set_presence(own_presence, None, false).await?;
+
+    // Make sure that we use the proper retention policy.
+    let media = client.media();
+    let used_media_retention_policy = media.media_retention_policy().await?;
+    let wanted_media_retention_policy = storage::media_retention_policy(media_cache_limit_mib);
+
+    if used_media_retention_policy != wanted_media_retention_policy {
+        media
+            .set_media_retention_policy(wanted_media_retention_policy)
+            .await?;
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 impl Session {
     /// Construct a session without a Matrix client, for tests that only need
@@ -517,6 +627,19 @@ impl Session {
             .property("info", info)
             .property("settings", SessionSettings::new("test"))
             .build()
+    }
+
+    /// Construct a session with the given Matrix client, for tests of the
+    /// notifications.
+    pub(crate) fn with_client_for_tests(client: Client) -> Self {
+        let obj = Self::new_for_tests();
+        obj.imp().set_client_for_tests(client);
+        obj
+    }
+
+    /// Change the state of this session as the first sync does.
+    pub(crate) fn set_ready_for_tests(&self) {
+        self.imp().set_state(SessionState::Ready);
     }
 
     /// Change the state of this session as a logout does, without the cleanup

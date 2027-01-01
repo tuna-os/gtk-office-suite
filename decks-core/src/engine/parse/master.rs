@@ -78,6 +78,7 @@ pub(super) fn master_shapes(
     let mut in_bg = false;
     let mut in_text = false;
     let mut in_rpr = false;
+    let mut in_solid_fill = false;
     // The groups the walker is inside: a layout's logo is often a group
     // whose children are placed in its own child space (`a:chOff`).
     let mut groups: Vec<GroupFrame> = Vec::new();
@@ -114,6 +115,10 @@ pub(super) fn master_shapes(
         hidden: bool,
         /// A picture's `a:srcRect`: what it shows of its image.
         crop: crate::engine::Crop,
+        /// Run index in the shape's resolved text, for properties that this
+        /// streaming walker does not otherwise resolve (such as highlight).
+        runs_seen: usize,
+        cur_run: Option<usize>,
     }
     let paints = sp_styles(xml, theme, scale.x);
     // Each p:sp's own paths (`a:custGeom`): a logo's mark drawn as itself,
@@ -160,7 +165,7 @@ pub(super) fn master_shapes(
                 }
             }
             Event::Start(ref e) | Event::Empty(ref e) => match e.name().as_ref() {
-                "p:bg" => in_bg = true,
+                "p:bg" if matches!(ev, Event::Start(_)) => in_bg = true,
                 "p:grpSp" => groups.push(GroupFrame::default()),
                 "p:grpSpPr" if cur.is_none() && matches!(ev, Event::Start(_)) => in_grp_pr = true,
                 "a:xfrm" | "a:off" | "a:ext" | "a:chOff" | "a:chExt" if in_grp_pr => {
@@ -204,6 +209,8 @@ pub(super) fn master_shapes(
                         raw: (0.0, 0.0),
                         hidden: false,
                         crop: Default::default(),
+                        runs_seen: 0,
+                        cur_run: None,
                     });
                     sp_count += 1;
                 }
@@ -229,6 +236,8 @@ pub(super) fn master_shapes(
                         raw: (0.0, 0.0),
                         hidden: false,
                         crop: Default::default(),
+                        runs_seen: 0,
+                        cur_run: None,
                     });
                     cxn_count += 1;
                 }
@@ -251,6 +260,8 @@ pub(super) fn master_shapes(
                         raw: (0.0, 0.0),
                         hidden: false,
                         crop: Default::default(),
+                        runs_seen: 0,
+                        cur_run: None,
                     });
                 }
                 "a:srcRect" => {
@@ -307,14 +318,57 @@ pub(super) fn master_shapes(
                         p.prst = parse_prst_geom(e);
                     }
                 }
-                "a:t" => in_text = true,
+                "a:t" if matches!(ev, Event::Start(_)) => in_text = true,
+                "a:r" | "a:fld" => {
+                    if let Some(p) = cur.as_mut() {
+                        p.cur_run = Some(p.runs_seen);
+                        p.runs_seen += 1;
+                        if !p.connector && !p.picture {
+                            let style = p
+                                .cur_run
+                                .and_then(|i| {
+                                    texts.get(p.sp_index).and_then(|text| text.runs.get(i))
+                                })
+                                .map(|props| props.style());
+                            p.cur_style.highlight =
+                                style.as_ref().is_some_and(|style| style.highlight);
+                            p.cur_style.highlight_color =
+                                style.and_then(|style| style.highlight_color);
+                        }
+                    }
+                }
                 "a:rPr" => {
                     if let Some(p) = cur.as_mut() {
                         p.cur_style = parse_run_style(e);
+                        if let Some(style) = p
+                            .cur_run
+                            .and_then(|i| texts.get(p.sp_index).and_then(|text| text.runs.get(i)))
+                            .map(|props| props.style())
+                        {
+                            p.cur_style.highlight = style.highlight;
+                            p.cur_style.highlight_color = style.highlight_color;
+                        }
                     }
-                    in_rpr = true;
+                    if matches!(ev, Event::Start(_)) {
+                        in_rpr = true;
+                    }
                 }
-                "a:srgbClr" if in_rpr => {
+                "a:solidFill" => {
+                    if matches!(ev, Event::Start(_)) {
+                        in_solid_fill = true;
+                    }
+                }
+                // The run's own typeface, theme references resolved, as a
+                // slide's run takes it: without it a master's Calibri label
+                // was set in the deck's body font (#1393).
+                "a:latin" if in_rpr => {
+                    if let Some(p) = cur.as_mut() {
+                        if let Some(t) = e.attributes().filter_map(|a| a.ok()).find(|a| a.key.as_ref() == "typeface") {
+                            p.cur_style.font_family = theme.typeface(&t.value);
+                        }
+                    }
+                }
+                "a:srgbClr" if in_rpr && in_solid_fill => {
                     if let Some(p) = cur.as_mut() {
                         if let Some(val) = e
                             .attributes()
@@ -329,7 +383,7 @@ pub(super) fn master_shapes(
                 }
                 // A theme colour on a run (`accent2`: the CNSC logo's
                 // orange), resolved against the part's theme.
-                "a:schemeClr" if in_rpr => {
+                "a:schemeClr" if in_rpr && in_solid_fill => {
                     if let Some(p) = cur.as_mut() {
                         if let Some(val) = e.attributes().filter_map(|a| a.ok()).find(|a| a.key.as_ref() == "val") {
                             if let Some(color) = theme.slot(&val.value.to_lowercase()) {
@@ -393,6 +447,12 @@ pub(super) fn master_shapes(
                 "p:bg" => in_bg = false,
                 "a:t" => in_text = false,
                 "a:rPr" => in_rpr = false,
+                "a:solidFill" => in_solid_fill = false,
+                "a:r" | "a:fld" => {
+                    if let Some(p) = cur.as_mut() {
+                        p.cur_run = None;
+                    }
+                }
                 "a:p" => {
                     if let Some(p) = cur.as_mut() {
                         p.pending_breaks += 1;

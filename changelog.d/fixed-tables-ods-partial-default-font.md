@@ -1,0 +1,1 @@
+- Tables keeps the default cell font of an ODS that names only a family or only a size, and takes the other from Calc's own default (Liberation Sans 10). An ODS whose default cell style is empty no longer opens in the font of the style after it.

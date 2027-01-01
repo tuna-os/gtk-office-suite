@@ -94,7 +94,7 @@ pub fn build(
     refresh: &Rc<dyn Fn()>,
     header: &adw::HeaderBar,
     breakpoints: &[&adw::Breakpoint],
-    content: &impl IsA<gtk::Widget>,
+    content: &gtk::Stack,
 ) -> FormatInspector {
     // While the widgets are being set from the model, their change signals
     // must not write back into it.
@@ -114,7 +114,9 @@ pub fn build(
             {
                 let c = ctl.borrow();
                 let state = c.state.borrow();
-                crate::grid_render::fit_rows_to_content(&mut state.sheet_mut());
+                if let Some(measure) = crate::grid_render::PangoMeasure::new() {
+                    tables_core::row_fit::fit_rows_to_content(&mut state.sheet_mut(), &measure);
+                }
             }
             grid.queue_draw();
         })
@@ -220,6 +222,7 @@ pub fn build(
     show.update_property(&[gtk::accessible::Property::Label("Format")]);
     show.bind_property("active", &split, "show-sidebar").bidirectional().sync_create().build();
     header.pack_end(&show);
+    suite_common::show_with_document(content, &show);
 
     // ── Model → widgets ─────────────────────────────────────────────────
     let sync: Rc<dyn Fn()> = {

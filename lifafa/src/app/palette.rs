@@ -99,6 +99,7 @@ const SHORTCUT_HELP: &[(&str, &[(&str, &str)])] = &[
                 "Ctrl+Shift+T",
                 i18n_noop("Show the plain text or the formatted text"),
             ),
+            ("Ctrl+I", i18n_noop("Load remote content")),
             ("Ctrl+P", i18n_noop("Print the message you are reading")),
             ("Ctrl+Shift+P", i18n_noop("Preview before printing")),
         ],
@@ -427,6 +428,11 @@ impl AppModel {
                 view.clone(),
                 Box::new(|| AppMsg::ToggleDayPanel),
             );
+            go(
+                i18n("Task Panel"),
+                view.clone(),
+                Box::new(|| AppMsg::ToggleTaskPanel),
+            );
         }
         go(
             i18n("Attachments"),
@@ -620,6 +626,9 @@ impl AppModel {
             Some(i18n("Keyboard Shortcuts").as_str()),
             Some("win.shortcuts"),
         );
+        if let Some(label) = self.update_menu_label() {
+            self.help_menu.append(Some(label.as_str()), Some("win.updates"));
+        }
         self.help_menu.append(
             Some(format!("{} {}", i18n("About"), crate::APP_NAME).as_str()),
             Some("win.about"),

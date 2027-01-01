@@ -3,6 +3,7 @@ use std::{sync::Arc, time::Duration};
 use gtk::{gio, glib, glib::closure_local, prelude::*, subclass::prelude::*};
 use indexmap::IndexMap;
 use mandelbrot_bridges::{
+    floe::{FloeContent, read_floe_content},
     gate::FeatureGate,
     message::{
         ActionMessage, MessageExtras, PerMessageProfile, TRANSCRIPTION_EVENT_TYPE, Transcription,
@@ -15,8 +16,11 @@ use matrix_sdk_ui::timeline::{
     TimelineEventItemId, TimelineItemContent,
 };
 use ruma::{
-    MatrixToUri, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId, UserId,
-    events::{AnySyncTimelineEvent, TimelineEventType, receipt::Receipt, relation::RelationType},
+    MatrixToUri, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId,
+    events::{
+        AnySyncTimelineEvent, MessageLikeEventType, TimelineEventType, receipt::Receipt,
+        relation::RelationType, room::message::MessageType,
+    },
     serde::Raw,
 };
 use serde::{Deserialize, de::IgnoredAny};
@@ -34,7 +38,13 @@ use crate::{
     prelude::*,
     session::Member,
     spawn_tokio,
-    utils::matrix::{MediaMessage, raw_eq, timestamp_to_date},
+    utils::matrix::{
+        MediaMessage,
+        failed_message::{
+            failed_message_counts_as_unread, recover_failed_message, should_show_failed_message,
+        },
+        raw_eq, timestamp_to_date,
+    },
 };
 
 /// What a bridge's event adds to another event.
@@ -229,7 +239,7 @@ mod imp {
             let item = Arc::new(item);
             let prev_item = self.item.replace(Some(item.clone()));
 
-            self.reactions.update(Some(item.reactions()));
+            self.reactions.update(item.reactions());
             self.update_read_receipts(item.read_receipts());
 
             let prev_source = prev_item.as_ref().and_then(|i| i.original_json());
@@ -270,6 +280,15 @@ mod imp {
             }
 
             self.update_bridge_status();
+
+            if is_upload_progress(
+                prev_item.as_ref().and_then(|i| i.send_state()),
+                item.send_state(),
+            ) {
+                // Nothing else changed: don't load the content again for every chunk.
+                return;
+            }
+
             obj.emit_by_name::<()>("item-changed", &[]);
         }
 
@@ -763,18 +782,66 @@ impl Event {
     }
 
     /// Whether this event is kept out of the visible timeline: bridges'
-    /// annotations of other events, and events bridges exclude.
+    /// annotations of other events, events bridges exclude, and unparsable
+    /// events that are not displayable room messages.
     pub(crate) fn is_hidden_in_timeline(&self) -> bool {
         let item = self.item();
-        if let TimelineItemContent::MsgLike(msg_like) = item.content()
-            && let MsgLikeKind::Other(other) = &msg_like.kind
-        {
-            let event_type = other.event_type().to_string();
-            if event_type == TRANSCRIPTION_EVENT_TYPE || event_type == VIEW_LIMITED_EVENT_TYPE {
+        match item.content() {
+            TimelineItemContent::MsgLike(msg_like) => {
+                if let MsgLikeKind::Other(other) = &msg_like.kind {
+                    let event_type = other.event_type().to_string();
+                    if event_type == TRANSCRIPTION_EVENT_TYPE
+                        || event_type == VIEW_LIMITED_EVENT_TYPE
+                    {
+                        return true;
+                    }
+                }
+            }
+            TimelineItemContent::FailedToParseMessageLike { event_type, .. } => {
+                if !should_show_failed_message(
+                    event_type,
+                    self.raw().as_ref(),
+                    self.timeline().is_thread(),
+                ) {
+                    return true;
+                }
+            }
+            TimelineItemContent::FailedToParseState { .. } => {
                 return true;
             }
+            _ => {}
         }
         self.is_excluded_from_timeline()
+    }
+
+    /// The content of a message that the SDK couldn't read but Mandelbrot can:
+    /// media that a bridge encrypted with FLOE, leaving the hash out, or a
+    /// message whose only invalid part is its thumbnail.
+    pub(crate) fn recovered_content(&self) -> Option<FloeContent> {
+        let item = self.item();
+        let TimelineItemContent::FailedToParseMessageLike { event_type, .. } = item.content()
+        else {
+            return None;
+        };
+        let raw = self.raw()?;
+        read_floe_content(&raw).or_else(|| {
+            if *event_type != MessageLikeEventType::RoomMessage {
+                return None;
+            }
+            recover_failed_message(&raw).map(|content| FloeContent::Message(Box::new(content)))
+        })
+    }
+
+    /// The type of this message, if it is an `m.room.message` that the SDK or
+    /// Mandelbrot could read.
+    pub(crate) fn msgtype(&self) -> Option<MessageType> {
+        if let Some(message) = self.message() {
+            return Some(message.msgtype().clone());
+        }
+        match self.recovered_content()? {
+            FloeContent::Message(content) => Some(content.msgtype),
+            FloeContent::Sticker(_) => None,
+        }
     }
 
     /// Emit the signal that what a bridge added to this event changed.
@@ -929,13 +996,24 @@ impl Event {
     /// - `m.room.message`
     /// - `m.sticker`
     /// - `m.poll.start` and its unstable variant from MSC3381
+    /// - `m.beacon_info` and its unstable variant from MSC3672 (live
+    ///   locations), which can be redacted like any other message
+    ///
+    /// This includes such events that the SDK couldn't read.
     pub(crate) fn is_message_like(&self) -> bool {
         match self.item().content() {
             TimelineItemContent::MsgLike(msg_like) => {
                 matches!(
                     msg_like.kind,
-                    MsgLikeKind::Message(_) | MsgLikeKind::Sticker(_) | MsgLikeKind::Poll(_)
+                    MsgLikeKind::Message(_)
+                        | MsgLikeKind::Sticker(_)
+                        | MsgLikeKind::Poll(_)
+                        | MsgLikeKind::LiveLocation(_)
                 )
+            }
+            TimelineItemContent::FailedToParseMessageLike { event_type, .. } => {
+                *event_type == MessageLikeEventType::RoomMessage
+                    || self.recovered_content().is_some()
             }
             _ => false,
         }
@@ -1006,6 +1084,12 @@ impl Event {
                 MsgLikeKind::Message(message) => MediaMessage::from_message(message.msgtype()),
                 _ => None,
             },
+            TimelineItemContent::FailedToParseMessageLike { .. } => {
+                match self.recovered_content()? {
+                    FloeContent::Message(content) => MediaMessage::from_message(&content.msgtype),
+                    FloeContent::Sticker(content) => Some((*content).into()),
+                }
+            }
             _ => None,
         }
     }
@@ -1021,13 +1105,25 @@ impl Event {
     /// Whether this event can show a header.
     pub(crate) fn can_show_header(&self) -> bool {
         // Bridged call notices are shown like calls, without a header.
-        self.item().content().can_show_header() && self.bridged_call().is_none()
+        (self.item().content().can_show_header() && self.bridged_call().is_none())
+            || self.recovered_content().is_some()
     }
 
     /// Get the ID of the root event of the thread this event is a reply in,
     /// if any.
     pub(crate) fn thread_root_id(&self) -> Option<OwnedEventId> {
         self.item().content().thread_root()
+    }
+
+    /// The ID of the root of the thread where a reply in thread to this event
+    /// must be sent.
+    ///
+    /// It is the thread that contains this event, or a new thread with this
+    /// event as its root.
+    ///
+    /// Returns `None` if this event was not sent yet.
+    pub(crate) fn reply_thread_root_id(&self) -> Option<OwnedEventId> {
+        self.thread_root_id().or_else(|| self.event_id())
     }
 
     /// The number of replies in the thread with this event as its root.
@@ -1232,17 +1328,16 @@ impl Event {
     /// [MSC2654]: https://github.com/matrix-org/matrix-spec-proposals/pull/2654
     pub(crate) fn counts_as_unread(&self) -> bool {
         let item = self.item();
-        item.is_remote_event() && item.content().counts_as_unread()
-    }
-
-    /// Whether this `Event` can count as activity in a room.
-    ///
-    /// This includes content that counts as unread, plus membership changes for
-    /// our own user towards joining a room, so that freshly joined rooms are at
-    /// the top of the list.
-    pub(crate) fn counts_as_activity(&self, own_user_id: &UserId) -> bool {
-        let item = self.item();
-        item.is_remote_event() && item.content().counts_as_activity(own_user_id)
+        if !item.is_remote_event() {
+            return false;
+        }
+        match item.content() {
+            TimelineItemContent::FailedToParseMessageLike { .. } => {
+                !self.is_hidden_in_timeline()
+                    && failed_message_counts_as_unread(self.raw().as_ref())
+            }
+            content => content.counts_as_unread(),
+        }
     }
 
     /// The `matrix.to` URI representation for this event.
@@ -1267,6 +1362,13 @@ impl Event {
     }
 }
 
+/// Whether the change between the given send states is only that a media upload
+/// made some progress.
+fn is_upload_progress(previous: Option<&EventSendState>, new: Option<&EventSendState>) -> bool {
+    matches!(previous, Some(EventSendState::NotSentYet { .. }))
+        && matches!(new, Some(EventSendState::NotSentYet { progress: Some(_) }))
+}
+
 /// Convert raw JSON to a pretty-formatted JSON string.
 fn raw_to_pretty_string<T>(raw: &Raw<T>) -> String {
     // We have to convert it to a Value, because a RawValue cannot be
@@ -1287,4 +1389,39 @@ const NON_REDACTABLE_EVENTS: &[TimelineEventType] = &[
 #[derive(Deserialize)]
 struct UnsignedRedactedDeHelper {
     redacted_because: Option<IgnoredAny>,
+}
+
+#[cfg(test)]
+mod tests {
+    use matrix_sdk::send_queue::AbstractProgress;
+    use matrix_sdk_ui::timeline::MediaUploadProgress;
+    use ruma::owned_event_id;
+
+    use super::*;
+
+    #[test]
+    fn upload_progress_is_not_a_new_content() {
+        let queued = EventSendState::NotSentYet { progress: None };
+        let uploading = EventSendState::NotSentYet {
+            progress: Some(MediaUploadProgress {
+                index: 0,
+                progress: AbstractProgress {
+                    current: 1,
+                    total: 2,
+                },
+            }),
+        };
+        let sent = EventSendState::Sent {
+            event_id: owned_event_id!("$a"),
+        };
+
+        assert!(is_upload_progress(Some(&queued), Some(&uploading)));
+        assert!(is_upload_progress(Some(&uploading), Some(&uploading)));
+        // The upload is done or the content was edited.
+        assert!(!is_upload_progress(Some(&uploading), Some(&queued)));
+        assert!(!is_upload_progress(Some(&uploading), Some(&sent)));
+        // A new item, or an upload that is retried.
+        assert!(!is_upload_progress(None, Some(&uploading)));
+        assert!(!is_upload_progress(Some(&sent), Some(&uploading)));
+    }
 }

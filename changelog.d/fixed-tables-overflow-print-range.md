@@ -1,0 +1,1 @@
+- Tables: the headless `--export-pdf` hook includes the empty columns that a cell's text overflows into, as Calc prints them, so a long link in the last used column is no longer cut at that column's edge (#1620). Text also runs on past hidden columns on screen. The app's Export as PDF and Print are unchanged.

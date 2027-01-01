@@ -11,8 +11,10 @@ use crate::engine::shape::{Color, GradientStop, LinearGradient, ShapeKind, Shape
 use crate::engine::theme::{ColorRef, FillSrc, StrokeSrc};
 use crate::engine::text_body::{Anchor, Bullet, ParaAlign, ParaStyle, TextBody};
 use crate::engine::{MasterSlide, Slide, SlideObject};
-use crate::layouts::Placeholder;
+use crate::layouts::{LayoutKind, Placeholder};
+use crate::theme_art::{self, Cover};
 use suite_common_core::document::{Run, RunStyle};
+use suite_common_core::themes::THEMES;
 
 /// A theme as the chooser lists it.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +35,9 @@ struct Theme {
     body: &'static str,
     /// The master's decorations, drawn under every slide.
     decorations: fn() -> Vec<SlideObject>,
+    /// How its Title Slide and Section Header layouts look, where that is
+    /// not as every other slide.
+    cover: Option<Cover>,
 }
 
 fn filled(kind: ShapeKind, (x, y, w, h): (f64, f64, f64, f64), fill: Color) -> SlideObject {
@@ -73,7 +78,46 @@ fn bold() -> Vec<SlideObject> {
     ]
 }
 
+/// The suite's own themes (`suite_common_core::themes`), as slides.
+fn suite_themes() -> impl Iterator<Item = Theme> {
+    THEMES.iter().filter_map(|t| {
+        let art = theme_art::of(t.name)?;
+        // The one dark ground takes light text.
+        let (title, body) = if t.name == "Midnight" { ("FFFFFF", "DEDDE6") } else { (t.strong, t.ink) };
+        Some(Theme {
+            template: Template {
+                name: t.name,
+                description: match t.name {
+                    "Adwaita" => "GNOME blue, with soft circles",
+                    "Midnight" => "Light text on a night sky, for dark rooms",
+                    "Lagoon" => "Teal, with waves along the bottom",
+                    "Evergreen" => "Green hills under a morning sun",
+                    "Ember" => "Orange, with a sunset",
+                    "Blossom" => "Pink, with flowers",
+                    "Orchid" => "Purple, with overlapping diamonds",
+                    _ => "Serif type over bands of sand and brown",
+                },
+            },
+            background: art.background,
+            font: t.font,
+            title,
+            body,
+            decorations: art.content,
+            cover: Some(art.cover),
+        })
+    })
+}
+
 fn themes() -> Vec<Theme> {
+    let mut all = plain_themes();
+    // After the two plain ones a chooser opens on.
+    let older = all.split_off(2);
+    all.extend(suite_themes());
+    all.extend(older);
+    all
+}
+
+fn plain_themes() -> Vec<Theme> {
     vec![
         Theme {
             template: Template { name: "Basic White", description: "Dark text on white, nothing else" },
@@ -82,6 +126,7 @@ fn themes() -> Vec<Theme> {
             title: "1D1D1F",
             body: "3D3D40",
             decorations: none,
+            cover: None,
         },
         Theme {
             template: Template { name: "Basic Black", description: "White text on black, for dark rooms" },
@@ -90,6 +135,7 @@ fn themes() -> Vec<Theme> {
             title: "FFFFFF",
             body: "D0D0D4",
             decorations: none,
+            cover: None,
         },
         Theme {
             template: Template { name: "Ocean", description: "White text on a deep blue to teal gradient" },
@@ -98,6 +144,7 @@ fn themes() -> Vec<Theme> {
             title: "FFFFFF",
             body: "E6F4F5",
             decorations: ocean,
+            cover: None,
         },
         Theme {
             template: Template { name: "Paper", description: "Serif type on warm paper, with a rule" },
@@ -106,6 +153,7 @@ fn themes() -> Vec<Theme> {
             title: "3B2F2F",
             body: "4A3F3A",
             decorations: paper,
+            cover: None,
         },
         Theme {
             template: Template { name: "Bold", description: "A red bar and a large soft circle" },
@@ -114,6 +162,7 @@ fn themes() -> Vec<Theme> {
             title: "E01B24",
             body: "241F31",
             decorations: bold,
+            cover: None,
         },
     ]
 }
@@ -158,11 +207,12 @@ fn bullet() -> ParaStyle {
 }
 
 fn slide(title: &str, objects: Vec<SlideObject>) -> Slide {
-    Slide { hidden: false,
+    Slide { hidden: false, fields: Default::default(),
         title: title.into(),
-        // White is "unset": the slide shows its master's background.
-        background: "#ffffff".into(),
-        background_picture: None,
+        // Empty is "unset": the slide shows its master's background. White
+        // here would be an explicit white, drawn over the theme (DCK-006).
+        background: String::new(),
+        background_picture: None, background_gradient: None,
         objects,
         notes: String::new(),
         // Stamped with the template master's id below, once it has one.
@@ -172,6 +222,26 @@ fn slide(title: &str, objects: Vec<SlideObject>) -> Slide {
         ids: Default::default(),
         layout_id: None,
     }
+}
+
+/// A new slide with nothing on it, showing its master's background.
+pub fn blank_slide(title: &str) -> Slide {
+    slide(title, Vec::new())
+}
+
+/// A blank new deck: one empty slide on a plain white master.
+pub fn blank_deck() -> (Vec<Slide>, Vec<MasterSlide>) {
+    let master = MasterSlide {
+        id: 0,
+        name: "Default".into(),
+        background: crate::layouts::FALLBACK_BACKGROUND.into(),
+        default_font: MasterSlide::DEFAULT_FONT.into(),
+        shapes: Vec::new(),
+        theme_id: None,
+        color_map: Default::default(), background_paint: Default::default(),
+        layouts: Vec::new(),
+    };
+    (vec![blank_slide("Slide 1")], vec![master])
 }
 
 /// Template `index` as a new deck: its slides and its master. `None` past
@@ -187,18 +257,30 @@ pub fn deck(index: usize) -> Option<(Vec<Slide>, Vec<MasterSlide>)> {
         shapes: (theme.decorations)(),
         // Authored without a theme part: resolves against the default.
         theme_id: None,
-        color_map: Default::default(),
+        color_map: Default::default(), background_paint: Default::default(),
         // The standard six: the title slide is on the first, the bulleted
         // one on Title and Content, in exactly their places.
         layouts: crate::layouts::standard(),
     }];
+    if let Some(cover) = &theme.cover {
+        for l in masters[0].layouts.iter_mut().filter(|l| matches!(l.kind, LayoutKind::Title | LayoutKind::SectionHeader)) {
+            l.background = Some(cover.background.into());
+            l.shapes = (cover.art)();
+            l.show_master_shapes = false;
+        }
+    }
+    // A cover sets its text at the left, clear of its artwork.
+    let (cover_title, cover_body, cover_paras) = match &theme.cover {
+        Some(c) => (c.title, c.body, ParaStyle::default()),
+        None => (theme.title, theme.body, centred()),
+    };
     let points = "First point\nSecond point\nThird point";
     let mut slides = vec![
         slide(
             "Title",
             vec![
-                text(Placeholder::Title, "Presentation Title", (80.0, 150.0, 800.0, 130.0), theme.title, 48, true, vec![centred()], Anchor::Bottom),
-                text(Placeholder::Subtitle, "Subtitle", (80.0, 300.0, 800.0, 60.0), theme.body, 24, false, vec![centred()], Anchor::Top),
+                text(Placeholder::Title, "Presentation Title", (80.0, 150.0, 800.0, 130.0), cover_title, 48, true, vec![cover_paras.clone()], Anchor::Bottom),
+                text(Placeholder::Subtitle, "Subtitle", (80.0, 300.0, 800.0, 60.0), cover_body, 24, false, vec![cover_paras], Anchor::Top),
             ],
         ),
         slide(
@@ -227,7 +309,9 @@ mod tests {
     #[test]
     fn every_template_is_a_deck_with_a_title_slide_and_a_bulleted_one() {
         let names: Vec<&str> = templates().iter().map(|t| t.name).collect();
-        assert_eq!(names, ["Basic White", "Basic Black", "Ocean", "Paper", "Bold"]);
+        assert_eq!(names, [
+            "Basic White", "Basic Black", "Adwaita", "Midnight", "Lagoon", "Evergreen", "Ember", "Blossom", "Orchid", "Sandstone", "Ocean", "Paper", "Bold",
+        ]);
         for (i, name) in names.iter().enumerate() {
             let (slides, masters) = deck(i).unwrap();
             assert_eq!(slides.len(), 2);
@@ -241,6 +325,71 @@ mod tests {
             }
         }
         assert!(deck(names.len()).is_none());
+    }
+
+    /// Each slide of a themed deck, and one added to it, resolves to the
+    /// theme's background, before saving and after reopening. The slides
+    /// used to state an explicit white, so Basic Black was white on white.
+    #[test]
+    fn every_slide_shows_its_themes_background() {
+        use crate::engine::resolver::PrecedenceResolver;
+        for (i, theme) in themes().iter().enumerate() {
+            let (mut slides, mut masters) = deck(i).unwrap();
+            slides.push(blank_slide("Added"));
+            crate::ops::ensure_all_ids(&mut slides, &mut masters);
+            let d = crate::engine::Deck { slides, masters, page_size: None, themes: Vec::new(), skipped_slides: Vec::new() };
+            let dir = tempfile::tempdir().unwrap();
+            let (pptx, odp) = (dir.path().join("t.pptx"), dir.path().join("t.odp"));
+            crate::engine::write_pptx(pptx.to_str().unwrap(), &d).unwrap();
+            crate::odp::write(&d, odp.to_str().unwrap()).unwrap();
+            let from_pptx = crate::engine::read_pptx(pptx.to_str().unwrap()).unwrap();
+            let from_odp = crate::odp::read(odp.to_str().unwrap()).unwrap();
+            for (how, d) in [("new", &d), ("pptx", &from_pptx), ("odp", &from_odp)] {
+                assert_eq!(d.slides.len(), 3);
+                let r = PrecedenceResolver::new(d);
+                for (j, s) in d.slides.iter().enumerate() {
+                    // The first is on the Title Slide layout, a cover where
+                    // the theme has one.
+                    let expected = theme.cover.as_ref().filter(|_| j == 0).map_or(theme.background, |c| c.background);
+                    assert_eq!(r.background(s).to_lowercase(), expected, "{} ({how}), slide {:?}", theme.template.name, s.title);
+                }
+            }
+        }
+    }
+
+    /// A cover's artwork is on its layouts alone, opacity and all, before
+    /// saving and after reopening: a content slide shows the master's.
+    #[test]
+    fn a_cover_is_on_the_title_and_section_layouts() {
+        use crate::layouts::effective_master;
+        let looks = |shapes: &[SlideObject]| -> Vec<(i64, i64, Option<String>, i64)> {
+            let pct = |a: Option<f64>| (a.unwrap_or(1.0) * 100.0).round() as i64;
+            shapes
+                .iter()
+                .filter_map(|o| match o {
+                    SlideObject::Shape { x, y, style, .. } => Some((x.round() as i64, y.round() as i64, style.fill.filter(|_| style.gradient.is_none()).map(Color::to_hex), pct(style.fill_alpha))),
+                    _ => None,
+                })
+                .collect()
+        };
+        for (i, theme) in themes().iter().enumerate() {
+            let Some(cover) = &theme.cover else { continue };
+            let name = theme.template.name;
+            let (slides, masters) = deck(i).unwrap();
+            let d = crate::engine::Deck { slides, masters, page_size: None, themes: Vec::new(), skipped_slides: Vec::new() };
+            let dir = tempfile::tempdir().unwrap();
+            let (pptx, odp) = (dir.path().join("t.pptx"), dir.path().join("t.odp"));
+            crate::engine::write_pptx(pptx.to_str().unwrap(), &d).unwrap();
+            crate::odp::write(&d, odp.to_str().unwrap()).unwrap();
+            for (how, d) in [("new", &d), ("pptx", &crate::engine::read_pptx(pptx.to_str().unwrap()).unwrap()), ("odp", &crate::odp::read(odp.to_str().unwrap()).unwrap())] {
+                let shown = |s: &Slide| {
+                    let m = d.masters.iter().find(|m| Some(m.id) == s.master_id).unwrap();
+                    looks(&effective_master(m, s.layout_id).shapes)
+                };
+                assert_eq!(shown(&d.slides[0]), looks(&(cover.art)()), "{name} ({how}): the cover");
+                assert_eq!(shown(&d.slides[1]), looks(&(theme.decorations)()), "{name} ({how}): a content slide");
+            }
+        }
     }
 
     #[test]
@@ -264,5 +413,22 @@ mod tests {
             assert!(titles.iter().any(|t| t == "Presentation Title"), "template {i}: {titles:?}");
             assert_eq!(back.masters[0].font_family(), d.masters[0].font_family(), "template {i}: the theme's font");
         }
+    }
+
+    /// Impress centres a title whose file doesn't say where it goes: the
+    /// covers' left-aligned ones came out in the middle there.
+    #[test]
+    fn a_left_aligned_title_says_so_in_odp() {
+        let (slides, masters) = deck(2).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.odp");
+        crate::write_deck(path.to_str().unwrap(), &crate::engine::Deck { slides, masters, page_size: Default::default(), themes: Vec::new(), skipped_slides: Vec::new() }).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut xml = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("content.xml").unwrap(), &mut xml).unwrap();
+        let title = xml.split("presentation:class=\"title\"").nth(1).unwrap();
+        let name = title.split("<text:p text:style-name=\"").nth(1).unwrap().split('"').next().unwrap();
+        let style = xml.split("<style:style ").find(|s| s.starts_with(&format!("style:name=\"{name}\""))).unwrap();
+        assert!(style.contains("fo:text-align=\"start\""), "{style}");
     }
 }

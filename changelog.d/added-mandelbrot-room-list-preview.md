@@ -1,0 +1,1 @@
+- **Mandelbrot shows the latest message in the room list:** a second line under the room's name, with the sender in groups. Spoilers stay hidden, and screen readers read the message with the room.

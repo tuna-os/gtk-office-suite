@@ -91,7 +91,7 @@ class LettersEditRenderJourney(BaseGUITestCase):
             self.wait_until(self._model, lambda got: self._shape(got) == want,
                             interval=0.3, description=description)
 
-        bold = lambda: self.app.child(name="Bold (Ctrl+B)", roleName="push button").do_action(0)
+        bold = lambda: self.app.child(name="Bold (Ctrl+B)", roleName="toggle button").do_action(0)
         self.wait_for_node(name="New Document", roleName="push button").do_action(0)
         self.wait_for_node(roleName="text")
         rawinput.typeText(PARAGRAPH + " ")

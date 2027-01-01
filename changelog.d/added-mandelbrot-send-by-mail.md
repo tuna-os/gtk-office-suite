@@ -1,0 +1,1 @@
+- Mandelbrot: **Send by Mail** in a message's menu, shown while Lifafa is installed, opens a mail draft with the message text and sends nothing (#3287).

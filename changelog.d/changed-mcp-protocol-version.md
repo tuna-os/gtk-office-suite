@@ -1,0 +1,1 @@
+- The MCP context adapter answers `initialize` with the client's protocol version when it is 2024-11-05, 2025-03-26 or 2025-06-18 (#1786).

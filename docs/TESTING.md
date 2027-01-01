@@ -126,6 +126,40 @@ prove a capability *and* the revision you watched them pass on; leave the
 status at `implemented-unverified` until then. `docs/PARITY.md` remains the
 human-facing scorecard — the ledger is what a reviewer can check.
 
+## What a warm cluster `test` run writes (#3295)
+
+Measured on 2026-12-26 after a one-line change, in one warm target directory,
+with the profile settings of `.tekton/test.yaml` (no debug info, stripped, not
+incremental), on 2 CPUs and without sccache. Figures are the growth of
+`write_bytes` in `/proc/<pid>/io`, 1 MB = 10^6 bytes, phase by phase in the
+script's order. "Before" linked the examples; "after" selects `--tests`.
+
+| phase | `letters-core/src/model.rs` before | after | `suite-common/src/charts.rs` before | after |
+|---|---|---|---|---|
+| clippy, workspace | 4 MB | 4 MB | 1 MB | 1 MB |
+| nextest build, workspace | 1015 MB | 906 MB | 204 MB | 204 MB |
+| doctests (the whole `cargo test --doc`) | 0 MB | 0 MB | 0 MB | 0 MB |
+| clippy, `tables-core` collab | 0 MB | 0 MB | 0 MB | 0 MB |
+| clippy, `decks-core` collab | 0 MB | 0 MB | 0 MB | 0 MB |
+| nextest build, collab | 0 MB | 0 MB | 0 MB | 0 MB |
+
+What it shows:
+
+- The workspace test build does almost all the writing, in linked executables.
+  After the `model.rs` change the largest are the `suite-convert` binary
+  (168 MB), the test binaries of `letters-core` (138 MB), `letters` (115 MB)
+  and the `suite-convert` library (109 MB). After the `charts.rs` change they
+  are the `letters`, `decks` and `tables` test binaries (115, 24 and 17 MB).
+- Cargo also linked every example, although the run executes none. After the
+  `model.rs` change that was `letters-core`'s `rtprobe`, `rtprobe2`,
+  `fnprobe`, `cm_probe` and `fuzz_seed_corpus`, about 107 MB. The nextest
+  commands now pass `--tests`, which lists the same 2925 tests. Clippy still
+  compiles the examples; a failure only at link time would now show in
+  `ci.yml` on `main`, not on the pull request.
+- This does **not** explain a warm run that writes 6.6 GB. A run's target slot
+  may have been built from a tree that differs by much more than one line, and
+  sccache's own writes are not in these figures.
+
 ## CI map
 
 "Fails the run" is not "blocks the merge": branch protection on `main`
@@ -136,10 +170,11 @@ required contexts, and why each other job is optional, is in
 | Workflow | Trigger | Fails the run? | Contents |
 |---|---|---|---|
 | `ci.yml` | push, PR | yes | cargo check, clippy, unit tests; coverage on main; Flatpak builds |
-| `gui-tests.yml` → `smoke` | push/PR to main | yes | tier 2 under Xvfb |
-| `gui-tests.yml` → `vlm-audit` | daily 06:00 UTC, manual | no | tier 3 + screenshot artifacts |
-| `gui-container.yml` | container file changes, weekly, manual | yes (for itself) | builds/verifies/publishes the GUI test image |
-| `feature-verification.yml` | `verify-video` label, manual | yes | records journeys in the container, posts the clips on the PR; without the label no job starts |
+| `gui-tests.yml` → `smoke` | push/PR to main, daily 06:00 UTC, manual | yes | tier 2 under Xvfb: the affected apps on a PR, every app otherwise; a newer push to main cancels an older one |
+| `gui-tests.yml` → `vlm-audit` | Mondays 06:00 UTC, manual | no | tier 3 + screenshot artifacts |
+| `gui-container.yml` | container file changes, weekly, `gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=build-gui-test-image` | yes (for itself) | builds/verifies/publishes the GUI test image |
+| `feature-verification.yml` | `verify-video` label | yes | records journeys in the container, posts the clips on the PR; without the label no job starts |
+| `print-flatpak.yml` | print or PDF export changes (push/PR), manual | yes | installs the Tables and Decks Flatpaks and prints to PDF through the portal's print dialog (`tests/flatpak/print_portal.py`): page count, page size and text, for a sheet wider and longer than a page and a four-slide deck. No physical printer: that is the end-to-end journey, tuna-os/tuna-desktop#1757 |
 
 On a pull request, `ci.yml` (check, clippy, the Rust and Python tests, the
 interop corpus, the Flatpak builds) and `gui-tests.yml`'s `smoke` journeys run
@@ -157,11 +192,19 @@ from `tools/render-lab/real_scope.py` — the app's crate and every workspace
 crate it links, read from the Cargo manifests, plus `Cargo.lock`,
 `Cargo.toml`, `tools/render-lab/` and the workflow itself. The real-document
 job asks it per app and passes in seconds when the app is out of reach, so all
-three checks report on every PR and can be required. `render-parity.yml`
-asks once (`Render scope`) and starts lab jobs only for the apps reached; its
+three checks report on every PR and can be required. Each app's documents
+render in two parallel `Real documents shard` jobs;
+`Real documents (<app>)` checks with `check_shards.py` that they covered the
+corpus, joins their results and fails if any shard failed. `render-parity.yml`
+asks once (`Render scope`) and starts lab jobs only for the apps reached. Each
+app's fixtures render in two parallel `Render lab` shards
+(`tools/render-lab/shards.py`), each ratcheting its own half;
+`Tiers A+B vs LibreOffice` judges the whole manifest again and fails on a
+fixture no shard captured. `compare.py` and `pixel_diff.py` score fixtures in
+one process per CPU (`RENDER_LAB_JOBS=1` for a serial run). Its
 two report jobs run on every PR and fail when the scope or a lab in scope did
 not succeed, so they are its verdict. A docs-only PR starts no lab; push to
-`main`, the nightly schedule and a dispatch render every app. A draft PR
+`main`, the nightly schedule and a requested run render every app. A draft PR
 renders nothing in either workflow unless it carries the `render-ci` label
 (#2921): the scope comes out empty, as for a docs-only PR, so the checks
 still report. The label takes effect on the next push, and marking the
@@ -171,7 +214,8 @@ Path-filtered workflows (`file-corpus.yml`, `gui-container.yml`,
 change. `release-gate.yml` triggers on the module-ceiling files as well, but
 runs its release builds (two reproducible builds, the source archive, the
 offline Flatpaks, the aarch64 tests) only when a release input changed; it
-runs everything nightly on `main`.
+runs everything nightly on `main`, except on a commit whose scheduled run
+already passed, where only the release contract runs.
 
 The capability ledger is checked in each lane against that lane's own
 collected tests and recorded outcomes, at the lane's revision: structure and

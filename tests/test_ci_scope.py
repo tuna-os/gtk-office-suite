@@ -9,9 +9,11 @@ gated per step, none by a job-level `if:` or a `paths:` filter, so the
 required checks keep reporting (conformance/required_checks.py).
 """
 
+import os
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -144,6 +146,11 @@ class WhatIsInert(unittest.TestCase):
         # Run by the release workflows; no heavy lane runs or reads them.
         self.assertTrue(ci_scope.is_inert("tools/release/cut_release.py"))
 
+    def test_the_coding_agents_brain_is_inert(self):
+        for path in ("brain/index.md", ".agents/skills/plan/SKILL.md", ".claude/settings.json"):
+            with self.subTest(path=path):
+                self.assertTrue(ci_scope.is_inert(path))
+
     def test_the_real_repository_readme_and_roadmap_are_inert(self):
         # Named only in comments and in vendored crates' own manifests; each
         # edit used to build clippy, nextest, three Flatpaks and the journeys.
@@ -153,6 +160,13 @@ class WhatIsInert(unittest.TestCase):
     def test_the_real_repository_keeps_what_rust_includes(self):
         # include_str!("../../docs/FORMATS.md") is in the workspace today.
         self.assertFalse(ci_scope.is_inert("docs/FORMATS.md"))
+
+
+    def test_every_workspace_crate_is_a_source_of_mentions(self):
+        # A crate left out could include_str! a prose file that reads as inert.
+        with open(REPO_ROOT / "Cargo.toml", "rb") as handle:
+            members = tomllib.load(handle)["workspace"]["members"]
+        self.assertEqual(sorted(set(members) - set(ci_scope.SOURCES)), [])
 
 
 class WhichFlatpaksCanChange(unittest.TestCase):
@@ -219,10 +233,10 @@ class TheHeavyStepsAreGated(unittest.TestCase):
             self.assertIn("ci_scope.py --draft", scope["run"], workflow)
 
     def test_marking_a_draft_ready_starts_the_run(self):
-        for workflow in ("ci.yml", "gui-tests.yml"):
+        for workflow in ("ci.yml", "gui-tests.yml", "mandelbrot.yml"):
             with open(REPO_ROOT / ".github" / "workflows" / workflow, encoding="utf-8") as handle:
                 on = yaml.safe_load(handle)[True]  # PyYAML reads `on:` as True
-            self.assertIn("ready_for_review", on["pull_request"]["types"], workflow)
+            self.assertIn("ready_for_review", on["pull_request"].get("types", []), workflow)
             self.assertIn("synchronize", on["pull_request"]["types"], workflow)
 
     def test_the_draft_scope_runs_nothing(self):
@@ -234,6 +248,88 @@ class TheHeavyStepsAreGated(unittest.TestCase):
         for workflow, job in (("ci.yml", "test"), ("ci.yml", "flatpak"), ("gui-tests.yml", "smoke")):
             with open(REPO_ROOT / ".github" / "workflows" / workflow, encoding="utf-8") as handle:
                 self.assertNotIn("if", yaml.safe_load(handle)["jobs"][job], f"{workflow} {job}")
+
+
+class MandelbrotSkipsADraft(unittest.TestCase):
+    """mandelbrot.yml scopes with its own `changes` job, not ci_scope.py, and
+    follows the same draft rule (#3521). The step's script is run as is."""
+
+    def scope(self, event="pull_request", draft="false", full_ci="false"):
+        root = repo_with({"README.md": "base\n"})
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "commit", "-qm", "base"], cwd=root, check=True)
+        (root / "mandelbrot" / "src" / "session" / "call").mkdir(parents=True)
+        (root / "mandelbrot" / "src" / "session" / "call" / "mod.rs").write_text("//\n")
+        subprocess.run([*git, "add", "-A"], cwd=root, check=True)
+        subprocess.run([*git, "commit", "-qm", "head"], cwd=root, check=True)
+        step = next(step for step in steps("mandelbrot.yml", "changes") if step.get("id") == "diff")
+        env = {**os.environ, "EVENT": event, "BASE": "HEAD~1", "HEAD": "HEAD",
+               "DRAFT": draft, "FULL_CI": full_ci,
+               "GITHUB_OUTPUT": str(root / "output"), "GITHUB_STEP_SUMMARY": str(root / "summary")}
+        subprocess.run(["bash", "-c", step["run"]], cwd=root, env=env, check=True, capture_output=True)
+        summary = root / "summary"
+        return (root / "output").read_text().split(), summary.read_text() if summary.exists() else ""
+
+    def test_a_draft_runs_nothing_and_says_how_to_opt_in(self):
+        output, summary = self.scope(draft="true")
+        self.assertEqual(output, ["mandelbrot=false", "calls=false"])
+        self.assertIn("full-ci", summary)
+
+    def test_a_labelled_draft_a_ready_pull_request_and_other_events_run(self):
+        for case in ({"draft": "true", "full_ci": "true"}, {}, {"event": "push", "draft": ""},
+                     {"event": "schedule", "draft": ""}, {"event": "workflow_dispatch", "draft": ""}):
+            with self.subTest(**case):
+                self.assertEqual(self.scope(**case)[0], ["mandelbrot=true", "calls=true"])
+
+    def test_the_step_reads_the_draft_state_and_the_label(self):
+        step = next(step for step in steps("mandelbrot.yml", "changes") if step.get("id") == "diff")
+        self.assertEqual(step["env"]["DRAFT"], "${{ github.event.pull_request.draft }}")
+        self.assertIn("'full-ci'", step["env"]["FULL_CI"])
+
+
+class ANewerPushToMainSupersedesTheOlderOne(unittest.TestCase):
+    """A superseded main push is cancelled (#3135). That loses no coverage
+    only while the newer push runs everything the cancelled one would have,
+    and while a push can cancel neither the nightly nor a dispatch."""
+
+    def test_only_a_pull_request_or_a_push_is_cancelled_by_its_own_kind(self):
+        for workflow in ("gui-tests.yml", "appearance.yml"):
+            with open(REPO_ROOT / ".github" / "workflows" / workflow, encoding="utf-8") as handle:
+                concurrency = yaml.safe_load(handle)["concurrency"]
+            self.assertTrue(concurrency["group"].endswith("-${{ github.event_name }}"), workflow)
+            self.assertEqual(
+                concurrency["cancel-in-progress"],
+                "${{ github.event_name == 'pull_request' || github.event_name == 'push' }}", workflow)
+
+    def selected(self, event):
+        """The journey filter the real step writes for `event`, for a change
+        to Letters alone."""
+        step = next(step for step in steps("gui-tests.yml", "smoke") if step.get("id") == "affected")
+        root = repo_with({"letters/a.rs": "1\n", "tests/gui/select_journeys.sh":
+                          (REPO_ROOT / "tests/gui/select_journeys.sh").read_text()})
+        (root / "tests/gui/select_journeys.sh").chmod(0o755)
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                                  cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+
+        git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        (root / "letters/a.rs").write_text("2\n")
+        git("commit", "-qm", "change", "letters/a.rs")
+        values = {"github.event_name": event, "github.sha": git("rev-parse", "HEAD"),
+                  "github.event.pull_request.base.sha": base if event == "pull_request" else "",
+                  "github.event.before": base if event == "push" else ""}
+        env = {name: values[value.strip("${} ")] for name, value in step["env"].items()}
+        output = root / "output"
+        subprocess.run(["bash", "-e", "-c", step["run"]], cwd=root, check=True, capture_output=True,
+                       env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(output), **env})
+        return output.read_text().strip()
+
+    def test_only_a_pull_request_filters_the_journeys(self):
+        self.assertEqual(self.selected("pull_request"), "filter=Letters")
+        for event in ("push", "schedule", "workflow_dispatch"):
+            self.assertEqual(self.selected(event), "filter=", event)
 
 
 if __name__ == "__main__":

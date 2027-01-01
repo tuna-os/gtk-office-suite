@@ -48,6 +48,7 @@ permissions:
 jobs:
   capture:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1  # zizmor: ignore[artipacked] capture job commits and pushes the refresh branch with the checkout credentials
 
@@ -60,6 +61,9 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: rust-stable-capture
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build app binaries
         run: cargo build --bin letters --bin tables --bin decks

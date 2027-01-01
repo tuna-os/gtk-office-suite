@@ -21,5 +21,13 @@ fn main() {
     xml.push_str("  </gresource>\n</gresources>\n");
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("suite-icons.gresource.xml");
     std::fs::write(&out, xml).unwrap();
+    // compile_resources makes cargo watch this file, and written during the run
+    // it is always newer than the run: every build would rerun this script and
+    // relink the apps. What it lists comes from icons/, which is watched too.
+    std::fs::File::options()
+        .write(true)
+        .open(&out)
+        .and_then(|f| f.set_modified(std::time::SystemTime::UNIX_EPOCH))
+        .unwrap();
     glib_build_tools::compile_resources(&["icons"], out.to_str().unwrap(), "suite-icons.gresource");
 }

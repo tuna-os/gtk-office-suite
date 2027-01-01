@@ -70,6 +70,21 @@ mod tests {
         assert!(pdf.starts_with(b"%PDF-"));
     }
 
+    /// Typst's YAML loader runs on third_party/serde_yaml, a stand-in that
+    /// re-exports yaml_serde (#1549). Nothing the apps generate loads YAML, so
+    /// only this test would notice if the stand-in stopped working.
+    #[test]
+    fn typst_reads_and_writes_yaml() {
+        let src = r#"
+#let doc = yaml(bytes("name: Ada\nyears: [1815, 1852]\nratio: 0.5\nnone: null\n"))
+#assert.eq(doc, (name: "Ada", years: (1815, 1852), ratio: 0.5, "none": none))
+#assert.eq(yaml(bytes(yaml.encode(doc))), doc)
+"#;
+        compile_pdf(src).expect("typst's yaml() round trip");
+        let err = compile_pdf(r#"#yaml(bytes("a: [1, 2"))"#).unwrap_err();
+        assert!(err.contains("typst compile failed"), "{err}");
+    }
+
     #[test]
     fn compile_error_is_reported_not_panicked() {
         let err = compile_pdf("#nonexistent_function()").unwrap_err();

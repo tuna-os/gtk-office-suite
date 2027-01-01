@@ -246,10 +246,12 @@ pub(super) fn lightbox_pdf_texture(
         return;
     }
     glib::spawn_future_local(async move {
-        let tex = gtk::gio::spawn_blocking(move || pdf_page_texture(&data, PREVIEW_RENDER_WIDTH))
-            .await
-            .ok()
-            .flatten();
+        let tex = gtk::gio::spawn_blocking(move || {
+            pdf_page_texture(&data, 0, (PREVIEW_RENDER_WIDTH, f64::INFINITY))
+        })
+        .await
+        .ok()
+        .flatten();
         PDF_PREVIEWS.with(|c| {
             c.borrow_mut().insert(key, tex.clone());
         });
@@ -299,7 +301,7 @@ pub(super) fn spawn_thumbnail_render(
             if image {
                 texture_from(&data)
             } else {
-                pdf_page_texture(&data, THUMB_RENDER_WIDTH)
+                pdf_page_texture(&data, 0, (THUMB_RENDER_WIDTH, f64::INFINITY))
             }
         })
         .await
@@ -344,26 +346,43 @@ pub(crate) fn pdf_render_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Render a PDF's first page to a texture at `target_width`, by way of an
-/// in-memory PNG — the same route every other thumbnail here already goes
-/// through, so cropping, caching, and format all stay uniform.
-pub(super) fn pdf_page_texture(data: &[u8], target_width: f64) -> Option<gdk::Texture> {
-    let _guard = pdf_render_lock();
-    let doc = poppler::Document::from_bytes(&glib::Bytes::from(data), None).ok()?;
-    let page = doc.page(0)?;
-    let (w, h) = page.size();
-    if w <= 0.0 || h <= 0.0 {
+/// The most pixels cairo gives an image surface along an edge.
+const SURFACE_EDGE: f64 = 32767.0;
+
+/// The pixels a page of `page` points is drawn at, as large as fits in `most`
+/// (width, height), and the scale that takes. An edge never rounds to nothing.
+/// `None` for a page of a size nothing can be drawn at, as a broken PDF may
+/// have: no positive number, or too small or too large to scale.
+pub(super) fn render_size(page: (f64, f64), most: (f64, f64)) -> Option<(f64, i32, i32)> {
+    let measured = |edge: f64| edge.is_finite() && edge > 0.0;
+    if !(measured(page.0) && measured(page.1)) {
         return None;
     }
+    let scale = (most.0 / page.0).min(most.1 / page.1);
+    // Cairo draws with the scale's square and its inverse too.
+    if !(scale * scale).is_normal() {
+        return None;
+    }
+    let pixels = |points: f64| {
+        let edge = (points * scale).round().max(1.0);
+        (edge <= SURFACE_EDGE).then_some(edge as i32)
+    };
+    Some((scale, pixels(page.0)?, pixels(page.1)?))
+}
+
+/// Render a PDF's page `page`, from 0, to a texture as large as fits in `most`
+/// (width, height) pixels, by way of an in-memory PNG — the same route every
+/// other thumbnail here already goes through, so cropping, caching, and format
+/// all stay uniform.
+pub(super) fn pdf_page_texture(data: &[u8], page: i32, most: (f64, f64)) -> Option<gdk::Texture> {
+    let _guard = pdf_render_lock();
+    let doc = poppler::Document::from_bytes(&glib::Bytes::from(data), None).ok()?;
+    let page = doc.page(page)?;
     // Poppler's default is one pixel per point (72 dpi) — fine for text but
-    // soft on screen, so render at the caller's width instead.
-    let scale = target_width / w;
-    let surface = gtk::cairo::ImageSurface::create(
-        gtk::cairo::Format::ARgb32,
-        target_width.round() as i32,
-        (h * scale).round() as i32,
-    )
-    .ok()?;
+    // soft on screen, so render at the caller's size instead.
+    let (scale, width, height) = render_size(page.size(), most)?;
+    let surface =
+        gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, width, height).ok()?;
     let cr = gtk::cairo::Context::new(&surface).ok()?;
     // A PDF page's own background is transparent; without painting white first,
     // the thumbnail would show through to whatever is behind it (a hole in
@@ -525,9 +544,48 @@ mod tests {
 
     #[test]
     fn pdf_thumbnail_renders_the_first_page() {
-        let tex = pdf_page_texture(&minimal_pdf(), 360.0).expect("should render a page");
+        let tex = pdf_page_texture(&minimal_pdf(), 0, (360.0, f64::INFINITY))
+            .expect("should render a page");
         assert!(tex.width() > 0 && tex.height() > 0);
-        assert!(pdf_page_texture(b"not a real pdf", 360.0).is_none());
+        assert!(pdf_page_texture(b"not a real pdf", 0, (360.0, f64::INFINITY)).is_none());
+    }
+
+    #[test]
+    fn neither_edge_of_a_drawn_page_is_over_its_bound() {
+        let most = (1200.0, 1200.0);
+        for page in [
+            (595.0, 1190.0),
+            (14400.0, 72.0),
+            (1.0, 1e9),
+            (1e9, 1.0),
+            (1e-100, 1e-100),
+            (10.0, 14000.0),
+        ] {
+            let (scale, w, h) = render_size(page, most).expect("is drawn");
+            assert!((1..=1200).contains(&w), "{page:?}: {w} wide");
+            assert!((1..=1200).contains(&h), "{page:?}: {h} high");
+            assert_eq!(w.max(h), 1200, "{page:?}");
+            assert!(scale > 0.0, "{page:?}");
+        }
+        // A page too small or too large to scale is not drawn at all.
+        for page in [
+            (1e-308, 1e-308),
+            (5e-324, 5e-324),
+            (1e-200, 1e-200),
+            (1e300, 1e300),
+            (1e-9, 1e300),
+            (f64::INFINITY, 800.0),
+            (f64::NAN, 800.0),
+            (0.0, 800.0),
+            (600.0, -800.0),
+        ] {
+            assert_eq!(render_size(page, most), None, "{page:?}");
+        }
+        // Only the width counts where the height has no bound.
+        let free = render_size((100.0, 400.0), (360.0, f64::INFINITY));
+        assert_eq!(free, Some((3.6, 360, 1440)));
+        // Though not past what a surface can hold.
+        assert_eq!(render_size((1.0, 1e9), (360.0, f64::INFINITY)), None);
     }
 
     #[test]

@@ -1,0 +1,1 @@
+- Render lab: measure `decks/chart-doughnut-thin-theme-colours` with a 50% hole, matching LibreOffice 26.2's rendering instead of the real deck's 87% value.

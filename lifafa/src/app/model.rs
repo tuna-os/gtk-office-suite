@@ -152,6 +152,8 @@ pub(crate) struct AppModel {
     pub(super) menu: gtk::gio::Menu,
     /// The burger menu's help section, rebuilt when Console mode toggles.
     pub(super) help_menu: gtk::gio::Menu,
+    /// Where an update of Hylki itself stands (updates.rs).
+    pub(super) updates: super::updates::Updates,
     /// Whether the status bar is down, so the menu offers to hide it (#294).
     pub(super) status_bar_shown: bool,
     /// All known accounts, ordered by id.
@@ -393,8 +395,10 @@ pub(crate) struct AppModel {
     /// pointer leaving it folds it away again.
     pub(super) peek_by_hover: bool,
     /// When the hover last floated the peek out: a click on the button as
-    /// the panel slides over it is the same wish, not a second one.
-    pub(super) peek_hover_at: Option<std::time::Instant>,
+    /// the panel slides over it is the same wish, not a second one. Shared
+    /// with the panel's header, which holds such a click off its own
+    /// buttons.
+    pub(super) peek_hover_at: std::rc::Rc<std::cell::Cell<Option<std::time::Instant>>>,
     pub(super) peek_refresh_spinner: gtk::Spinner,
     /// Preference: resting on the sidebar button opens the peek by itself.
     pub(super) sidebar_hover_expand: bool,
@@ -433,9 +437,17 @@ pub(crate) struct AppModel {
     /// Preference: each folder row shows how many messages it holds
     /// (#720).
     pub(super) message_totals: bool,
+    /// Preference: Trash and Junk wear unread chips like other folders.
+    pub(super) trash_junk_unread: bool,
     /// Preference: the sidebar's New Message button (#750); off, the list
     /// header's + is always there instead.
     pub(super) compose_button: bool,
+    /// Preference: the account rail has Refresh at its foot, not the
+    /// sidebar's header (#780).
+    pub(super) refresh_bottom: bool,
+    /// Preference: a long press on an account rail item lists its folders
+    /// under it, as the classic rail does.
+    pub(super) rail_hold_lists: bool,
     /// Main menu → Layout → New Message Button, its state the preference.
     pub(super) compose_button_action: gtk::gio::SimpleAction,
     /// Each folder's unread count when last looked at, keyed as in
@@ -453,6 +465,9 @@ pub(crate) struct AppModel {
     pub(super) theme: String,
     /// Held so the in-flight collapse/expand width animation isn't dropped.
     pub(super) sidebar_anim: Option<adw::TimedAnimation>,
+    /// What the docked sidebar's dragged edge adds to its usual width, in
+    /// pixels (#769); shared with the edge and the window's floor.
+    pub(super) sidebar_extra: std::rc::Rc<std::cell::Cell<f64>>,
     pub(super) current: Option<Message>,
     /// Sender addresses allowed to auto-load remote content (lowercased).
     pub(super) allowed_senders: Vec<String>,
@@ -842,6 +857,8 @@ pub(crate) struct AppModel {
     pub(super) reader_default: config::ReaderDefault,
     /// Each conversation message lists its own attachments (#213).
     pub(super) card_attachments: bool,
+    /// Attached messages are shown beneath their carrier (#778).
+    pub(super) attached_messages: bool,
     /// The attachment drawer beneath the reader is shown at all (#213).
     pub(super) drawer_enabled: bool,
     /// Space sends pictures and PDFs to the file previewer too (#625).
@@ -974,20 +991,23 @@ pub(crate) struct AppModel {
     pub(super) calendar_page: Controller<crate::ui::calendar_page::CalendarPage>,
     /// Whether the content area shows the calendar.
     pub(super) showing_calendar: bool,
-    /// Whether the calendar's day panel is wanted on the window's right
-    /// (it never shows over the calendar itself).
-    pub(super) day_panel: bool,
-    /// No room for the day panel beside the panes at their floors: it
-    /// floats over them, shown only while asked for.
-    pub(super) day_panel_float: bool,
-    /// The floating day panel is out. Never saved: the docked panel's
-    /// setting is `day_panel`.
-    pub(super) day_panel_peek: bool,
-    /// The headers of the gallery and Contacts that carry the window's
-    /// controls, which go to the day panel while it shows.
+    /// The task lists, in the panel on the window's right (#783).
+    pub(super) task_panel: Controller<crate::ui::task_panel::TaskPanel>,
+    /// The panel wanted on the window's right (see `side_panel`).
+    pub(super) side_panel: Option<crate::calendar::prefs::SidePanel>,
+    /// No room for the panel beside the panes at their floors: it floats
+    /// over them, shown only while asked for.
+    pub(super) side_panel_float: bool,
+    /// The floating panel that is out. Never saved: the docked panel's
+    /// setting is `side_panel`.
+    pub(super) side_panel_peek: Option<crate::calendar::prefs::SidePanel>,
+    /// The stack the two panels are in.
+    pub(super) side_panel_stack: std::cell::OnceCell<gtk::Stack>,
+    /// The headers of the gallery, Contacts and the calendar that carry the
+    /// window's controls, which go to the side panel while it shows.
     pub(super) controls_headers: std::cell::OnceCell<Vec<adw::HeaderBar>>,
-    /// Whether the day panel has the controls, as last set.
-    pub(super) panel_controls: std::cell::Cell<Option<bool>>,
+    /// The panel on screen, as the widgets were last set for.
+    pub(super) side_panel_synced: std::cell::Cell<Option<Option<crate::calendar::prefs::SidePanel>>>,
     /// True when the attachments gallery replaces the mail panes.
     pub(super) showing_gallery: bool,
     /// Whether the Outbox is showing instead of the mail panes.

@@ -5,6 +5,8 @@ use gtk::prelude::*;
 use tokio::time::timeout;
 use tracing::error;
 
+#[cfg(test)]
+mod qr_decode_tests;
 mod viewfinder;
 
 use self::viewfinder::LinuxCameraViewfinder;

@@ -6,7 +6,10 @@
 //! The ported `matrix-js-sdk` case (one identity, one index, one older key)
 //! lives in `key_transport.rs`; these cover the edges around it.
 
-use mandelbrot_matrixrtc::{CallMembershipIdentity, InboundEncryptionSession, OutdatedKeyFilter};
+use mandelbrot_matrixrtc::{
+    CallMembershipIdentity, InboundEncryptionSession, MAX_OUTDATED_KEY_FILTER_ENTRIES,
+    OutdatedKeyFilter,
+};
 
 fn identity(user_id: &str, device_id: &str, member_id: &str) -> CallMembershipIdentity {
     CallMembershipIdentity {
@@ -237,4 +240,60 @@ fn separate_filters_do_not_share_state() {
     assert!(!first.is_outdated(&a, &item(2000)));
     assert!(!second.is_outdated(&a, &item(1000)));
     assert!(first.is_outdated(&a, &item(1000)));
+}
+
+/// A sender picks the key index and the device id, so the filter must not
+/// remember an unbounded number of them.
+#[test]
+fn filter_forgets_the_oldest_entries_beyond_the_cap() {
+    let item = |membership: &CallMembershipIdentity, key_index, ts| InboundEncryptionSession {
+        key: vec![0; 16],
+        membership: membership.clone(),
+        key_index,
+        creation_ts: ts,
+    };
+    let mut filter = OutdatedKeyFilter::new();
+    let mallory = |i: usize| {
+        identity(
+            "@mallory:localhost",
+            &format!("DEV{i}"),
+            &format!("@mallory:localhost:DEV{i}"),
+        )
+    };
+
+    // Fill the filter, then add one more distinct entry.
+    for i in 0..=MAX_OUTDATED_KEY_FILTER_ENTRIES {
+        let m = mallory(i);
+        assert!(!filter.is_outdated(&m, &item(&m, 0, 2000)));
+    }
+    // Same flood through the key index of a single device.
+    let m = mallory(0);
+    for index in 1..=u32::try_from(MAX_OUTDATED_KEY_FILTER_ENTRIES).unwrap() {
+        assert!(!filter.is_outdated(&m, &item(&m, index, 2000)));
+    }
+
+    // The most recent entry is still remembered.
+    let last = u32::try_from(MAX_OUTDATED_KEY_FILTER_ENTRIES).unwrap();
+    assert!(filter.is_outdated(&m, &item(&m, last, 1000)));
+    // The first entry was evicted, so an older key is no longer detected.
+    let first = mallory(1);
+    assert!(!filter.is_outdated(&first, &item(&first, 0, 1000)));
+}
+
+#[test]
+fn filter_keeps_detecting_outdated_keys_for_a_known_slot_when_full() {
+    let item = |membership: &CallMembershipIdentity, key_index, ts| InboundEncryptionSession {
+        key: vec![0; 16],
+        membership: membership.clone(),
+        key_index,
+        creation_ts: ts,
+    };
+    let mut filter = OutdatedKeyFilter::new();
+    let a = alice();
+    assert!(!filter.is_outdated(&a, &item(&a, 0, 2000)));
+    // Updating an existing slot does not consume capacity.
+    for ts in 2001..2001 + 2 * u64::try_from(MAX_OUTDATED_KEY_FILTER_ENTRIES).unwrap() {
+        assert!(!filter.is_outdated(&a, &item(&a, 0, ts)));
+    }
+    assert!(filter.is_outdated(&a, &item(&a, 0, 2000)));
 }

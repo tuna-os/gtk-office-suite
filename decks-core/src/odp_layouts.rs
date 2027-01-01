@@ -14,7 +14,9 @@
 // A layout's own background and decorations have no place of their own, so
 // a layout with a look is written as one more master page (the master's
 // look with the layout's over it, which is what Impress then shows) marked
-// `decks:layout-of` its master, and read back into that layout.
+// `decks:layout-of` its master, and read back into that layout. One that
+// hides the master's decorations leaves them out and says so
+// (`decks:hides-master`).
 
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -42,7 +44,7 @@ pub(crate) fn look_page_name(master_style: &str, j: usize) -> String {
 
 /// Whether layout `l` needs a master page of its own.
 pub(crate) fn has_look(l: &Layout) -> bool {
-    l.background.is_some() || !l.shapes.is_empty()
+    l.background.is_some() || !l.shapes.is_empty() || !l.show_master_shapes
 }
 
 /// The `style:presentation-page-layout`s of master `m` (style name
@@ -194,7 +196,7 @@ mod tests {
             default_font: "Sans".into(),
             shapes: vec![],
             theme_id: None,
-            color_map: Default::default(),
+            color_map: Default::default(), background_paint: Default::default(),
             layouts: crate::layouts::standard(),
         };
         let xml = format!(

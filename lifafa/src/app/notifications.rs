@@ -433,6 +433,7 @@ impl AppModel {
                 account_id,
                 text,
                 connectivity,
+                stays,
             } => {
                 // The log gets the whole error (a parser dump included, which
                 // is what diagnoses #226-style replies); the bar gets it
@@ -455,10 +456,15 @@ impl AppModel {
                         &text,
                     );
                 }
-                self.notifications.emit(NotifyInput::Push {
-                    text: format!("{label}: {text}"),
-                    error: true,
-                    connectivity,
+                let text = format!("{label}: {text}");
+                self.notifications.emit(if stays {
+                    NotifyInput::Hold(text)
+                } else {
+                    NotifyInput::Push {
+                        text,
+                        error: true,
+                        connectivity,
+                    }
                 });
             }
 
@@ -684,7 +690,10 @@ impl AppModel {
     pub(super) fn notified_reply(&self, m: Message, sender: &ComponentSender<Self>) {
         let key = (m.account_id, m.folder_id, m.id);
         let (s1, s2) = (sender.clone(), sender.clone());
-        let endpoint = super::quick_reply::voice_endpoint(&crate::config::load_privacy()).ok();
+        let endpoint = super::quick_reply::dictation_endpoint(
+            &crate::config::load_privacy(),
+            crate::desktop::session::dictation_input_enabled,
+        );
         super::quick_reply::present(
             &self.window,
             &m,

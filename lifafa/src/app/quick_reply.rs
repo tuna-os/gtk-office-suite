@@ -156,6 +156,16 @@ pub(super) fn voice_endpoint(p: &PrivacyFile) -> Result<String, VoiceRefusal> {
     }
 }
 
+/// The endpoint the Quick Reply window's microphone button uses; `None` for no
+/// button. There is none either when the desktop's own input method dictates
+/// into the text field, which is asked only once the voice setting allows it.
+pub(super) fn dictation_endpoint(
+    p: &PrivacyFile,
+    input_method_dictates: impl FnOnce() -> bool,
+) -> Option<String> {
+    voice_endpoint(p).ok().filter(|_| !input_method_dictates())
+}
+
 fn apply_transcript(transcript: &str, insert: impl FnOnce(&str)) -> bool {
     if transcript.trim().is_empty() {
         return false;
@@ -562,6 +572,23 @@ mod tests {
         let p = PrivacyFile::default();
         assert!(!p.voice_reply && !p.voice_allow_remote);
         assert_eq!(voice_endpoint(&p), Err(VoiceRefusal::Off));
+    }
+
+    #[test]
+    fn the_microphone_gives_way_to_an_input_method_that_dictates() {
+        let local = "http://127.0.0.1:9/v1";
+        let off = PrivacyFile::default();
+        assert_eq!(
+            dictation_endpoint(&off, || panic!("asked the desktop with voice off")),
+            None
+        );
+        assert_eq!(
+            dictation_endpoint(&on(local, false), || false).as_deref(),
+            Some(local)
+        );
+        assert_eq!(dictation_endpoint(&on(local, false), || true), None);
+        let remote = on("https://api.example.com/v1", false);
+        assert_eq!(dictation_endpoint(&remote, || false), None);
     }
 
     /// A recording that notes when it is dropped, as a real one would then

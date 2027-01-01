@@ -1,145 +1,179 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! GTK-free document context extraction for Letters (`suite-context-mcp`, #1786).
+//! Letters' side of the read-only MCP context adapter (#1786, RFC-0006).
 //!
-//! Builds a [`suite_context_mcp::DocumentContext`] directly from the live
-//! [`Document`] model without opening any file on disk.
+//! [`LettersContext`] is the adapter's [`ContextSource`] over an open
+//! document. It asks the app for the live model on every call and never reads
+//! the file, so unsaved edits are seen and the revision is the tab's own edit
+//! counter. Letters serves it while the user shares a tab
+//! (`letters/src/context_share.rs`).
 
+use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use suite_context_mcp::{DocumentContext, TableSnapshot};
+use suite_context_mcp::{ContextSource, DocumentContext, TableSnapshot};
 
-use crate::model::{Document, Paragraph, TableCell};
+use crate::layout::{is_object, OBJECT};
+use crate::model::{Document, RevisionKind, Run};
 
-/// Default MIME type for Letters documents when no file path or extension says otherwise.
-pub const DEFAULT_MIME: &str = "application/vnd.oasis.opendocument.text";
+/// Where the app listens while a document is shared, and where
+/// `letters --mcp-relay` connects, given `$XDG_RUNTIME_DIR`. `None` when that
+/// names no absolute directory.
+pub fn socket_path(runtime_dir: Option<OsString>) -> Option<PathBuf> {
+    let dir = PathBuf::from(runtime_dir?);
+    dir.is_absolute().then(|| dir.join("app/org.tunaos.letters/context-mcp/context.sock"))
+}
 
-/// Infer the document MIME type from `path`'s extension.
-pub fn mime_for_path(path: Option<&Path>) -> &'static str {
-    let ext = path
-        .and_then(|p| p.extension())
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-    match ext.as_deref() {
-        Some("docx") => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        Some("md" | "markdown") => "text/markdown",
-        Some("html" | "htm") => "text/html",
-        Some("txt") => "text/plain",
-        _ => DEFAULT_MIME,
+/// The path to build the grant from for the document at `path`. The grant
+/// refuses a file reached through a link, but two links on the way are the
+/// system's, which the user can neither avoid nor change, so they are
+/// resolved here: `$XDG_RUNTIME_DIR/doc`, where Flatpak puts a file chosen
+/// outside the app's own folders, and `/home` on Fedora Atomic. Everything
+/// below them is left as it is, so any other link is still refused.
+pub fn grant_path(path: &Path, runtime_dir: Option<OsString>) -> PathBuf {
+    resolve_prefix(path, &system_links(runtime_dir))
+}
+
+fn system_links(runtime_dir: Option<OsString>) -> Vec<PathBuf> {
+    let doc = runtime_dir.map(|dir| PathBuf::from(dir).join("doc"));
+    doc.into_iter().chain([PathBuf::from("/home")]).collect()
+}
+
+/// `path` with the first of `prefixes` it is under made canonical.
+fn resolve_prefix(path: &Path, prefixes: &[PathBuf]) -> PathBuf {
+    for prefix in prefixes {
+        if let (Ok(rest), Ok(real)) = (path.strip_prefix(prefix), std::fs::canonicalize(prefix)) {
+            return real.join(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
+/// What the app holds for one open tab at the moment of a call.
+#[derive(Clone, Debug)]
+pub struct OpenDocument {
+    pub doc: Document,
+    /// The file the tab is backed by; `None` for an untitled document.
+    pub path: Option<PathBuf>,
+    /// The live model's edit counter.
+    pub revision: u64,
+    pub dirty: bool,
+    /// The two ends of the selection, as `edit`'s sequence offsets.
+    pub selection: Option<(usize, usize)>,
+}
+
+/// The closure returns `None` once the tab is closed.
+pub struct LettersContext<F: Fn() -> Option<OpenDocument>>(pub F);
+
+impl<F: Fn() -> Option<OpenDocument>> ContextSource for LettersContext<F> {
+    fn current(&self) -> Option<DocumentContext> {
+        (self.0)().map(snapshot)
     }
 }
 
-/// Extract every table in `doc` as a [`TableSnapshot`] in document order.
-pub fn extract_tables(doc: &Document) -> Vec<TableSnapshot> {
-    let mut tables = Vec::new();
-    let mut i = 0;
-    while i < doc.paragraphs.len() {
-        let Some(first) = doc.paragraphs[i].style.table_cell else {
-            i += 1;
-            continue;
-        };
-        let start = i;
-        while i < doc.paragraphs.len()
-            && doc.paragraphs[i].style.table_cell.is_some_and(|c| c.table == first.table)
-        {
-            i += 1;
-        }
-        tables.push(build_table_snapshot(tables.len() + 1, &doc.paragraphs[start..i]));
-    }
-    tables
-}
-
-fn build_table_snapshot(index: usize, paras: &[Paragraph]) -> TableSnapshot {
-    let (mut max_row, mut max_col) = (0usize, 0usize);
-    for p in paras {
-        if let Some(TableCell { row, col, .. }) = p.style.table_cell {
-            max_row = max_row.max(row as usize + 1);
-            max_col = max_col.max(col as usize + 1);
-        }
-    }
-    let mut rows = vec![vec![String::new(); max_col]; max_row];
-    for p in paras {
-        if let Some(TableCell { row, col, .. }) = p.style.table_cell {
-            let cell = &mut rows[row as usize][col as usize];
-            if !cell.is_empty() {
-                cell.push('\n');
-            }
-            cell.push_str(&p.text());
-        }
-    }
-    TableSnapshot { name: format!("Table {index}"), rows }
-}
-
-/// Build a [`DocumentContext`] from a live [`Document`] and its session metadata.
-pub fn document_context(
-    doc: &Document,
-    path: Option<PathBuf>,
-    title: impl Into<String>,
-    revision: u64,
-    dirty: bool,
-    selection: Option<String>,
-) -> DocumentContext {
-    let mime = mime_for_path(path.as_deref()).to_string();
+fn snapshot(open: OpenDocument) -> DocumentContext {
+    let name = open.path.as_deref().and_then(|p| p.file_name());
+    let extension = open.path.as_deref().and_then(|p| p.extension()).and_then(|e| e.to_str());
+    let mime = extension.and_then(|ext| {
+        crate::save::FORMATS.iter().find(|f| f.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+    });
+    // A bare caret selects nothing: the whole document is what was shared.
+    let range = open.selection.filter(|(a, b)| a != b).map(|(a, b)| (a.min(b), a.max(b)));
+    let (selection, text, tables) = match range {
+        // Only the selection leaves: no surrounding text, no tables.
+        Some((from, to)) => (Some(text_between(&open.doc, from, to)), String::new(), Vec::new()),
+        None => (None, text_between(&open.doc, 0, usize::MAX), tables(&open.doc)),
+    };
     DocumentContext {
-        path,
-        title: title.into(),
-        mime,
-        revision,
-        dirty,
-        selection: selection.filter(|s| !s.is_empty()),
-        text: doc.to_plain_text(),
-        tables: extract_tables(doc),
+        title: name.map_or_else(|| "Untitled".into(), |n| n.to_string_lossy().into_owned()),
+        mime: mime.map(|f| f.mime.to_string()).unwrap_or_default(),
+        path: open.path,
+        revision: open.revision,
+        dirty: open.dirty,
+        selection,
+        text,
+        tables,
     }
+}
+
+/// A tracked deletion: still in the model, but not part of what is shared.
+/// Paragraph breaks are not tracked, so those are always shared.
+fn is_deleted(run: &Run) -> bool {
+    run.style.revision.as_ref().is_some_and(|r| r.kind == RevisionKind::Delete)
+}
+
+/// The characters in sequence offsets `from..to`. A smart chip is one offset
+/// and reads as its label, as it is drawn; any other object stays [`OBJECT`].
+/// Tracked deletions take up their offsets but are left out.
+fn text_between(doc: &Document, from: usize, to: usize) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    let inside = |at: usize| at >= from && at < to;
+    for (i, paragraph) in doc.paragraphs.iter().enumerate() {
+        if i > 0 {
+            if inside(at) {
+                out.push('\n');
+            }
+            at += 1;
+        }
+        for run in &paragraph.runs {
+            if is_deleted(run) {
+                at += if is_object(run) { 1 } else { run.char_len() };
+            } else if is_object(run) {
+                if inside(at) {
+                    push_object(&mut out, run);
+                }
+                at += 1;
+            } else {
+                for c in run.text.chars() {
+                    if inside(at) {
+                        out.push(c);
+                    }
+                    at += 1;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn push_object(out: &mut String, run: &Run) {
+    if run.style.chip.is_some() {
+        out.push_str(&run.text);
+    } else {
+        out.push(OBJECT);
+    }
+}
+
+/// Each table as rows of cell texts, in document order.
+fn tables(doc: &Document) -> Vec<TableSnapshot> {
+    type Rows = BTreeMap<u32, BTreeMap<u32, Vec<String>>>;
+    let mut found: Vec<(u32, Rows)> = Vec::new();
+    for paragraph in &doc.paragraphs {
+        let Some(cell) = paragraph.style.table_cell else { continue };
+        let index = found.iter().position(|(id, _)| *id == cell.table).unwrap_or_else(|| {
+            found.push((cell.table, Rows::new()));
+            found.len() - 1
+        });
+        let mut text = String::new();
+        for run in paragraph.runs.iter().filter(|run| !is_deleted(run)) {
+            if is_object(run) {
+                push_object(&mut text, run);
+            } else {
+                text.push_str(&run.text);
+            }
+        }
+        found[index].1.entry(cell.row).or_default().entry(cell.col).or_default().push(text);
+    }
+    found
+        .into_iter()
+        .enumerate()
+        .map(|(n, (_, rows))| TableSnapshot {
+            name: format!("Table {}", n + 1),
+            rows: rows.into_values().map(|cells| cells.into_values().map(|lines| lines.join("\n")).collect()).collect(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::model::{ParaStyle, Run};
-    use serde_json::{json, Value};
-    use suite_context_mcp::{serve, Config, Grant};
-
-    #[test]
-    fn builds_context_with_tables_selection_and_serves_over_mcp() {
-        let mut doc = Document::from_plain_text("Quarterly Update");
-        let cell = |table: u32, row: u32, col: u32, text: &str| Paragraph {
-            style: ParaStyle { table_cell: Some(TableCell { table, row, col }), ..Default::default() },
-            runs: vec![Run::plain(text)],
-        };
-        doc.paragraphs.push(cell(1, 0, 0, "Metric"));
-        doc.paragraphs.push(cell(1, 0, 1, "Value"));
-        doc.paragraphs.push(cell(1, 1, 0, "Users"));
-        doc.paragraphs.push(cell(1, 1, 1, "42"));
-
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("update.docx");
-        std::fs::write(&file, b"disk").unwrap();
-        let grant = Grant::new(&file).unwrap();
-        let cfg = Config { enabled: true, ..Config::default() };
-
-        let ctx = document_context(&doc, Some(file.clone()), "update.docx", 7, true, None);
-        assert_eq!(ctx.mime, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
-        assert_eq!(ctx.tables.len(), 1);
-        assert_eq!(ctx.tables[0].rows, vec![vec!["Metric", "Value"], vec!["Users", "42"]]);
-
-        let input = concat!(
-            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"office_get_context","arguments":{"expected_revision":7}}}"#,
-            "\n"
-        );
-        let mut out = Vec::new();
-        serve(&cfg, &grant, &|| Some(ctx.clone()), input.as_bytes(), &mut out).unwrap();
-        let resp: Value = serde_json::from_slice(&out).unwrap();
-        let sc = &resp["result"]["structuredContent"];
-        assert_eq!(sc["scope"], "document");
-        assert_eq!(sc["dirty"], true);
-        assert_eq!(sc["revision"], 7);
-        assert_eq!(sc["tables"][0]["rows"][1][1], "42");
-
-        let sel_ctx = document_context(&doc, Some(file), "update.docx", 7, true, Some("Quarterly".into()));
-        let mut out = Vec::new();
-        let req = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"office_get_context","arguments":{}}}).to_string() + "\n";
-        serve(&cfg, &grant, &|| Some(sel_ctx.clone()), req.as_bytes(), &mut out).unwrap();
-        let resp: Value = serde_json::from_slice(&out).unwrap();
-        assert_eq!(resp["result"]["structuredContent"]["scope"], "selection");
-        assert_eq!(resp["result"]["structuredContent"]["text"], "Quarterly");
-    }
-}
+mod tests;

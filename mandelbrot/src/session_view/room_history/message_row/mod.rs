@@ -7,8 +7,15 @@ mod audio;
 mod bridge_extras;
 mod caption;
 mod content;
+#[cfg(test)]
+mod failed_message_tests;
 mod file;
 mod info;
+mod live_location;
+#[cfg(test)]
+mod live_location_sharing_tests;
+#[cfg(test)]
+mod live_location_tests;
 mod location;
 mod message_state_stack;
 mod poll;
@@ -17,6 +24,8 @@ mod reaction_list;
 mod reply;
 mod sender_name;
 mod text;
+#[cfg(test)]
+mod url_preview_tests;
 mod visual_media;
 
 pub use self::content::{ContentFormat, MessageContent};

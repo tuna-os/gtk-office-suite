@@ -17,7 +17,10 @@ set -eu
 
 ENGINE=${ENGINE:-$(command -v podman || command -v docker)}
 DATA=${DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/mandelbrot-bridge-stack}
-SYNAPSE_IMAGE=${SYNAPSE_IMAGE:-ghcr.io/element-hq/synapse:latest}
+# The image the MatrixRTC stack pins by digest, so there is one pin to update.
+PINS=$(dirname "$0")/../compose.yml
+SYNAPSE_IMAGE=${SYNAPSE_IMAGE:-$(sed -n 's|^ *image: *\([^ ]*/synapse:[^ ]*\).*|\1|p' "$PINS")}
+: "${SYNAPSE_IMAGE:?no synapse image in $PINS}"
 # The published dummybridge image is from 2024 and only has the password
 # flow; build a current one from https://github.com/beeper/dummybridge with
 #   podman build -f cmd/dummybridge/Dockerfile -t localhost/dummybridge:dev .

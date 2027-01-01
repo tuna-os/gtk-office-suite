@@ -89,6 +89,16 @@ impl GhostProfile {
     }
 }
 
+/// Whether a profile marks its user as a bot, of the bridge or of the remote
+/// network. `None` if it has neither field; a field of the wrong type counts as
+/// unset.
+pub fn bot_flag<'a>(get: impl Fn(&str) -> Option<&'a Value>) -> Option<bool> {
+    [IS_BRIDGE_BOT, IS_NETWORK_BOT]
+        .into_iter()
+        .filter_map(|key| get(key).and_then(Value::as_bool))
+        .reduce(|a, b| a || b)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Map, json};
@@ -124,6 +134,34 @@ mod tests {
         assert!(bridge_bot.is_bot() && bridge_bot.is_bridge_bot);
         let network_bot = profile(&json!({ "com.beeper.bridge.is_network_bot": true }));
         assert!(network_bot.is_bot() && !network_bot.is_bridge_bot);
+    }
+
+    #[test]
+    fn either_bot_field_answers_the_bot_flag() {
+        let flag = |value: Value| {
+            let map = value.as_object().unwrap();
+            bot_flag(|key| map.get(key))
+        };
+        assert_eq!(
+            flag(json!({ "com.beeper.bridge.is_bridge_bot": true })),
+            Some(true)
+        );
+        assert_eq!(
+            flag(json!({
+                "com.beeper.bridge.is_bridge_bot": false,
+                "com.beeper.bridge.is_network_bot": true,
+            })),
+            Some(true)
+        );
+        assert_eq!(
+            flag(json!({ "com.beeper.bridge.is_network_bot": false })),
+            Some(false)
+        );
+        assert_eq!(flag(json!({ "displayname": "Bob" })), None);
+        assert_eq!(
+            flag(json!({ "com.beeper.bridge.is_network_bot": "yes" })),
+            None
+        );
     }
 
     #[test]

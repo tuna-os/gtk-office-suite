@@ -1,0 +1,1 @@
+- Lifafa: an `.ics` file opens in Hylki, which asks which calendar takes its events before adding anything. A file that does not open like a calendar, or is over 8 MiB, is still handled as an ordinary file (#3285).

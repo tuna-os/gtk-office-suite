@@ -1,0 +1,1 @@
+- Lifafa: sending from a Tuta account to an address outside Tuta no longer fails with a server error. The Tuta helper is now version 0.4.0.

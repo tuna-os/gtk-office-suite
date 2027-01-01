@@ -7,6 +7,8 @@
 #   tools/render-lab/run.sh --app decks --tier A # narrower
 #   RENDER_LAB_OUT=/tmp/x tools/render-lab/run.sh
 #   RENDER_LAB_CORPUS=real tools/render-lab/run.sh --app letters
+#   RENDER_LAB_CORPUS=real RENDER_LAB_SHARD=1/2 tools/render-lab/run.sh --app letters
+#   RENDER_LAB_SHARD=1/2 tools/render-lab/run.sh --app letters   # half the fixtures
 #
 # RENDER_LAB_CORPUS=real runs the published real documents of
 # tools/render-lab/real_corpus (#1200) instead of the single-feature
@@ -39,6 +41,7 @@ if [ -z "${RENDER_LAB:-}" ]; then
         -e RENDER_LAB_OUT="/workspace/$(realpath --relative-to="$REPO" "$OUT")" \
         -e RENDER_LAB_SKIP_BUILD="${RENDER_LAB_SKIP_BUILD:-}" \
         -e RENDER_LAB_CORPUS="${RENDER_LAB_CORPUS:-}" \
+        -e RENDER_LAB_SHARD="${RENDER_LAB_SHARD:-}" \
         -e RENDER_LAB_OFFICE_REFS="${RENDER_LAB_OFFICE_REFS:+/workspace/$(realpath --relative-to="$REPO" "${RENDER_LAB_OFFICE_REFS}")}" \
         -e RENDER_LAB_CORPUS_CACHE="${RENDER_LAB_CORPUS_CACHE:+/workspace/$(realpath --relative-to="$REPO" "${RENDER_LAB_CORPUS_CACHE}")}" \
         -e GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
@@ -67,10 +70,13 @@ esac
 mkdir -p "$OUT"
 echo "== fixtures"
 if [ -n "$REAL" ]; then
+    # A single-feature run's list in the same directory is not this corpus's.
+    rm -f "$OUT/fixtures/generated.json"
     python3 "$LAB/fetch_real_corpus.py" "$OUT/fixtures" "${APP_ARGS[@]}" \
+        ${RENDER_LAB_SHARD:+--shard "$RENDER_LAB_SHARD"} \
         --cache "${RENDER_LAB_CORPUS_CACHE:-$REPO/.cache/render-lab-corpus}"
 else
-    python3 "$LAB/fixtures.py" "$OUT/fixtures"
+    python3 "$LAB/fixtures.py" "$OUT/fixtures" ${RENDER_LAB_SHARD:+--shard "$RENDER_LAB_SHARD"}
 fi
 if [ -z "${RENDER_LAB_SKIP_BUILD:-}" ]; then
     echo "== build"
@@ -87,7 +93,7 @@ if [ -z "$REAL" ]; then
     # Edit, save and reopen through the GUI; the saved files join the
     # manifest as <app>/edited-journey (#1201), so the LibreOffice reference
     # and the capture below cover them like any fixture.
-    python3 "$LAB/edit_journeys.py" "$OUT/fixtures" "${APP_ARGS[@]}" || echo "(an edit journey failed; see above)"
+    python3 "$LAB/edit_journeys.py" "$OUT/fixtures" "${APP_ARGS[@]}" ${RENDER_LAB_SHARD:+--shard "$RENDER_LAB_SHARD"} || echo "(an edit journey failed; see above)"
 fi
 echo "== LibreOffice reference"
 python3 "$LAB/lo_render.py" "$OUT/fixtures" "$OUT" "${APP_ARGS[@]}" || echo "(some references failed; see above)"
@@ -100,6 +106,7 @@ if [ -n "${RENDER_LAB_OFFICE_REFS:-}" ]; then
 fi
 echo "== capture"
 python3 "$LAB/capture.py" "$OUT/fixtures" "$OUT" "${APP_ARGS[@]}" "${TIER_ARGS[@]}"
+rm -f "$OUT/ratchet.txt" "$OUT/lost-lines.txt"
 echo "== compare"
 status=0
 python3 "$LAB/compare.py" "$OUT/fixtures" "$OUT" "${APP_ARGS[@]}" --baseline "$BASELINE" "${UPDATE_ARGS[@]}" || status=$?
@@ -124,4 +131,16 @@ if ls "$OUT"/*/*/office-1.png >/dev/null 2>&1; then
         || echo "(office pixel scoring failed; see above)"
 fi
 echo "report: $OUT/report.html"
+# Last on purpose: a truncated CI log keeps the end of the step.
+echo "== verdict"
+if [ -n "$REAL" ] && [ -s "$OUT/lost-lines.txt" ]; then
+    cat "$OUT/lost-lines.txt"
+fi
+if [ -f "$OUT/ratchet.txt" ]; then
+    cat "$OUT/ratchet.txt"
+elif [ "$status" -ne 0 ]; then
+    echo "compare failed with exit status $status before the ratchet; see == compare above"
+else
+    echo "baseline updated, so there is nothing to ratchet against it"
+fi
 exit "$status"

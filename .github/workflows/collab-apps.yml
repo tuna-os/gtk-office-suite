@@ -63,7 +63,7 @@ on:
   # repository, so the `advisories` job runs on a schedule. The other jobs do
   # not: nothing they read changes overnight.
   schedule:
-    - cron: '57 5 * * *'
+    - cron: '57 12 * * *'
   workflow_dispatch:
 
 # A newer push to the same pull request supersedes the queued or running one. Main,
@@ -86,7 +86,7 @@ jobs:
     name: suite-collab and the default build graph
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -99,6 +99,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: collab-apps-product
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version
@@ -117,7 +118,7 @@ jobs:
     name: collab/ workspace (check, tests, advisories)
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -132,6 +133,7 @@ jobs:
           workspaces: collab
           shared-key: collab-apps-sidecar
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version
@@ -149,6 +151,11 @@ jobs:
       - name: cargo test -p dcp-core -p dcp-conformance -p collabd
         working-directory: collab
         run: cargo test -p dcp-core -p dcp-conformance -p collabd --locked --no-fail-fast -- --test-threads=2
+      # The store is shared with Mandelbrot (ADR 0013): one written by the previous
+      # matrix-sdk must still open. Behind the `sqlite` feature, so not in the run above.
+      - name: a store written by matrix-sdk 0.20.1 opens
+        working-directory: collab
+        run: cargo test -p dcp-matrix --features sqlite --test store_upgrade --example write_store_fixture --locked
       - name: validate.py (the Rust negatives are kept in step with it)
         run: |
           python3 -m venv "$RUNNER_TEMP/v"
@@ -200,7 +207,8 @@ jobs:
     name: letters-core with the collab feature (clippy, nextest)
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # 1.5x the longest of 35 runs, 8.1 min (2026-12-26..30), rounded up to 5 (#3199).
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -211,13 +219,14 @@ jobs:
           toolchain: stable
           components: clippy
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2.90.11
+        uses: taiki-e/install-action@v2.90.16
         with:
           tool: nextest
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: collab-apps-letters-core
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version
@@ -266,7 +275,7 @@ jobs:
     name: letters with the collab feature (clippy, buffer tests under a display)
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -281,13 +290,14 @@ jobs:
           toolchain: stable
           components: clippy
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2.90.11
+        uses: taiki-e/install-action@v2.90.16
         with:
           tool: nextest
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: collab-apps-letters-ui
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version
@@ -314,7 +324,7 @@ jobs:
     name: two Letters replicas and two collabd processes through a real server
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 10
     env:
       COLLABD_BIN: ${{ github.workspace }}/collab/target/debug/collabd
     steps:
@@ -332,6 +342,7 @@ jobs:
             collab
           shared-key: collab-apps-letters-headless
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version
@@ -383,7 +394,7 @@ jobs:
     name: two collabd processes and two Replicas through a real server
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 10
     env:
       COLLABD_BIN: ${{ github.workspace }}/collab/target/debug/collabd
       # The TLS and access-control tests of the copied dcp-streams suite need other servers;
@@ -405,6 +416,7 @@ jobs:
             collab/headless
           shared-key: collab-apps-headless
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Versions
         run: |
           rustc --version

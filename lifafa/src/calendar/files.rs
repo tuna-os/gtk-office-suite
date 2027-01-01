@@ -68,6 +68,8 @@ fn info(e: &Entry) -> CalInfo {
         tasks: false,
         kind: CalKind::Local,
         parent: String::new(),
+        drops_event_color: None,
+        repeats_tasks: false,
     }
 }
 

@@ -63,6 +63,35 @@ pub const DEFAULT_FONT_FAMILY: &str = "Calibri";
 /// Points.
 pub const DEFAULT_FONT_SIZE: f64 = 11.0;
 
+/// Calc's standard row height, 0.178 in (12.8 pt): the least it fits an
+/// optimal-height row with text to, however small the font. HMT's core
+/// tables set 9 pt text in such rows and Calc prints them 12.8 pt apart,
+/// where the line and pad came to about 16 px (#3232).
+pub const CALC_STD_ROW_PX: f64 = 0.178 * 96.0;
+
+/// How many rows of an ODS sheet, by position, LibreOffice's import refits
+/// to optimal height whatever they store; from this index on a row keeps the
+/// height the file stored, and only a row with none is still fitted.
+/// LibreOffice 26.2 converting ods to fods refits indices 0..=200 of a sheet
+/// of optimal-height rows with a stored height and keeps it from 201, and
+/// refits all 400 of 400 such rows with no stored height (#2922).
+/// real-hampshire-public-review-additional-postcodes shows the limit: 249
+/// optimal rows stored at 15.76 pt (21 px), printed 50/50/50/50/44/5 by
+/// Calc, where fitting every row gives 50/50/50/50/49. That split, and
+/// tables/paginated-ods-optimal-height-long's, come out the same for a limit
+/// of 200 or 201, so the row itself is measured from the converted file. The
+/// render-parity run on CI's 24.2 checks the page split for that version.
+pub const CALC_ODS_OPTIMAL_ROW_LIMIT: usize = 201;
+
+/// The height Calc fits an optimal-height row of one line of `size_pt`
+/// text to, in px. LibreOffice 26.2 converting the file headless gives
+/// 1.18 x the size + 0.84 pt whatever the face (Liberation Sans, Inter,
+/// Carlito, DejaVu Sans, IPAGothic and Loma alike, from 10.5 to 36 pt,
+/// within 0.05 pt), never under the standard row.
+pub fn calc_optimal_row_px(size_pt: f64) -> f64 {
+    ((1.18 * size_pt + 0.84) * 96.0 / 72.0).max(CALC_STD_ROW_PX)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "collab", derive(serde::Serialize, serde::Deserialize))]
 pub enum SortDirection { Ascending, Descending }
@@ -1607,6 +1636,16 @@ pub struct SheetModel {
     /// fit a wrapped or resized cell, as a row at the built-in default is.
     /// Read once, on open, like `fit_rows`.
     pub grow_rows: std::collections::HashSet<usize>,
+    /// Rows an xlsx sized without making the height its own (`ht` without
+    /// `customHeight`): refitted on open, as Calc does, to the largest font
+    /// any of their cells is styled in, empty cells included, and grown
+    /// further for wrapped lines. Read once, on open, like `fit_rows`.
+    pub refit_rows: std::collections::HashSet<usize>,
+    /// Rows that keep the height the file stores (an ods row sized by its
+    /// author, or one past Calc's refit limit): not grown on open, even at
+    /// the built-in height, which otherwise reads as "no height of its
+    /// own". Read once, on open, like `fit_rows`.
+    pub kept_rows: std::collections::HashSet<usize>,
     /// Cells whose text is styled piece by piece (xlsx rich text: a bold
     /// title over a small italic version line), keyed by (row, col). Drawn
     /// only while the cell still shows exactly these runs' text, so an edit
@@ -1740,6 +1779,8 @@ impl SheetModel {
             charts: Vec::new(),
             fit_rows: std::collections::HashSet::new(),
             grow_rows: std::collections::HashSet::new(),
+            refit_rows: std::collections::HashSet::new(),
+            kept_rows: std::collections::HashSet::new(),
             pictures: Vec::new(),
             text_boxes: Vec::new(),
             rich_text: std::collections::HashMap::new(),
@@ -2100,6 +2141,97 @@ impl SheetModel {
         extent
     }
 
+    /// [`used_extent`](Self::used_extent), widened to the empty cells past
+    /// it that draw a fill or a border, by Calc's rules (`ScTable::
+    /// GetPrintArea`): a box's empty last row prints, but formatting that
+    /// runs on alike for `PAINTED_ROWS_STOP` rows or `PAINTED_COLS_STOP`
+    /// columns past the data is a formatted row or column, not content.
+    pub fn painted_extent(&self) -> Option<(usize, usize)> {
+        const PAINTED_ROWS_STOP: usize = 84;
+        const PAINTED_COLS_STOP: usize = 30;
+        let used = self.used_extent();
+        let look = |r: usize, c: usize| {
+            let b = &self.borders[r][c];
+            (self.styles[r][c].fill, &b.top, &b.bottom, &b.left, &b.right)
+        };
+        let none = &BorderStyle::None;
+        let nothing = (None, none, none, none, none);
+        // Each column's last painted row.
+        let last_painted: Vec<Option<usize>> = (0..self.cols)
+            .map(|c| {
+                if self.is_col_hidden(c) {
+                    return None;
+                }
+                let last_data = (0..self.rows).rposition(|r| !self.data[r][c].is_empty()).unwrap_or(0);
+                let (mut r, mut last) = (last_data, None);
+                while r < self.rows {
+                    let here = look(r, c);
+                    let end = (r..self.rows).take_while(|&k| look(k, c) == here).last().unwrap_or(r);
+                    if end - r.max(last_data) >= PAINTED_ROWS_STOP {
+                        break;
+                    }
+                    if here != nothing {
+                        last = Some(end);
+                    }
+                    r = end + 1;
+                }
+                last
+            })
+            .collect();
+        let data_cols = used.map_or(0, |(_, c)| c + 1);
+        let alike = |a: usize, b: usize| (0..self.rows).all(|r| look(r, a) == look(r, b));
+        let mut col_end = self.cols;
+        let mut c = data_cols;
+        while c < self.cols {
+            let end = (c + 1..self.cols).take_while(|&k| alike(c, k)).last().unwrap_or(c);
+            if end + 1 - c >= PAINTED_COLS_STOP {
+                col_end = c;
+                break;
+            }
+            c = end + 1;
+        }
+        last_painted[..col_end]
+            .iter()
+            .enumerate()
+            .filter_map(|(c, r)| r.map(|r| (r, c)))
+            .fold(used, |extent, (r, c)| Some(extent.map_or((r, c), |(er, ec)| (er.max(r), ec.max(c)))))
+    }
+
+    /// [`painted_extent`](Self::painted_extent), widened to the last column any
+    /// cell's text runs on into: Calc prints those empty columns too. A
+    /// print area is not widened (it cuts the text at its edge), and text in
+    /// a frozen column widens only as far as the pane it is drawn in.
+    /// `text_width(r, c)` is the width that cell's text needs, padding
+    /// included, in pixels; it is asked only of a cell that may overflow.
+    pub fn extent_with_overflow(&self, mut text_width: impl FnMut(usize, usize) -> f64) -> Option<(usize, usize)> {
+        let (last_row, mut last_col) = self.painted_extent()?;
+        if self.print_area.is_some() {
+            return Some((last_row, last_col));
+        }
+        for r in (0..=last_row).filter(|&r| !self.is_row_hidden(r)) {
+            // Only a row's last value has empty cells running to the edge.
+            let Some(c) = self.data.get(r).and_then(|row| row.iter().rposition(|v| !v.is_empty())) else {
+                continue;
+            };
+            let limit = if c < self.frozen_cols { self.frozen_cols - c - 1 } else { self.cols };
+            let span = self.overflow_span(r, c, limit);
+            // A number too wide for its cell shows ###, it does not run on.
+            if span == 0 || self.is_col_hidden(c) || self.aligns_right(r, c) {
+                continue;
+            }
+            let need = text_width(r, c);
+            let mut covered = self.col_width(c);
+            for k in (c + 1..=c + span).filter(|&k| !self.is_col_hidden(k)) {
+                if covered >= need {
+                    break;
+                }
+                covered += self.col_width(k);
+                last_col = last_col.max(k);
+            }
+        }
+        Some((last_row, last_col))
+    }
+
     /// The last row and column a chart covers, from its anchor and pixel
     /// size over this sheet's row heights and column widths.
     pub fn chart_extent(&self, chart: &ChartSpec) -> (usize, usize) {
@@ -2137,6 +2269,61 @@ impl SheetModel {
             }
             if !grew {
                 return (r0, c0, r1, c1);
+            }
+        }
+    }
+
+    /// Fit the rows the file asks to be fitted (`fit_rows`) whose text
+    /// cannot wrap, as Calc does on open: one line of the largest font in
+    /// the row, never under its standard row (`calc_optimal_row_px`). A
+    /// row with a wrapped cell, or one whose text has a line break, needs
+    /// the text measured, which only the grid's font stack can do, so it
+    /// is left in `fit_rows` for the grid to fit; so is an empty row,
+    /// which keeps its stored height, and a cell in a multi-row merge,
+    /// which shares its height across rows. The fitted rows stay in
+    /// `fit_rows` too: the grid fits them again on open and gets the same
+    /// height. Without this, every consumer that doesn't open a window (the
+    /// page model, headless conversion) sees the stored height Calc wrote
+    /// at its last fit, 15.76 pt on hampshire's 11 pt rows where Calc fits
+    /// 13.8 pt (#2922).
+    ///
+    /// From row `CALC_ODS_OPTIMAL_ROW_LIMIT` on, Calc's ODS import keeps a
+    /// stored height (`has_stored_height`), so such a row is removed from
+    /// `fit_rows` as well, or the grid would refit it. A row with no stored
+    /// height is fitted wherever it is. Every row with a stored height and
+    /// no fit to come is recorded in `kept_rows`.
+    pub fn fit_unwrapped_rows(&mut self, has_stored_height: impl Fn(usize) -> bool) {
+        self.fit_rows.retain(|&r| r < CALC_ODS_OPTIMAL_ROW_LIMIT || !has_stored_height(r));
+        self.kept_rows = (0..self.rows).filter(|&r| has_stored_height(r) && !self.fit_rows.contains(&r)).collect();
+        let mut rows: Vec<usize> = self
+            .fit_rows
+            .iter()
+            .copied()
+            .filter(|&r| r < self.rows)
+            .collect();
+        rows.sort_unstable();
+        for r in rows {
+            let mut need = 0.0_f64;
+            let mut wraps = false;
+            for c in 0..self.cols {
+                if self.cell(r, c).is_empty() {
+                    continue;
+                }
+                // A multi-row merge shares its height across its rows.
+                if self.merge_covering(r, c).is_some_and(|(mr, mc, rs, _)| rs != 1 || mr != r || mc != c) {
+                    continue;
+                }
+                let style = &self.styles[r][c];
+                // Text with a line break of its own is several lines even
+                // unwrapped, and needs measuring like a wrapped cell.
+                if style.wrap || self.cell(r, c).contains('\n') {
+                    wraps = true;
+                    break;
+                }
+                need = need.max(calc_optimal_row_px(style.font_size.unwrap_or(self.default_font_size)));
+            }
+            if !wraps && need > 0.0 {
+                self.row_heights[r] = need;
             }
         }
     }
@@ -2181,6 +2368,17 @@ impl SheetModel {
         (c + 1..end)
             .take_while(|&n| self.cell(r, n).is_empty() && self.merge_covering(r, n).is_none())
             .count()
+    }
+
+    /// The column left of `first`, and not left of `from`, whose text in row
+    /// `r` runs on into `first`: a printed page or a scrolled view that
+    /// starts there draws its end. A hidden column's text runs nowhere.
+    pub fn overflow_source(&self, r: usize, first: usize, from: usize) -> Option<usize> {
+        let c = (from..first)
+            .rev()
+            .find(|&c| !self.cell(r, c).is_empty())
+            .filter(|&c| !self.is_col_hidden(c))?;
+        (self.overflow_span(r, c, first - c) == first - c).then_some(c)
     }
 
     /// Whether the value is a number under the "General" alignment rule
@@ -2356,6 +2554,72 @@ mod used_extent_tests {
         s.styles[0][2].h_align = HAlign::Right;
         assert_eq!(s.resolved_h_align(0, 0), HAlign::Center, "an explicit alignment wins");
         assert_eq!(s.resolved_h_align(0, 2), HAlign::Right);
+    }
+
+    /// Calc prints a box's empty last row and column, but not a fill that
+    /// runs on down or across the sheet.
+    #[test]
+    fn painted_empty_cells_past_the_data_print() {
+        use crate::style::Rgb;
+        let mut s = SheetModel::new("t", 200, 60, 0);
+        s.data[1][1] = "Contents".into();
+        assert_eq!(s.painted_extent(), Some((1, 1)));
+        s.borders[3][1].bottom = BorderStyle::Solid;
+        s.styles[0][2].fill = Some(Rgb(1, 2, 3));
+        assert_eq!(s.painted_extent(), Some((3, 2)));
+        assert_eq!(s.used_extent(), Some((1, 1)), "nothing new holds a value");
+        for row in &mut s.styles[10..100] {
+            row[1].fill = Some(Rgb(1, 2, 3));
+        }
+        assert_eq!(s.painted_extent(), Some((3, 2)), "a filled column");
+        for style in &mut s.styles[0][5..40] {
+            style.fill = Some(Rgb(1, 2, 3));
+        }
+        assert_eq!(s.painted_extent(), Some((3, 2)), "a filled row");
+        assert_eq!(SheetModel::new("t", 5, 5, 0).painted_extent(), None);
+    }
+
+    #[test]
+    fn overflowing_text_widens_the_printed_range() {
+        let mut s = SheetModel::new("t", 4, 10, 0);
+        s.data[0][0] = "label".into();
+        s.data[1][1] = "a long link".into();
+        let width = s.col_width(1);
+        assert_eq!(s.extent_with_overflow(|_, _| width), Some((1, 1)), "text that fits");
+        assert_eq!(s.extent_with_overflow(|r, _| if r == 1 { width * 2.5 } else { 0.0 }), Some((1, 3)));
+        assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((1, 9)), "never past the sheet");
+        s.styles[1][1].wrap = true;
+        assert_eq!(s.extent_with_overflow(|r, _| if r == 1 { 1e9 } else { 0.0 }), Some((1, 1)), "wrapped text stays in its cell");
+    }
+
+    /// Calc widens only the automatic used range: a print area cuts the text
+    /// at its edge.
+    #[test]
+    fn a_print_area_is_not_widened() {
+        let mut s = SheetModel::new("t", 4, 10, 0);
+        s.data[1][1] = "a long link".into();
+        s.print_area = Some((0, 0, 1, 1));
+        assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((1, 1)));
+    }
+
+    /// Text is drawn only up to the edge of the frozen pane it is in.
+    #[test]
+    fn overflow_from_a_frozen_column_stops_at_the_pane_edge() {
+        let mut s = SheetModel::new("t", 4, 10, 0);
+        s.data[1][0] = "a long title".into();
+        s.frozen_cols = 1;
+        assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((1, 0)));
+        s.frozen_cols = 3;
+        assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((1, 2)));
+    }
+
+    /// Calc shows ### for a number too wide for its cell, however aligned.
+    #[test]
+    fn a_left_aligned_number_does_not_widen_the_range() {
+        let mut s = SheetModel::new("t", 4, 10, 0);
+        s.data[0][0] = "123456789012345".into();
+        s.styles[0][0].h_align = crate::style::HAlign::Left;
+        assert_eq!(s.extent_with_overflow(|_, _| 1e9), Some((0, 0)));
     }
 
     #[test]
@@ -3145,4 +3409,113 @@ mod sort_tests {
         assert_eq!(s.overflow_span(2, 0, 10), 1, "a merged block stops the run");
     }
 
+    /// A page, or a view, that starts at column D still shows the end of
+    /// A's text (#2922: Schedule of musts).
+    #[test]
+    fn overflowing_text_reaches_into_a_window_that_starts_past_its_cell() {
+        let mut s = SheetModel::new("o", 3, 6, 0);
+        *s.cell_mut(0, 0) = "A long label".into();
+        assert_eq!(s.overflow_source(0, 3, 0), Some(0));
+        assert_eq!(s.overflow_source(0, 3, 1), None, "not from left of the pane");
+        assert_eq!(s.overflow_source(0, 0, 0), None, "nothing is left of A");
+        *s.cell_mut(0, 3) = "own".into();
+        assert_eq!(s.overflow_source(0, 3, 0), None, "D has text of its own");
+        *s.cell_mut(1, 0) = "A long label".into();
+        *s.cell_mut(1, 1) = "12345".into();
+        assert_eq!(s.overflow_source(1, 3, 0), None, "B stops A and does not spill itself");
+        *s.cell_mut(2, 0) = "A long label".into();
+        s.hidden_cols.insert(1);
+        assert_eq!(s.overflow_source(2, 3, 0), Some(0), "past a hidden empty column");
+        s.hidden_cols.insert(0);
+        assert_eq!(s.overflow_source(2, 2, 0), None, "a hidden column's text stays hidden");
+    }
+
+}
+
+#[cfg(test)]
+mod row_fit_tests {
+    use super::*;
+
+    /// Heights LibreOffice 26.2 gave optimal rows of one line, measured:
+    /// literals, not the formula, so a change to the rule shows here.
+    #[test]
+    fn calc_fits_one_line_rows_to_its_measured_heights() {
+        assert!((calc_optimal_row_px(11.0) - 18.4).abs() <= 0.05);
+        assert!((calc_optimal_row_px(20.0) - 32.6).abs() <= 0.05);
+        assert!((calc_optimal_row_px(36.0) - 57.75).abs() <= 0.1);
+    }
+
+    #[test]
+    fn small_fonts_fit_no_lower_than_calcs_standard_row() {
+        assert!((CALC_STD_ROW_PX - 17.088).abs() < 1e-9);
+        assert_eq!(calc_optimal_row_px(9.0), CALC_STD_ROW_PX);
+        assert_eq!(calc_optimal_row_px(10.0), CALC_STD_ROW_PX);
+    }
+
+    fn fit_sheet() -> SheetModel {
+        let mut s = SheetModel::new("S", 4, 2, 0);
+        s.fit_rows.extend([0, 1, 2, 3]);
+        for r in 0..4 {
+            s.row_heights[r] = 21.0;
+        }
+        s
+    }
+
+    #[test]
+    fn an_optimal_row_fits_its_largest_font() {
+        let mut s = fit_sheet();
+        s.data[0][0] = "a".into();
+        s.data[0][1] = "b".into();
+        s.styles[0][1].font_size = Some(20.0);
+        s.fit_unwrapped_rows(|_| true);
+        assert!((s.row_heights[0] - 32.6).abs() <= 0.05, "{}", s.row_heights[0]);
+        assert!(s.fit_rows.contains(&0), "the grid still fits it on open");
+    }
+
+    #[test]
+    fn rows_calc_fits_by_measuring_keep_their_stored_height() {
+        let mut s = fit_sheet();
+        s.data[0][0] = "a long wrapped cell".into();
+        s.styles[0][0].wrap = true;
+        s.data[1][0] = "x".into();
+        s.merges.push((1, 0, 2, 1));
+        // Row 2 is empty, row 3 isn't in `fit_rows`.
+        s.data[3][0] = "x".into();
+        s.fit_rows.remove(&3);
+        s.fit_unwrapped_rows(|_| true);
+        assert_eq!(*s.row_heights, vec![21.0; 4]);
+    }
+
+    #[test]
+    fn a_row_with_a_line_break_in_unwrapped_text_keeps_its_stored_height() {
+        let mut s = fit_sheet();
+        s.data[0][0] = "a\nb\nc".into();
+        s.data[0][1] = "x".into();
+        assert!(!s.styles[0][0].wrap);
+        s.fit_unwrapped_rows(|_| true);
+        assert_eq!(s.row_heights[0], 21.0);
+    }
+
+    #[test]
+    fn calcs_ods_optimal_height_import_keeps_stored_heights_from_row_202() {
+        // #2922: LibreOffice's ODS import refits indices 0..=200 and keeps
+        // the stored height from 201, except on a row that stored none.
+        let mut s = SheetModel::new("S", 260, 2, 0);
+        s.fit_rows.extend(0..260);
+        for r in 0..260 {
+            s.row_heights[r] = 21.0;
+            s.data[r][0] = "x".into();
+        }
+        // Row index 230 stored no height.
+        s.fit_unwrapped_rows(|r| r != 230);
+        let fitted = |r: usize| r <= 200 || r == 230;
+        for r in 0..260 {
+            let want = if fitted(r) { calc_optimal_row_px(11.0) } else { 21.0 };
+            assert_eq!(s.row_heights[r], want, "row {r}");
+            // The grid fits whatever is left in `fit_rows` on open, so the
+            // rows Calc doesn't refit must not be left there.
+            assert_eq!(s.fit_rows.contains(&r), fitted(r), "row {r}");
+            assert_eq!(s.kept_rows.contains(&r), !fitted(r), "row {r}");
+        }
+    }
 }

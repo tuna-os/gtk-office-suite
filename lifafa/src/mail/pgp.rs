@@ -19,6 +19,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 pub(crate) mod autocrypt;
+mod blocked;
+mod details;
 pub(crate) mod discovery;
 mod inbound;
 mod keys;
@@ -26,14 +28,18 @@ mod outbound;
 mod status;
 #[cfg(test)]
 mod tests;
+mod v6;
 
+pub(crate) use blocked::agent_blocked;
+pub(crate) use details::{key_details, KeyDetails, KeyPart, PartState};
 #[cfg(test)]
 pub(crate) use inbound::Shape;
 pub(crate) use inbound::{detect, is_encrypted, legacy_display_part, unwrap_message};
 pub(crate) use keys::{
     delete_key, export_public, fetch_key, generate_key, import_keys, key_by_fingerprint,
-    key_display, list_keys, public_key_for, secret_key_by_fingerprint, secret_key_for,
-    still_unchecked, trust_key, ImportSummary, KeyInfo,
+    fingerprint_markup, key_display, list_keys, public_key_for, same_fingerprint,
+    secret_key_by_fingerprint, secret_key_for, still_unchecked, trust_key, ImportSummary, KeyInfo,
+    KeyValidity,
 };
 pub(crate) use outbound::{encrypt, sign_detached, Recipient};
 
@@ -125,11 +131,83 @@ impl Gpg {
         if let Some(h) = &self.home {
             c.env("GNUPGHOME", h);
         }
+        sandbox_free_env(&mut c);
         c.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         c
     }
+}
+
+/// Keep out of a GnuPG tool's environment the variables that name a place
+/// inside the Flatpak sandbox (#759). gpg passes them on to the host's
+/// gpg-agent for pinentry, which then cannot reach the session bus at
+/// `/run/flatpak/bus`, drops its dialog for a terminal it does not have,
+/// and fails with "Inappropriate ioctl for device". Without them the agent
+/// uses the ones it was started with.
+///
+/// Only while an agent is listening, though (#792). With none, as on a
+/// Fedora login where nothing has run gpg yet, gpg starts one inside the
+/// sandbox, and that agent's pinentry needs the sandbox's bus to reach
+/// the desktop's password prompt.
+pub(crate) fn sandbox_free_env(c: &mut Command) {
+    let mut agent_checked = None;
+    for name in SANDBOX_PATHS {
+        if std::env::var_os(name).is_some_and(|v| names_sandbox(&v.to_string_lossy()))
+            && *agent_checked.get_or_insert_with(|| agent_listening(c))
+        {
+            c.env_remove(name);
+        }
+    }
+}
+
+/// Whether a gpg-agent answers on the socket the command's gpg would use.
+fn agent_listening(c: &Command) -> bool {
+    let home = c
+        .get_envs()
+        .find(|(k, _)| *k == "GNUPGHOME")
+        .and_then(|(_, v)| v.map(PathBuf::from));
+    agent_answers(home)
+}
+
+/// Whether a gpg-agent answers for a `GNUPGHOME` (`None` = the default).
+fn agent_answers(home: Option<PathBuf>) -> bool {
+    agent_socket(home).is_some_and(|s| std::os::unix::net::UnixStream::connect(s).is_ok())
+}
+
+/// The agent socket for a `GNUPGHOME` (`None` = the default), asked of
+/// gpgconf once per home: a home other than the default has its socket
+/// under a hashed name.
+fn agent_socket(home: Option<PathBuf>) -> Option<PathBuf> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static SOCKETS: Mutex<Option<HashMap<Option<PathBuf>, Option<PathBuf>>>> = Mutex::new(None);
+    let mut sockets = SOCKETS.lock().unwrap_or_else(|e| e.into_inner());
+    sockets
+        .get_or_insert_with(HashMap::new)
+        .entry(home.clone())
+        .or_insert_with(|| {
+            let mut c = Command::new("gpgconf");
+            if let Some(h) = &home {
+                c.env("GNUPGHOME", h);
+            }
+            let out = c
+                .args(["--list-dirs", "agent-socket"])
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (out.status.success() && !path.is_empty()).then(|| PathBuf::from(path))
+        })
+        .clone()
+}
+
+/// The variables gpg hands the agent for pinentry that hold a path.
+const SANDBOX_PATHS: [&str; 2] = ["DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY"];
+
+/// Whether a value points inside the sandbox, where the host cannot follow.
+fn names_sandbox(value: &str) -> bool {
+    value.contains("/run/flatpak/")
 }
 
 /// Whether a `gpg` answers at all. Checked once per process.
@@ -263,4 +341,12 @@ pub(crate) fn drop_test_keyring(home: &std::path::Path) {
         .args(["--kill", "all"])
         .status();
     let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn only_sandbox_paths_are_dropped() {
+    assert!(names_sandbox("unix:path=/run/flatpak/bus"));
+    assert!(names_sandbox("/run/flatpak/Xauthority"));
+    assert!(!names_sandbox("unix:path=/run/user/1000/bus"));
+    assert!(!names_sandbox("/home/me/.Xauthority"));
 }

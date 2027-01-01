@@ -50,12 +50,14 @@ Everything `meson.build` checks for, with the minimum versions it requires:
 
 * Meson ≥ 1.4 and Ninja
 * `cargo` and `rustc`
+* CMake and a C++20 compiler, which build the bundled zxing-cpp QR code decoder
 * `blueprint-compiler`, `glib-compile-resources` and `glib-compile-schemas`
 * a SASS compiler: `grass` (preferred) or `sass`
 * development files for `glib-2.0` / `gio-2.0` ≥ 2.82, `gtk4` ≥ 4.20.2, `libadwaita-1` ≥ 1.8.0,
   `gstreamer-1.0`, `gstreamer-app-1.0`, `gstreamer-base-1.0`, `gstreamer-pbutils-1.0`,
   `gstreamer-play-1.0` and `gstreamer-video-1.0` ≥ 1.20, `gtksourceview-5`, `glycin-2` and
-  `glycin-gtk4-2` ≥ 2.0.0, `libwebp`, `shumate-1.0` ≥ 1.1.0, `sqlite3` ≥ 3.24.0
+  `glycin-gtk4-2` ≥ 2.0.0, `libsoup-3.0` ≥ 3.0, `libwebp`, `shumate-1.0` ≥ 1.1.0, `sqlite3` ≥ 3.24.0,
+  `webkitgtk-6.0` ≥ 2.42
 * optionally `desktop-file-validate` and `appstreamcli`, which enable the `meson test`
   validations, and `cargo-nextest` for the `cargo-test` target
 
@@ -180,7 +182,23 @@ when the hook runs.
 | Desktop file, AppStream metadata, and GSettings schema validation | `meson test -C _build` | `Flatpak build + tests` (`run-tests` in the manifest) |
 | MatrixRTC conformance suite (`matrixrtc/tests/`, ported from matrix-js-sdk, including the Element Call scenarios) | `cargo test --manifest-path matrixrtc/Cargo.toml` | `MatrixRTC conformance tests` |
 | Launch smoke test of the built bundle | `tests/gui/run-flatpak-smoke.sh Mandelbrot.flatpak` | `Flatpak launch smoke test` |
+| Dock icon e2e of the built bundle (Synapse, a bus listener in the place of a dock) | `tests/e2e/run-gui-launcher-entry.sh Mandelbrot.flatpak` | `Mandelbrot dock icon e2e (calls, uploads)` |
+| Open-file e2e of the built bundle (Synapse, a stub default app) | `tests/e2e/run-gui-open-file.sh Mandelbrot.flatpak` | `Mandelbrot open-file e2e` |
 | MatrixRTC live-stack harness (Synapse + LiveKit + `lk-jwt-service`) | see [tests/e2e/README.md](../tests/e2e/README.md) | `MatrixRTC e2e harness` |
+
+### Fuzzing the membership parser
+
+`matrixrtc/fuzz` is a [cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html) crate. Its
+`membership_parse` target feeds arbitrary bytes, as untrusted remote `m.call.member` content,
+through `parse_session_membership_data`, `CallMembership::parse_from_event` and the expiry and
+transport helpers. It is seeded from `matrixrtc/fuzz/corpus/membership_parse`. CI does not run it.
+
+```sh
+cargo install cargo-fuzz   # once; needs a nightly toolchain
+cd matrixrtc && cargo +nightly fuzz run membership_parse -- -max_total_time=60
+```
+
+A crash is a bug: fix it and add a regression test to `matrixrtc/tests/`.
 
 ## How we know an update works
 
@@ -193,15 +211,19 @@ A dependency or runtime update (a Renovate PR or a manual bump) has to get past 
 | `Clippy (flatpak sandbox)` | the app builds, lints clean and passes its unit tests in the GNOME SDK, **with `calls-media`**, as the bundle is built | every PR, `main` |
 | `Flatpak build + tests` | the real bundle builds from the manifest and its Meson tests pass; uploads `Mandelbrot-Linux-CI` | every PR, `main` |
 | `Flatpak launch smoke test` | that bundle installs with its runtime, starts on a headless Wayland display (mutter, as upstream Fractal's UI tests), restores sessions through the Secret portal, stays up 20 s, quits cleanly on `app.quit`, and logs no panic, `CRITICAL` or app `ERROR` | every PR, `main` (after the build) |
+| `Mandelbrot dock icon e2e (calls, uploads)` | that bundle, logged in to a local Synapse, broadcasts `com.canonical.Unity.LauncherEntry` out of its sandbox: `urgent` while a call rings, until it is declined or times out, and `progress` while a file is sent, until it is in the room or fails. A listener on the session bus checks the signal; no dock is rendered | every PR, `main` (after the build); not required by the gate |
+| `Mandelbrot open-file e2e` | that bundle, logged in to a local Synapse, opens received DOCX, XLSX and PPTX files, from an unencrypted and an encrypted room, through the portal: the default app gets a read-only copy, a script warns first, and the copies are removed on quit. The default app is a stub, not Letters, Tables or Decks | every PR, `main` (after the build); not required by the gate |
+| `Mandelbrot GUI call journey` | that bundle joins a call through its UI and publishes media; then two instances of it in an encrypted room exchange media keys over Olm and each decrypts the other's media | PRs touching the call code, `matrixrtc/**`, `tests/e2e/**`, `tests/gui/**`, `Cargo.toml`, `Cargo.lock`, the manifest or the workflow; `main`; manual dispatch; not required by the gate |
 | `MatrixRTC e2e harness` | real calls between `join_call` clients over Synapse + LiveKit + `lk-jwt-service`: interop, reconnect, restricted SFU, a five-way huddle, a two-homeserver federated call | PRs touching `Cargo.toml`, `Cargo.lock`, `matrixrtc/**`, `src/session/call/**`, `src/session_view/call/**`, `tests/e2e/**`, the manifest or the workflow; nightly; manual dispatch |
 
 Renovate (the repository root's `renovate.json`, rules scoped to `mandelbrot/**`) groups crates that
 must move together (matrix-sdk + ruma, gtk-rs and the GNOME bindings, the LiveKit crates) and waits
 3 days after a crate release. Because the e2e workflow is path-filtered it cannot be a required
-check, so updates it covers (`matrixrtc/**`, `tests/e2e/**`) are merged by Renovate itself only
-after every check, the e2e harness included, is green. The app's own matrix-sdk/ruma/LiveKit bumps
-and action bumps in `publish-flatpak.yml` never automerge: no check runs a call inside the app, and
-nothing on a PR runs the publish workflow.
+check, so updates it covers (`matrixrtc/**`, `tests/e2e/**`) never automerge: a person merges them
+once every check, the e2e harness included, is green. The app's own matrix-sdk/ruma/LiveKit bumps
+and action bumps in `publish-mandelbrot.yml` never automerge either: the check that runs a call inside
+the app (`Mandelbrot GUI call journey`) is path-filtered and not required by the gate, so a person
+merges those bumps once it is green, and nothing on a PR runs the publish workflow.
 
 Locally:
 

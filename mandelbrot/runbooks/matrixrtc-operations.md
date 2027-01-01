@@ -200,17 +200,30 @@ Mandelbrot is packaged as Flatpak application `org.tunaos.mandelbrot`.
 
 * **Publish Trigger Policy**:
   * Releases are triggered by pushing a `mandelbrot-v*` tag (e.g. `mandelbrot-v14.3.0`) to
-    tuna-os/gtk-office-suite, or via workflow dispatch on a tag
-    (`.github/workflows/publish-mandelbrot.yml` in that repository).
+    tuna-os/gtk-office-suite and asking `.github/workflows/publish-mandelbrot.yml` there to publish
+    it with a `repository_dispatch` ([RELEASING.md](../RELEASING.md)); the push alone starts nothing.
     `.github/workflows/app-autorelease.yml` does both daily once the version in
     `mandelbrot/Cargo.toml` is raised and the Mandelbrot workflow passed.
-  * Workflow calls `tuna-os/.github/.github/workflows/publish-flatpak.yml`, pinned to a reviewed
-    commit.
+  * The workflow runs `main`'s copy and refuses a tag whose commit is not on `main`.
 
 ### Release Rollback Procedure
 
-Mandelbrot is not on Flathub or FlatPark yet, and no Flatpak index is updated: the TunaOS Flatpak
-remote is retired. If a release fails post-publish validation or causes critical regressions,
-re-publish the last known-good tag (**Actions → Publish Mandelbrot → Run workflow** on that tag,
-with `publish` ticked), mark the broken GitHub Release as a pre-release, and fix forward with a
-new tag. [RELEASING.md](../RELEASING.md#recovery) has the full recovery procedure.
+Mandelbrot is not on Flathub, and the TunaOS Flatpak remote is retired. A release is downloads on
+its GitHub Release, which FlatPark repackages.
+If a release fails post-publish validation or causes critical regressions:
+
+1. Mark the broken GitHub Release as a pre-release. Do not delete it, and do not re-run the publish
+   workflow on its tag or an older one: FlatPark downloads its pinned release's tarball at install
+   time and checks its sha256.
+2. Installed from FlatPark: FlatPark skips pre-releases, so its next update run (twice daily)
+   proposes the last good release. That pull request waits for a tester: ask on
+   [flatpark/flatpark](https://github.com/flatpark/flatpark) for it to be tested and merged, after
+   which `flatpak update` moves users back. If the broken release's pin update is still unmerged,
+   ask for it to be closed instead.
+3. Installed from the `.flatpak` file, or unable to wait for FlatPark: tell users to run
+   `flatpak uninstall org.tunaos.mandelbrot` (their data stays) and install the `.flatpak` from the
+   last good release. That install does not update itself, so FlatPark users go back to FlatPark
+   once the fix is there.
+4. Fix forward with a new tag.
+
+[RELEASING.md](../RELEASING.md#recovery) has the full recovery procedure.

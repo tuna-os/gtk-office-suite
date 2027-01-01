@@ -128,7 +128,7 @@ pub(super) fn open_file(
                                     sd.set_selected(
                                         opening.min(names.len().saturating_sub(1)) as u32
                                     );
-                                    fx.set_text("");
+                                    crate::protection_ui::show_active_input(&fx, &s);
                                     st.set_visible_child_name("editor");
                                     let name = std::path::Path::new(&path_str)
                                         .file_name()
@@ -138,11 +138,7 @@ pub(super) fn open_file(
                                     *path_state.borrow_mut() = Some(path.clone());
                                     // The workbook on screen is now the
                                     // file just read: nothing to save.
-                                    {
-                                        let mut c = ctl.borrow_mut();
-                                        c.mark_clean();
-                                        c.bump_revision();
-                                    }
+                                    ctl.borrow_mut().mark_clean();
                                     // Recent, as an open from the command
                                     // line or file manager is (open_path).
                                     suite_common::push_recent_file(

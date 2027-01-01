@@ -6,12 +6,15 @@ use gtk::{gio, glib, glib::clone};
 use matrix_sdk::attachment::BaseAudioInfo;
 use tracing::warn;
 
+mod mpris;
+mod mpris_stream;
 mod waveform;
 mod waveform_paintable;
 
-use self::waveform::Waveform;
+use self::{mpris_stream::MprisStream, waveform::Waveform};
 use crate::{
     MEDIA_FILE_NOTIFIER,
+    config::APP_ID,
     session::Session,
     spawn,
     utils::{
@@ -52,8 +55,9 @@ mod imp {
         position_label_narrow: TemplateChild<gtk::Label>,
         /// The source to play.
         source: RefCell<Option<AudioPlayerSource>>,
-        /// The API used to play the audio file.
-        media_file: RefCell<Option<gtk::MediaFile>>,
+        /// The API used to play the audio file, offered over MPRIS while it
+        /// plays.
+        media_file: RefCell<Option<MprisStream<gtk::MediaFile>>>,
         /// The audio file that is currently loaded.
         ///
         /// This is used to keep a strong reference to the temporary file.
@@ -268,14 +272,24 @@ mod imp {
 
         /// Update the name of the source.
         fn update_source_name(&self) {
-            let name = self
-                .source
+            self.name_label.set_label(&self.source_name());
+        }
+
+        /// The name of the current source, if any.
+        fn source_name(&self) -> String {
+            self.source
                 .borrow()
                 .as_ref()
                 .map(AudioPlayerSource::name)
-                .unwrap_or_default();
+                .unwrap_or_default()
+        }
 
-            self.name_label.set_label(&name);
+        /// The media file, if any.
+        fn media_file(&self) -> Option<gtk::MediaFile> {
+            self.media_file
+                .borrow()
+                .as_ref()
+                .map(|media| media.stream().clone())
         }
 
         /// Update the labels displaying the position in the audio stream.
@@ -295,10 +309,8 @@ mod imp {
         /// Update the play button.
         fn update_play_button(&self) {
             let is_playing = self
-                .media_file
-                .borrow()
-                .as_ref()
-                .is_some_and(MediaStreamExt::is_playing);
+                .media_file()
+                .is_some_and(|media_file| media_file.is_playing());
 
             let (icon_name, tooltip) = if is_playing {
                 ("pause-symbolic", gettext("Pause"))
@@ -389,9 +401,18 @@ mod imp {
                 }
             ));
 
+            // Offer it over MPRIS from the start, to see all that happens to it.
+            let name = self.source_name();
+            let connection = gio::Application::default().and_then(|app| app.dbus_connection());
+            self.media_file.replace(Some(MprisStream::new(
+                media_file.clone(),
+                connection,
+                APP_ID,
+                name,
+            )));
+
             let gfile = file.as_gfile();
             media_file.set_file(Some(&gfile));
-            self.media_file.replace(Some(media_file));
             self.file.replace(Some(file));
 
             // We use a shared notifier to make sure that only a single media file can be
@@ -436,7 +457,8 @@ mod imp {
         fn clear(&self) {
             self.set_state(LoadingState::Initial);
 
-            if let Some(media_file) = self.media_file.take() {
+            // This also releases the MPRIS entry.
+            if let Some(media_file) = self.media_file.take().map(MprisStream::into_stream) {
                 if media_file.is_playing() {
                     media_file.set_playing(false);
                 }
@@ -455,7 +477,7 @@ mod imp {
         /// Play or pause the media.
         #[template_callback]
         async fn toggle_playing(&self) {
-            if let Some(media_file) = self.media_file.borrow().clone() {
+            if let Some(media_file) = self.media_file() {
                 media_file.set_playing(!media_file.is_playing());
                 return;
             }
@@ -482,7 +504,7 @@ mod imp {
         /// The position must be a value between 0 and 1.
         #[template_callback]
         fn seek(&self, new_position: f32) {
-            if let Some(media_file) = self.media_file.borrow().clone() {
+            if let Some(media_file) = self.media_file() {
                 let duration = self.duration.get();
 
                 if !duration.is_zero() {

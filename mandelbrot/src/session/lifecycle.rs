@@ -1,6 +1,8 @@
 //! Session lifecycle: preparation, homeserver reachability, token storage and
 //! clean-up after logout.
 
+use std::future::Future;
+
 use futures_util::StreamExt;
 use gtk::{gio, glib, glib::clone, prelude::*, subclass::prelude::*};
 use matrix_sdk::SessionChange;
@@ -8,7 +10,9 @@ use tokio_stream::wrappers::BroadcastStream;
 use tracing::{debug, error, info};
 
 use super::{SessionState, imp::Session};
-use crate::{session_list::SessionInfoExt, spawn, spawn_tokio};
+use crate::{
+    Application, session_list::SessionInfoExt, spawn, spawn_tokio, utils::media::image::IMAGE_QUEUE,
+};
 
 impl Session {
     /// The homeserver URL as a `GNetworkAddress`.
@@ -107,6 +111,7 @@ impl Session {
                 });
             }
 
+            self.stop_presence_renewal();
             self.set_offline(true);
         }
 
@@ -129,6 +134,36 @@ impl Session {
 
         self.is_offline.set(is_offline);
         self.obj().notify_is_offline();
+
+        self.show_cached_rooms_if_offline();
+    }
+
+    /// Show the rooms restored from the store while offline, instead of
+    /// waiting for a first sync that cannot happen.
+    ///
+    /// Without such rooms, as at the first login, there is nothing to show yet.
+    fn show_cached_rooms_if_offline(&self) {
+        if self.is_offline.get()
+            && self.has_cached_rooms.get()
+            && self.state.get() == SessionState::InitialSync
+        {
+            info!(
+                session = self.obj().session_id(),
+                "Offline, showing the cached rooms"
+            );
+            // Notifications are only set up with the first sync.
+            self.set_state(SessionState::Ready);
+        }
+    }
+
+    /// Mark this session as ready after a successful sync, and set up the
+    /// notifications the first time.
+    pub(super) fn handle_synced(&self) {
+        self.set_state(SessionState::Ready);
+
+        if !self.has_synced.replace(true) {
+            self.init_notifications();
+        }
     }
     /// Finish initialization of this session.
     pub(super) async fn prepare(&self) {
@@ -151,10 +186,13 @@ impl Session {
         self.update_homeserver_reachable().await;
 
         self.room_list().load().await;
+        self.has_cached_rooms.set(self.room_list().n_items() > 0);
         self.verification_list().init();
         self.security.set_session(Some(&*self.obj()));
 
         let client = self.client().clone();
+        // For the progress on the dock icon.
+        client.send_queue().enable_upload_progress(true);
         spawn_tokio!(async move {
             client
                 .send_queue()
@@ -162,13 +200,25 @@ impl Session {
                 .await;
         });
 
-        self.set_state(SessionState::InitialSync);
-        self.sync();
+        self.start_initial_sync();
 
         debug!(
             session = self.obj().session_id(),
             "A new session was prepared"
         );
+    }
+
+    /// Start the first sync, once the store is loaded.
+    pub(super) fn start_initial_sync(&self) {
+        self.set_state(SessionState::InitialSync);
+
+        // The homeserver was checked, and might have been lost, before this.
+        if !self.is_homeserver_reachable.get() && self.has_cached_rooms.get() {
+            self.set_offline(true);
+            self.show_cached_rooms_if_offline();
+        }
+
+        self.sync();
     }
 
     /// Watch the changes of the session, like being logged out or the
@@ -228,6 +278,13 @@ impl Session {
     /// This should only be called if the session has been logged out
     /// without calling `Session::log_out`.
     pub(super) async fn clean_up(&self) {
+        // Logging out closes the small window of a call, which may be the last
+        // one: do not quit before the data of the session is deleted.
+        holding_application(self.delete_logged_out_session()).await;
+    }
+
+    /// Stop the logged out session and delete its data.
+    async fn delete_logged_out_session(&self) {
         let obj = self.obj();
         self.set_state(SessionState::LoggedOut);
 
@@ -241,13 +298,73 @@ impl Session {
             settings.delete();
         }
 
+        // Already done by `Session::log_out`. Otherwise the access token is
+        // invalid, and the homeserver drops the pusher with the device.
+        let app = Application::default();
+        crate::unified_push::lifecycle::forget(
+            app.dbus_connection().as_ref(),
+            app.push_registrations(),
+            obj.session_id(),
+        );
+
         obj.info().clone().delete().await;
 
         self.notifications.clear();
+        // Do not keep the decoded images of this account.
+        IMAGE_QUEUE.clear_cache();
+        Application::default()
+            .launcher_entry()
+            .remove_session(obj.session_id());
 
         debug!(
             session = obj.session_id(),
             "The logged out session was cleaned up"
         );
+    }
+}
+
+/// Run `future` while holding the default application, so that closing its last
+/// window meanwhile does not quit it before the future is done.
+async fn holding_application<F: Future>(future: F) -> F::Output {
+    let _hold = gio::Application::default().map(|app| app.hold());
+    future.await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    use super::*;
+
+    #[gtk::test]
+    fn the_application_does_not_quit_before_the_clean_up_is_over() {
+        let app = gtk::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
+        app.set_default();
+        let cleaned_up = Rc::new(Cell::new(false));
+        app.connect_activate(clone!(
+            #[strong]
+            cleaned_up,
+            move |app| {
+                let window = gtk::ApplicationWindow::new(app);
+                let cleaned_up = cleaned_up.clone();
+                spawn!(holding_application(async move {
+                    // Logging out destroys the only window.
+                    window.destroy();
+                    glib::timeout_future(Duration::from_millis(50)).await;
+                    cleaned_up.set(true);
+                }));
+            }
+        ));
+        let cleaned_up_before_shutdown = Rc::new(Cell::new(false));
+        app.connect_shutdown(clone!(
+            #[strong]
+            cleaned_up,
+            #[strong]
+            cleaned_up_before_shutdown,
+            move |_| cleaned_up_before_shutdown.set(cleaned_up.get())
+        ));
+        app.run_with_args::<&str>(&[]);
+
+        assert!(cleaned_up_before_shutdown.get());
     }
 }

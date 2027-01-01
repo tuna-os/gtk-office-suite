@@ -1,0 +1,1 @@
+- Mandelbrot no longer adds up the unread totals of every room each time one room changes. Sidebar sections and spaces keep running totals, so large accounts spend less time on the main thread while they load.

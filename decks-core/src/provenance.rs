@@ -594,7 +594,7 @@ mod tests {
                     default_font: String::new(),
                     shapes: vec![],
                     theme_id: None,
-                    color_map: Default::default(),
+                    color_map: Default::default(), background_paint: Default::default(),
                     layouts: vec![],
                 }),
             },
@@ -628,10 +628,10 @@ mod tests {
     fn every_op_variant_records_a_dependency() {
         use crate::engine::SlideObject;
         let slide = || {
-            Box::new(crate::engine::Slide { hidden: false,
+            Box::new(crate::engine::Slide { hidden: false, fields: Default::default(),
                 title: String::new(),
                 background: String::new(),
-                background_picture: None,
+                background_picture: None, background_gradient: None,
                 objects: vec![],
                 notes: String::new(),
                 master_id: None,
@@ -689,7 +689,7 @@ mod tests {
                     default_font: String::new(),
                     shapes: vec![],
                     theme_id: None,
-                    color_map: Default::default(),
+                    color_map: Default::default(), background_paint: Default::default(),
                     layouts: vec![],
                 }),
             },

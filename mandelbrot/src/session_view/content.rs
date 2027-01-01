@@ -1,5 +1,6 @@
 use adw::{prelude::*, subclass::prelude::*};
 use gtk::{gio, glib, glib::clone};
+use ruma::EventId;
 
 use super::{Explore, Invite, InviteRequest, RoomHistory, SpaceOverview};
 use crate::{
@@ -74,7 +75,7 @@ mod imp {
         #[template_child]
         stack: TemplateChild<gtk::Stack>,
         #[template_child]
-        room_history: TemplateChild<RoomHistory>,
+        pub(super) room_history: TemplateChild<RoomHistory>,
         #[template_child]
         invite_request: TemplateChild<InviteRequest>,
         #[template_child]
@@ -295,14 +296,14 @@ mod imp {
 
         /// Send the given file in the room being shown, if a room is.
         ///
-        /// Returns `false` if the content is not a room history.
+        /// Returns `false` if the content is not a room history, or if its
+        /// composer cannot take the file.
         pub(super) async fn send_file(&self, file: gio::File) -> bool {
             if self.visible_page() != ContentPage::RoomHistory {
                 return false;
             }
 
-            self.room_history.send_file(file).await;
-            true
+            self.room_history.send_file(file).await
         }
 
         /// All the header bars of the children of the content.
@@ -339,9 +340,20 @@ impl Content {
 
     /// Send the given file in the room being shown, if a room is.
     ///
-    /// Returns `false` if the content is not a room history.
+    /// Returns `false` if the content is not a room history, or if its
+    /// composer cannot take the file.
     pub(crate) async fn send_file(&self, file: gio::File) -> bool {
         self.imp().send_file(file).await
+    }
+
+    /// Focus the composer of the room being shown, or of its thread with the
+    /// given root.
+    pub(crate) fn focus_composer(&self, thread_root_id: Option<&EventId>) {
+        let imp = self.imp();
+
+        if imp.visible_page() == ContentPage::RoomHistory {
+            imp.room_history.focus_composer(thread_root_id);
+        }
     }
 
     /// All the header bars of the children of the content.

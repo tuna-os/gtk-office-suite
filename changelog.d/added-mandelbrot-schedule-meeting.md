@@ -1,0 +1,1 @@
+- Mandelbrot: **Schedule Meeting** in a room's menu, shown while Lifafa is installed, opens its event editor with the room's name and link, and the member names only if asked; nothing is saved or sent (#3284).

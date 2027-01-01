@@ -17,16 +17,18 @@ Matrix get a native desktop experience instead of a web app.
 
 ## Current Status
 
-* **Published**: flatpak `org.tunaos.mandelbrot` on the tuna-os remote
-  (install verified end-to-end, 2026-07-23); landing page at
-  tunaos.org/mandelbrot; docs at tunaos.org/docs/mandelbrot.
-* **Distribution**: OCI flatpak published to GHCR via `publish-flatpak.yml`
-  on `v*` tag push. **No GitHub Releases page** — no binaries, no checksums,
-  no changelog on the Releases surface (see #73).
-* **Latest tag**: v14.1.1 (2026-07-24, OCI publish ran). No tag since,
-  despite active development (commits through 08-14+).
-* **Differentiators**: native MatrixRTC calls (Element Call v0.22.0 interop
-  verified — see tests/e2e/CONFORMANCE.md), sliding sync (MSC4186) with
+* **Published**: flatpak `org.tunaos.mandelbrot`; landing page at
+  tunaos.org/mandelbrot; docs at tunaos.org/docs/mandelbrot. The old `tuna-os`
+  Flatpak remote is retired.
+* **Distribution**: [FlatPark](https://flatpark.org), which repackages the `/app`
+  tarballs; those and `.flatpak` bundles are on `mandelbrot-v*` GitHub Releases of
+  tuna-os/gtk-office-suite ([RELEASING.md](RELEASING.md)).
+* **Releases**: `mandelbrot-v14.3.0` was the first from this repository. A new
+  version in `Cargo.toml` is tagged automatically once its CI passes.
+* **Differentiators**: native MatrixRTC calls (Element Call v0.22.0
+  signalling interop verified; encrypted media works both ways with v0.30.2,
+  measured with a test client — see
+  tests/e2e/CONFORMANCE.md), sliding sync (MSC4186) with
   classic fallback, QR login (MSC4108), threads, polls, spaces hierarchy.
 * **CI health**: MatrixRTC e2e failing every nightly for 10 consecutive days
   (#66). The h2 RUSTSEC-2026-0258 advisory is closed — main is on h2 0.4.18
@@ -37,7 +39,7 @@ Matrix get a native desktop experience instead of a web app.
 | Priority | Item | Tracking | Status |
 |----------|------|----------|--------|
 | P0 | Fix MatrixRTC e2e nightly (synapse container never comes up) | #66 | 🔴 10d red |
-| P0 | First GitHub Release with binaries + checksums; decide release cadence | #73 | ⬜ Not started |
+| P0 | First GitHub Release with binaries + checksums; decide release cadence | #73 | ✅ Done — `mandelbrot-v14.3.0`; one release per version bump |
 | P1 | Resolve fork identity — crate still `fractal` 14.1.0 upstream authors | #60 | 🟡 Open |
 | P1 | h2 dependency RUSTSEC-2026 bump | #69/#70 | ✅ Done — main on h2 0.4.18 |
 | P2 | ROADMAP-coverage entry in org ROADMAP tally | org `#1295` | ⬜ Not started |
@@ -53,7 +55,7 @@ Matrix get a native desktop experience instead of a web app.
 | Goal | Owner | Tracking | Status |
 |------|-------|----------|--------|
 | Green MatrixRTC e2e nightly | hanthor | #66 | ⬜ Not started |
-| First Releases-page artifact (tag + binaries + checksums) | hanthor | #73 | ⬜ Not started |
+| First Releases-page artifact (tag + binaries + checksums) | hanthor | #73 | ✅ Done (`mandelbrot-v14.3.0`) |
 | Fork identity decision (rename vs. upstream-following) | hanthor | #60 | ⬜ Not started |
 
 ### Next Quarter (2026 Q4)

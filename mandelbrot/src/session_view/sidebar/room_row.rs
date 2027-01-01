@@ -4,14 +4,18 @@ use gtk::{gdk, glib, glib::clone};
 
 use super::SidebarRow;
 use crate::{
-    components::Avatar,
+    Application,
+    components::{Avatar, NetworkBadge},
     i18n::{gettext_f, ngettext_f},
     prelude::*,
-    session::{HighlightFlags, Room, RoomBridge, RoomCategory},
+    session::{HighlightFlags, Room, RoomCategory},
+    system_settings::ClockFormat,
     utils::{BoundObject, TemplateCallbacks},
 };
 
 mod imp {
+    use std::cell::RefCell;
+
     use glib::subclass::InitializingObject;
 
     use super::*;
@@ -29,6 +33,12 @@ mod imp {
         #[template_child]
         display_name: TemplateChild<gtk::Label>,
         #[template_child]
+        latest_message: TemplateChild<gtk::Label>,
+        #[template_child]
+        latest_message_time: TemplateChild<gtk::Label>,
+        /// Handlers for the system settings that the time depends on.
+        settings_handlers: RefCell<Vec<glib::SignalHandlerId>>,
+        #[template_child]
         notification_count: TemplateChild<gtk::Label>,
         /// The room represented by this row.
         #[property(get, set = Self::set_room, explicit_notify, nullable)]
@@ -42,7 +52,7 @@ mod imp {
         type ParentType = adw::Bin;
 
         fn class_init(klass: &mut Self::Class) {
-            RoomBridge::ensure_type();
+            NetworkBadge::ensure_type();
 
             Self::bind_template(klass);
             TemplateCallbacks::bind_template_callbacks(klass);
@@ -62,31 +72,34 @@ mod imp {
             self.parent_constructed();
 
             // Allow to drag rooms
-            let drag = gtk::DragSource::builder()
-                .actions(gdk::DragAction::MOVE)
-                .build();
-            drag.connect_prepare(clone!(
+            setup_room_drag(self.obj().upcast_ref(), |widget| {
+                widget.downcast_ref::<super::SidebarRoomRow>()?.room()
+            });
+
+            let settings = Application::default().system_settings();
+            let clock_format_handler = settings.connect_clock_format_notify(clone!(
                 #[weak(rename_to = imp)]
                 self,
-                #[upgrade_or]
-                None,
-                move |drag, x, y| imp.prepare_drag(drag, x, y)
-            ));
-            drag.connect_drag_begin(clone!(
-                #[weak(rename_to = imp)]
-                self,
-                move |_, _| {
-                    imp.begin_drag();
+                move |_| {
+                    imp.update_latest_message();
                 }
             ));
-            drag.connect_drag_end(clone!(
+            let today_handler = settings.connect_today_notify(clone!(
                 #[weak(rename_to = imp)]
                 self,
-                move |_, _, _| {
-                    imp.end_drag();
+                move |_| {
+                    imp.update_latest_message();
                 }
             ));
-            self.obj().add_controller(drag);
+            self.settings_handlers
+                .replace(vec![clock_format_handler, today_handler]);
+        }
+
+        fn dispose(&self) {
+            let settings = Application::default().system_settings();
+            for handler in self.settings_handlers.take() {
+                settings.disconnect(handler);
+            }
         }
     }
 
@@ -139,6 +152,20 @@ mod imp {
                         imp.update_accessibility_label();
                     }
                 ));
+                let message_handler = room.connect_latest_message_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_latest_message();
+                    }
+                ));
+                let message_time_handler = room.connect_latest_message_timestamp_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_latest_message();
+                    }
+                ));
                 let category_handler = room.connect_category_notify(clone!(
                     #[weak(rename_to = imp)]
                     self,
@@ -156,6 +183,8 @@ mod imp {
                         notifications_count_handler,
                         category_handler,
                         bridge_handler,
+                        message_handler,
+                        message_time_handler,
                     ],
                 );
 
@@ -163,6 +192,7 @@ mod imp {
             }
 
             self.update_display_name();
+            self.update_latest_message();
             self.update_highlight();
             self.update_room_icon();
             self.obj().notify_room();
@@ -179,6 +209,42 @@ mod imp {
             } else {
                 self.display_name.remove_css_class("dimmed");
             }
+        }
+
+        /// Show the preview of the latest message and its time, if there is
+        /// one.
+        fn update_latest_message(&self) {
+            let has_message = self
+                .room
+                .obj()
+                .is_some_and(|room| !room.latest_message().is_empty());
+            self.latest_message.set_visible(has_message);
+            let time = self.latest_message_time_text();
+            self.latest_message_time.set_label(&time);
+            self.latest_message_time.set_visible(!time.is_empty());
+            self.update_accessibility_label();
+        }
+
+        /// The time to show for the latest message, empty if there is none.
+        fn latest_message_time_text(&self) -> String {
+            let Some(timestamp) = self
+                .room
+                .obj()
+                .map(|room| room.latest_message_timestamp())
+                .filter(|timestamp| *timestamp != 0)
+            else {
+                return String::new();
+            };
+
+            let time = i64::try_from(timestamp)
+                .ok()
+                .and_then(|timestamp| glib::DateTime::from_unix_local(timestamp).ok());
+            let (Some(time), Ok(now)) = (time, glib::DateTime::now_local()) else {
+                return String::new();
+            };
+
+            let clock_format = Application::default().system_settings().clock_format();
+            format_time(&time, &now, clock_format)
         }
 
         /// Update how this row is highlighted according to the current state.
@@ -201,58 +267,6 @@ mod imp {
                 self.notification_count.remove_css_class("highlight");
                 self.display_name.remove_css_class("bold");
             }
-        }
-
-        /// The parent `SidebarRow` of this row.
-        fn parent_row(&self) -> Option<SidebarRow> {
-            self.obj().parent().and_downcast()
-        }
-
-        /// Prepare a drag action.
-        fn prepare_drag(
-            &self,
-            drag: &gtk::DragSource,
-            x: f64,
-            y: f64,
-        ) -> Option<gdk::ContentProvider> {
-            let room = self.room.obj()?;
-
-            if let Some(parent) = self.parent_row() {
-                let paintable = gtk::WidgetPaintable::new(Some(&parent));
-                // FIXME: The hotspot coordinates don't work.
-                // See https://gitlab.gnome.org/GNOME/gtk/-/issues/2341
-                drag.set_icon(Some(&paintable), x as i32, y as i32);
-            }
-
-            Some(gdk::ContentProvider::for_value(&room.to_value()))
-        }
-
-        /// Begin a drag action.
-        fn begin_drag(&self) {
-            let Some(room) = self.room.obj() else {
-                return;
-            };
-            let Some(row) = self.parent_row() else {
-                return;
-            };
-            let Some(sidebar) = row.sidebar() else {
-                return;
-            };
-            row.add_css_class("drag");
-
-            sidebar.set_drop_source_category(Some(room.category()));
-        }
-
-        /// End a drag action.
-        fn end_drag(&self) {
-            let Some(row) = self.parent_row() else {
-                return;
-            };
-            let Some(sidebar) = row.sidebar() else {
-                return;
-            };
-            sidebar.set_drop_source_category(None);
-            row.remove_css_class("drag");
         }
 
         /// Update the room icon depending on what type of room it is.
@@ -322,8 +336,8 @@ mod imp {
                 None => name,
             };
 
-            if room.notification_count() > 0 {
-                let count = ngettext_f(
+            let count = (room.notification_count() > 0).then(|| {
+                ngettext_f(
                     // Translators: Do NOT translate the content between '{' and '}', this is a
                     // variable name. Presented to screen readers when a room has notifications
                     // for unread messages.
@@ -331,13 +345,121 @@ mod imp {
                     "{count} notifications",
                     room.notification_count() as u32,
                     &[("count", &room.notification_count().to_string())],
-                );
-                format!("{name} {count}")
-            } else {
-                name
-            }
+                )
+            });
+
+            compose_label(
+                name,
+                count,
+                &room.latest_message(),
+                &self.latest_message_time_text(),
+            )
         }
     }
+}
+
+/// Allow to drag the room shown by the given widget, whose parent is a
+/// `SidebarRow`.
+pub(super) fn setup_room_drag(widget: &gtk::Widget, room: fn(&gtk::Widget) -> Option<Room>) {
+    let drag = gtk::DragSource::builder()
+        .actions(gdk::DragAction::MOVE)
+        .build();
+    drag.connect_prepare(clone!(
+        #[weak]
+        widget,
+        #[upgrade_or]
+        None,
+        move |drag, x, y| {
+            let room = room(&widget)?;
+
+            if let Some(parent) = widget.parent().and_downcast::<SidebarRow>() {
+                let paintable = gtk::WidgetPaintable::new(Some(&parent));
+                // FIXME: The hotspot coordinates don't work.
+                // See https://gitlab.gnome.org/GNOME/gtk/-/issues/2341
+                drag.set_icon(Some(&paintable), x as i32, y as i32);
+            }
+
+            Some(gdk::ContentProvider::for_value(&room.to_value()))
+        }
+    ));
+    drag.connect_drag_begin(clone!(
+        #[weak]
+        widget,
+        move |_, _| {
+            let Some(room) = room(&widget) else {
+                return;
+            };
+            let Some(row) = widget.parent().and_downcast::<SidebarRow>() else {
+                return;
+            };
+            let Some(sidebar) = row.sidebar() else {
+                return;
+            };
+            row.add_css_class("drag");
+
+            sidebar.set_drop_source_category(Some(room.category()));
+        }
+    ));
+    drag.connect_drag_end(clone!(
+        #[weak]
+        widget,
+        move |_, _, _| {
+            let Some(row) = widget.parent().and_downcast::<SidebarRow>() else {
+                return;
+            };
+            let Some(sidebar) = row.sidebar() else {
+                return;
+            };
+            sidebar.set_drop_source_category(None);
+            row.remove_css_class("drag");
+        }
+    ));
+    widget.add_controller(drag);
+}
+
+/// The short time of a message: the time of day for today, otherwise the date,
+/// with the year if it is not the current one.
+fn format_time(time: &glib::DateTime, now: &glib::DateTime, clock_format: ClockFormat) -> String {
+    let format = if time.ymd() == now.ymd() {
+        match clock_format {
+            ClockFormat::TwelveHours => "%I:%M %p".to_owned(),
+            ClockFormat::TwentyFourHours => "%R".to_owned(),
+        }
+    } else if time.year() == now.year() {
+        // Translators: This is a date in the list of rooms, without the year.
+        // For example, "3 May". Please use `-` before specifiers that add
+        // spaces on single digits. See
+        // <https://docs.gtk.org/glib/method.DateTime.format.html>.
+        gettext("%-e %b")
+    } else {
+        // Translators: This is a date in the list of rooms, with the year. For
+        // example, "3 May 2023". Please use `-` before specifiers that add spaces
+        // on single digits. See
+        // <https://docs.gtk.org/glib/method.DateTime.format.html>.
+        gettext("%-e %b %Y")
+    };
+
+    time.format(&format)
+        .map_or_else(|_| String::new(), String::from)
+}
+
+/// The accessibility label of a row, from the name of the room, its count of
+/// notifications, the preview of its latest message and the time of that
+/// message.
+fn compose_label(name: String, count: Option<String>, message: &str, time: &str) -> String {
+    let mut label = name;
+
+    if let Some(count) = count {
+        label = format!("{label} {count}");
+    }
+    if !message.is_empty() {
+        label = format!("{label}, {message}");
+    }
+    if !time.is_empty() {
+        label = format!("{label}, {time}");
+    }
+
+    label
 }
 
 glib::wrapper! {
@@ -356,5 +478,50 @@ impl SidebarRoomRow {
 impl Default for SidebarRoomRow {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gtk::glib;
+
+    use super::{compose_label, format_time};
+    use crate::system_settings::ClockFormat;
+
+    #[test]
+    fn times_are_short_and_dated_before_today() {
+        let at = |year, month, day, hour| {
+            glib::DateTime::from_utc(year, month, day, hour, 5, 0.0).expect("valid date")
+        };
+        let now = at(2026, 3, 10, 18);
+        let format = |time| format_time(&time, &now, ClockFormat::TwentyFourHours);
+
+        assert_eq!(format(at(2026, 3, 10, 0)), "00:05");
+        assert_eq!(format(at(2026, 3, 10, 14)), "14:05");
+        assert_eq!(format(at(2026, 3, 9, 23)), "9 Mar");
+        assert_eq!(format(at(2026, 1, 1, 0)), "1 Jan");
+        assert_eq!(format(at(2025, 3, 10, 14)), "10 Mar 2025");
+        assert_eq!(
+            format_time(&at(2026, 3, 10, 14), &now, ClockFormat::TwelveHours),
+            "02:05 PM"
+        );
+    }
+
+    #[test]
+    fn the_label_reads_the_latest_message_with_the_room() {
+        let count = || Some("2 notifications".to_owned());
+        let label = |count, message| compose_label("General".to_owned(), count, message, "");
+
+        assert_eq!(label(None, ""), "General");
+        assert_eq!(label(None, "Ann: wow"), "General, Ann: wow");
+        assert_eq!(label(count(), ""), "General 2 notifications");
+        assert_eq!(
+            label(count(), "Ann: wow"),
+            "General 2 notifications, Ann: wow"
+        );
+        assert_eq!(
+            compose_label("General".to_owned(), None, "Ann: wow", "14:05"),
+            "General, Ann: wow, 14:05"
+        );
     }
 }

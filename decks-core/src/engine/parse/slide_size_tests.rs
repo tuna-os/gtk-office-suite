@@ -118,6 +118,25 @@ fn a_four_three_slide_is_normalised_on_both_axes() {
     );
 }
 
+/// A box records how much shorter for its type the model's 16:9 slide
+/// makes it, whether or not its type is scaled too: the overpayment
+/// dashboard's slide (#1407) scales both, a 10 in wide 4:3 one only the
+/// height. A 16:9 slide of any size stretches nothing.
+#[test]
+fn a_box_records_the_slides_stretch() {
+    use crate::engine::text_body::TextBody;
+    let stretch = |cx, cy| SlideScale::from_emu(cx, cy).text_body(TextBody::default()).text_factor;
+    let dashboard = stretch(12_801_600.0, 7_772_400.0);
+    assert!((dashboard.stretch() - 1.079).abs() < 1e-9, "{}", dashboard.stretch());
+    assert!((dashboard.get() - 0.714).abs() < 1e-9, "its type as before");
+    let four_three = stretch(9_144_000.0, 6_858_000.0);
+    assert!((four_three.stretch() - 1.333).abs() < 1e-9, "{}", four_three.stretch());
+    assert_eq!(four_three.type_size, None, "its type is not scaled");
+    for (cx, cy) in [SlideScale::DEFAULT_EMU, (12_192_000.0, 6_858_000.0)] {
+        assert_eq!(stretch(cx, cy).stretch, None, "{cx}x{cy}");
+    }
+}
+
 /// A nonsense or zero extent falls back rather than dividing by it.
 #[test]
 fn a_zero_extent_falls_back_to_the_default() {

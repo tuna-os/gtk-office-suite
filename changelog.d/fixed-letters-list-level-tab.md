@@ -1,0 +1,1 @@
+- Letters: the first line of a list item in a Word file starts at its list level's own tab stop when that lies between the number and the item's indent, as LibreOffice draws it, in the page's text and in table cells. Saving does not keep the stop yet: a saved item's first line starts at its indent. (#1620)

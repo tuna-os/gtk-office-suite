@@ -38,6 +38,19 @@ class FlatpakJobs(unittest.TestCase):
                     missing.append(f"{os.path.relpath(path, ROOT)}: {job_id}")
         self.assertEqual(missing, [], "flatpak-builder runs on the image's own installation: " + ", ".join(missing))
 
+    def test_the_setup_cost_spike_is_manual_and_comparable_with_ci(self):
+        jobs = {}
+        for name in ("ci", "flatpak-spike"):
+            with open(os.path.join(ROOT, ".github", "workflows", f"{name}.yml"), encoding="utf-8") as f:
+                jobs[name] = yaml.safe_load(f)
+        spike = jobs["flatpak-spike"]
+        # PyYAML reads the `on:` key as True.
+        self.assertEqual(list(spike[True]), ["workflow_dispatch"])
+        self.assertEqual(spike["permissions"], {"contents": "read"})
+        [job] = spike["jobs"].values()
+        self.assertEqual(job["container"], jobs["ci"]["jobs"]["flatpak"]["container"])
+        self.assertIn(STEP, [s.get("name") for s in job["steps"]])
+
 
 if __name__ == "__main__":
     unittest.main()

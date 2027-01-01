@@ -184,12 +184,16 @@ impl PangoShaper {
         }
         // Title, Subtitle and block quotes (a heading level wins, above).
         if req.heading.is_none() {
-            size *= req.look.scale();
+            let themed = req.defaults.title_style(req.look);
+            size = themed.and_then(|t| t.font_size_hp).map_or(size * req.look.scale(), |hp| f64::from(hp) / 2.0);
+            if let Some(color) = themed.and_then(|t| t.color.as_deref()) {
+                heading_color = parse_hex(color);
+            }
             match req.look {
                 Look::Title => base.set_weight(pango::Weight::Bold),
-                Look::Subtitle => heading_color = Some((0x6666, 0x6666, 0x6666)),
+                Look::Subtitle if themed.is_none() => heading_color = Some((0x6666, 0x6666, 0x6666)),
                 Look::Quote => base.set_style(pango::Style::Italic),
-                Look::Body => {}
+                Look::Body | Look::Subtitle => {}
             }
         }
         if let Some(st) = blank {
@@ -421,33 +425,42 @@ impl PangoShaper {
         let scale = super::text_scale(req.runs);
         layout.set_width(to_units((req.width_pt.max(1.0) + hang) / scale));
         layout.set_wrap(pango::WrapMode::WordChar);
-        layout.set_indent(to_units(req.first_line_indent_pt / scale));
         layout.set_alignment(match req.alignment {
             Alignment::Center => pango::Alignment::Center,
             Alignment::Right => pango::Alignment::Right,
             _ => pango::Alignment::Left,
         });
         layout.set_justify(req.alignment == Alignment::Justify);
-        if req.right_tab {
-            let mut tabs = pango::TabArray::new(1, false);
-            tabs.set_tab(0, pango::TabAlign::Right, to_units(req.width_pt / scale));
-            layout.set_tabs(Some(&tabs));
-        } else if !req.tab_stops.is_empty() {
-            let mut tabs = pango::TabArray::new(req.tab_stops.len() as i32, false);
-            for (i, t) in req.tab_stops.iter().enumerate() {
-                let align = match t.align {
-                    crate::model::TabAlign::Center => pango::TabAlign::Center,
-                    crate::model::TabAlign::Right => pango::TabAlign::Right,
-                    crate::model::TabAlign::Decimal => pango::TabAlign::Decimal,
-                    crate::model::TabAlign::Left => pango::TabAlign::Left,
-                };
-                tabs.set_tab(i as i32, align, to_units(t.pos_pt / scale));
-            }
-            layout.set_tabs(Some(&tabs));
-        }
+        set_indent_and_tabs(&layout, req, scale);
         let attrs = if shrunk.is_empty() { attrs } else { shrink_spaces(&layout, &attrs, &shrunk) };
         carry_line_end_tabs(&layout, &attrs);
         layout
+    }
+}
+
+/// The one place a Letters layout gets its indent and tab stops (#2999):
+/// Pango steps from stop to stop through the indent to place a tab, so both
+/// come from a request `paragraph_request_at` or `header_footer_tabs` has
+/// bounded. `scale` is how much the text is drawn stretched across.
+#[expect(clippy::disallowed_methods, reason = "the one place a layout gets its indent and tab stops, both bounded (#2999)")]
+fn set_indent_and_tabs(layout: &pango::Layout, req: &ShapeRequest<'_>, scale: f64) {
+    layout.set_indent(to_units(req.first_line_indent_pt / scale));
+    if req.right_tab {
+        let mut tabs = pango::TabArray::new(1, false);
+        tabs.set_tab(0, pango::TabAlign::Right, to_units(req.width_pt / scale));
+        layout.set_tabs(Some(&tabs));
+    } else if !req.tab_stops.is_empty() {
+        let mut tabs = pango::TabArray::new(req.tab_stops.len() as i32, false);
+        for (i, t) in req.tab_stops.iter().enumerate() {
+            let align = match t.align {
+                crate::model::TabAlign::Center => pango::TabAlign::Center,
+                crate::model::TabAlign::Right => pango::TabAlign::Right,
+                crate::model::TabAlign::Decimal => pango::TabAlign::Decimal,
+                crate::model::TabAlign::Left => pango::TabAlign::Left,
+            };
+            tabs.set_tab(i as i32, align, to_units(t.pos_pt / scale));
+        }
+        layout.set_tabs(Some(&tabs));
     }
 }
 
@@ -1139,12 +1152,19 @@ impl Typeset {
         self.doc.paragraphs.get(para).map_or(1.0, |p| super::text_scale(&p.runs))
     }
 
+    /// A list label's width, as the engine measured it with `shape`.
+    fn label_width(&self, label: &ShapeRequest<'_>) -> f64 {
+        let shaped = self.shaper.layouts.get(&request_key(label)).cloned();
+        let layout = shaped.unwrap_or_else(|| self.shaper.layout(label));
+        line_boxes(&layout, 0.0, super::text_scale(label.runs)).first().map_or(0.0, |l| l.width_pt)
+    }
+
     fn paragraph_layout(&self, para: usize, box_w: f64) -> Option<pango::Layout> {
         let p = self.doc.paragraphs.get(para)?;
         // The item's own number, as the engine shaped it: a wide label
         // moves the first line.
         let ordinal = self.ordinals.get(para).copied().unwrap_or(1);
-        let req = super::paragraph_request_at(p, box_w, &self.opts, ordinal);
+        let req = super::paragraph_request_at(p, box_w, &self.opts, ordinal, &mut |label| self.label_width(label));
         let key = request_key(&req);
         if let Some(l) = self.shaper.layouts.get(&key) {
             return Some(l.clone());
@@ -1433,8 +1453,17 @@ impl Typeset {
         top_edge: bool,
         bottom_edge: bool,
     ) {
-        let (x, y, w, h) = rect;
+        let (x, mut y, w, mut h) = rect;
         use crate::model::BorderStyle;
+        // Where the box goes on into the next paragraph's, both end on the
+        // same whole pixel: two half-covered rows showed the paper as a
+        // hairline across the joined box.
+        let whole = |v: f64| {
+            let (_, dy) = cr.user_to_device(0.0, v);
+            cr.device_to_user(0.0, dy.round()).map_or(v, |(_, y)| y)
+        };
+        let (top, bottom) = (if top_edge { y } else { whole(y) }, if bottom_edge { y + h } else { whole(y + h) });
+        (y, h) = (top, bottom - top);
         if let Some((r, g, b)) = fill.and_then(parse_hex) {
             let _ = cr.save();
             cr.set_source_rgb(f64::from(r) / 65535.0, f64::from(g) / 65535.0, f64::from(b) / 65535.0);
@@ -1556,37 +1585,14 @@ impl Typeset {
                 Item::Line { source: Source::Header | Source::Footer, text, x_pt, box_width_pt, top_pt, story_line, .. } => {
                     let style = story_line.as_ref().map(|l| l.look.clone()).unwrap_or_default();
                     let runs = [crate::model::Run { text: text.clone(), style }];
-                    let req = ShapeRequest {
-                        runs: &runs,
-                        heading: None,
-                        code: false,
-                        look: Look::Body,
-                        alignment: Alignment::Left,
-                        width_pt: *box_width_pt,
-                        first_line_indent_pt: 0.0,
-                        tab_stops: story_line.as_ref().map(|l| l.tab_stops.clone()).unwrap_or_default(),
-                        right_tab: false,
-                        defaults: &self.opts,
-                    };
+                    let req = header_footer_request(&runs, story_line.as_deref(), *box_width_pt, &self.opts);
                     let layout = self.shaper.layout(&req);
                     cr.move_to(*x_pt, *top_pt);
                     show_layout(cr, &layout);
                 }
                 Item::Marker { para, text, x_pt, baseline_pt } => {
-                    // The marker takes the item's first-run font and size.
                     let Some(p) = self.doc.paragraphs.get(*para) else { continue };
-                    let first = p.runs.iter().find(|r| !r.text.is_empty());
-                    let mut run = crate::model::Run::plain(text.clone());
-                    if let Some(f) = first {
-                        run.style.font_family = f.style.font_family.clone();
-                        run.style.font_size_hp = f.style.font_size_hp;
-                        run.style.color = f.style.color.clone();
-                    }
-                    // A label in its list's own face, as Word and
-                    // LibreOffice draw it (an "o" in Courier New).
-                    if let Some(face) = &p.style.list_label_font {
-                        run.style.font_family = Some(face.clone());
-                    }
+                    let run = super::label_run(p, text.clone());
                     let size = run.style.font_size_hp.map_or_else(
                         || p.style.heading.map_or(self.opts.font_size_pt, |l| self.opts.heading_size_pt(l)),
                         |hp| f64::from(hp) / 2.0,
@@ -1606,11 +1612,7 @@ impl Typeset {
                         continue;
                     }
                     let runs = [run];
-                    let mut req = paragraph_request(p, 1000.0, &self.opts);
-                    req.runs = &runs;
-                    req.first_line_indent_pt = 0.0;
-                    req.alignment = Alignment::Left;
-                    let layout = self.shaper.layout(&req);
+                    let layout = self.shaper.layout(&super::label_request(p, &runs, &self.opts));
                     cr.move_to(*x_pt, *baseline_pt - to_pt(layout.baseline()));
                     show_layout(cr, &layout);
                 }
@@ -1799,10 +1801,65 @@ impl Typeset {
     }
 }
 
+/// The request that draws a header's or footer's line again: its text laid
+/// out left, in its line's look and with its tab stops.
+fn header_footer_request<'a>(runs: &'a [crate::model::Run], line: Option<&crate::model::HfLine>, box_width_pt: f64, opts: &'a LayoutOptions) -> ShapeRequest<'a> {
+    ShapeRequest {
+        runs,
+        heading: None,
+        code: false,
+        look: Look::Body,
+        alignment: Alignment::Left,
+        width_pt: box_width_pt,
+        first_line_indent_pt: 0.0,
+        tab_stops: super::header_footer_tabs(line, box_width_pt),
+        right_tab: false,
+        defaults: opts,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+
+    /// A header's line is drawn with the tab stops it was measured with
+    /// (#2999), also one set in a cell narrower than the header, or in a
+    /// floating box.
+    #[test]
+    fn a_header_line_is_drawn_with_the_tab_stops_it_was_measured_with() {
+        use crate::model::{HfCell, HfFloat, HfLine, TabStop};
+        struct Stops(Vec<Vec<TabStop>>);
+        impl Shaper for Stops {
+            fn shape(&mut self, req: &ShapeRequest<'_>) -> Vec<LineBox> {
+                if req.runs.iter().any(|r| r.text.contains('\t')) {
+                    self.0.push(req.tab_stops.clone());
+                }
+                crate::layout::MonoShaper.shape(req)
+            }
+        }
+        // A gap of 0.2pt: over the floor of a 100pt line, under that of a
+        // page-wide one.
+        let tab_stops = vec![TabStop::left(-1.0), TabStop::left(20.0), TabStop::left(20.2)];
+        let cell = HfLine { tab_stops: tab_stops.clone(), cell: Some(HfCell { left_pt: 0.0, width_pt: 100.0 }), ..Default::default() };
+        let boxed = HfLine { tab_stops: tab_stops.clone(), float: Some(HfFloat::Top(20.0)), float_width_pt: Some(100.0), ..Default::default() };
+        let plain = HfLine { tab_stops, ..Default::default() };
+        for line in [cell, boxed, plain] {
+            let opts = LayoutOptions::default();
+            let mut d = doc(1, "x");
+            d.header = Some("\tOFSI".into());
+            d.header_lines = vec![line];
+            let mut measured = Stops(Vec::new());
+            let tree = layout(&d, &opts, &mut measured);
+            let drawn = tree.pages[0].items.iter().find_map(|item| match item {
+                Item::Line { source: Source::Header, box_width_pt, story_line, .. } => {
+                    Some(header_footer_request(&[], story_line.as_deref(), *box_width_pt, &opts).tab_stops)
+                }
+                _ => None,
+            });
+            assert_eq!(drawn.as_ref(), measured.0.first(), "{:?}", d.header_lines[0]);
+        }
+    }
 
     /// A fixed-pitch East Asian face falls back to the monospace face, as
     /// Writer substitutes it: the opt-out form's 20pt MS Gothic boxes. A
@@ -1856,6 +1913,98 @@ mod tests {
         assert!(gap(&tall) > gap(&plain) + 0.05, "a DejaVu Sans label did not make its line taller: {plain:?} {tall:?}");
         assert!(tall[2].1 > plain[2].1 + 0.1, "the paragraph after the list did not move down: {plain:?} {tall:?}");
         assert!(tall[0].1 >= plain[0].1, "the first item's baseline moved up: {plain:?} {tall:?}");
+    }
+
+    /// The lines of a list item reading `text` at a line spacing of
+    /// `multiple`, its label in `face` (the body's when `None`), and how
+    /// tall its first line stands.
+    fn item_lines(text: &str, face: Option<&str>, multiple: f32, top: bool) -> (Vec<LineBox>, f64) {
+        let mut p = Paragraph { style: Default::default(), runs: vec![Run::plain(text)] };
+        p.style.list = crate::model::ListKind::Bullet;
+        p.style.list_label = Some(crate::model::ListLabel { prefix: "o".into(), format: crate::model::NumberFormat::None, suffix: String::new() });
+        p.style.list_label_font = face.map(str::to_string);
+        p.style.line_spacing = multiple;
+        p.style.text_align_top = top;
+        let lines = super::super::shape_paragraph(&p, 400.0, &LayoutOptions::default(), &mut PangoShaper::new(), 1).lines;
+        let height = super::super::line_height(&p, &lines[0]);
+        (lines, height)
+    }
+
+    /// The first line of an item that wraps, and how tall it stands.
+    fn item_first_line(face: Option<&str>, multiple: f32, top: bool) -> (LineBox, f64) {
+        let (lines, height) = item_lines(&"words that wrap ".repeat(20), face, multiple, top);
+        assert!(lines.len() >= 2, "the item did not wrap");
+        (lines[0].clone(), height)
+    }
+
+    /// How tall an item that fits on one line stands.
+    fn one_line_item(face: Option<&str>, multiple: f32, top: bool) -> f64 {
+        let (lines, height) = item_lines("one line", face, multiple, top);
+        assert_eq!(lines.len(), 1, "the item wrapped");
+        height
+    }
+
+    /// Writer scales the whole of a paragraph's only line, a taller
+    /// label's extra height with it: the space after a paragraph's last
+    /// line follows that line's full height.
+    #[test]
+    fn line_spacing_scales_a_one_line_labelled_item_whole() {
+        let mut wrong = Vec::new();
+        for top in [false, true] {
+            let full = one_line_item(Some("DejaVu Sans"), 1.0, top);
+            assert!(full > one_line_item(None, 1.0, top) + 0.1, "top {top}: the label added nothing");
+            for multiple in [0.8f32, 1.15, 2.0] {
+                let got = one_line_item(Some("DejaVu Sans"), multiple, top);
+                if (got - f64::from(multiple) * full).abs() >= 0.06 {
+                    wrong.push(format!("top {top}: {multiple} of a {full}pt line is {got}pt"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// On an item that wraps, line spacing over 100% adds a share of the
+    /// height of the first line's text, not of the line as a taller label
+    /// grew it, as Writer does (`letters/bullet-symbol-font-line-height`):
+    /// a labelled line grows by as much as an unlabelled one, wherever the
+    /// label's extra goes.
+    #[test]
+    fn line_spacing_does_not_scale_a_taller_labels_extra_height() {
+        let mut wrong = Vec::new();
+        for top in [false, true] {
+            for multiple in [1.15, 2.0] {
+                let grown = |face| item_first_line(face, multiple, top).1 - item_first_line(face, 1.0, top).1;
+                let (plain, tall) = (grown(None), grown(Some("DejaVu Sans")));
+                if (tall - plain).abs() >= 0.06 {
+                    wrong.push(format!("top {top}: {multiple} adds {tall}pt to a labelled line, {plain}pt to a plain one"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Below 100% Writer scales the whole line, a taller label's extra
+    /// height with it.
+    #[test]
+    fn line_spacing_below_100_percent_scales_a_labelled_line_whole() {
+        for top in [false, true] {
+            let (_, full) = item_first_line(Some("DejaVu Sans"), 1.0, top);
+            let (_, tight) = item_first_line(Some("DejaVu Sans"), 0.8, top);
+            assert!((tight - 0.8 * full).abs() < 0.06, "top {top}: 80% of a {full}pt line is {tight}pt");
+        }
+    }
+
+    /// At 100% a taller label adds its own extra height and no more.
+    #[test]
+    fn a_label_adds_only_its_own_extra_height_at_single_spacing() {
+        let (up, down) = face_metrics_pt("DejaVu Sans", LayoutOptions::default().font_size_pt).unwrap();
+        for top in [false, true] {
+            let (text, plain) = item_first_line(None, 1.0, top);
+            let (_, tall) = item_first_line(Some("DejaVu Sans"), 1.0, top);
+            let want = if top { text.natural_height().max(up + down) } else { text.ascent_pt.max(up) + text.descent_pt.max(down) };
+            assert!(tall > plain + 0.1, "top {top}: the label added nothing: {plain} {tall}");
+            assert!((tall - want).abs() < 0.01, "top {top}: the labelled line is {tall}pt, not {want}pt");
+        }
     }
 
     /// Text set to the top of its line (`w:textAlignment top`) keeps the
@@ -2114,6 +2263,58 @@ mod tests {
         }
     }
 
+    /// A list item whose level's tab comes before its indent starts its
+    /// first line there, and that line is as much wider. Its marker, and a
+    /// tab in its text, stay where they are without one.
+    #[test]
+    fn a_list_levels_tab_before_the_indent_moves_only_the_first_lines_start() {
+        let lay = |tab: Option<f64>, text: &str| {
+            let mut d = doc(1, text);
+            let st = &mut d.paragraphs[0].style;
+            st.list = crate::model::ListKind::Numbered;
+            st.left_indent_pt = 2.25;
+            st.list_tab_pt = tab;
+            let typeset = Typeset::new(d, LayoutOptions::default());
+            let t = typeset.tree();
+            let marker = t.pages[0].items.iter().find_map(|i| match i { Item::Marker { x_pt, .. } => Some(*x_pt), _ => None }).unwrap();
+            let xs: Vec<f64> = t.pages[0].lines().map(|l| match l { Item::Line { x_pt, .. } => *x_pt, _ => unreachable!() }).collect();
+            let after_tab = text.find('\t').map(|at| typeset.caret(TextPos { para: 0, offset: at + 1 }).unwrap().x_pt);
+            (marker, xs, after_tab)
+        };
+        let text = "word ".repeat(60);
+        let ((plain_marker, plain, _), (marker, xs, _)) = (lay(None, &text), lay(Some(18.0), &text));
+        assert!(xs.len() >= 2, "{xs:?}");
+        assert!((plain[0] - xs[0] - 2.25).abs() < 0.05, "{plain:?} {xs:?}");
+        assert!((plain[1] - xs[1]).abs() < 0.05, "{plain:?} {xs:?}");
+        assert_eq!(marker, plain_marker);
+        let (plain, moved) = (lay(None, "a\tb").2.unwrap(), lay(Some(18.0), "a\tb").2.unwrap());
+        assert!((plain - moved).abs() < 0.05, "the text after a tab: {plain} {moved}");
+    }
+
+    /// A number's width is its font's: "2.1" overruns a quarter-inch
+    /// hanging in a wide face and its text starts at the next tab stop, but
+    /// fits in a narrower one. The text is drawn on the lines placed.
+    #[test]
+    fn a_number_wider_than_its_hanging_in_its_own_font_tabs_its_text_on() {
+        for (family, start) in [("Liberation Mono", 36.0), ("Liberation Sans", 18.0)] {
+            let mut d = doc(1, &"word ".repeat(60));
+            d.paragraphs[0].runs[0].style.font_family = Some(family.into());
+            let st = &mut d.paragraphs[0].style;
+            st.list = crate::model::ListKind::Numbered;
+            st.list_label = Some(crate::model::ListLabel { prefix: "2.".into(), ..Default::default() });
+            let typeset = Typeset::new(d, LayoutOptions::default());
+            let left = typeset.tree().pages[0].items.iter().find_map(|i| match i { Item::Marker { x_pt, .. } => Some(*x_pt), _ => None }).unwrap();
+            let lines = typeset.body_lines(0);
+            assert!(lines.len() >= 2, "{family}: wraps");
+            assert!((lines[0].x - left - start).abs() < 0.05, "{family}: {} {left}", lines[0].x);
+            assert!((lines[1].x - left - 18.0).abs() < 0.05, "{family}: {} {left}", lines[1].x);
+            // Drawing shapes the paragraph again; its lines are the same.
+            let drawn = typeset.paragraph_layout(0, lines[0].box_w).unwrap();
+            let breaks: Vec<usize> = drawn.lines_readonly().iter().map(|l| l.start_index() as usize).collect();
+            assert_eq!(breaks, lines.iter().map(|l| l.start).collect::<Vec<_>>(), "{family}");
+        }
+    }
+
     /// Text lowered from its baseline (`w:position`) grows its line by as
     /// much, as LibreOffice draws it: the business appointment rules'
     /// Normal lowers every run half a point, and its lines stand 14.35pt
@@ -2156,6 +2357,41 @@ mod tests {
         ];
         for (size, position, growth) in measured {
             assert_eq!(height(size, Some(position)) - height(size, None), growth, "{size} half-points shifted {position}");
+        }
+    }
+
+    /// A proportionally spaced line is its text's height times a whole
+    /// percent, cut (not rounded) to a whole twip, as Writer spaces it: 11pt
+    /// Arial (253 twips) at `w:line="276"` stands 290 twips, not 290.95.
+    /// Kept, the part of a twip each line added put the last lines of the
+    /// tribunal questionnaire's pages a pixel or more low (#1616). Pitches
+    /// measured in LibreOffice 24.2 over 20 lines each, in the Liberation
+    /// fonts only: the test lane installs no Carlito.
+    #[test]
+    fn a_proportional_lines_height_is_cut_to_a_whole_twip() {
+        let pitch = |family: &str, size_hp: u16, line: u16| {
+            let mut d = doc(2, "Spaced");
+            for p in &mut d.paragraphs {
+                p.style.line_spacing = f32::from(line) / 240.0;
+                p.runs[0].style.font_family = Some(family.into());
+                p.runs[0].style.font_size_hp = Some(size_hp);
+            }
+            let t = layout(&d, &LayoutOptions::default(), &mut PangoShaper::new());
+            let tops: Vec<f64> = t.pages[0].lines().map(|l| match l { Item::Line { top_pt, .. } => *top_pt, _ => 0.0 }).collect();
+            (tops[1] - tops[0]) * 20.0
+        };
+        // (font, size in half-points, `w:line`, twips from line to line)
+        let measured = [
+            ("Liberation Sans", 22, 240, 253.0), ("Liberation Sans", 22, 259, 273.0), ("Liberation Sans", 22, 276, 290.0),
+            ("Liberation Sans", 22, 360, 379.0), ("Liberation Sans", 22, 480, 506.0), ("Liberation Sans", 24, 259, 298.0),
+            ("Liberation Sans", 24, 276, 317.0), ("Liberation Sans", 28, 276, 370.0),
+            ("Liberation Serif", 26, 276, 343.0),
+            // Below single spacing too.
+            ("Liberation Sans", 22, 216, 227.0), ("Liberation Sans", 24, 192, 220.0),
+        ];
+        for (family, size, line, twips) in measured {
+            let got = pitch(family, size, line);
+            assert!((got - twips).abs() < 1e-6, "{family} {size} half-points at {line}/240: {got}, Writer {twips}");
         }
     }
 
@@ -2739,6 +2975,39 @@ mod tests {
         cr.set_source_rgb(1.0, 1.0, 1.0);
         cr.paint().unwrap();
         t.draw_page(&cr, 0);
+    }
+
+    /// Two paragraphs in one box are one unbroken fill at any zoom.
+    #[test]
+    fn joined_paragraph_boxes_leave_no_hairline() {
+        let mut d = Document::from_plain_text("one\ntwo");
+        let side = Some(crate::model::ParaBorder { style: crate::model::BorderStyle::Single, color: "000000".into(), width_pt: 3.0, space_pt: 4.0 });
+        for p in &mut d.paragraphs {
+            p.style.shading = Some("000000".into());
+            p.style.borders.left.clone_from(&side);
+            p.runs[0].text = " ".into();
+        }
+        let t = Typeset::new(d, LayoutOptions::default());
+        let boxes: Vec<(f64, f64, f64)> =
+            t.tree().pages[0].items.iter().filter_map(|i| match i { Item::ParaBox { x_pt, y_pt, height_pt, .. } => Some((*x_pt, *y_pt, *height_pt)), _ => None }).collect();
+        assert_eq!(boxes.len(), 2);
+        for zoom in [0.67, 1.0, 1.1, 1.33, 1.7] {
+            let mut surface = cairo::ImageSurface::create(cairo::Format::Rgb24, 400, 400).unwrap();
+            {
+                let cr = cairo::Context::new(&surface).unwrap();
+                cr.set_source_rgb(1.0, 1.0, 1.0);
+                cr.paint().unwrap();
+                cr.scale(zoom, zoom);
+                t.draw_page(&cr, 0);
+            }
+            let stride = surface.stride() as usize;
+            let data = surface.data().unwrap();
+            let x = ((boxes[0].0 + 20.0) * zoom) as usize;
+            let (from, to) = (boxes[0].1 * zoom, (boxes[1].1 + boxes[1].2) * zoom);
+            for row in from.ceil() as usize + 1..to.floor() as usize - 1 {
+                assert_eq!(data[row * stride + x * 4], 0, "row {row} at zoom {zoom}");
+            }
+        }
     }
 
     /// An underlined word ("mmmm", no descenders) drawn at 8 px per point:

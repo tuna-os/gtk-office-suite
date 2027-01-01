@@ -11,6 +11,8 @@ use crate::utils::OneshotNotifier;
 
 pub(crate) mod audio;
 pub(crate) mod audio_recorder;
+pub(crate) mod document;
+pub(crate) mod document_render;
 pub(crate) mod image;
 pub(crate) mod video;
 
@@ -135,7 +137,7 @@ pub(crate) enum MediaFileError {
 }
 
 /// The dimensions of a frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct FrameDimensions {
     /// The width of the frame.
     pub(crate) width: u32,

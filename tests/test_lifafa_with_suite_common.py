@@ -7,6 +7,7 @@ recognise rather than half-rewriting it.
 """
 
 import configparser
+import os
 import re
 import shutil
 import subprocess
@@ -16,6 +17,8 @@ import tomllib
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "lifafa" / "fork" / "with-suite-common.py"
@@ -150,6 +153,25 @@ class WithSuiteCommonTest(unittest.TestCase):
         self.assertNotEqual(self.run_script().returncode, 0)
 
 
+class RebrandInstallPathsTest(unittest.TestCase):
+    """fork/rebrand.sh moves the Rust modules' cargo target directory, so
+    every binary it builds has to be installed from there."""
+
+    def test_no_binary_is_installed_from_the_default_target_directory(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        tree = tmp / "lifafa"
+        shutil.copytree(ROOT / "lifafa", tree, ignore=shutil.ignore_patterns("target", "native"))
+        result = subprocess.run(
+            ["bash", str(tree / "fork" / "rebrand.sh"), str(tree)],
+            capture_output=True, text=True, env={**os.environ, "HYLKI_REBRAND_IN_PLACE": "1"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = (tree / "fork" / "org.tunaos.lifafa.yml").read_text()
+        self.assertIn('"$CARGO_TARGET_DIR"/release/hylki-flatpak-spawn /app/bin/flatpak-spawn', manifest)
+        self.assertNotRegex(manifest, r"(?m)^ *- install .* target/release/")
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -200,6 +222,26 @@ class RebrandedBusIdentityTest(unittest.TestCase):
         self.assertEqual(desktop["Icon"], "org.tunaos.lifafa")
         self.assertIn('"org.tunaos.lifafa"', (self.src / "main.rs").read_text())
 
+    def test_calendar_desktop_file_uses_the_suite_name(self):
+        desktop = self.ini("org.tunaos.lifafa.Calendar.desktop")
+        self.assertEqual(desktop["Name"], "Lifafa")
+        self.assertEqual(desktop["Icon"], "org.tunaos.lifafa")
+
+    def test_rebrand_sweep_rejects_an_upstream_calendar_name(self):
+        path = self.data / "org.tunaos.lifafa.Calendar.desktop"
+        original = path.read_text()
+        path.write_text(original.replace("Name=Lifafa\n", "Name=Hylki\n", 1))
+        try:
+            result = subprocess.run(
+                ["bash", str(ROOT / "lifafa" / "fork" / "rebrand.sh"), str(path.parents[1])],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Name=Hylki", result.stderr)
+        finally:
+            path.write_text(original)
+
     def test_nothing_installed_keeps_the_old_name(self):
         for path in self.data.rglob("*"):
             self.assertNotIn("co.hyprlab.Hylki", path.name, path)
@@ -235,3 +277,29 @@ class RebrandedBusIdentityTest(unittest.TestCase):
         self.assertIsNotNone(dev)
         self.assertEqual(dev.get("id"), "org.tunaos")
         self.assertEqual((dev.findtext("name") or "").strip(), "TunaOS")
+
+
+class LifafaBuildDependenciesTest(unittest.TestCase):
+    """Sequoia's OpenSSL bindings are generated with libclang while Lifafa
+    builds (#3387), so every dnf job that compiles it must install it."""
+
+    def test_every_fedora_job_that_builds_lifafa_installs_clang_devel(self):
+        builders, missing = [], []
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            jobs = yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
+            for job_id, job in jobs.items():
+                steps = job.get("steps") or []
+                script = "\n".join(step.get("run", "") for step in steps)
+                builds = any(
+                    step.get("working-directory") == "lifafa"
+                    and re.search(r"\bcargo (build|check|clippy|test|run)\b", step.get("run", ""))
+                    for step in steps
+                )
+                if not builds or "dnf install" not in script:
+                    continue
+                name = f"{path.name}: {job_id}"
+                builders.append(name)
+                if not re.search(r"(?<![\w-])clang-devel(?![\w-])", script):
+                    missing.append(name)
+        self.assertGreaterEqual(len(builders), 2, builders)
+        self.assertEqual(missing, [])

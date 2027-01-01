@@ -26,7 +26,7 @@
 
 use super::placeholders::{inherited_indices, PhKey};
 use super::shape_xml::{first_color, parse_tree, Node, Theme};
-use super::text_body::{Anchor, Autofit, Bullet, Insets, MarkerSize, MarkerStyle, ParaAlign, ParaStyle, Spacing, TextBody};
+use super::text_body::{Anchor, Autofit, Bullet, Insets, MarkerSize, MarkerStyle, ParaAlign, ParaStyle, Spacing, TabAlign, TabStop, TextBody};
 use super::SlideScale;
 use suite_common_core::document::{RunStyle, VertAlign};
 
@@ -50,6 +50,8 @@ pub(crate) struct RunProps {
     strike: Option<bool>,
     /// `RRGGBB`, lower case.
     color: Option<String>,
+    /// `a:highlight`, `RRGGBB`, lower case.
+    highlight: Option<String>,
     /// The Latin typeface, theme references resolved.
     latin: Option<String>,
     /// `cap`: "all", "small" or "none".
@@ -64,7 +66,7 @@ pub(crate) struct RunProps {
 impl RunProps {
     fn over(&mut self, top: &RunProps) {
         macro_rules! take { ($($f:ident),*) => { $( if top.$f.is_some() { self.$f = top.$f.clone(); } )* } }
-        take!(sz, b, i, u, strike, color, latin, cap, baseline, spc);
+        take!(sz, b, i, u, strike, color, highlight, latin, cap, baseline, spc);
     }
 
     fn of(rpr: &Node, theme: &Theme) -> RunProps {
@@ -79,6 +81,7 @@ impl RunProps {
                 .child("a:solidFill")
                 .and_then(|f| first_color(f, theme, None))
                 .map(|c| c.to_hex().to_lowercase()),
+            highlight: rpr.child("a:highlight").and_then(|h| first_color(h, theme, None)).map(|c| c.to_hex().to_lowercase()),
             latin: rpr.child("a:latin").and_then(|l| l.attr("typeface")).and_then(|t| theme.typeface(t)),
             cap: rpr.attr("cap").map(str::to_string),
             baseline: rpr.attr("baseline").and_then(|v| v.parse().ok()),
@@ -103,6 +106,8 @@ impl RunProps {
             // rounding that to 20 pt first read it back as 18.14 pt.
             font_size_cpt: self.sz.filter(|s| !s.is_multiple_of(50)),
             color: self.color.clone(),
+            highlight: self.highlight.is_some(),
+            highlight_color: self.highlight.clone(),
             font_family: self.latin.clone(),
             caps: self.cap.as_deref() == Some("all"),
             small_caps: self.cap.as_deref() == Some("small"),
@@ -137,6 +142,8 @@ struct LevelProps {
     bu_clr: Option<Option<String>>,
     /// EMU.
     def_tab: Option<f64>,
+    /// `a:tabLst`, in order of position, `pos` still in EMU.
+    tabs: Option<Vec<TabStop>>,
     run: RunProps,
 }
 
@@ -151,7 +158,7 @@ enum RawBuSize {
 impl LevelProps {
     fn over(&mut self, top: &LevelProps) {
         macro_rules! take { ($($f:ident),*) => { $( if top.$f.is_some() { self.$f = top.$f.clone(); } )* } }
-        take!(algn, mar_l, mar_r, indent, bullet, spc_bef, spc_aft, ln_spc, bu_font, bu_size, bu_clr, def_tab);
+        take!(algn, mar_l, mar_r, indent, bullet, spc_bef, spc_aft, ln_spc, bu_font, bu_size, bu_clr, def_tab, tabs);
         self.run.over(&top.run);
     }
 
@@ -194,14 +201,47 @@ impl LevelProps {
             indent: num("indent"),
             bullet,
             spc_bef: spacing("a:spcBef"),
-            ln_spc: spacing("a:lnSpc"),
+            // A line spacing of 0% is no spacing Impress applies: its
+            // editeng scales a line only by a proportion other than 0 and
+            // 100, so the empty 24 pt paragraph at 0% over the 2022-2023
+            // delegated-authorities deck's occupational groups stands a
+            // whole line tall there, and the slide's last line runs off it.
+            ln_spc: spacing("a:lnSpc").map(|s| match s {
+                RawSpacing::Percent(0.0) => RawSpacing::Percent(100_000.0),
+                other => other,
+            }),
             spc_aft: spacing("a:spcAft"),
             bu_font,
             bu_size,
             bu_clr,
             def_tab: num("defTabSz").filter(|v| *v > 0.0),
+            tabs: ppr.child("a:tabLst").map(tab_list),
             run: ppr.child("a:defRPr").map(|r| RunProps::of(r, theme)).unwrap_or_default(),
         }
+    }
+}
+
+/// The stops of an `a:tabLst`: no more than the schema's 32.
+fn tab_list(list: &Node) -> Vec<TabStop> {
+    let mut stops: Vec<TabStop> = list
+        .children_named("a:tab")
+        .filter_map(|t| {
+            let pos = t.attr("pos").and_then(crate::engine::file_number)?;
+            let align = t.attr("algn").and_then(TabAlign::from_drawingml).unwrap_or_default();
+            Some(TabStop { pos, align })
+        })
+        .take(32)
+        .collect();
+    stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+    stops
+}
+
+impl LevelProps {
+    /// Put the resolved tab stops on `st`, scaled by `k`, and whether an
+    /// `indent` was stated, which decides whether they are drawn.
+    fn tabs_onto(&self, st: &mut ParaStyle, k: f64) {
+        st.tab_stops = self.tabs.iter().flatten().map(|t| TabStop { pos: t.pos * k, ..*t }).collect();
+        st.indent_stated = !st.tab_stops.is_empty() && self.indent.is_some();
     }
 }
 
@@ -234,11 +274,15 @@ struct BodyProps {
     /// `a:normAutofit` (Some) or `a:noAutofit`/`a:spAutoFit` (None), when
     /// stated.
     autofit: Option<Option<Autofit>>,
+    /// `a:spAutoFit` (true) or another fit (false), when stated.
+    grows: Option<bool>,
     /// `numCol` and `spcCol` (EMU), when stated.
     num_col: Option<u8>,
     spc_col: Option<f64>,
     /// `wrap`: `Some(true)` for "none", `Some(false)` for "square".
     no_wrap: Option<bool>,
+    /// `vert`, when stated and drawn (`Turn::from_drawingml`).
+    turn: Option<Option<super::text_body::Turn>>,
 }
 
 impl BodyProps {
@@ -259,12 +303,23 @@ impl BodyProps {
             } else {
                 None
             },
+            grows: if b.child("a:spAutoFit").is_some() {
+                Some(true)
+            } else if b.child("a:normAutofit").is_some() || b.child("a:noAutofit").is_some() {
+                Some(false)
+            } else {
+                None
+            },
             num_col: b.attr("numCol").and_then(|v| v.parse::<u8>().ok()).map(|n| n.clamp(1, 16)),
             spc_col: num("spcCol"),
             no_wrap: b.attr("wrap").map(|w| w == "none"),
+            turn: b.attr("vert").and_then(super::text_body::Turn::from_drawingml),
         }
     }
     fn over(&mut self, top: &BodyProps) {
+        if top.turn.is_some() {
+            self.turn = top.turn;
+        }
         if top.no_wrap.is_some() {
             self.no_wrap = top.no_wrap;
         }
@@ -279,6 +334,9 @@ impl BodyProps {
         }
         if top.autofit.is_some() {
             self.autofit = top.autofit;
+        }
+        if top.grows.is_some() {
+            self.grows = top.grows;
         }
         for (a, b) in self.ins.iter_mut().zip(top.ins) {
             if b.is_some() {
@@ -399,6 +457,8 @@ pub(crate) struct SpText {
     pub columns: Option<super::text_body::Columns>,
     pub autofit: Option<Autofit>,
     pub no_wrap: bool,
+    pub grows: bool,
+    pub turn: Option<super::text_body::Turn>,
 }
 
 impl SpText {
@@ -418,6 +478,8 @@ impl SpText {
             // The slide's scale stamps this (SlideScale::text_body).
             text_factor: Default::default(),
             no_wrap: self.no_wrap,
+            grows: self.grows,
+            turn: self.turn,
         }
     }
 }
@@ -459,6 +521,7 @@ pub(crate) fn own_para_style(ppr: Option<&Node>, theme: &Theme, scale: SlideScal
     // tenth closer, where they were drawn at single whatever the cell said.
     st.line_spacing = props.ln_spc.map(|s| spacing(Some(s)));
     st.tab_size = props.def_tab.map(|v| v * scale.x);
+    props.tabs_onto(&mut st, scale.x);
     st
 }
 
@@ -515,6 +578,8 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
         },
         columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)) }),
         no_wrap: body.no_wrap.unwrap_or(false),
+        grows: body.grows.unwrap_or(false),
+        turn: body.turn.flatten(),
         ..SpText::default()
     };
     let Some(tx) = tx else { return out };
@@ -573,16 +638,40 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
                 color: props.bu_clr.clone().flatten(),
             },
             // A paragraph with no text is as tall as its end mark: the
-            // level's run properties under its own `a:endParaRPr`.
-            end_run: (!p.children.iter().any(|c| c.name == "a:r" || c.name == "a:fld")).then(|| {
-                let mut run = props.run.clone();
-                if let Some(end) = p.child("a:endParaRPr") {
-                    run.over(&RunProps::of(end, theme));
+            // level's run properties under its own `a:endParaRPr`. So is
+            // the empty line a closing `a:br` opens, in PowerPoint and
+            // Impress alike: the staffing questionnaire deck's "micro/small
+            // organizations" breaks to a 10 pt end mark, a line 10 pt tall
+            // where the break's own 20 pt stood the next bullet 16 px low.
+            // That line's end mark is over the break's own run, not the
+            // level's: the public opinion dashboard's title breaks at 24 pt
+            // to an end mark of no size, and Impress sets its last line at
+            // 24 pt, not the title's 44.
+            end_run: {
+                let last = p.children.iter().rev().find(|c| matches!(c.name.as_str(), "a:r" | "a:fld" | "a:br"));
+                let end = p.child("a:endParaRPr");
+                match last {
+                    None => Some(None),
+                    // A break with no look of its own is the run before it.
+                    Some(br) if br.name == "a:br" && end.is_some() => Some(br.child("a:rPr").or_else(|| {
+                        p.children.iter().rev().find(|c| c.name == "a:r" || c.name == "a:fld").and_then(|r| r.child("a:rPr"))
+                    })),
+                    Some(_) => None,
                 }
-                run.style()
-            }),
+                .map(|own| {
+                    let mut run = props.run.clone();
+                    for rpr in own.into_iter().chain(end) {
+                        run.over(&RunProps::of(rpr, theme));
+                    }
+                    run.style()
+                })
+            },
             tab_size: props.def_tab.map(emu),
+            ..ParaStyle::default()
         });
+        if let Some(st) = out.paras.last_mut() {
+            props.tabs_onto(st, scale.x);
+        }
         for r in p.children.iter().filter(|c| c.name == "a:r" || c.name == "a:fld") {
             let mut run = props.run.clone();
             if let Some(rpr) = r.child("a:rPr") {
@@ -761,6 +850,8 @@ mod tests {
             cell_para_style(p, &Theme::default(), SlideScale::default()).line_spacing
         };
         assert_eq!(cell(r#"<a:spcPct val="90000"/>"#), Some(Spacing::Lines(0.9)));
+        // 0% is single spacing, as Impress draws it.
+        assert_eq!(cell(r#"<a:spcPct val="0"/>"#), Some(Spacing::Lines(1.0)));
         assert!(matches!(cell(r#"<a:spcPts val="1500"/>"#), Some(Spacing::Units(u)) if (u - 20.0).abs() < 1e-9), "15 pt is 20 px");
     }
 
@@ -781,6 +872,54 @@ mod tests {
         assert_eq!(got[1].paras[0].tab_size, Some(24.0), "from the box's own list style");
     }
 
+    /// `a:tabLst` is read in order of position, scaled onto the model
+    /// slide, a paragraph's own over its list level's; a table cell's too.
+    #[test]
+    fn explicit_tab_stops_are_read_and_inherited() {
+        let own = r#"<a:p><a:pPr marL="12700"><a:tabLst><a:tab pos="1828800" algn="r"/><a:tab pos="914400"/><a:tab pos="2743200" algn="dec"/><a:tab pos="457200" algn="ctr"/></a:tabLst></a:pPr><a:r><a:t>a</a:t></a:r></a:p>"#;
+        let listed = r#"<a:lstStyle><a:lvl1pPr><a:tabLst><a:tab pos="914400" algn="l"/></a:tabLst></a:lvl1pPr></a:lstStyle><a:p><a:r><a:t>listed</a:t></a:r></a:p><a:p><a:pPr><a:tabLst/></a:pPr><a:r><a:t>emptied</a:t></a:r></a:p>"#;
+        let got = resolve(&format!("{}{}", sp("", own), sp("", "").replace("<a:lstStyle/>", listed)));
+        let stop = |pos, align| TabStop { pos, align };
+        let p = &got[0].paras[0];
+        assert_eq!(p.tab_stops, [stop(48.0, TabAlign::Center), stop(96.0, TabAlign::Left), stop(192.0, TabAlign::Right), stop(288.0, TabAlign::Decimal)]);
+        assert!(p.draws_tab_stops());
+        assert_eq!(got[1].paras[0].tab_stops, [stop(96.0, TabAlign::Left)]);
+        assert!(got[1].paras[1].tab_stops.is_empty(), "an empty list of its own");
+        let tree = parse_tree(&format!(r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{}"#, &own["<a:p>".len()..]));
+        let cell = if tree.name == "a:p" { &tree } else { tree.child("a:p").expect("a paragraph") };
+        assert_eq!(cell_para_style(cell, &Theme::default(), SlideScale::default()).tab_stops, p.tab_stops);
+    }
+
+    /// Impress draws none of a paragraph's tab stops where any level states
+    /// an `indent`, even 0 (#2992, measured on LibreOffice 24.2 and 26.2).
+    #[test]
+    fn a_stated_indent_leaves_the_tab_stops_undrawn() {
+        let tabs = r#"<a:tabLst><a:tab pos="914400"/></a:tabLst>"#;
+        let own = format!(r#"<a:p><a:pPr indent="0">{tabs}</a:pPr><a:r><a:t>a</a:t></a:r></a:p>"#);
+        let listed = format!(r#"<a:lstStyle><a:lvl1pPr indent="0"/></a:lstStyle><a:p><a:pPr>{tabs}</a:pPr><a:r><a:t>a</a:t></a:r></a:p>"#);
+        let got = resolve(&format!("{}{}", sp("", &own), sp("", "").replace("<a:lstStyle/>", &listed)));
+        for text in &got {
+            let p = &text.paras[0];
+            assert!(!p.draws_tab_stops() && p.tab_stops.len() == 1, "kept to be saved: {p:?}");
+        }
+        let plain = resolve(&sp("", r#"<a:p><a:pPr indent="0"/><a:r><a:t>a</a:t></a:r></a:p>"#));
+        assert!(!plain[0].paras[0].indent_stated, "only tab stops need it");
+    }
+
+    /// With a bullet or number, stated on the paragraph or inherited, the
+    /// stops are drawn whatever the `indent`; `buNone` takes that away.
+    #[test]
+    fn a_marker_keeps_the_tab_stops_drawn() {
+        let tabs = r#"<a:tabLst><a:tab pos="914400"/></a:tabLst>"#;
+        let para = |attrs: &str, bu: &str| format!(r#"<a:p><a:pPr {attrs}>{bu}{tabs}</a:pPr><a:r><a:t>a</a:t></a:r></a:p>"#);
+        let attrs = r#"marL="342900" indent="-342900""#;
+        let own = [para(attrs, r#"<a:buChar char="-"/>"#), para(attrs, "<a:buAutoNum type=\"arabicPeriod\"/>"), para(r#"indent="0""#, r#"<a:buChar char="-"/>"#)].concat();
+        let list = format!(r#"<a:lstStyle><a:lvl1pPr {attrs}><a:buChar char="-"/></a:lvl1pPr></a:lstStyle>{}{}"#, para("", ""), para("", "<a:buNone/>"));
+        let got = resolve(&format!("{}{}", sp("", &own), sp("", "").replace("<a:lstStyle/>", &list)));
+        let drawn: Vec<bool> = got.iter().flat_map(|t| &t.paras).map(ParaStyle::draws_tab_stops).collect();
+        assert_eq!(drawn, [true, true, true, true, false]);
+    }
+
     /// A file may state any interval. It is read as written, and the one a
     /// renderer sets its stops by is never shorter than `ParaStyle::MIN_TAB`.
     #[test]
@@ -789,6 +928,23 @@ mod tests {
         let p = &got[0].paras[0];
         assert!(p.tab_size.is_some_and(|size| size > 0.0 && size < 0.01), "{:?}", p.tab_size);
         assert_eq!(p.tab_interval(), ParaStyle::MIN_TAB);
+    }
+
+    /// A file may state any indent as well. It is read as written, and
+    /// the stops a renderer sets for the paragraph are no closer than its
+    /// first line can cross `ParaGeometry::MAX_TAB_STOPS` of.
+    #[test]
+    fn an_indent_past_any_slide_is_read_but_does_not_multiply_the_tab_stops() {
+        let got = resolve(&sp(
+            "",
+            r#"<a:p><a:pPr indent="99999999999" defTabSz="10"><a:buNone/></a:pPr><a:r><a:t>	b</a:t></a:r></a:p>"#,
+        ));
+        let p = &got[0].paras[0];
+        // 99999999999 EMU on the ten-inch slide: about 10.5 million units.
+        assert!(p.indent > 1.0e7, "{}", p.indent);
+        let g = p.geometry(600.0, 1.0, false);
+        let tab = g.tab_interval(p.tab_interval(), g.first_indent);
+        assert!((g.text_width + g.first_indent) / tab <= crate::engine::text_body::ParaGeometry::MAX_TAB_STOPS, "{tab}");
     }
 
     #[test]
@@ -831,6 +987,17 @@ mod tests {
         let (x, y) = (got[0].runs[0].style(), got[0].runs[1].style());
         assert_eq!((x.font_size_hp, x.bold, x.color.as_deref()), (Some(20), true, Some("c80000")));
         assert_eq!((y.font_size_hp, y.bold), (Some(64), false), "the next run is back to the level's defaults");
+    }
+
+    #[test]
+    fn a_highlight_colours_its_own_run_only() {
+        let got = resolve(&sp(
+            "",
+            r#"<a:p><a:r><a:t>a </a:t></a:r><a:r><a:rPr><a:highlight><a:srgbClr val="B2E0F1"/></a:highlight></a:rPr><a:t>b</a:t></a:r><a:r><a:t> c</a:t></a:r></a:p>"#,
+        ));
+        let looks: Vec<_> = got[0].runs.iter().map(|r| (r.style().highlight, r.style().highlight_color)).collect();
+        assert_eq!(looks, [(false, None), (true, Some("b2e0f1".into())), (false, None)]);
+        assert_eq!(got[0].runs[1].style().color, got[0].runs[0].style().color, "the text colour is unchanged");
     }
 
     /// Office's themes set body text at 90% (`a:lnSpc`), which every
@@ -916,6 +1083,25 @@ mod tests {
         assert!(ends[2].is_some(), "an empty paragraph with no endParaRPr still follows its level");
         assert_ne!(ends[2], Some(Some(40)), "not the run before it");
         assert_eq!(ends[3], None);
+    }
+
+    /// The empty line a closing break opens is set in the end mark, as
+    /// PowerPoint and Impress draw it; a closing break with no end mark
+    /// keeps its own run's size.
+    #[test]
+    fn a_closing_breaks_line_takes_the_end_mark() {
+        let got = resolve(&sp(
+            "",
+            r#"<a:p><a:r><a:rPr sz="2000"/><a:t>a</a:t></a:r><a:br><a:rPr sz="2000"/></a:br><a:endParaRPr sz="1000"/></a:p><a:p><a:r><a:rPr sz="2000"/><a:t>b</a:t></a:r><a:br><a:rPr sz="2000"/></a:br></a:p><a:p><a:r><a:rPr sz="2000"/><a:t>c</a:t></a:r><a:br/><a:r><a:t>d</a:t></a:r><a:endParaRPr sz="1000"/></a:p>"#,
+        ));
+        let ends: Vec<_> = got[0].paras.iter().map(|p| p.end_run.as_ref().map(|r| r.font_size_hp)).collect();
+        assert_eq!(ends, [Some(Some(20)), None, None], "closing break with an end mark, without one, and a break inside");
+        // An end mark that states no size keeps the break's.
+        let got = resolve(&sp("", r#"<a:p><a:r><a:rPr sz="2400"/><a:t>a</a:t></a:r><a:br><a:rPr sz="2400"/></a:br><a:endParaRPr lang="en-CA"/></a:p>"#));
+        assert_eq!(got[0].paras[0].end_run.as_ref().map(|r| r.font_size_hp), Some(Some(48)));
+        // A break with no look of its own takes the run's before it.
+        let got = resolve(&sp("", r#"<a:p><a:r><a:rPr sz="4400"/><a:t>a</a:t></a:r><a:br/><a:endParaRPr lang="en-CA"/></a:p>"#));
+        assert_eq!(got[0].paras[0].end_run.as_ref().map(|r| r.font_size_hp), Some(Some(88)));
     }
 
     #[test]

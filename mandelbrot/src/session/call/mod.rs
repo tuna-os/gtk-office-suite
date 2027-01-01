@@ -10,17 +10,21 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use gtk::{glib, glib::clone, prelude::*, subclass::prelude::*};
+use gettextrs::gettext;
+use gtk::{gio, glib, glib::clone, prelude::*, subclass::prelude::*};
 use mandelbrot_matrixrtc::{
     CallMembership, CallMembershipIdentity, MatrixRtcSession, MemberStateEvent, RtcCallSession,
     RtcCallSessionConfig, RtcCallSessionEvent, RtcRoom, Status, ToDeviceEvent, Transport,
 };
 use matrix_sdk::{Client, deserialized_responses::EncryptionInfo};
 use ruma::{
-    OwnedRoomId, RoomId, UserId,
+    EventId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId,
     events::{
-        StateEventType, call::member::SyncCallMemberEvent, macros::EventContent,
+        StateEventType,
+        call::member::SyncCallMemberEvent,
+        macros::EventContent,
         room::member::MembershipState,
+        rtc::decline::{RtcDeclineEventContent, SyncRtcDeclineEvent},
     },
 };
 use serde::{Deserialize, Serialize};
@@ -31,6 +35,7 @@ use tracing::{debug, error, warn};
 #[cfg(feature = "calls-media")]
 mod camera;
 mod client_api;
+mod inhibit;
 #[cfg(feature = "calls-media")]
 mod media;
 #[cfg(feature = "calls-media")]
@@ -42,7 +47,7 @@ pub(crate) use self::{
     state::{CallConnectionState, CallParticipant, CallState},
 };
 use super::Session;
-use crate::{prelude::*, spawn, spawn_tokio};
+use crate::{Application, Window, application::main_window, prelude::*, spawn, spawn_tokio, toast};
 
 /// The content of an `io.element.call.encryption_keys` to-device event.
 ///
@@ -62,6 +67,14 @@ enum CallManagerMessage {
     RoomStateChanged(OwnedRoomId),
     /// A call encryption keys to-device event arrived.
     KeysReceived(ToDeviceEvent),
+    /// A call of a room was declined.
+    Declined {
+        room_id: OwnedRoomId,
+        /// Who declined, which can be us, from any of our sessions.
+        sender: OwnedUserId,
+        /// The notification event of the declined call.
+        notification_id: OwnedEventId,
+    },
 }
 
 /// An ongoing call with a running engine.
@@ -142,8 +155,14 @@ mod imp {
         pub(super) active_calls: RefCell<HashMap<OwnedRoomId, usize>>,
         /// The ongoing calls we joined or are joining.
         pub(super) calls: RefCell<HashMap<OwnedRoomId, super::ActiveCall>>,
+        /// The calls that we declined, by the event that announced them.
+        pub(super) declined_rings: RefCell<HashSet<OwnedEventId>>,
+        /// The rooms whose ongoing call our user is in, from any device.
+        pub(super) own_calls: RefCell<HashSet<OwnedRoomId>>,
         /// The call states driving the call UI, per room.
         pub(super) states: RefCell<HashMap<OwnedRoomId, CallState>>,
+        /// Keeps the computer awake during the calls.
+        pub(super) inhibitor: RefCell<super::inhibit::CallInhibitor>,
         /// The local camera, per room.
         #[cfg(feature = "calls-media")]
         pub(super) cameras: RefCell<HashMap<OwnedRoomId, super::CameraSlot>>,
@@ -184,6 +203,7 @@ mod imp {
             }
             self.handler_guards.take();
             self.calls.take();
+            self.inhibitor.borrow_mut().close();
         }
     }
 
@@ -233,7 +253,7 @@ impl CallManager {
         // Watch for call encryption keys to-device events. The SDK calls this
         // handler for events sent in the clear too; only an Olm-decrypted
         // event comes with encryption info.
-        let keys_tx = tx;
+        let keys_tx = tx.clone();
         let keys_handle = client.add_event_handler(
             move |event: CallEncryptionKeysEvent, encryption_info: Option<EncryptionInfo>| {
                 let content = serde_json::to_value(&event.content).unwrap_or_default();
@@ -247,9 +267,24 @@ impl CallManager {
             },
         );
 
+        // Watch for declined calls: ours, and the ones that we decline from
+        // another session.
+        let decline_handle =
+            client.add_event_handler(move |event: SyncRtcDeclineEvent, room: matrix_sdk::Room| {
+                if let SyncRtcDeclineEvent::Original(event) = event {
+                    let _ = tx.send(CallManagerMessage::Declined {
+                        room_id: room.room_id().to_owned(),
+                        sender: event.sender,
+                        notification_id: event.content.relates_to.event_id,
+                    });
+                }
+                async {}
+            });
+
         let mut guards = self.imp().handler_guards.borrow_mut();
         guards.push(client.event_handler_drop_guard(state_handle));
         guards.push(client.event_handler_drop_guard(keys_handle));
+        guards.push(client.event_handler_drop_guard(decline_handle));
         drop(guards);
 
         // Process the messages on the main context.
@@ -265,6 +300,13 @@ impl CallManager {
                         }
                         CallManagerMessage::KeysReceived(event) => {
                             obj.handle_keys_received(&event);
+                        }
+                        CallManagerMessage::Declined {
+                            room_id,
+                            sender,
+                            notification_id,
+                        } => {
+                            obj.handle_declined(&room_id, &sender, &notification_id);
                         }
                     }
                 }
@@ -322,11 +364,98 @@ impl CallManager {
         )
     }
 
-    /// Handle a change of the call member state of the given room.
-    async fn handle_room_state_changed(&self, room_id: OwnedRoomId) {
-        let Some(client) = self.client() else {
+    /// Stop asking for attention for the call in the given room, which was
+    /// answered or declined.
+    pub(crate) fn stop_ringing(&self, room_id: &RoomId) {
+        if let Some(session) = self.session() {
+            Application::default()
+                .launcher_entry()
+                .stop_ringing_in_room(session.session_id(), room_id);
+            session.notifications().withdraw_calls(room_id);
+        }
+    }
+
+    /// Whether the call announced by the given event was answered or declined
+    /// by us, so that it must not ring anymore.
+    pub(crate) fn is_ring_settled(&self, room_id: &RoomId, event_id: &EventId) -> bool {
+        let imp = self.imp();
+        imp.declined_rings.borrow().contains(event_id) || imp.own_calls.borrow().contains(room_id)
+    }
+
+    /// Note that we declined the call announced by the given event, and remove
+    /// its notification.
+    fn settle_declined(&self, room_id: &RoomId, event_id: &EventId) {
+        let event_id = event_id.to_owned();
+        self.imp()
+            .declined_rings
+            .borrow_mut()
+            .insert(event_id.clone());
+
+        if let Some(session) = self.session() {
+            Application::default()
+                .launcher_entry()
+                .stop_ringing_in_room(session.session_id(), room_id);
+            session.notifications().withdraw_call(room_id, &event_id);
+        }
+    }
+
+    /// Decline the call announced by the given event, and tell the others with
+    /// an `m.rtc.decline` event.
+    pub(crate) async fn decline_call(&self, room_id: &RoomId, event_id: &EventId) {
+        self.settle_declined(room_id, event_id);
+
+        let Some(room) = self.client().and_then(|client| client.get_room(room_id)) else {
+            warn!("Could not decline the call: unknown room {room_id}");
             return;
         };
+        let content = RtcDeclineEventContent::new(event_id.to_owned());
+        let handle = spawn_tokio!(async move { room.send(content).await });
+
+        if let Err(error) = handle.await.expect("task was not aborted") {
+            warn!("Could not decline the call: {error}");
+        }
+    }
+
+    /// Handle that `sender` declined the call that was announced with
+    /// `notification_id` in the given room.
+    fn handle_declined(&self, room_id: &RoomId, sender: &UserId, notification_id: &EventId) {
+        if self
+            .session()
+            .is_some_and(|session| session.user_id() == sender)
+        {
+            self.settle_declined(room_id, notification_id);
+            return;
+        }
+
+        let Some(state) = self
+            .imp()
+            .calls
+            .borrow()
+            .get(room_id)
+            .filter(|call| {
+                call.engine
+                    .is_ring_declined(sender.as_str(), notification_id.as_str())
+            })
+            .map(|call| call.state.clone())
+        else {
+            return;
+        };
+
+        // Stop waiting. This leaves the call and closes its views.
+        state.hang_up();
+
+        if let Some(window) = main_window::<Window>(&Application::default()) {
+            toast!(window, gettext("The call was declined"));
+        }
+    }
+
+    /// Handle a change of the call member state of the given room.
+    async fn handle_room_state_changed(&self, room_id: OwnedRoomId) {
+        let Some(session) = self.session() else {
+            return;
+        };
+        let client = session.client();
+        let own_user_id = session.user_id().clone();
         let engine = self
             .imp()
             .calls
@@ -339,22 +468,25 @@ impl CallManager {
             let (events, joined) = room_call_member_snapshot(&client, &update_room_id).await?;
             let now = now_ms();
 
-            let member_count = MatrixRtcSession::room_call_memberships(
+            let memberships = MatrixRtcSession::room_call_memberships(
                 &events,
                 |user_id| joined.contains(user_id),
                 now,
-            )
-            .len();
+            );
+            let member_count = memberships.len();
+            let has_own_user = memberships
+                .iter()
+                .any(|membership| membership.user_id() == own_user_id.as_str());
 
             if let Some(engine) = engine {
                 engine.on_room_state_update(&events, |user_id| joined.contains(user_id), now);
             }
 
-            Some(member_count)
+            Some((member_count, has_own_user))
         });
 
-        let member_count = match handle.await {
-            Ok(Some(member_count)) => member_count,
+        let (member_count, has_own_user) = match handle.await {
+            Ok(Some(result)) => result,
             Ok(None) => return,
             Err(error) => {
                 error!("Failed to update call member state: {error}");
@@ -372,6 +504,20 @@ impl CallManager {
         };
 
         let is_active = member_count > 0;
+        if has_own_user {
+            // The call was answered, maybe from another session.
+            self.imp().own_calls.borrow_mut().insert(room_id.clone());
+            self.stop_ringing(&room_id);
+        } else {
+            self.imp().own_calls.borrow_mut().remove(&room_id);
+        }
+        if was_active && !is_active {
+            // The call ended: whatever still rings was missed.
+            session.notifications().end_rings(&room_id, None);
+            Application::default()
+                .launcher_entry()
+                .stop_ringing_in_room(session.session_id(), &room_id);
+        }
         if was_active != is_active {
             debug!(
                 "Call in {room_id} is now {}",
@@ -455,11 +601,41 @@ impl CallManager {
             ));
         }
 
+        inhibit::connect_activity_changed(
+            &state,
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move || {
+                    obj.update_inhibitor();
+                }
+            ),
+        );
+
         self.imp()
             .states
             .borrow_mut()
             .insert(room_id.to_owned(), state.clone());
         Some(state)
+    }
+
+    /// Keep the computer awake as the ongoing calls need it.
+    ///
+    /// Call this when the visibility of the window changed. Changes of the
+    /// calls themselves are already watched.
+    pub(crate) fn update_inhibitor(&self) {
+        let imp = self.imp();
+        imp.inhibitor
+            .borrow_mut()
+            .update(imp.states.borrow().values());
+    }
+
+    /// Stop keeping the computer awake for good, because the application quits
+    /// or the session is logged out.
+    ///
+    /// Later changes of the calls no longer inhibit anything.
+    pub(crate) fn close_inhibitor(&self) {
+        self.imp().inhibitor.borrow_mut().close();
     }
 
     /// Turn the local camera of the given room on or off.
@@ -686,6 +862,7 @@ impl CallManager {
         }
 
         let session = self.session()?;
+        self.stop_ringing(room_id);
         let client = session.client();
         let room = client.get_room(room_id)?;
 
@@ -706,7 +883,12 @@ impl CallManager {
                     .map_or_else(|| "default".to_owned(), |version| version.to_string()),
             },
             own_identity,
-            RtcCallSessionConfig::default(),
+            RtcCallSessionConfig::for_room(
+                session
+                    .room_list()
+                    .get(room_id)
+                    .is_some_and(|room| room.direct_member().is_some()),
+            ),
         );
         let engine = match engine {
             Ok(engine) => Arc::new(engine),
@@ -839,11 +1021,27 @@ impl CallManager {
         (handle, media_pump, muted_handler)
     }
 
+    /// Leave all the calls that we are in, and return the tasks that end when
+    /// each was left.
+    pub(crate) fn leave_all_calls(&self) -> Vec<glib::JoinHandle<()>> {
+        let room_ids = self
+            .imp()
+            .calls
+            .borrow()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        room_ids
+            .iter()
+            .filter_map(|room_id| self.leave_call(room_id))
+            .collect()
+    }
+
     /// Leave the call in the given room.
-    pub(crate) fn leave_call(&self, room_id: &RoomId) {
-        let Some(call) = self.imp().calls.borrow_mut().remove(room_id) else {
-            return;
-        };
+    ///
+    /// Returns the task that ends when the call was left, if we were in it.
+    pub(crate) fn leave_call(&self, room_id: &RoomId) -> Option<glib::JoinHandle<()>> {
+        let call = self.imp().calls.borrow_mut().remove(room_id)?;
 
         // Close the camera device: the call it was published to is over.
         #[cfg(feature = "calls-media")]
@@ -856,6 +1054,10 @@ impl CallManager {
             self.imp().screens.borrow_mut().remove(room_id);
         }
 
+        // The window that was used to leave may be the last one: do not quit while
+        // the request to leave is in flight.
+        let hold = gio::Application::default().map(|app| app.hold());
+
         let engine = Arc::clone(&call.engine);
         let state = call.state.clone();
         let handle = spawn_tokio!(async move {
@@ -864,7 +1066,7 @@ impl CallManager {
                 .await
         });
 
-        spawn!(async move {
+        Some(spawn!(async move {
             match handle.await {
                 Ok(true) => debug!("Left call"),
                 Ok(false) => warn!("Leaving the call timed out"),
@@ -873,7 +1075,8 @@ impl CallManager {
             if state.connection_state() != CallConnectionState::Disconnected {
                 state.hang_up();
             }
-        });
+            drop(hold);
+        }))
     }
 }
 
@@ -937,6 +1140,9 @@ fn apply_media_event(state: &CallState, event: media::MediaEvent) {
             if let Some(participant) = find_participant(state, &identity) {
                 participant.set_video_paintable(None::<gtk::gdk::Paintable>);
             }
+        }
+        media::MediaEvent::SpeakersChanged { identities } => {
+            state.set_speakers(&identities);
         }
         media::MediaEvent::Ended { error } => {
             if error.is_some() && state.connection_state() != CallConnectionState::Disconnected {
@@ -1270,5 +1476,148 @@ mod rtc_transport_tests {
                 "https://rtc.base.example/livekit/jwt"
             );
         });
+    }
+}
+
+#[cfg(test)]
+mod inhibitor_tests {
+    use gtk::ApplicationInhibitFlags;
+    use matrix_sdk::ruma::room_id;
+
+    use super::*;
+
+    /// A session that is logged out leaves the session list, so the shutdown of
+    /// the application cannot close its inhibitor.
+    #[gtk::test]
+    fn logout_closes_inhibitor() {
+        let session = Session::new_for_tests();
+        let call_manager = session.call_manager();
+        let state = CallState::new();
+        state.set_connection_state(CallConnectionState::Connected);
+        call_manager
+            .imp()
+            .states
+            .borrow_mut()
+            .insert(room_id!("!room:matrix.example").to_owned(), state);
+        let flags = || call_manager.imp().inhibitor.borrow().flags();
+
+        call_manager.update_inhibitor();
+        assert_eq!(flags(), ApplicationInhibitFlags::SUSPEND);
+
+        session.set_logged_out_for_tests();
+        assert_eq!(flags(), ApplicationInhibitFlags::empty());
+        call_manager.update_inhibitor();
+        assert_eq!(flags(), ApplicationInhibitFlags::empty());
+    }
+}
+
+#[cfg(test)]
+mod leave_tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use matrix_sdk::ruma::room_id;
+
+    use super::*;
+
+    /// Leaving from the small window after the main window was closed removes
+    /// the last window, while the request to leave is still in flight.
+    #[gtk::test]
+    fn the_application_does_not_quit_before_the_call_is_left() {
+        let room_id = room_id!("!room:matrix.example");
+        let client = spawn_tokio!(async {
+            Client::builder()
+                .homeserver_url("http://localhost")
+                .build()
+                .await
+        });
+        let client = glib::MainContext::default()
+            .block_on(client)
+            .expect("task was not aborted")
+            .expect("client should be built");
+        let engine = RtcCallSession::new(
+            Arc::new(SdkRtcClientApi::new(client)),
+            RtcRoom {
+                room_id: room_id.to_owned(),
+                version: "11".to_owned(),
+            },
+            CallMembershipIdentity {
+                user_id: "@user:matrix.example".to_owned(),
+                device_id: "DEVICE".to_owned(),
+                member_id: "@user:matrix.example:DEVICE".to_owned(),
+            },
+            RtcCallSessionConfig::default(),
+        )
+        .expect("call session should be created");
+
+        let call_manager = CallManager::new();
+        let state = CallState::new();
+        state.set_connection_state(CallConnectionState::Connected);
+        call_manager.imp().calls.borrow_mut().insert(
+            room_id.to_owned(),
+            ActiveCall {
+                engine: Arc::new(engine),
+                state: state.clone(),
+                pump: spawn!(async {}),
+                handlers: Vec::new(),
+                #[cfg(feature = "calls-media")]
+                media: None,
+                #[cfg(feature = "calls-media")]
+                media_pump: None,
+            },
+        );
+
+        let app = gtk::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
+        app.set_default();
+        app.connect_activate(clone!(
+            #[strong]
+            call_manager,
+            move |app| {
+                let window = gtk::ApplicationWindow::new(app);
+                call_manager.leave_call(room_id);
+                window.destroy();
+            }
+        ));
+        // Leaving disconnects the state once the request is over.
+        let left_before_shutdown = Rc::new(Cell::new(false));
+        app.connect_shutdown(clone!(
+            #[strong]
+            state,
+            #[strong]
+            left_before_shutdown,
+            move |_| {
+                left_before_shutdown
+                    .set(state.connection_state() == CallConnectionState::Disconnected);
+            }
+        ));
+        app.run_with_args::<&str>(&[]);
+
+        assert!(left_before_shutdown.get());
+    }
+}
+
+#[cfg(all(test, feature = "calls-media"))]
+mod media_event_tests {
+    use super::*;
+
+    #[test]
+    fn speakers_of_the_media_connection_reach_the_call_state() {
+        let state = CallState::new();
+        for identity in ["alice", "bob"] {
+            state
+                .participants()
+                .append(&CallParticipant::with_identity(identity, identity, false));
+        }
+
+        apply_media_event(
+            &state,
+            media::MediaEvent::SpeakersChanged {
+                identities: vec!["bob".to_owned()],
+            },
+        );
+
+        let active_speaker = state
+            .active_speaker()
+            .map(|participant| participant.identity());
+        assert_eq!(active_speaker.as_deref(), Some("bob"));
     }
 }

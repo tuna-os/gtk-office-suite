@@ -16,8 +16,9 @@ on:
       - 'tests/gui/container/**'
       - '.github/workflows/gui-container.yml'
   schedule:
-    - cron: '0 5 * * 1'   # Mondays: pick up base-image security updates
-  workflow_dispatch:
+    - cron: '7 5 * * 1'   # Mondays: pick up base-image security updates
+  repository_dispatch:   # by hand; always runs main's copy (#1690)
+    types: [build-gui-test-image]
 
 concurrency:
   group: gui-container-${{ github.ref }}
@@ -26,12 +27,18 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # docker/build-push-action uploads a build record on every build (#3116).
+  DOCKER_BUILD_RECORD_RETENTION_DAYS: 7
+
 jobs:
   # Read-only validation, run for every trigger including pull requests.
   # It builds whatever Containerfile the PR carries, so it must never hold
   # a package-write token; publishing is the separate `publish` job below.
   build:
     runs-on: ubuntu-24.04
+    # only 8 runs in 30 days (p95 37.2 min): provisional; a cache miss rebuilds the image (#3199).
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -50,7 +57,8 @@ jobs:
           tags: gui-test:candidate
           cache-from: type=gha
           # The GHA cache can hit its budget and become read-only; a failed cache export must not fail the build.
-          cache-to: type=gha,mode=max,ignore-error=true
+          # Only main saves: a pull request's cache is readable by nothing else (#3117).
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,ignore-error=true' || '' }}
 
       # The image is only useful if the tools the journeys call are all
       # present and runnable. Checking that here means a broken image
@@ -80,7 +88,7 @@ jobs:
             echo "recorded ${duration}s probe clip"
           '
 
-  # Publishes from main, the scheduled rebuild and manual dispatch only, so
+  # Publishes from main, the scheduled rebuild and a manual request only, so
   # no pull request can change the environment other branches test in
   # without review. It rebuilds from the pushed commit rather than reusing
   # the validation job's output, which keeps `packages: write` out of the
@@ -89,6 +97,8 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-24.04
+    # only 5 runs in 30 days (p95 33.5 min): provisional; a cache miss rebuilds the image (#3199).
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write

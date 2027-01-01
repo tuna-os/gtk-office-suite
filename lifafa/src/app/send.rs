@@ -56,6 +56,7 @@ pub(super) fn machine_message(
         // Nobody composed it to choose: as Tuta's own app sends unasked.
         tuta: Default::default(),
         peer_keys: Vec::new(),
+        pgp_key: None,
     }
 }
 

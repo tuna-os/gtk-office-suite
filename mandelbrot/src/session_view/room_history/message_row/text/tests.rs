@@ -1,6 +1,6 @@
 use ruma::html::Html;
 
-use super::inline_html::InlineHtmlBuilder;
+use super::{HTML_MESSAGE_SANITIZER_CONFIG, inline_html::InlineHtmlBuilder};
 
 #[test]
 fn text_with_no_markup() {
@@ -150,4 +150,38 @@ fn emote_name() {
 
     assert_eq!(s, "<b>Jun</b> sent a beautiful picture.");
     assert!(pills.is_none());
+}
+
+/// The markup of the given message, as it is shown.
+fn shown(html: &str) -> String {
+    let html = Html::parse(html);
+    html.sanitize_with(&HTML_MESSAGE_SANITIZER_CONFIG);
+    let (s, _) = InlineHtmlBuilder::new(false, false, false).build_with_nodes(html.children());
+    s
+}
+
+#[test]
+fn custom_emoji_as_text() {
+    let emoji = |attrs: &str| {
+        shown(&format!(
+            r#"a <img data-mx-emoticon src="mxc://example.org/a" {attrs}> b"#
+        ))
+    };
+    assert_eq!(emoji(r#"alt=":cat:" title="Cat""#), "a :cat: b");
+    assert_eq!(emoji(r#"title=":cat:""#), "a :cat: b");
+    assert_eq!(emoji(r#"alt="&lt;b&gt;""#), "a &lt;b&gt; b");
+}
+
+#[test]
+fn other_images_are_not_shown() {
+    let image = r#"<img src="mxc://example.org/a" alt="A cat">"#;
+    assert_eq!(shown(&format!("{image} hi {image}")), "hi");
+}
+
+#[test]
+fn custom_emoji_in_code_block() {
+    let html = Html::parse(r#"a <img data-mx-emoticon alt="<:cat:>"> b"#);
+    let s = InlineHtmlBuilder::new(false, false, true).build_with_nodes_text(html.children());
+
+    assert_eq!(s, "a <:cat:> b");
 }

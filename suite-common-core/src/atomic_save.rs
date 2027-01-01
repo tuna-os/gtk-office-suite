@@ -25,7 +25,7 @@ use std::path::Path;
 /// make one test's fault another test's flake.
 #[cfg(test)]
 pub(crate) mod fault {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     /// The points at which `atomic_write_bytes` can fail, in the order it
     /// reaches them. Everything before `Persist` leaves the destination
@@ -58,6 +58,16 @@ pub(crate) mod fault {
         /// bytes *and* metadata — and "fail the second commit" is the
         /// interesting case there.
         static ARMED: Cell<Option<(Boundary, u32)>> = const { Cell::new(None) };
+        static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) };
+    }
+
+    type Observer = Box<dyn FnMut(Boundary)>;
+
+    /// Call `observer` at every boundary this thread reaches until the
+    /// returned guard drops, so a test can look at a save part-way through.
+    pub fn observe(observer: impl FnMut(Boundary) + 'static) -> Guard {
+        OBSERVER.with(|o| *o.borrow_mut() = Some(Box::new(observer)));
+        Guard
     }
 
     /// Arm `boundary` for this thread until the returned guard drops, so a
@@ -80,6 +90,7 @@ pub(crate) mod fault {
     impl Drop for Guard {
         fn drop(&mut self) {
             ARMED.with(|a| a.set(None));
+            OBSERVER.with(|o| *o.borrow_mut() = None);
         }
     }
 
@@ -88,6 +99,11 @@ pub(crate) mod fault {
     /// wording is part of the promise at some boundaries, and a test that
     /// asserted on an injection-specific message would not be testing it.
     pub(super) fn check(boundary: Boundary) -> std::io::Result<()> {
+        OBSERVER.with(|o| {
+            if let Some(observer) = o.borrow_mut().as_mut() {
+                observer(boundary);
+            }
+        });
         ARMED.with(|a| match a.get() {
             Some((armed, 1)) if armed == boundary => {
                 a.set(None);
@@ -601,76 +617,48 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"new document");
     }
 
-    /// A save holds a lock on its temporary *while it is writing data* —
-    /// the property the sweep reads. Asserted from outside, because the
-    /// whole mechanism rests on another process being unable to take it.
+    /// A save holds a lock on its temporary once it has written data to it
+    /// — the property the sweep reads. Asserted through a second open file,
+    /// which conflicts with the save's lock just as another process would.
     ///
-    /// "While it is writing data" is the careful part, and the first
-    /// version of this test got it wrong. It locked any temporary the
-    /// moment one appeared, which asserts that a temporary is never
-    /// lockable at all — and that is not what the code promises. The order
-    /// is: create the temporary, *then* lock it. Between those two
-    /// statements the file is on disk holding no lock, and a watcher that
-    /// pounces on sight can win that window. It did, on a CI runner, at
-    /// test 497 of 912 in a full parallel workspace run, while passing a
-    /// dozen times in a row locally — load decides who wins.
-    ///
-    /// That window is not a bug to close; it is the window
-    /// `SWEEP_RACE_FLOOR` exists for. So the test waits for evidence that
-    /// the save has got past it: a non-zero length. `write_all` runs after
-    /// the lock is taken, so any non-empty temporary is already locked, and
-    /// a lock acquired on one is a real failure rather than a race.
+    /// The look happens from inside the save, at the boundary that follows
+    /// the write. A second thread polling the directory could be scheduled
+    /// too late to see the temporary at all, which failed CI. Nothing is
+    /// promised before the lock is taken: that window is what
+    /// `SWEEP_RACE_FLOOR` covers.
     #[cfg(unix)]
     #[test]
     fn a_save_in_progress_holds_its_temporary() {
         let dir = tempfile::tempdir().unwrap();
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<bool>::new()));
-        let watcher = {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(u64, bool)>::new()));
+        let _observing = {
             let (dir, seen) = (dir.path().to_path_buf(), seen.clone());
-            std::thread::spawn(move || {
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-                while std::time::Instant::now() < deadline {
-                    for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
-                        if !entry.file_name().to_string_lossy().starts_with(TEMP_PREFIX) {
-                            continue;
-                        }
-                        // Empty means the save may not have reached its
-                        // lock yet; that is the documented window, so it
-                        // is not evidence either way. Keep looking.
-                        if entry.metadata().map(|m| m.len()).unwrap_or(0) == 0 {
-                            continue;
-                        }
-                        // The save may have persisted between the listing
-                        // and this open, which is also not evidence.
-                        if let Ok(f) =
-                            fs::OpenOptions::new().read(true).write(true).open(entry.path())
-                        {
-                            let got = crate::autosave::try_lock_exclusive(&f);
-                            seen.lock().unwrap().push(matches!(got, Ok(true)));
-                            return;
-                        }
+            fault::observe(move |boundary| {
+                if boundary != fault::Boundary::SyncData {
+                    return;
+                }
+                for entry in fs::read_dir(&dir).unwrap().map(Result::unwrap) {
+                    if !entry.file_name().to_string_lossy().starts_with(TEMP_PREFIX) {
+                        continue;
                     }
+                    let file = fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(entry.path())
+                        .unwrap();
+                    let lockable = matches!(crate::autosave::try_lock_exclusive(&file), Ok(true));
+                    seen.borrow_mut()
+                        .push((file.metadata().unwrap().len(), lockable));
                 }
             })
         };
-        // Big enough that the write dominates, so the watcher has time to
-        // catch the temporary with bytes in it.
-        let big = vec![b'x'; 64 * 1024 * 1024];
-        atomic_write_bytes(&dir.path().join("doc.bin"), &big).unwrap();
-        watcher.join().unwrap();
+        atomic_write_bytes(&dir.path().join("doc.bin"), b"new document").unwrap();
 
-        let attempts = seen.lock().unwrap().clone();
-        // Nothing observed makes this inconclusive, not passing — say so
-        // rather than reporting a pass nobody earned.
-        assert!(
-            !attempts.is_empty(),
-            "the watcher never saw a temporary with bytes in it, so this \
-             proved nothing; raise the buffer size if this recurs",
-        );
-        assert!(
-            attempts.iter().all(|locked| !locked),
-            "a temporary was lockable while its save was writing data, so \
-             the sweep cannot tell a live save from a crashed one",
+        assert_eq!(
+            *seen.borrow(),
+            [(12, false)],
+            "expected one temporary, holding the data and locked; a lockable \
+             one means the sweep cannot tell a live save from a crashed one",
         );
     }
 

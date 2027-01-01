@@ -3,10 +3,11 @@
 //
 // Model-level DOCX I/O: paragraphs, styled runs (incl. highlight and inline
 // code via SourceText), headings, alignment, lists, hyperlinks. Tables are
-// flattened (see read()). Fidelity is measured by tests/docx.rs and the
+// flattened (see read()). Fidelity is measured by tests/it/docx.rs and the
 // LO-authored corpus in tests/lo_parity.rs.
 
-use crate::model::{Alignment, BorderStyle, Document, LineHeight, ListKind, ListLabel, NumberFormat, PageBorder, PageGeometry, Paragraph, ParaBorder, ParaBorders, ParaStyle, Run, RunStyle, TabAlign, TabLeader, TabStop};
+use crate::docx_numbering::LevelTabs;
+use crate::model::{Alignment, BorderStyle, Document, LineHeight, ListKind, ListLabel, NoteStyle, NumberFormat, PageBorder, PageGeometry, Paragraph, ParaBorder, ParaBorders, ParaStyle, Run, RunStyle, TabAlign, TabLeader, TabStop};
 use rdocx_oxml::shared::ST_Jc;
 
 /// The body-paragraph properties rdocx does not hand back, in twips.
@@ -696,6 +697,23 @@ fn contextual_styles(path: &str) -> std::collections::HashSet<String> {
 /// (#1206). Real documents nest a few dozen elements deep.
 pub const MAX_XML_DEPTH: usize = 256;
 
+/// The widest grid a table read from a .docx has, in columns: Word's own
+/// limit for a table.
+const MAX_GRID_COLUMNS: u32 = 63;
+
+/// The grid columns the cell at grid column `col` spans, from what its
+/// `w:gridSpan` states: at least one, and no further than the grid's last
+/// column.
+///
+/// The number is the file's, and each column a merged cell covers keeps a
+/// paragraph, so one cell that states a span of a million made a million
+/// paragraphs: a 1,212-byte file took 1 GB to read, and a larger number
+/// ended the process. Every reader of a row's columns takes the span from
+/// here, so they place a cell at the same column.
+fn grid_span(stated: Option<u32>, col: u32) -> u32 {
+    stated.unwrap_or(1).clamp(1, MAX_GRID_COLUMNS.saturating_sub(col).max(1))
+}
+
 /// The stack a docx is read on: room for [`MAX_XML_DEPTH`] levels of the
 /// deepest recursion with a wide margin. Only the pages used are committed.
 const READ_STACK_BYTES: usize = 64 << 20;
@@ -732,6 +750,7 @@ fn read_on_this_thread(path: &str) -> Result<Document, String> {
         crate::docx_comments::restore(&mut read, comments);
     }
     crate::docx_toc::restore(&mut read);
+    crate::theme::recognise(&mut read);
     // Page-number fields in the header and footer, as "{page}"/"{total}".
     // A file of several sections has its first section's read so already
     // (`read_sections`).
@@ -821,32 +840,38 @@ fn header_footer_extras(path: &str) -> ([PartExtras; 2], FirstParts) {
     let mut extras = |part: Option<String>| -> PartExtras {
         let Some(part) = part else { return empty() };
         let Some(xml) = part_text(&mut zip, &part) else { return empty() };
-        let (dir, file) = part.rsplit_once('/').unwrap_or(("", part.as_str()));
-        let part_rels = part_text(&mut zip, &format!("{dir}/_rels/{file}.rels")).unwrap_or_default();
-        let pictures = crate::docx_anchors::pictures_in(&xml)
-            .into_iter()
-            .filter_map(|pic| {
-                let target = crate::docx_anchors::relationship_target(&part_rels, &pic.embed)?;
-                let mut bytes = Vec::new();
-                std::io::Read::read_to_end(&mut zip.by_name(&target).ok()?, &mut bytes).ok()?;
-                let path = suite_common_core::media_cache::persist(&bytes).ok()?;
-                Some(Run {
-                    text: pic.alt,
-                    style: RunStyle {
-                        image: Some(path.to_string_lossy().into_owned()),
-                        image_extent_emu: pic.extent,
-                        image_anchor: pic.anchor,
-                        ..Default::default()
-                    },
-                })
-            })
-            .collect();
+        let pictures = part_pictures(&mut zip, &part, &xml);
         let (text, lines) = crate::docx_fields::story(&xml, &styles);
         PartExtras { pictures, alignment: crate::docx_fields::alignment(&xml, &styles), text, lines }
     };
     let defaults = [extras(h), extras(f)];
     let first = first.map(|(h, f)| [h.map(|p| extras(Some(p))), f.map(|p| extras(Some(p)))]);
     (defaults, first)
+}
+
+/// The pictures of header or footer part `part` (its markup `xml`), each
+/// kept in the media cache.
+fn part_pictures(zip: &mut zip::ZipArchive<impl std::io::Read + std::io::Seek>, part: &str, xml: &str) -> Vec<Run> {
+    let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
+    let part_rels = part_text(zip, &format!("{dir}/_rels/{file}.rels")).unwrap_or_default();
+    crate::docx_anchors::pictures_in(xml)
+        .into_iter()
+        .filter_map(|pic| {
+            let target = crate::docx_anchors::relationship_target(&part_rels, &pic.embed)?;
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut zip.by_name(&target).ok()?, &mut bytes).ok()?;
+            let path = suite_common_core::media_cache::persist(&bytes).ok()?;
+            Some(Run {
+                text: pic.alt,
+                style: RunStyle {
+                    image: Some(path.to_string_lossy().into_owned()),
+                    image_extent_emu: pic.extent,
+                    image_anchor: pic.anchor,
+                    ..Default::default()
+                },
+            })
+        })
+        .collect()
 }
 
 /// A zip part's text, if it is there.
@@ -1194,6 +1219,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
     // list item (`WordCounter`), for the pass after the tables go in.
     let mut word_numbers: Vec<Option<u32>> = Vec::new();
     let mut counter = WordCounter::default();
+    let level_tabs = LevelTabs::read(path);
     for (i, p) in body.iter().enumerate() {
         kept_before.push(paragraphs.len());
         // The paragraph the writer puts after a table that meets another
@@ -1252,7 +1278,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         let direct_contextual = raw.as_ref().and_then(|s| s.get(i)).is_some_and(|r| r.contextual);
         let is_contextual = direct_contextual || style_id.as_deref().is_some_and(|id| contextual_ids.contains(id));
         contextual.push((style_id, is_contextual));
-        list_indent_from_declared(&doc, p, &mut para.style);
+        list_indent_from_declared(&doc, &level_tabs, p, &mut para.style);
         word_numbers.push(counter.number(&doc, p, &mut para.style));
         paragraphs.push(para);
         carried_break = pending_break;
@@ -1312,7 +1338,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
             for ci in 0..row.cell_count() {
                 let Some(cell) = row.cell(ci) else { continue };
                 let col = grid_col;
-                let width = cell.grid_span().unwrap_or(1).max(1);
+                let width = grid_span(cell.grid_span(), col);
                 grid_col += width;
                 match cell.v_merge() {
                     Some(rdocx::VMerge::Continue) => {
@@ -1367,7 +1393,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
                             // kept the raw left, and the layout added the
                             // list's indent on top: the outside-appointments
                             // decision's numbers stood 24 px right of Word's.
-                            list_indent_from_declared(&doc, &cp, &mut para.style);
+                            list_indent_from_declared(&doc, &level_tabs, &cp, &mut para.style);
                             drop_cell_page_breaks(&mut para, &cp);
                             let n = counter.number(&doc, &cp, &mut para.style);
                             keep(para, n);
@@ -1481,6 +1507,8 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         .collect();
     // A table sized as a share of the text's width (`w:tblW w:type="pct"`).
     let table_relative = tables.iter().enumerate().filter(|(_, t)| matches!(t.width_mode(), Some(rdocx::TableWidth::Percentage(_)))).map(|(ti, _)| ti as u32).collect();
+    // One with no width of its own (`auto`, or no `w:tblW`).
+    let table_auto_width = tables.iter().enumerate().filter(|(_, t)| matches!(t.width_mode(), None | Some(rdocx::TableWidth::Auto))).map(|(ti, _)| ti as u32).collect();
     let table_open_edges = tables.iter().enumerate().filter(|(ti, _)| !table_unruled.contains(&(*ti as u32))).filter_map(|(ti, t)| Some((ti as u32, cell_open_edges(t)?))).collect();
     // Where a table's text starts: Word 2013's rules (compatibility mode
     // 15) put its edge at `w:tblInd`, its text its left padding further
@@ -1504,13 +1532,15 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         header_pictures: Vec::new(),
         footer_pictures: Vec::new(),
         header_alignment: Alignment::Left,
-        footer_alignment: Alignment::Left, header_lines: Vec::new(), footer_lines: Vec::new(), first_header: None, first_footer: None, space_adds: false, justify_shrinks: modern,
+        footer_alignment: Alignment::Left, header_lines: Vec::new(), footer_lines: Vec::new(), first_header: None, first_footer: None, space_adds: false, justify_shrinks: modern, table_edges_rounded: true,
         page: read_page_geometry(&doc),
         base_font: read_base_font(&doc),
         heading_styles: read_heading_styles(&doc),
+        note_style: read_note_style(&doc),
         comments: Vec::new(),
         table_columns,
         table_rows,
+        table_row_height_includes_padding: false,
         table_spans,
         table_fills,
         table_padding,
@@ -1522,6 +1552,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         table_whole_rows,
         table_header_rows,
         table_relative,
+        table_auto_width,
         table_open_edges,
         table_valign,
         sections: Vec::new(),
@@ -1572,6 +1603,8 @@ fn read_sections(
     table_lens: &[usize],
     paragraphs: &[Paragraph],
 ) -> Option<(Vec<crate::model::DocSection>, Option<String>, Option<String>)> {
+    type Story = (String, Vec<crate::model::HfLine>, Vec<Run>);
+
     let n = paragraphs.len();
     let body_len = kept_before.len().checked_sub(1)?;
     // A file whose last section has no `w:sectPr` of its own (the body
@@ -1581,9 +1614,13 @@ fn read_sections(
 
     let mut zip = std::fs::File::open(path).ok().and_then(|f| zip::ZipArchive::new(f).ok());
     let rels = zip.as_mut().and_then(|z| part_text(z, "word/_rels/document.xml.rels")).unwrap_or_default();
-    let mut story = |id: Option<&String>| -> Option<String> {
+    let styles = zip.as_mut().and_then(|z| part_text(z, "word/styles.xml")).unwrap_or_default();
+    let mut story = |id: Option<&String>| -> Option<Story> {
         let part = crate::docx_fields::relationship_target(&rels, id?)?;
-        Some(crate::docx_fields::story_text(&part_text(zip.as_mut()?, &part)?))
+        let zip = zip.as_mut()?;
+        let xml = part_text(zip, &part)?;
+        let (text, lines) = crate::docx_fields::story(&xml, &styles);
+        Some((text, lines, part_pictures(zip, &part, &xml)))
     };
     // Whether `para` continues the table the paragraph before it is in:
     // a section cannot start there.
@@ -1594,7 +1631,7 @@ fn read_sections(
     let mut previous = PageGeometry::default();
     let mut start = 0usize;
     // The header and footer of a section that went, for the next.
-    let mut carried: (Option<String>, Option<String>) = (None, None);
+    let mut carried: (Option<Story>, Option<Story>) = (None, None);
     for s in raw {
         let mut end = match s.para {
             Some(b) => {
@@ -1630,12 +1667,25 @@ fn read_sections(
             carried = (header, footer);
             continue;
         }
+        let split = |story: Option<Story>| story.map_or((None, Vec::new(), Vec::new()), |(text, lines, pictures)| (Some(text), lines, pictures));
+        let (header, mut header_lines, header_pictures) = split(header);
+        let (footer, mut footer_lines, footer_pictures) = split(footer);
+        for line in header_lines.iter_mut().chain(&mut footer_lines) {
+            if line.float_width_pt.is_some_and(|w| w >= geometry.width_pt - 1.0) {
+                line.float_width_pt = None;
+                line.float_text_alignment = Default::default();
+            }
+        }
         sections.push(crate::model::DocSection {
             id: sections.len() as u32,
             range: crate::model::ParagraphRange::new(start, end),
             geometry,
             header,
             footer,
+            header_lines,
+            footer_lines,
+            header_pictures,
+            footer_pictures,
         });
         start = end;
     }
@@ -1645,6 +1695,8 @@ fn read_sections(
     // The first section's header and footer are the document's own.
     let header = sections[0].header.take();
     let footer = sections[0].footer.take();
+    sections[0].header_pictures.clear();
+    sections[0].footer_pictures.clear();
     Some((sections, header, footer))
 }
 
@@ -1660,7 +1712,7 @@ fn cell_fills(table: &rdocx::TableRef<'_>) -> Option<Vec<crate::model::CellFill>
         for ci in 0..row.cell_count() {
             let Some(cell) = row.cell(ci) else { continue };
             let at = col;
-            col += cell.grid_span().unwrap_or(1).max(1);
+            col += grid_span(cell.grid_span(), at);
             let Some(fill) = cell.shading_fill().map(str::to_string) else { continue };
             let color = fill.trim_start_matches('#').to_uppercase();
             if color.len() == 6 && color.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -1680,7 +1732,7 @@ fn cell_valign(table: &rdocx::TableRef<'_>) -> Option<Vec<crate::model::CellVAli
         for ci in 0..row.cell_count() {
             let Some(cell) = row.cell(ci) else { continue };
             let at = col;
-            col += cell.grid_span().unwrap_or(1).max(1);
+            col += grid_span(cell.grid_span(), at);
             let align = match cell.vertical_alignment() {
                 Some(rdocx::VerticalAlignment::Center) => crate::model::VAlign::Center,
                 Some(rdocx::VerticalAlignment::Bottom) => crate::model::VAlign::Bottom,
@@ -1710,7 +1762,7 @@ fn cell_open_edges(table: &rdocx::TableRef<'_>) -> Option<Vec<crate::model::Cell
         for ci in 0..row.cell_count() {
             let Some(cell) = row.cell(ci) else { continue };
             let at = col;
-            col += cell.grid_span().unwrap_or(1).max(1);
+            col += grid_span(cell.grid_span(), at);
             let own = cell.has_borders();
             let open = |e: C| match cell.border(e) {
                 Some(b) => matches!(b.style(), "none" | "nil"),
@@ -1780,7 +1832,7 @@ fn column_widths(table: &rdocx::TableRef<'_>) -> Option<Vec<f64>> {
     let grid: Vec<f64> = table.grid_widths().iter().map(|w| w.to_pt()).collect();
     let spanned = (0..table.row_count())
         .filter_map(|r| table.row(r))
-        .map(|row| (0..row.cell_count()).filter_map(|c| row.cell(c)).map(|c| c.grid_span().unwrap_or(1).max(1) as usize).sum::<usize>())
+        .map(|row| (0..row.cell_count()).filter_map(|c| row.cell(c)).fold(0u32, |col, c| col + grid_span(c.grid_span(), col)) as usize)
         .max()
         .unwrap_or(0);
     if grid.len() == spanned && grid.iter().all(|x| *x > 0.0) {
@@ -1846,9 +1898,11 @@ fn section_properties_xml(refs: &str, page: &PageGeometry) -> String {
 ///
 /// The first section shows the document's own header and footer (rdocx's
 /// parts, which its references on the body's last `w:sectPr` name) unless
-/// it has its own. A section with its own text gets a part of its own
+/// it has its own. A section with a story of its own
+/// (`sections::own_story`: text or pictures) gets a part of its own
 /// (`word/lettersSectionHeader{k}.xml`), its "{page}" and "{total}" as
-/// fields; one without continues the one before and gets no reference.
+/// fields, its header/footer lines and pictures; one without continues
+/// the one before and gets no reference.
 /// A paragraph's `w:sectPr` goes last in its properties, where the
 /// schema has it, whatever the post pass put after it.
 fn with_sections(package: &[u8], sections: &[crate::model::DocSection]) -> Result<Vec<u8>, String> {
@@ -1881,18 +1935,52 @@ fn with_sections(package: &[u8], sections: &[crate::model::DocSection]) -> Resul
     let mut parts: Vec<(String, String)> = Vec::new();
     let mut new_rels = String::new();
     let mut new_types = String::new();
+    // The sections' pictures, and their parts' relationships.
+    let mut media: Vec<(String, Vec<u8>)> = Vec::new();
     let mut props: Vec<String> = Vec::with_capacity(sections.len());
     for (k, s) in sections.iter().enumerate() {
         let mut refs = String::new();
-        for (is_header, text, own) in [(true, &s.header, own[0]), (false, &s.footer, own[1])] {
+        for (is_header, pictures, own) in [(true, &s.header_pictures, own[0]), (false, &s.footer_pictures, own[1])] {
             let (element, kind, content_type, rel_type) =
                 if is_header { ("w:headerReference", "Header", HEADER_TYPE, HEADER_REL) } else { ("w:footerReference", "Footer", FOOTER_TYPE, FOOTER_REL) };
-            match text {
+            match crate::sections::own_story(s, is_header) {
                 Some(text) => {
                     let file = format!("lettersSection{kind}{k}.xml");
                     let id = format!("rIdLettersSection{kind}{k}");
-                    let (xml, _) = crate::docx_anchors::header_footer_part(is_header, text, &[], Alignment::Left, &[], 0.0);
+                    let lines = if is_header {
+                        &s.header_lines
+                    } else {
+                        &s.footer_lines
+                    };
+                    let (xml, images) = crate::docx_anchors::header_footer_part(
+                        is_header,
+                        text,
+                        pictures,
+                        Alignment::Left,
+                        lines,
+                        s.geometry.width_pt,
+                    );
                     parts.push((format!("word/{file}"), crate::docx_fields::fields(&xml)));
+                    let mut part_rels = String::new();
+                    for (i, (rel, bytes, name)) in images.into_iter().enumerate() {
+                        // As rdocx types the document's own header's.
+                        let format = oxml_media::resolve(&bytes, &name);
+                        let (ext, mime) = (format.extension(), format.content_type());
+                        let mut stem = format!("lettersSection{kind}{k}_{i}");
+                        while zin.index_for_name(&format!("word/media/{stem}.{ext}")).is_some() {
+                            stem.push('_');
+                        }
+                        part_rels.push_str(&format!("<Relationship Id=\"{rel}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/{stem}.{ext}\"/>"));
+                        let default = format!("Extension=\"{ext}\"");
+                        if !types.contains(&default) && !new_types.contains(&default) {
+                            new_types.push_str(&format!("<Default {default} ContentType=\"{mime}\"/>"));
+                        }
+                        media.push((format!("word/media/{stem}.{ext}"), bytes));
+                    }
+                    if !part_rels.is_empty() {
+                        let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{part_rels}</Relationships>");
+                        parts.push((format!("word/_rels/{file}.rels"), xml));
+                    }
                     new_rels.push_str(&format!("<Relationship Id=\"{id}\" Type=\"{rel_type}\" Target=\"{file}\"/>"));
                     new_types.push_str(&format!("<Override PartName=\"/word/{file}\" ContentType=\"{content_type}\"/>"));
                     refs.push_str(&format!("<{element} w:type=\"default\" r:id=\"{id}\"/>"));
@@ -1947,9 +2035,9 @@ fn with_sections(package: &[u8], sections: &[crate::model::DocSection]) -> Resul
         out.start_file(name, options).map_err(|e| e.to_string())?;
         std::io::Write::write_all(&mut out, &data).map_err(|e| e.to_string())?;
     }
-    for (name, xml) in parts {
+    for (name, data) in parts.into_iter().map(|(name, xml)| (name, xml.into_bytes())).chain(media) {
         out.start_file(name, options).map_err(|e| e.to_string())?;
-        std::io::Write::write_all(&mut out, xml.as_bytes()).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut out, &data).map_err(|e| e.to_string())?;
     }
     Ok(out.finish().map_err(|e| e.to_string())?.into_inner())
 }
@@ -2198,7 +2286,7 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
             // columns as it was read with; rdocx's own are equal.
             if let Some(widths) = doc.table_columns.get(&tc0.table).filter(|w| w.len() == cols) {
                 for (c, w) in widths.iter().enumerate() {
-                    tbl.set_column_width(c, rdocx::Length::pt(*w));
+                    tbl.set_column_width(c, twip_length(*w));
                 }
             }
             // A table sized as a share of the text's width is written so:
@@ -2767,7 +2855,7 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
     let bytes = out
         .to_bytes()
         .map_err(|e| format!("Cannot save {}: {}", path.as_ref().display(), e))?;
-    let bytes = with_letters_styles(&bytes, &doc.base_font, &doc.heading_styles)
+    let bytes = with_letters_styles(&bytes, doc)
         .map_err(|e| format!("Cannot save {}: {}", path.as_ref().display(), e))?;
     let tabbed = paras.iter().flat_map(|p| &p.runs).any(|r| r.text.contains('\t'));
     let has_post = post.iter().any(ParaPost::nontrivial);
@@ -2833,7 +2921,8 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
 /// This writes the document's base font with no paragraph spacing, and
 /// Heading 1–6 as Letters draws them: bold, `layout::heading_scale` times
 /// the body size.
-fn with_letters_styles(package: &[u8], base: &crate::model::BaseFont, heading_styles: &[RunStyle]) -> Result<Vec<u8>, String> {
+fn with_letters_styles(package: &[u8], doc: &Document) -> Result<Vec<u8>, String> {
+    let (base, heading_styles, note) = (&doc.base_font, doc.heading_styles.as_slice(), doc.note_style);
     let family = base.family.clone().unwrap_or_else(|| crate::layout::LayoutOptions::default().font_family);
     let size_hp = base.size_hp.unwrap_or((crate::layout::LayoutOptions::default().font_size_pt * 2.0) as u16);
     let family = xml_escape(&family);
@@ -2843,29 +2932,30 @@ fn with_letters_styles(package: &[u8], base: &crate::model::BaseFont, heading_st
          </w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" \
          w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>"
     );
+    let look_xml = |h: &RunStyle| {
+        let mut r = String::new();
+        if let Some(f) = &h.font_family {
+            let f = xml_escape(f);
+            r.push_str(&format!("<w:rFonts w:ascii=\"{f}\" w:hAnsi=\"{f}\" w:cs=\"{f}\"/>"));
+        }
+        if h.bold {
+            r.push_str("<w:b/><w:bCs/>");
+        }
+        if h.italic {
+            r.push_str("<w:i/><w:iCs/>");
+        }
+        if let Some(c) = &h.color {
+            r.push_str(&format!("<w:color w:val=\"{}\"/>", xml_escape(c)));
+        }
+        let hp = h.font_size_hp.map_or(u32::from(size_hp), u32::from);
+        r.push_str(&format!("<w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/>"));
+        r
+    };
     let headings: String = (1u8..=6)
         .map(|n| {
             // The document's own heading look if it has one, else Letters'.
             let rpr = match heading_styles.get(usize::from(n) - 1) {
-                Some(h) => {
-                    let mut r = String::new();
-                    if let Some(f) = &h.font_family {
-                        let f = xml_escape(f);
-                        r.push_str(&format!("<w:rFonts w:ascii=\"{f}\" w:hAnsi=\"{f}\" w:cs=\"{f}\"/>"));
-                    }
-                    if h.bold {
-                        r.push_str("<w:b/><w:bCs/>");
-                    }
-                    if h.italic {
-                        r.push_str("<w:i/><w:iCs/>");
-                    }
-                    if let Some(c) = &h.color {
-                        r.push_str(&format!("<w:color w:val=\"{}\"/>", xml_escape(c)));
-                    }
-                    let hp = h.font_size_hp.map_or(u32::from(size_hp), u32::from);
-                    r.push_str(&format!("<w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/>"));
-                    r
-                }
+                Some(h) => look_xml(h),
                 None => {
                     let hp = (f64::from(size_hp) * crate::layout::heading_scale(n)).round() as u32;
                     format!("<w:b/><w:bCs/><w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/>")
@@ -2880,6 +2970,37 @@ fn with_letters_styles(package: &[u8], base: &crate::model::BaseFont, heading_st
         })
         .collect();
 
+    // The document's footnote style, which each note then names.
+    let note_style = note.map_or_else(String::new, |n| {
+        format!(
+            "<w:style w:type=\"paragraph\" w:styleId=\"FootnoteText\"><w:name w:val=\"footnote text\"/>\
+             <w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"{after}\" w:line=\"{line}\" w:lineRule=\"auto\"/></w:pPr>\
+             <w:rPr><w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/></w:rPr></w:style>",
+            after = (n.space_after_pt * 20.0).round(),
+            line = (f64::from(n.line_spacing) * 240.0).round(),
+            hp = n.size_hp,
+        )
+    });
+    // A theme's Title and Subtitle (`crate::theme`). Any other document
+    // leaves them undefined, so its own reopen in Letters' look.
+    let titles: String = crate::theme::of(doc)
+        .map(|t| {
+            let looks = crate::theme::title_styles(t);
+            ["Title", "Subtitle"]
+                .iter()
+                .zip(&looks)
+                .map(|(name, look)| {
+                    format!(
+                        "<w:style w:type=\"paragraph\" w:styleId=\"{name}\"><w:name w:val=\"{name}\"/><w:basedOn w:val=\"Normal\"/>\
+                         <w:next w:val=\"Normal\"/><w:qFormat/><w:rPr>{}</w:rPr></w:style>",
+                        look_xml(look)
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let styles = headings + &titles + &note_style;
+
     let mut zin = zip::ZipArchive::new(std::io::Cursor::new(package)).map_err(|e| e.to_string())?;
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -2890,7 +3011,10 @@ fn with_letters_styles(package: &[u8], base: &crate::model::BaseFont, heading_st
         std::io::Read::read_to_end(&mut f, &mut data).map_err(|e| e.to_string())?;
         if name == "word/styles.xml" {
             let xml = String::from_utf8(data).map_err(|e| e.to_string())?;
-            data = patch_styles_xml(&xml, &defaults, &headings).into_bytes();
+            data = patch_styles_xml(&xml, &defaults, &styles).into_bytes();
+        } else if name == "word/footnotes.xml" && note.is_some() {
+            let xml = String::from_utf8(data).map_err(|e| e.to_string())?;
+            data = name_note_style(&xml).into_bytes();
         } else if name.starts_with("word/theme/") && name.ends_with(".xml") {
             let xml = String::from_utf8(data).map_err(|e| e.to_string())?;
             data = patch_theme_fonts(&xml, &family).into_bytes();
@@ -3392,7 +3516,7 @@ fn paragraph_numbering(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>) -> Op
 /// Paragraphs numbered through a built-in list style ("List Bullet") are
 /// left alone: those styles' 0.25in levels are what the layout already
 /// draws, and their level is the style's, not the numbering's.
-fn list_indent_from_declared(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>, style: &mut ParaStyle) {
+fn list_indent_from_declared(doc: &rdocx::Document, tabs: &LevelTabs, p: &rdocx::ParagraphRef<'_>, style: &mut ParaStyle) {
     if style.list == ListKind::None {
         return;
     }
@@ -3417,6 +3541,9 @@ fn list_indent_from_declared(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>,
     };
     // Left of the list's own indent as far as the margin.
     style.left_indent_pt = (declared - text).max(-text);
+    // The level's own tab stop after the label, where it comes before the
+    // text's indent: an ordinary list's is at the indent and adds nothing.
+    style.list_tab_pt = tabs.stop_pt(num_id, level).filter(|t| t.is_finite() && *t > 0.0 && *t < declared - 0.05);
     // The marker hangs as far as the paragraph says, else its level.
     let hanging = if style.first_line_indent_pt < 0.0 {
         Some(-style.first_line_indent_pt)
@@ -4190,6 +4317,26 @@ fn read_heading_styles(doc: &rdocx::Document) -> Vec<RunStyle> {
         .collect()
 }
 
+/// `footnotes.xml` with each note's paragraph naming `FootnoteText`; the
+/// separators, which have no reference mark, stay as rdocx wrote them.
+fn name_note_style(xml: &str) -> String {
+    let note = "<w:p><w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/>";
+    let styled = note.replacen("<w:p>", "<w:p><w:pPr><w:pStyle w:val=\"FootnoteText\"/></w:pPr>", 1);
+    xml.replace(note, &styled)
+}
+
+/// The look of the document's footnote style, if it defines one with a size.
+fn read_note_style(doc: &rdocx::Document) -> Option<NoteStyle> {
+    doc.style("FootnoteText")?;
+    let size = doc.resolve_run_properties(Some("FootnoteText"), None).sz?.0;
+    let ppr = doc.resolve_paragraph_properties(Some("FootnoteText"));
+    Some(NoteStyle {
+        size_hp: u16::try_from(size).ok().filter(|hp| *hp > 0)?,
+        line_spacing: styled_line_multiple(&ppr).unwrap_or(1.0) as f32,
+        space_after_pt: ppr.space_after.map(twips_pt).unwrap_or(0.0),
+    })
+}
+
 /// The body font: docDefaults run properties plus the default paragraph
 /// style's (python-docx and Word put "Liberation Serif 12pt" or "Calibri
 /// 11pt" there, never on the runs).
@@ -4352,6 +4499,68 @@ mod tests {
         };
         assert_eq!(widths(&[567, 3000, 2500], "grid.docx"), Some(vec![28.35, 150.0, 125.0]));
         assert_eq!(widths(&[6000], "short.docx"), Some(vec![300.0]), "a grid of the wrong count gives way to the first row");
+    }
+
+    /// The reader asks for Writer's cutting of the column edges at layout
+    /// and keeps the file's own widths, and the writer saves them to the
+    /// twip, so saving does not narrow a column a little more each time
+    /// (#1616).
+    #[test]
+    fn a_tables_exact_widths_survive_a_save() {
+        let dir = tempfile::tempdir().unwrap();
+        // 3009 twips is 150.45 pt, which is a hair under in binary.
+        for grid in [&[4220, 4816][..], &[3009, 3009, 3009]] {
+            let cols: String = grid.iter().map(|w| format!("<w:gridCol w:w=\"{w}\"/>")).collect();
+            let cells = format!("<w:tc>{}</w:tc>", para("a")).repeat(grid.len());
+            let body = format!("<w:tbl><w:tblGrid>{cols}</w:tblGrid><w:tr>{cells}</w:tr></w:tbl>{}", para("after"));
+            let first = super::read(docx_with_body(dir.path(), &body, "edges.docx").to_str().unwrap()).unwrap();
+            let saved = dir.path().join("saved.docx");
+            super::write(&first, saved.to_str().unwrap()).unwrap();
+            let second = super::read(saved.to_str().unwrap()).unwrap();
+            for doc in [&first, &second] {
+                assert!(doc.table_edges_rounded);
+                let twips: Vec<f64> = doc.table_columns[&0].iter().map(|w| (w * 20.0 * 1000.0).round() / 1000.0).collect();
+                assert_eq!(twips, grid.iter().map(|w| f64::from(*w)).collect::<Vec<_>>());
+            }
+        }
+    }
+
+    /// A span is at least one column and ends at the grid's last column,
+    /// whatever the file states and wherever the cell stands.
+    #[test]
+    fn a_cells_span_ends_at_the_grids_last_column() {
+        use super::{grid_span, MAX_GRID_COLUMNS};
+        assert_eq!(MAX_GRID_COLUMNS, 63, "Word's limit; the numbers below are for it");
+        assert_eq!(grid_span(None, 0), 1);
+        assert_eq!(grid_span(Some(0), 5), 1);
+        assert_eq!(grid_span(Some(3), 2), 3, "a span inside the grid is the file's");
+        assert_eq!(grid_span(Some(63), 0), 63, "one cell across the whole grid");
+        assert_eq!(grid_span(Some(10), 60), 3, "cut at the last column");
+        assert_eq!(grid_span(Some(u32::MAX), 0), 63);
+        assert_eq!(grid_span(Some(10), 63), 1, "a cell past the grid takes one column");
+        assert_eq!(grid_span(Some(u32::MAX), u32::MAX - 1), 1, "and adds to its column without overflow");
+    }
+
+    /// One cell that states a span of 100,000 columns is a cell across the
+    /// grid: it covers 62 columns, not 99,999, and the cell after it stands
+    /// at the next column. Each covered column keeps a paragraph, so the
+    /// file's number was the number of paragraphs read.
+    #[test]
+    fn a_span_wider_than_any_grid_does_not_set_how_much_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = format!(
+            "<w:tbl><w:tblGrid><w:gridCol w:w=\"2000\"/></w:tblGrid><w:tr>\
+             <w:tc><w:tcPr><w:gridSpan w:val=\"100000\"/></w:tcPr>{}</w:tc><w:tc>{}</w:tc></w:tr></w:tbl>{}",
+            para("wide"),
+            para("next"),
+            para("after")
+        );
+        let doc = super::read(docx_with_body(dir.path(), &body, "span.docx").to_str().unwrap()).unwrap();
+        let column = |text: &str| doc.paragraphs.iter().find(|p| p.runs.iter().any(|r| r.text == text)).and_then(|p| p.style.table_cell).map(|c| c.col);
+        assert_eq!(doc.paragraphs.iter().filter(|p| p.style.table_cell.is_some()).count(), 64, "the cell, the 62 columns it covers, and the next cell");
+        assert_eq!(column("wide"), Some(0));
+        assert_eq!(column("next"), Some(63));
+        assert_eq!(doc.table_spans.get(&0).map(Vec::as_slice), Some(&[crate::model::CellSpan { row: 0, col: 0, rows: 1, cols: 63 }][..]));
     }
 
     /// A table nested in a cell keeps its text, in its outer cell, in

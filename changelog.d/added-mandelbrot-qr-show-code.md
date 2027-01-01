@@ -1,0 +1,1 @@
+- Mandelbrot can show a sign-in QR code for a device that is already signed in to scan, then asks for the two-digit check code that device displays. The homeserver has to support QR sign-in (MSC4108).

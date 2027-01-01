@@ -99,6 +99,17 @@ impl SaveFormat {
     }
 }
 
+/// A tab title without the document extension it carries, so that a copy in
+/// another format is `note.docx`, not `note.md.docx`. Any other dot stays.
+/// A recovered tab's " (Recovered)" goes too.
+pub fn title_stem(title: &str) -> &str {
+    let title = title.trim_end_matches(" (Recovered)");
+    match title.rsplit_once('.') {
+        Some((stem, extension)) if SaveFormat::from_extension(extension).is_some() => stem,
+        _ => title,
+    }
+}
+
 /// Resolve the format from the file name. An unrecognised or missing
 /// extension is an error the caller can show, not a silent fallback: the
 /// old catch-all is what put Markdown inside `.txt` and `.html` files.
@@ -316,7 +327,7 @@ fn laid_out(paragraph: &Paragraph) -> bool {
 fn survey(doc: &Document) -> Present {
     let mut present = Present {
         footnote: !doc.footnotes.is_empty(),
-        header_footer: doc.header.is_some() || doc.footer.is_some() || doc.first_header.is_some() || doc.first_footer.is_some() || doc.sections.iter().any(|s| s.header.is_some() || s.footer.is_some()),
+        header_footer: doc.header.is_some() || doc.footer.is_some() || doc.first_header.is_some() || doc.first_footer.is_some() || doc.sections.iter().any(|s| [true, false].into_iter().any(|h| crate::sections::own_story(s, h).is_some())),
         page_layout: doc.page.is_some(),
         comment: !doc.comments.is_empty(),
         sections: !doc.sections.is_empty(),
@@ -867,6 +878,16 @@ mod tests {
     }
 
     #[test]
+    fn title_stem_drops_only_a_document_extension() {
+        assert_eq!(title_stem("Quarterly note.md"), "Quarterly note");
+        assert_eq!(title_stem("Report.v2.DOCX"), "Report.v2");
+        assert_eq!(title_stem("Why Rust 2.0"), "Why Rust 2.0");
+        assert_eq!(title_stem("Untitled Document"), "Untitled Document");
+        assert_eq!(title_stem("note.md (Recovered)"), "note");
+        assert_eq!(title_stem("Untitled Document (Recovered)"), "Untitled Document");
+    }
+
+    #[test]
     fn extensions_are_matched_case_insensitively_and_by_alias() {
         for (name, expected) in [
             ("A.ODT", SaveFormat::Odt),
@@ -1147,6 +1168,21 @@ mod tests {
         }
         for format in [SaveFormat::Docx, SaveFormat::Odt] {
             assert!(compatibility_report(&doc, format).features.iter().all(|f| f.id != "sections"), "{format:?}");
+        }
+    }
+
+    /// A later section's header of a picture alone is a header the text
+    /// formats lose (#3405).
+    #[test]
+    fn a_sections_picture_alone_is_reported_as_a_lost_header() {
+        let mut doc = formatted();
+        (doc.header, doc.footer, doc.first_header, doc.first_footer) = (None, None, None, None);
+        let ops = crate::sections::insert_break(&doc, crate::edit::paragraph_start(&doc, 1), crate::model::PageGeometry::default()).unwrap();
+        crate::edit::apply_all(&mut doc, &ops).unwrap();
+        doc.sections[1].header_pictures = vec![Run::plain("logo")];
+        for format in [SaveFormat::Markdown, SaveFormat::Html, SaveFormat::PlainText] {
+            let report = compatibility_report(&doc, format);
+            assert!(report.features.iter().any(|f| f.id == "header-footer"), "{format:?}");
         }
     }
 

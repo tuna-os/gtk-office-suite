@@ -1,0 +1,1 @@
+- Tables draws a cell font that names no typeface in Cambria, as LibreOffice Calc does, instead of the workbook's default font.

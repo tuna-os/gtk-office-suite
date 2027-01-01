@@ -16,8 +16,9 @@ name: Lifafa upstream sync
 
 on:
   schedule:
-    - cron: '17 6 * * 1'   # Mondays
-  workflow_dispatch:
+    - cron: '27 6 * * 1'   # Mondays
+  repository_dispatch:   # by hand; always runs main's copy (#1690)
+    types: [sync-lifafa-upstream]
 
 permissions:
   contents: read

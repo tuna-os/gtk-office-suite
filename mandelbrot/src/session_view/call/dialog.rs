@@ -158,6 +158,16 @@ impl CallDialog {
         glib::Object::builder().property("state", state).build()
     }
 
+    /// Connect to the signal emitted when the user wants to move the call to a
+    /// small window.
+    pub fn connect_compact_requested<F: Fn(&Self) + 'static>(&self, f: F) -> glib::SignalHandlerId {
+        self.imp().call_view.connect_compact_requested(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_| f(&obj)
+        ))
+    }
+
     /// Connect to the signal emitted when the user wants to join the call
     /// from the prescreen.
     pub fn connect_join<F: Fn(&Self) + 'static>(&self, f: F) -> glib::SignalHandlerId {

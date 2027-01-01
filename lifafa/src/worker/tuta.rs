@@ -1,12 +1,17 @@
-//! Tuta accounts, over the bundled `hylki-tuta` helper.
+//! Tuta accounts, over the bundled `hylki-tuta` helper or GNOME Online
+//! Accounts' `org.gnome.OnlineAccounts.TunaTuta` D-Bus interface.
 //!
 //! Tuta keeps mail end-to-end encrypted on its servers and offers no IMAP,
 //! SMTP or JMAP: only its own client library can sign in and decrypt. That
 //! library runs in a separate helper program ([`crate::worker::helper`]),
 //! one process per request, which signs in with the session kept in the
-//! keyring (the password is never stored). Mail comes back decrypted and is
-//! put together as MIME, so it reads through the same parser as every
-//! other account's.
+//! keyring (the password is never stored). When imported from GNOME Online
+//! Accounts (`AccountConfig::is_goa_tuta`), `goa-daemon` holds the session and
+//! runs the helper; Lifafa skips keyring session reads and sign-in, sends the
+//! allowed mail operations through `org.gnome.OnlineAccounts.TunaTuta.Call`,
+//! and polls since `watch` is unavailable over D-Bus. Mail comes back
+//! decrypted and is put together as MIME, so it reads through the same parser
+//! as every other account's.
 //!
 //! Like Microsoft 365's, message uids are the pinned hash of the server's
 //! ids (here the compound `listId/elementId`), and the uid → id map is
@@ -117,6 +122,17 @@ pub(super) async fn run_tuta(
 /// for a second factor says so; signing in for good is the editor's.
 pub(super) async fn test_tuta(account: &AccountConfig) -> Result<(), String> {
     use crate::worker::helper::{login, process_transport, HelperClient, HelperLogin, Object};
+    if account.is_goa_tuta() {
+        let goa_id = account.goa_id.clone().unwrap_or_default();
+        let email = account.email.clone();
+        let tested = index::run(move || {
+            let transport = crate::worker::helper::goa::goa_transport(&goa_id);
+            let client = HelperClient::without_session(SPEC, transport, &email);
+            wire::sync(&client, None, 1, 0).map(|_| ())
+        })
+        .await;
+        return tested.map_err(|e| e.message());
+    }
     let account = account.clone();
     let session = match account.helper_session.as_str() {
         "" => crate::config::read_session(&account.email)
@@ -186,7 +202,9 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
         if !cached_folders.is_empty() {
             emit(WorkerEvent::Folders(cached_folders));
         }
-        resolve_keyring_passwords(&mut account, &emit).await;
+        if !account.is_goa_tuta() {
+            resolve_keyring_passwords(&mut account, &emit).await;
+        }
         let (push_tx, push_rx) = mpsc::unbounded_channel();
         let mut worker = TutaWorker {
             account_id,
@@ -211,6 +229,8 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
 
     /// Start the push thread, when the push preference allows it and the
     /// account has a sign-in to watch with. It lives as long as the worker.
+    /// GOA-backed Tuta accounts have no `watch` over D-Bus and fall back to
+    /// the worker's polling path.
     fn start_push(&mut self) {
         let wanted = self
             .account
@@ -222,6 +242,10 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
         let Ok(client) = self.state.client(&self.account) else {
             return;
         };
+        if client.is_sessionless() {
+            tracing::info!("tuta: push unavailable for GOA account; polling instead");
+            return;
+        }
         if let Some(tx) = self.push_tx.take() {
             spawn_tuta_push(client, None, tx);
         }
@@ -554,6 +578,16 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
                 add,
             } => {
                 self.on_set_keyword(path, uid, message_id, keyword, add)
+                    .await;
+            }
+            MailRequest::SetKeywordMany {
+                path,
+                uids,
+                message_ids,
+                keyword,
+                add,
+            } => {
+                self.on_set_keyword_many(path, uids, message_ids, keyword, add)
                     .await
             }
             MailRequest::MarkAllRead { folder_id, path } => {
@@ -563,32 +597,34 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
                 self.move_to(path, vec![uid], dest, |e| {
                     i18n_f("Could not move message: {e}", &[("e", e)])
                 })
-                .await
+                .await;
             }
             MailRequest::MarkSpam { path, uid, dest } => self.on_mark_spam(path, uid, dest).await,
             MailRequest::MarkHam { path, uid, dest } => {
                 self.move_to(path, vec![uid], dest, |e| {
                     i18n_f("Could not mark as not spam: {e}", &[("e", e)])
                 })
-                .await
+                .await;
             }
             MailRequest::MarkHamMany { path, uids, dest } => {
                 let len = uids.len().to_string();
-                self.move_to(path, uids, dest, |e| {
+                let ok = self
+                    .move_to(path.clone(), uids.clone(), dest, |e| {
                     i18n_f(
                         "Could not mark {len} messages as not spam: {e}",
                         &[("len", &len), ("e", e)],
                     )
                 })
                 .await;
-                (self.emit)(WorkerEvent::BulkComplete);
+                (self.emit)(WorkerEvent::BulkSettled { path, uids, ok });
             }
             MailRequest::MoveMessages { path, uids, dest } => {
-                self.move_to(path, uids, dest, |e| {
+                let ok = self
+                    .move_to(path.clone(), uids.clone(), dest, |e| {
                     i18n_f("Could not move messages: {e}", &[("e", e)])
                 })
                 .await;
-                (self.emit)(WorkerEvent::BulkComplete);
+                (self.emit)(WorkerEvent::BulkSettled { path, uids, ok });
             }
             MailRequest::PurgeMessages { path, uids } => self.on_purge_messages(path, uids).await,
             MailRequest::EmptyFolder { folder_id, path } => {

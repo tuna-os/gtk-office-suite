@@ -192,11 +192,40 @@ IDs are referenced by the epic's child issues.
   media path), emoji, code, with spinner, long-poll loop, and cancel;
   errors mapped per §3.2; `complete` → refresh the bridge row.
 * **R11 cookie login.** WebKitGTK 6 sign-in window with an ephemeral
-  `NetworkSession`, `initial_cookies`, custom user agent, extraction from
-  cookies, local storage, `extract_js`, request headers/bodies, redirect URLs;
-  closes on `wait_for_url_pattern` or when all required fields are found.
+  `NetworkSession`, `initial_cookies` (secure unless the bridge sends
+  `secure: false`; `http_only` as given), custom user agent (ignored with the
+  `native` hint), and `init_js` at the start of every main-frame document.
+  Values come from cookies, local storage, `extract_js`, request headers and
+  redirect URLs. A `Cookie` request header is built from the session's own
+  cookies for that URL when the request doesn't show it. `request_body` is
+  not supported (see below): a required field with no other source is logged.
   The session data is destroyed afterwards. Adds `webkit6` to the build and
   manifests (it's in the GNOME runtime).
+  * Every value must match its field's `pattern`, whatever its source. An
+    invalid `pattern` or `request_url_regex` matches nothing; an invalid
+    `wait_for_url_pattern` fails the login.
+  * `extract_js` runs once per main-frame document, after it loaded. Its
+    promise may stay pending: cookies, local storage (looked at every second)
+    and URLs are still checked. With `js_required`, a script that fails ends
+    the login with an error.
+  * The window closes when all required fields are found and the page matches
+    `wait_for_url_pattern`, if there is one. Without required fields, it also
+    waits for `extract_js`.
+  * A `hidden` step shows a spinner in the login dialog instead of the window,
+    and fails after 60 seconds. Closing the dialog cancels it.
+  * **`request_body` (#3486).** `WebKitURIRequest` has no accessor for a
+    request's body, so the app cannot read it as it reads headers.
+    * Shipped today: the source is left unsupported. A bridge that offers
+      another source for the same field still works.
+    * Planned: a user script that wraps `fetch` and `XMLHttpRequest` and sends
+      matching bodies to the app over a script-message handler. It needs a
+      security review before it lands, which must cover: report only the
+      fields and URLs the bridge asked for; cap the body size; never log
+      values; run only in the sign-in view.
+    * Not available: a body accessor in upstream WebKitGTK.
+    * Already there: `CookieCollector::accept_request_body` in
+      `mandelbrot-bridges` reads JSON, URL-encoded and multipart bodies of up
+      to 64 KiB, filtered by `request_url_regex`. The app does not call it yet.
 * **R12 start chats through bridges.** New-chat dialog gets a network picker;
   for a bridge it offers contacts, search, and resolve identifier (phone,
   username) → `create_dm`, and "new group" → `create_group`. Opens the
@@ -335,22 +364,185 @@ assuming they still reproduce unchanged.
 | Area | Result of the first pass | Follow-up |
 |---|---|---|
 | Sign in with Beeper | Works: email code, then `org.matrix.login.jwt` on `matrix.beeper.com`. | Restarting an expired login request is fixed in #2825. |
-| Sliding sync and fallback | The first reading was wrong. Anonymous `/versions` advertises `org.matrix.simplified_msc3575`, `com.beeper.msc4169` and `com.beeper.msc4446`; a signed-in `supported_versions()` does not advertise MSC4186, so classic `/sync` is the right mode, and Beeper's own SDKs use it. | #2855: what `com.beeper.streaming` and `beeper_previews` do, and whether matrix-sdk can send them. |
-| Encryption, key backup and recovery | Recovery and key backup restore work. | #2854: some downloaded backup keys fail to deserialize, leaving their messages undecryptable. |
+| Sliding sync and fallback | The first reading was wrong. Anonymous `/versions` advertises `org.matrix.simplified_msc3575`, `com.beeper.msc4169` and `com.beeper.msc4446`; a signed-in `supported_versions()` does not advertise MSC4186, so classic `/sync` is the right mode, and Beeper's own SDKs use it. | §8.1 (#2855): what Beeper's public code says about `com.beeper.streaming` and `beeper_previews`. matrix-sdk 0.21 can't send either. Previews are left to #2975. The live comparison is deferred (§8.1, "Deferred live comparison"). |
+| Encryption, key backup and recovery | Recovery and key backup restore work. | #2854: some downloaded backup keys fail to deserialize, leaving their messages undecryptable. See the decision below. |
+| Timeline deserialization | Some `m.room.message` events failed with `missing field 'hashes'` and were dropped by `.add_failed_to_parse(false)`. | #2853: `EncryptedFile.hashes` is still required in `ruma-events` 0.36 (`matrix-sdk` 0.21) and `matrix-sdk-crypto` requires `sha256` to decrypt. Apart from FLOE media (below), Mandelbrot enables `.add_failed_to_parse(true)`, hides non-message/edit/hidden failed items, recovers messages when only `info.thumbnail_file` is invalid, and renders an explicit fallback otherwise. Both count as unread (except notices) and can be removed and pinned; recovered ones can also be saved, opened and listed in the history viewer. The SDK limits of FLOE media (below) apply to them too (fixtures in `src/utils/matrix/failed_message.rs` and `message_row/failed_message_tests.rs`). Still to check on a live account: capture the redacted JSON shape of the failing Beeper event to confirm whether an upstream Ruma change is also warranted. |
 | Key requests and UTDs | No explicit live result in the first pass. The app has the SDK UTD hook and a reason per cause (#1968), but that is not proof of Beeper behaviour. | Still to check on a live account: automatic key requests, late decryption, and what the user sees while a key is missing. |
 | Authenticated media | Not exercised, so no live verdict. The SDK media path chooses authenticated media when the server supports it, but that was not checked against Beeper. | Still to check on a live account: images, files, thumbnails and encrypted attachments in bridged rooms. |
+| Bridge media encryption (FLOE, MSC4571) | Added after the pass: the bridges may leave media on the network and serve it encrypted while it is downloaded, as `file.v` = `com.beeper.floe.v1` with no `hashes`. Ruma rejects such a message and matrix-sdk cannot decrypt the file, so Mandelbrot reads and decrypts both itself (`mandelbrot_bridges::floe`, tested against files made with mautrix-go). Replies, reactions, the room list preview and notifications still don't see these messages: the SDK doesn't. | Still to check on a live account. The SDK gap belongs upstream. |
 | Read receipts and typing | Not exercised, so no live verdict. | Still to check on a live account, in both directions and on bridged rooms. |
 | Notifications | Not exercised, so no live verdict. | Still to check on a live account: foreground sync notifications and a room that is open or muted. Background notifications are a separate open issue (#1966). |
 | Threads, edits and reactions on bridged rooms | Not exercised, so no live verdict. Room-features gating and the thread UI exist, but they were not checked on Beeper's bridges. | Still to check on a live account, including whether each network accepts the action. |
 | Beeper bridge list and state | Works: `/whoami` lists the account's bridges, and each one's live logins and state come through the Beeper provisioning route for WhatsApp, Signal, Telegram, Messenger, LinkedIn, Google Voice and Muse. | None. |
-| Network badges | Works on bridged chats, read from `m.bridge`. | None. |
+| Network badges | Works on bridged chats, read from `m.bridge`. Since then they can be turned off (Account Settings, Bridges), and are hidden when the bridge gives no icon (`components::NetworkBadge`). | None. |
 | Stopped self-hosted bridges | A stopped `sh-*` bridge answers 410 `COM.BEEPER.BRIDGE_UNAVAILABLE` or times out, which used to hold up the Bridges page. | Fixed in #2618: parallel queries with a timeout and "The bridge is not running". |
 | Bridge list with classic sync | The list arrived too late on classic sync. | Fixed in #2618. |
 | Startup rate limiting | The first pass found 18 × 429 and 9 failed timeline loads from background timeline preloads. | Fixed in 0267562d: one background preload at a time. Measured on the same account: 0 rate-limit errors and 0 failed loads over the first two minutes. |
-| Fully-read marker | `com.beeper.msc4446` suggests Beeper lets the fully-read marker move backward. Mandelbrot's current room-level unread flag is a different thing. | #2856: investigate "mark unread from here". |
+| Fully-read marker | `com.beeper.msc4446` advertises that the marker can be moved backward. matrix-sdk 0.21 cannot ask for that, and no live check of "mark unread from here" has been done. | #2856: see "Moving the fully-read marker backward" below. |
+
+**Backed-up room keys that do not import (#2854).** The first pass did not
+capture the whole error or the failing entry, and it ran on matrix-sdk 0.19,
+so the affected field is not confirmed. The suspect is
+`forwarding_curve25519_key_chain: null`. matrix-sdk 0.21 accepts a missing or
+empty chain but rejects `null`, and skips the whole key. The evidence:
+
+* The truncated log, `Json(Error("i…`, is consistent with
+  `invalid type: null, expected a sequence`, though other errors also start
+  with "i".
+* According to
+  [matrix-org/matrix-rust-sdk#7629](https://github.com/matrix-org/matrix-rust-sdk/issues/7629),
+  mautrix-go wrote `null` for sessions that were never forwarded until
+  2025-05-06, and gomuks has uploaded such keys to backups since 2024-10-27.
+
+Decision: no workaround in Mandelbrot. The SDK decrypts and deserializes
+backup entries itself, so a workaround would mean patching the SDK or
+replacing its backup download, which is too much for an unconfirmed cause.
+The SDK fix is tracked in matrix-rust-sdk#7629, which proposes it in
+`deserialize_curve_key_vec`. The synthetic entries in
+`src/utils/matrix/backed_up_room_key.rs` pin what the SDK accepts. Still open:
+the live check. With a current build, confirm that this is the field Beeper's
+entries fail on, and follow up on matrix-rust-sdk#7629 with the result.
 
 A public, unauthenticated re-check of `/_matrix/client/versions` on
 2026-12-10 still showed `org.matrix.simplified_msc3575`,
 `com.beeper.msc4169` and `com.beeper.msc4446` advertised. The
 signed-in feature set can differ, so this is only evidence about the
 anonymous response, not a replacement for the live checks above.
+
+### 8.1 Beeper sync parameters (#2855)
+
+Checked on 2026-12-31 against Beeper's public source and the pinned
+`matrix-sdk` 0.21.0 and `ruma-client-api` 0.26.0. No test Beeper account was
+available, so **no authenticated `/sync` response was captured**. What follows
+says what the public code does, not what `matrix.beeper.com` was seen to do.
+
+**Decision:** Mandelbrot implements neither parameter. Revisit the decision
+when one of the triggers under "Deferred live comparison" occurs.
+
+#### `beeper_previews`
+
+`beeper/synapse` (branch `beeper`) reads it from `/sync` as a boolean, `false`
+by default. It applies to initial and incremental syncs. A joined room whose
+timeline batch in that response has events gets:
+
+```json
+"com.beeper.inbox.preview": {
+  "event_id": "$event",
+  "origin_server_ts": 1700000000000,
+  "event": { "...": "only if the event is not in the timeline batch" }
+}
+```
+
+A room with no new timeline events gets no preview, which means "unchanged",
+not "none". The server picks the newest `m.room.message`, `m.room.encrypted`,
+`m.reaction` or `m.sticker` that is not redacted and is not an edit; a
+reaction counts only on the user's own message. If the picked event was
+edited, `event_id` is the latest edit's and `origin_server_ts` is still the
+original's.
+
+Mandelbrot's sidebar already shows previews, made from the SDK's latest event
+(`session/room/message_preview.rs`). The parameter would let the server supply
+one when the events the client has hold nothing to show. No such gap was
+measured. #2975 is the follow-up.
+
+#### `com.beeper.streaming`
+
+`mautrix-go` sends `com.beeper.streaming=true` on `/v3/sync` when
+`ReqSync.BeeperStreaming` is set, and `beeper/pickle` sets it from its optional
+`beeper` client option. It is opt-in.
+
+`beeper/babbleserv` has a "streaming sync" mode ("no gaps, firehose style") on
+its own route, `/_matrix/client/unstable/com.beeper.streaming/sync`. An
+initial sync works as usual. In an incremental sync:
+
+* A room that was already joined at the `since` token is read oldest first, up
+  to the timeline limit, and is not marked `limited`.
+* A room joined since then is handled as in an initial sync: it is read newest
+  first, and is marked `limited` if its create event is not in the timeline.
+* The timeline and receipt limits also apply across all rooms together. When
+  that cuts something off, `next_batch` moves only as far as what was kept, and
+  the next request continues from there.
+
+The mode's "no gaps" aim has an exception in the code as read (not run). If one
+already-joined room has more new events than the timeline limit, and no other
+room has any, the combined count does not exceed the limit. `next_batch` then
+moves to the latest position, which skips the rest without marking the room
+`limited`.
+
+`beeper/synapse`'s `/sync` handler does not read the parameter, and the server
+behind `matrix.beeper.com` (hungryserv) is not public. Whether the parameter on
+`/v3/sync` selects the same mode there is not known.
+
+Mandelbrot has shown no need for it: classic sync worked in the first pass and
+the startup rate limiting had another cause. No implementation issue is filed.
+
+#### What matrix-sdk can do
+
+It can do neither, in 0.21.0 and in its `main` branch as of this check:
+
+* `SyncSettings` has no field for extra query parameters.
+* `ruma`'s joined-room type drops unknown members, so
+  `com.beeper.inbox.preview` would be lost after parsing.
+* An application can send a request of its own (`HttpClient::send_raw`), but
+  can't feed the response into the SDK's state store and event cache:
+  `Client::process_sync` is private.
+
+Either parameter needs an upstream change first. Mandelbrot does not parse
+sync responses itself.
+
+#### Deferred live comparison
+
+No authenticated `/sync` response from `matrix.beeper.com` was captured, and the
+findings above rest on public source only. Run the comparison, with a test
+account on `matrix.beeper.com`, if either:
+
+* matrix-sdk gains a way to send these parameters (and, for previews, to read
+  `com.beeper.inbox.preview`), or
+* #2975 is taken up with a test account available.
+
+The checklist for that run:
+
+* Compare initial and incremental syncs with and without each parameter, and
+  record the redacted response shapes.
+* Establish what `com.beeper.streaming=true` changes on `/v3/sync`, and whether
+  it is needed on initial syncs, incremental syncs or both.
+* Revisit the decision with the result.
+
+### Moving the fully-read marker backward (MSC4446, #2856)
+
+[MSC4446](https://github.com/matrix-org/matrix-spec-proposals/pull/4446) adds
+`allow_backward` to `/receipt` (for `m.fully_read` only) and `/read_markers`.
+The unstable name is `com.beeper.allow_backward`, and servers advertise
+`com.beeper.msc4446`. Without the flag, the proposal says a server should
+answer 200 and drop a backward move, so success does not show that the marker
+moved.
+
+Checked on 2026-12-31 against `Cargo.lock` (matrix-sdk and matrix-sdk-ui
+0.21.0, ruma-client-api 0.26.0). The typed SDK path cannot do this:
+
+* **No flag.** Neither ruma request has the field, so
+  `Room::send_single_receipt` and `Room::send_multiple_receipts` cannot send it.
+* **The timeline drops it.** `TimelineController::should_send_receipt` returns
+  `DoNotSend` when the target is not newer than the stored marker. This covers
+  `Timeline::send_single_receipt`, which `Room::send_receipt` in Mandelbrot
+  uses, and `Timeline::send_multiple_receipts`.
+* **It clears the unread flag.** The unthreaded send paths call
+  `set_unread_flag(false)`, including when the timeline sends no receipt. An
+  action that also sets `m.marked_unread` must set it afterwards.
+* **The line stays put.** `TimelineMetadata::update_read_marker` does not move
+  an existing read marker item backward, so an open timeline keeps the old line.
+
+Upstream, the MSC was still open and labelled `needs-implementation`, and the
+`main` branches of
+[ruma](https://github.com/ruma/ruma/tree/main/crates/ruma-client-api/src) and
+[matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk/blob/main/crates/matrix-sdk/src/room/mod.rs)
+had no `allow_backward` in the receipt requests or `Room`.
+
+Still open:
+
+* On a test Beeper account, record what Beeper's own clients send for "mark
+  unread from here".
+* Mandelbrot could send its own ruma request with the flag through
+  `Client::send`, without waiting for upstream. This has not been tried. It
+  would also have to stop the open room's automatic `m.fully_read` update from
+  moving the marker forward again, and redraw the line.

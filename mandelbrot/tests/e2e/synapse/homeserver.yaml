@@ -51,6 +51,11 @@ enable_registration_without_verification: true
 # Shared secret for admin user registration via API (for testing only!)
 registration_shared_secret: "test_shared_secret_for_local_dev_only"
 
+# Previews of links (run-gui-url-preview.sh). The page is served by nginx on the
+# compose network, so private addresses must not be blocked.
+url_preview_enabled: true
+url_preview_ip_range_blacklist: []
+
 report_stats: false
 serve_server_wellknown: true
 

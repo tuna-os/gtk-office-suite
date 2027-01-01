@@ -59,6 +59,8 @@ pub(crate) struct PrefInit {
     pub(crate) reader_zoom: u32,
     /// Each conversation message lists its own attachments (#213).
     pub(crate) card_attachments: bool,
+    /// Attached messages are shown beneath their carrier (#778).
+    pub(crate) attached_messages: bool,
     /// The attachment drawer beneath the reader is shown (#213).
     pub(crate) attachment_drawer: bool,
     /// Space sends pictures and PDFs to the file previewer too (#625).
@@ -190,7 +192,10 @@ pub(crate) struct PrefInit {
     pub(crate) rail_dots: bool,
     pub(crate) seen_counts: bool,
     pub(crate) message_totals: bool,
+    pub(crate) trash_junk_unread: bool,
     pub(crate) compose_button: bool,
+    pub(crate) refresh_bottom: bool,
+    pub(crate) rail_hold_lists: bool,
     pub(crate) rail_fold: crate::config::RailFold,
     /// The reader header's buttons, per side and in order.
     pub(crate) reader_toolbar: ReaderToolbar,
@@ -245,7 +250,7 @@ pub(crate) struct PrefInit {
     pub(crate) settings_open_accounts: bool,
     /// The accounts component's inbox, for the sidebar to pick its pages.
     pub(crate) accounts_sender: Option<crate::relm::Sender<crate::ui::accounts::AccountsInput>>,
-    /// (name, address) per account and alias, for the OpenPGP page's
+    /// (name, address) per account and alias, for the Encryption page's
     /// key generator.
     pub(crate) identities: Vec<(String, String)>,
 }
@@ -445,6 +450,9 @@ pub(crate) enum PrefInput {
     },
     /// A sidebar category was chosen (#141).
     SelectPage(String),
+    /// The category already chosen was clicked again: back to its own page
+    /// from any page opened over it (#801).
+    ReselectPage(String),
     /// The open editor says it holds unsaved changes: ask before leaving it
     /// for this page.
     LeaveEditorPrompt(String),
@@ -453,6 +461,8 @@ pub(crate) enum PrefInput {
     LeaveEditorTo(String),
     /// Select a category by id from outside (the app's showcase hook).
     ShowPageById(String),
+    /// Open an account's editor at its encryption settings, by address.
+    EditAccountEncryption(String),
     /// Message List, scrolled to its Columns group (#443).
     RevealColumns,
     /// An accounts-panel editor subpage (account, filter or tag) opened on
@@ -466,6 +476,8 @@ pub(crate) enum PrefInput {
     CalendarPageOpen { open: bool, form: bool },
     /// Open Settings → Calendars' add page.
     AddCalendarAccount,
+    /// Open its page of the calendars on this computer (#800).
+    ShowLocalCalendars,
     /// What the Contacts page asks of the window and the app.
     Contacts(crate::ui::contact_sources::ContactSourcesOutput),
 }
@@ -524,6 +536,7 @@ pub(crate) enum PrefOutput {
     SetReaderDefault(crate::config::ReaderDefault),
     SetReaderZoom(u32),
     SetCardAttachments(bool),
+    SetAttachedMessages(bool),
     SetAttachmentDrawer(bool),
     SetPreviewerPictures(bool),
     SetThreadExpansion(bool),
@@ -607,8 +620,13 @@ pub(crate) enum PrefOutput {
     SetRememberSidebar(bool),
     SetRememberRail(bool),
     SetRailDots(bool),
+    /// Refresh at the foot of the account rail (#780).
+    SetRefreshBottom(bool),
+    /// A long press on an account rail item lists its folders.
+    SetRailHoldLists(bool),
     SetSeenCounts(bool),
     SetMessageTotals(bool),
+    SetTrashJunkUnread(bool),
     SetReaderToolbar(ReaderToolbar),
     SetToolbarFoldRight(bool),
     SetFocusMode(crate::config::FocusMode),

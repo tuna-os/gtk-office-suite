@@ -66,6 +66,9 @@ the suite.
   Email** in Letters and Decks) opens a new Lifafa message with the
   document attached, through the desktop's Email portal
   ([INTEGRATION-PLAN A1](../INTEGRATION-PLAN.md)).
+- **Join Meeting** on a calendar event with a Matrix room link opens the
+  room's call screen in Mandelbrot. Nothing is joined, and the camera stays
+  off, until you choose to there.
 - **Runs in the background** when asked, through the Background portal,
   so mail keeps arriving with the window closed.
 - **The suite's icon and name**, installed as `org.tunaos.lifafa` beside

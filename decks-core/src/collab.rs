@@ -325,11 +325,13 @@ impl Replica {
         put(&meta, "title", &s.title);
         put(&meta, "bg", &s.background);
         put(&meta, "bgpic", &json(&s.background_picture));
+        put(&meta, "bggrad", &json(&s.background_gradient));
         put(&meta, "notes", &s.notes);
         put(&meta, "master", &json(&s.master_id));
         put(&meta, "tr", &json(&s.transition));
         put(&meta, "layout", &json(&s.layout_id));
         put(&meta, "hidden", &json(&s.hidden));
+        put(&meta, "fields", &json(&s.fields));
         let builds: Vec<StoredBuild> = s
             .builds
             .iter()
@@ -457,6 +459,7 @@ impl Replica {
                     .and_then(|t| serde_json::from_str::<Option<crate::engine::BackgroundPicture>>(&t).ok())
                     .unwrap_or(None)
                     .filter(|picture| self.pictures.contains(&picture.path)),
+                background_gradient: string_at(&meta, "bggrad").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(None),
                 objects: Vec::new(),
                 notes: string_at(&meta, "notes").unwrap_or_default(),
                 master_id: string_at(&meta, "master").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(None),
@@ -464,6 +467,7 @@ impl Replica {
                 builds: Vec::new(),
                 ids: Default::default(),
                 layout_id: string_at(&meta, "layout").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(None),
+                fields: string_at(&meta, "fields").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(),
                 hidden: string_at(&meta, "hidden").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(false),
             };
             s.ids.slide = id_for(node);

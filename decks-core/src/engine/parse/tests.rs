@@ -4,6 +4,21 @@
 use super::*;
 use crate::engine::*;
 
+#[test]
+fn an_unresolved_click_action_does_not_set_link_paint() {
+    let mut action = quick_xml::events::BytesStart::new("a:hlinkClick");
+    action.push_attribute(("action", "ppaction://hlinkshowjump?jump=next"));
+    let mut unresolved = quick_xml::events::BytesStart::new("a:hlinkClick");
+    unresolved.push_attribute(("r:id", "missing"));
+    let rels = std::collections::HashMap::new();
+    for click in [&action, &unresolved] {
+        let mut style = RunStyle::default();
+        assert!(!apply_run_link(&mut style, click, &rels, &Theme::default()));
+        assert!(style.link.is_none());
+        assert!(style.link_paint.is_none());
+    }
+}
+
 /// Reopening a pptx reuses the picture it already unpacked instead of
 /// leaving another temp file per picture per open (#455).
 #[test]
@@ -182,6 +197,24 @@ fn a_link_run_keeps_its_modified_scheme_colour() {
     ));
     let c = got[0].1.clone();
     assert!(c.is_some() && c != Some("4472c4".into()), "modifier lost: {got:?}");
+}
+
+#[test]
+fn a_highlighted_link_keeps_its_text_colour() {
+    let link = r#"<a:hlinkClick r:id="rId9"/>"#;
+    let got = run_colours(&format!(
+        r#"<a:r><a:rPr><a:highlight><a:srgbClr val="B2E0F1"/></a:highlight>{link}</a:rPr><a:t>rgb</a:t></a:r>
+           <a:r><a:rPr><a:highlight><a:schemeClr val="accent1"/></a:highlight>{link}</a:rPr><a:t>scheme</a:t></a:r>"#
+    ));
+    let expected = Some("0563c1".to_string());
+    for text in ["rgb", "scheme"] {
+        let run = got.iter().find(|r| r.0 == text).unwrap();
+        assert_eq!(
+            run.1, expected,
+            "{text} highlight changed the link colour: {got:?}"
+        );
+        assert_eq!(run.2.as_deref(), Some("https://example.com/"));
+    }
 }
 
 /// A link marked to keep its text's colour (Office 2019's

@@ -3,6 +3,7 @@ removes grid-, border- and axis lines and coloured legend keys, and keeps
 filled areas and glyphs (tools/render-lab/compare.py)."""
 
 import os
+import shutil
 import sys
 import unittest
 
@@ -116,6 +117,50 @@ class BlankRulesTest(unittest.TestCase):
         self.g[3:16, 8] = 0  # a tall stroke, 13 of 18 rows
         out = self.blanked()
         self.assertTrue((out[3:16, 8] == 0).all())
+
+    def test_a_coloured_fill_is_not_a_rule(self):
+        # Measured against white, every row and column of a fill was a rule
+        # and the crop was painted out, its word with it (#2862, #3015).
+        for fill in (241, 191, 60):
+            with self.subTest(fill=fill):
+                self.setUp()
+                self.g[self.g == 255] = fill
+                before = self.g.copy()
+                np.testing.assert_array_equal(self.blanked(), before)
+
+    def test_a_border_on_a_fill_goes_to_the_fill(self):
+        self.g[self.g == 255] = 191
+        self.g[1:18, 13] = 120
+        out = self.blanked()
+        self.assertTrue((out[:, 13] == 191).all())
+        self.assertTrue((out[6:14, 6:11] == 40).all(), "the glyph stays")
+
+
+@unittest.skipIf(np is None or not shutil.which("tesseract"), "needs the render lab's numpy, Pillow and tesseract")
+class RescueOnFillTest(unittest.TestCase):
+    """Reading words on a fill must not excuse text we did not draw."""
+
+    BOX = (20, 12, 88, 18)
+
+    def page(self, word, fill):
+        from PIL import ImageDraw, ImageFont
+
+        img = Image.new("L", (130, 44), fill)
+        if word:
+            ink = 255 if fill < 128 else 20
+            ImageDraw.Draw(img).text((22, 10), word, fill=ink, font=ImageFont.load_default(18))
+        return img
+
+    def test_only_the_same_word_is_rescued(self):
+        import compare
+
+        for fill in (241, 191, 150, 60):
+            ref = self.page("Release", fill)
+            with self.subTest(fill=fill):
+                self.assertEqual(compare.rescue_unread(ref, self.page("Release", fill), self.BOX), "release")
+                self.assertIsNone(compare.rescue_unread(ref, self.page("", fill), self.BOX), "missing")
+                self.assertIsNone(compare.rescue_unread(ref, self.page("Rebuild", fill), self.BOX), "another word")
+                self.assertIsNone(compare.rescue_unread(ref, self.page("Rel", fill), self.BOX), "cut short")
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
@@ -290,6 +335,61 @@ class MagnifierFallbackTest(unittest.TestCase):
         self.assertEqual(lost, 1)
         _, _, lost = self.compare.match_words(ref, ours, reread=lambda b: "x" if b[0] in (1, 2) else None)
         self.assertEqual(lost, 0)
+
+
+@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
+class UnprintedGlyphRescueTest(unittest.TestCase):
+    """An OCR read LibreOffice did not print is left out when nothing on
+    our side matches it. The pixel-only `same_glyphs` fallback must not
+    rescue it: counting one more word can turn a two-word line into a lost
+    line. A rescue by both-sides OCR agreement still counts as before
+    (tools/render-lab/compare.py, #3402)."""
+
+    def setUp(self):
+        import compare
+
+        self.compare = compare
+
+    def word(self, text, left, printed=True):
+        return (text, left + 5, 10, (1, 1, 1), (left, 5, 10, 10), printed)
+
+    def score(self, reread):
+        ref = [
+            self.word("missingone", 0),
+            self.word("missingtwo", 30),
+            self.word("spurious", 60, printed=False),
+        ]
+        ours = [self.word("elsewhere", 200)]
+        return self.compare.match_words(ref, ours, reread=reread)
+
+    def test_glyph_only_fallback_does_not_rescue_an_unprinted_word(self):
+        allowed = []
+
+        def reread(box, glyph_fallback=True):
+            if box[0] != 60:
+                return None
+            allowed.append(glyph_fallback)
+            # What the same_glyphs fallback alone would return.
+            return "spurious" if glyph_fallback else None
+
+        found, _, lost = self.score(reread)
+        self.assertEqual(allowed, [False], "the unprinted word must refuse the glyph-only fallback")
+        self.assertEqual(found, 0.0)
+        self.assertEqual(lost, 0, "two missed printed words are not a lost line")
+
+    def test_agreement_still_rescues_an_unprinted_word(self):
+        allowed = []
+
+        def reread(box, glyph_fallback=True):
+            if box[0] != 60:
+                return None
+            allowed.append(glyph_fallback)
+            return "spurious"  # both sides' crop reads agree on it
+
+        found, _, lost = self.score(reread)
+        self.assertEqual(allowed, [False])
+        self.assertEqual(found, 1 / 3)
+        self.assertEqual(lost, 1, "the rescued unprinted word counts as before")
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
@@ -1369,3 +1469,54 @@ class StitchSheetStripsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             compare, paths = self.pages(tmp, [300, 100, 300], [50, 50, 80])
             self.assertIsNone(compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png")))
+
+    def headed_pages(self, tmp, heights, widths, hdr_w=39, hdr_h=18, corner_ink=False):
+        import compare
+
+        paths = []
+        for i, (h, w) in enumerate(zip(heights, widths), 1):
+            img = Image.new("RGB", (w + 60, h + 60), (255, 255, 255))
+            x0, y0 = 20, 20
+            img.paste((0, 0, 0), (x0, y0, x0 + w, y0 + 1))
+            img.paste((0, 0, 0), (x0, y0 + hdr_h - 1, x0 + w, y0 + hdr_h))
+            img.paste((0, 0, 0), (x0, y0 + h - 1, x0 + w, y0 + h))
+            img.paste((0, 0, 0), (x0, y0, x0 + 1, y0 + h))
+            img.paste((0, 0, 0), (x0 + hdr_w - 1, y0, x0 + hdr_w, y0 + h))
+            img.paste((0, 0, 0), (x0 + w - 1, y0, x0 + w, y0 + h))
+            if corner_ink:
+                img.paste((0, 0, 0), (x0 + 10, y0 + 6, x0 + 16, y0 + 12))
+            img.paste((0, 0, 0), (x0 + 15, y0 + hdr_h + 10, x0 + 25, y0 + hdr_h + 20))
+            img.paste((0, 0, 0), (x0 + hdr_w + 5, y0 + hdr_h + 10, x0 + hdr_w + 15, y0 + hdr_h + 20))
+            path = os.path.join(tmp, f"lo-{i}.png")
+            img.save(path)
+            paths.append(path)
+        return compare, paths
+
+    def test_headed_strips_drop_repeated_row_headers_and_align_to_cell_edges(self):
+        """With headings=True (tables/column-strips), Calc prints row numbers on
+        every strip. Stitching must drop them from strips after the first and
+        still align column widths to our_column_edges."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.headed_pages(tmp, [260, 120] * 3, [128, 128, 300, 300, 220, 220])
+            out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"), [89, 350, 531])
+            self.assertIsNotNone(out)
+            img = Image.open(out).convert("L")
+            self.assertEqual(img.size, (128 + (300 - 39) + (220 - 39), 260))
+            self.assertEqual(compare.lo_cell_box(img), (39, 18, 128 + 261 + 181 - 1, 259))
+            # Strip 0 keeps its row-header mark; Strip 1 starts directly at its cell content.
+            self.assertEqual(img.getpixel((20, 32)), 0)
+            self.assertEqual(img.getpixel((128 + 10, 32)), 0)
+            self.assertEqual(img.getpixel((128 + 20, 32)), 255)
+
+    def test_unheaded_bordered_strips_keep_first_column(self):
+        """A bordered table with ink in the top-left cell is not a Calc heading
+        band, so stitch_sheet_strips leaves its first column intact."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.headed_pages(tmp, [260, 120] * 3, [128, 128, 300, 300, 220, 220], corner_ink=True)
+            out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"))
+            self.assertIsNotNone(out)
+            self.assertEqual(Image.open(out).size, (128 + 300 + 220 + 16, 260))

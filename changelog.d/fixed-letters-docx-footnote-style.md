@@ -1,0 +1,1 @@
+- Letters: a `.docx` footnote's text now takes the size, line spacing and space after of the document's footnote style, so footnotes wrap as in LibreOffice.

@@ -102,12 +102,13 @@ how close is it to LibreOffice?*
 
 ### Fixtures: one feature per file
 
-`fixtures.py` generates about 45 documents with python-docx, openpyxl and
-python-pptx. These are foreign writers, so our readers see input we didn't
-produce. Each file isolates one feature (`letters/bullet-list`,
-`tables/merged`, `decks/shapes` …). Its manifest entry states in one line
-what must be visible. When something regresses, the red row names the
-feature.
+`fixtures.py` generates the documents with python-docx, openpyxl and
+python-pptx (the Letters and Decks ones are written in
+`fixtures_letters.py` and `fixtures_decks.py`). These are foreign writers,
+so our readers see input we didn't produce. Each file isolates one feature
+(`letters/bullet-list`, `tables/merged`, `decks/shapes` …). Its manifest
+entry states in one line what must be visible. When something regresses,
+the red row names the feature.
 
 A second corpus of *real* documents (government forms, open-data
 spreadsheets, published decks) is in `tools/render-lab/real_corpus/`
@@ -128,7 +129,28 @@ How the reference lines up with each app:
 |---|---|---|---|
 | Letters | page N of the page view at 100% | PDF page N | Exact: same page box, same DPI |
 | Decks | slide canvas scaled to the slide size | PDF page = slide | Exact: same aspect, resampled |
-| Tables | column/row headers plus the used range, as drawn at 100% zoom with "Show gridlines" off | PDF of the sheet with headings on and gridlines off, cropped to its ink (the same headers + used range) | The size ratio of the two is reported as `scale`. Then both are cut to their cells: Calc prints headings boxed in black and we shade them, so headings are left out. Ours is resampled onto LibreOffice's cells. Gridlines are off on both sides because they are view furniture (Calc prints them black, screens draw them faint) and a printed gridline hides a thin cell border. |
+| Tables | column/row headers plus the used range and the empty columns its text overflows into, as drawn at 100% zoom with "Show gridlines" off | PDF of the sheet with headings on and gridlines off, cropped to its ink (the same headers and cells) | The size ratio of the two is reported as `scale`. Then both are cut to their cells: Calc prints headings boxed in black and we shade them, so headings are left out. Ours is resampled onto LibreOffice's cells. Gridlines are off on both sides because they are view furniture (Calc prints them black, screens draw them faint) and a printed gridline hides a thin cell border. |
+
+### Second reference: the Craft engines
+
+LibreOffice is a second implementation of the Office formats, with its own
+choices; most visibly it substitutes fonts, so a Calibri deck set in a
+wider face wraps every line differently from PowerPoint. WordCraft,
+GridCraft and DeckCraft ([storytold](https://github.com/storytold);
+MIT/Apache, pure Rust) aim at what Office shows and convert headlessly.
+`tools/render-lab/craft_render.py FIXTURES OUT [--craft-bin DIR]` renders
+the Office Open XML fixtures with them as `craft-N.png` beside `lo-N.png`;
+`pixel_diff.py OUT --ref craft` scores ours against them and
+`--ref craft --tier lo` scores LibreOffice against them. Where both
+references agree, a difference from both is ours; where they disagree,
+check the page before chasing either.
+
+It is a second opinion, not the gate: the ratchet still scores against
+LibreOffice. OpenDocument files have no Craft reference (GridCraft imports
+an .ods as data alone). For spreadsheets, Craft prints like Excel: each
+sheet's own page setup and only the active sheet. So it is comparable with
+the export lab's printouts (`lo_render.py --keep-print-scale`), not with
+the screen tiers' unscaled whole-workbook reference.
 
 ### Capture tiers: what each one proves
 
@@ -188,7 +210,7 @@ fixture reports four numbers instead, and the budget is set per fixture:
 4. **SSIM**: structural similarity on grayscale images downsampled 4×. A
    single overall "looks like it" number, used for trend lines and not
    gated alone.
-5. **Scale** (Tables only): the size of our headers + used range relative
+5. **Scale** (Tables only): the size of our headers and captured cells relative
    to LibreOffice's for the same cells. More than ±10% off is not green.
 
 Every fixture gets a verdict: **red** (ink = 0, or words found < 50%),
@@ -199,7 +221,7 @@ The same rule applies to the existing oracle corpora.
 
 #### Known metric artifacts (left amber on purpose)
 
-Two scoring rules keep tesseract's misreads out of the word score without
+Three scoring rules keep tesseract's misreads out of the word score without
 loosening any budget (`compare.match_words`, `compare.reference_words`):
 
 - Same-text words pair nearest first over the whole page. Pairing in
@@ -213,6 +235,16 @@ loosening any budget (`compare.match_words`, `compare.reference_words`):
   text inside a picture (a deck's "Government of Canada" logo) is in no
   text layer but is on both pages. A misread of ours still counts against
   us.
+- A printed word also counts as found when ours matched an *alternate read*
+  of it: an unprinted reference read of the same length over the same box
+  (the 4x and 6x passes can read one cell as both "r9c2" and "ric2"), paired
+  within 6 px, where the pixels of both pages show the same glyphs
+  (`same_glyphs`). Text alone cannot tell a shared misread from a page of
+  ours that really shows "ric2" (`tables/fit-to-width`, #1937).
+- When `rescue_unread` reads a word on the reference crop but OCR still
+  disagrees on our light-background crop (for example `r11` on sharp 1×
+  table cells in `decks/table-height-sweep`, #3402), `same_glyphs` confirms
+  whether both pages draw the same glyphs there.
 
 That turned `letters/font-sizes` and `tables/number-formats` (render), and
 `letters/nested-list`, `letters/super-subscript` and `tables/chart-pie`
@@ -336,6 +368,16 @@ Tables artifact, only `tables/paginated` changes verdict; `tables/chart`,
 single-word agreement skips the line read, so the extra pass costs only
 words that are still unmatched.
 
+The magnifier was blind on coloured fills until 2026-12-31 (#2862, #3015).
+Before it reads a crop it paints out the rules crossing it, and it
+measured a rule against white paper: on a fill every row and column was
+"ink", so the crop was painted white on both renderings and no word there
+was ever rescued. Rules are now measured against the crop's commonest
+grey. To check that this excuses nothing, words in our captures of the
+Decks fixtures were erased whole: of 93 on a fill and 286 on white, none
+was rescued. Left in place, 92 of the 93 on a fill are now confirmed, up
+from 51.
+
 A known difference in behaviour, not in the metric, and why it has no
 fixture: **keep with next** (2026-09-25). In LibreOffice's rendering of a
 Word document, a paragraph with a direct `<w:keepNext/>` that falls as
@@ -372,7 +414,7 @@ PR made rendering better or worse.
 
 The verdicts above lean on OCR, which misreads small or unhinted text on
 either side (see "Known metric artifacts"). The pixel scoreboard
-(`tools/render-lab/pixel_diff.py`) does not read anything: it compares each
+(`tools/render-lab/pixel_diff.py`) scores no words: it compares each
 page with LibreOffice's pixel by pixel and ranks every document, worst
 first.
 
@@ -385,6 +427,16 @@ first.
   high on pixel miss but low here is drifting (spacing, line heights,
   borders); one high on both differs inside its lines (fonts, wrapping,
   indents, tables).
+- **Tables is compared on aligned cells.** Its capture is the grid on
+  screen, not a printed page, so both sides are first cut to their cells
+  and ours is resampled onto LibreOffice's, by the same code as the tier
+  verdicts (`compare.align`). Headings are left out. An overall size
+  difference is not in this number but in the tier verdict's `scale`
+  metric. When LibreOffice printed several pages and we captured one
+  image, only the page that shows our sheet is scored (found with OCR, as
+  for the verdicts); the fixtures Tables writes page by page (`PAGED_DUMP`
+  in `capture.py`) still count each missing or extra page 1.0. A sheet
+  that cannot be aligned scores 1.0 and is named in the log.
 - Each page gets `pixel-N.png` beside its captures: red where only
   LibreOffice has ink, blue where only we do.
 
@@ -408,8 +460,8 @@ development from CI output alone, without anyone looking at screenshots.
 | Job summary + sticky PR comment | every PR | what this PR made better or worse, with a link to the side-by-side report |
 | **Ratchet** (`compare.py --baseline tools/render-lab/baseline.json`) | every PR, gating | fails if any fixture's verdict gets worse (**regressed**), or gets better or is new without the baseline being updated in the same PR (**stale**). Every gain is locked in by the PR that made it. |
 | **One issue per non-green fixture** (`sync_issues.py`) | every push to main and nightly | labels `render-parity`, `app:<app>`, and `blocked` when the fixture needs a Phase 1 architecture item. The acceptance criterion is "CI reports this fixture green". Deduplicated by a hidden marker; closes itself when the fixture turns green on main. |
-| Real-document ratchet (`render-real.yml`, `baseline-real.json`) | nightly, manual dispatch, every PR (an app the change cannot reach passes without rendering, and so does every app on a draft PR without the `render-ci` label) | the same verdicts over about 30 published documents per app; on main one `render-real` issue per document that is not green, closing when it turns green. Each cause is reduced to a single-feature fixture to fix it. |
-| Tier C VM report | nightly + manual dispatch | shipped Flatpak on a real GNOME Wayland session. Non-gating until it has run green for a week. |
+| Real-document ratchet (`render-real.yml`, `baseline-real.json`) | nightly, by request on main (`gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=render-real`), every PR (an app the change cannot reach passes without rendering, and so does every app on a draft PR without the `render-ci` label) | the same verdicts over about 30 published documents per app; on main one `render-real` issue per document that is not green, closing when it turns green. Each cause is reduced to a single-feature fixture to fix it. |
+| Tier C VM report | nightly, or by request on main (`gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=render-parity -F "client_payload[vm]=true"`) | shipped Flatpak on a real GNOME Wayland session. Non-gating until it has run green for a week. |
 
 The baseline stores verdicts only (green/amber/red/missing), not raw
 metrics, so it is stable across runs and diffs cleanly in review.
@@ -625,6 +677,31 @@ amber in both tiers and accepted as metric artifacts, each recorded under
 
 The remaining artifacts stay amber rather than having budgets loosened,
 so a real regression on those fixtures still shows.
+
+#### Decks autofit: known differences not being fixed (#3010)
+
+Shrink-to-fit still differs from LibreOffice 24.2 in these ways. They are
+recorded here and are not being fixed under #3010:
+
+- **Per-line height parity.** LibreOffice rounds each line's height to
+  1/100 mm, so a box on the boundary can settle a point apart (pulse-check
+  slide 2, ccrm slide 13).
+- **Line positions around wrapped lines** on inclusion slide 4.
+- **Layout-inherited autofit** shrinks a box that has no `normAutofit` of
+  its own, where LibreOffice draws it at full size.
+
+Grow-to-fit (`a:spAutoFit`) has one too, where Decks follows PowerPoint
+rather than LibreOffice (#3647):
+
+- **Multi-column boxes grown by their insets.** LibreOffice 24.2 draws such a
+  box taller than its text needs, by about 2 × the top inset plus 4 × the
+  bottom one, so each column holds more lines. PowerPoint saves the box at its
+  text's height, and Decks draws it that way. In
+  `decks/real-2025-02-03-dashboard-overpayment-project-2018`, slide 2, this
+  affects the "Top right" box (3 columns: 67.86 px in the file, about 95 px in
+  LibreOffice) and the bullet columns of the "Middle" box. The fixture's pixel
+  difference there is expected: it is not a Decks bug, and its budget and
+  baseline stay as they are.
 
 ### Phase 3: Real documents
 

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use decks_core::engine::{BackgroundPicture, Slide, SlideObject, MasterSlide};
 use decks_core::engine::Run;
 use decks_core::engine::VertAlign;
+use decks_core::page_fields::SlidePosition;
 
 // ── Image loading with cache ─────────────────────────────────────────
 
@@ -64,7 +65,10 @@ fn mean_rgb(path: &str, surf: &cairo::ImageSurface) -> Option<(f64, f64, f64)> {
 pub fn draw_background_picture(cr: &cairo::Context, picture: &BackgroundPicture, (ox, oy, w, h): (f64, f64, f64, f64)) -> Option<(f64, f64, f64)> {
     let surf = load_image(&picture.path)?;
     let (iw, ih) = (f64::from(surf.width()).max(1.0), f64::from(surf.height()).max(1.0));
-    let (px, py, pw, ph) = picture.fill.place(ox, oy, w, h);
+    let (px, py, pw, ph) = match picture.tile {
+        Some(t) => (ox + t.x / 960.0 * w, oy + t.y / 540.0 * h, t.w / 960.0 * w, t.h / 540.0 * h),
+        None => picture.fill.place(ox, oy, w, h),
+    };
     cr.save().ok()?;
     cr.rectangle(ox, oy, w, h);
     cr.clip();
@@ -73,9 +77,15 @@ pub fn draw_background_picture(cr: &cairo::Context, picture: &BackgroundPicture,
     let painted = cr.set_source_surface(&surf, 0.0, 0.0).is_ok() && {
         // Edge pixels reach the edge: scaled up, the picture would
         // otherwise fade into what lies beyond it.
-        cr.source().set_extend(cairo::Extend::Pad);
-        cr.rectangle(0.0, 0.0, iw, ih);
-        cr.fill().is_ok()
+        match picture.tile {
+            Some(_) => cr.source().set_extend(cairo::Extend::Repeat),
+            None => {
+                cr.source().set_extend(cairo::Extend::Pad);
+                cr.rectangle(0.0, 0.0, iw, ih);
+                cr.clip();
+            }
+        }
+        cr.paint_with_alpha(picture.alpha.unwrap_or(1.0)).is_ok()
     };
     cr.restore().ok()?;
     if painted { mean_rgb(&picture.path, &surf) } else { None }
@@ -183,15 +193,42 @@ pub fn snap_to_grid(value: f64, grid: f64) -> f64 {
 
 // ── Slide geometry: fit-to-viewport ──────────────────────────────────
 
-/// Slide placement inside the canvas: scale 960x540 to fit the viewport
-/// (whichever axis binds), leave an 8% margin, center. Returns
+thread_local! {
+    /// The deck's page, height over width: 9:16 unless the file says
+    /// otherwise (`Deck::page_size`). The model is 960 by 540 units
+    /// whatever the page, and a page of another shape takes each axis's
+    /// own factor, as an export draws it (`Chrome::Export`).
+    static PAGE_ASPECT: std::cell::Cell<f64> = const { std::cell::Cell::new(540.0 / 960.0) };
+}
+
+/// Show slides on a page `page` EMU (width, height) in size, or 16:9 for
+/// `None`: the editor calls this as it draws, so hit-testing and the show
+/// that follow a draw use the deck's own page.
+pub fn set_page_size(page: Option<(f64, f64)>) {
+    let aspect = page.filter(|&(w, h)| w > 0.0 && h > 0.0).map_or(540.0 / 960.0, |(w, h)| h / w);
+    PAGE_ASPECT.with(|a| a.set(aspect));
+}
+
+/// The slide, the deck's page in shape, fitted into `w` by `h` and
+/// centred: (origin_x, origin_y, slide_w, slide_h) at `k` of the fit.
+fn fit_page(w: f64, h: f64, k: f64, min: f64) -> (f64, f64, f64, f64) {
+    let aspect = PAGE_ASPECT.with(std::cell::Cell::get);
+    let scale = (w / 960.0).min(h / (960.0 * aspect)).max(min) * k;
+    let (slide_w, slide_h) = (960.0 * scale, 960.0 * aspect * scale);
+    ((w - slide_w) / 2.0, (h - slide_h) / 2.0, slide_w, slide_h)
+}
+
+/// Slide placement inside the canvas: scale the deck's page to fit the
+/// viewport (whichever axis binds), leave an 8% margin, center. Returns
 /// (origin_x, origin_y, slide_w, slide_h). Used identically by drawing,
 /// hit-testing, and coordinate conversion so they can never disagree.
+/// A 4:3 deck's slide is 4:3 here, as Impress shows it: at 16:9 its foot
+/// was cut off (#3644).
 pub fn slide_geometry(canvas_w: f64, canvas_h: f64) -> (f64, f64, f64, f64) {
-    let scale = (canvas_w / 960.0).min(canvas_h / 540.0).max(0.05) * 0.92;
-    let slide_w = 960.0 * scale;
-    let slide_h = 540.0 * scale;
-    ((canvas_w - slide_w) / 2.0, (canvas_h - slide_h) / 2.0, slide_w, slide_h)
+    let (ox, oy, slide_w, slide_h) = fit_page(canvas_w, canvas_h, 0.92, 0.05);
+    // A whole-pixel origin: at a fraction, every glyph and line of the slide
+    // is spread over two pixels, and how badly depends on the window's height.
+    (ox.round(), oy.round(), slide_w, slide_h)
 }
 
 // ── Coordinate conversion ────────────────────────────────────────────
@@ -457,19 +494,6 @@ pub fn document_font_description(
 /// The `opsz` slide text is drawn at, whatever its size.
 pub const TEXT_OPTICAL_SIZE: &str = "opsz=14";
 
-/// The byte ranges of `text` between its tabs, empty ones left out.
-fn untabbed_spans(text: &str) -> Vec<(usize, usize)> {
-    let mut spans = Vec::new();
-    let mut from = 0;
-    for (at, _) in text.match_indices('\t').chain(std::iter::once((text.len(), ""))) {
-        if at > from {
-            spans.push((from, at));
-        }
-        from = at + 1;
-    }
-    spans
-}
-
 /// Put a text box's content into `layout`, styled run by run.
 ///
 /// Slides and master decorations share this so that a run style honoured on
@@ -489,17 +513,21 @@ pub fn set_styled_text(
 ) {
     // A word too long for its line breaks without a hyphen in PowerPoint
     // and Impress ("TECHNOLOG" over "Y"); Pango adds one by default.
-    let attrs = pango::AttrList::new();
+    let mut attrs = pango::AttrList::new();
     attrs.insert(pango::AttrInt::new_insert_hyphens(false));
     if runs.is_empty() {
+        let kept = break_lines_like_impress(&attrs, text, &[]);
         hang_trailing_spaces(&attrs, text);
         layout.set_text(text);
         layout.set_attributes(Some(&attrs));
+        fill_broken_words(layout, &attrs, &kept);
         return;
     }
     let mut buf = String::new();
     // Each linked run's byte range, kept whole below.
     let mut links: Vec<(u32, u32)> = Vec::new();
+    // How many pieces this layout's underlines may still be cut into.
+    let mut spans_left = decks_core::engine::text_body::MAX_UNDERLINE_SPANS;
     for run in runs {
         let start = buf.len() as u32;
         buf.push_str(&run.text);
@@ -515,28 +543,17 @@ pub fn set_styled_text(
         if run.style.italic {
             add(pango::AttrInt::new_style(pango::Style::Italic).into());
         }
-        // A linked run is drawn underlined, as a link is in PowerPoint and
-        // Impress (#1998); Ctrl+click on it opens the link.
-        // Impress underlines no tab, at a line's end or inside it, though
-        // it underlines spaces: a PDF-converted dashboard's underlined
-        // lone tab (a legend swatch's leftover) drew a rule an inch long
-        // across its chart's bars.
-        // A link that says it has no underline (`u="none"`) is drawn
-        // without one, as Impress draws the status report's footer link.
-        if run.style.underline || (run.style.link.is_some() && !run.style.no_underline) {
-            for (from, to) in untabbed_spans(&run.text) {
-                let mut a: pango::Attribute = pango::AttrInt::new_underline(pango::Underline::Single).into();
-                a.set_start_index(start + from as u32);
-                a.set_end_index(start + to as u32);
-                attrs.insert(a);
-            }
-        }
         // Impress lays a linked run out as one field: it breaks nowhere
         // inside, at a hyphen or a slash, and starts a line of its own
         // when it doesn't fit after the text before it.
         if run.style.link.is_some() {
             add(pango::AttrInt::new_allow_breaks(false).into());
             links.push((start, end));
+        } else if run.style.field {
+            // A field breaks nowhere, even where it is wider than its line
+            // (a slide number in a box 8 px wide): LibreOffice lets it run
+            // past the box, as a link is not.
+            add(pango::AttrInt::new_allow_breaks(false).into());
         }
         // The run's own typeface (pptx a:latin, theme fonts resolved; odp
         // fo:font-family). Without it every run took the master's font.
@@ -593,10 +610,35 @@ pub fn set_styled_text(
         // a:rPr solidFill, odp fo:color) and the writers write it back,
         // but nothing drew it: every run took the canvas text colour
         // (render lab decks/text-styles: red and blue text drawn black).
-        if let Some((r, g, b)) = run.style.color.as_deref().and_then(hex_rgb16) {
+        // A link takes the theme's hyperlink colour over it.
+        if let Some((r, g, b)) = run.style.draw_color().and_then(hex_rgb16) {
             add(pango::AttrColor::new_foreground(r, g, b).into());
         }
+        // pptx `a:highlight`: a band behind the run's own glyphs.
+        if let Some((r, g, b)) = run.style.highlight_color.as_deref().and_then(hex_rgb16) {
+            add(pango::AttrColor::new_background(r, g, b).into());
+        }
+        // A linked run is drawn underlined, as a link is in PowerPoint and
+        // Impress (#1998); Ctrl+click on it opens the link.
+        // Impress underlines no tab, at a line's end or inside it, though
+        // it underlines spaces: a PDF-converted dashboard's underlined
+        // lone tab (a legend swatch's leftover) drew a rule an inch long
+        // across its chart's bars.
+        // A link that says it has no underline (`u="none"`) is drawn
+        // without one, as Impress draws the status report's footer link.
+        // These come last for the run: a piece starts after the run does,
+        // and Pango searches its whole list for the place of an attribute
+        // that starts before the last one it holds.
+        if run.style.underline || (run.style.link.is_some() && !run.style.no_underline) {
+            for (from, to) in decks_core::engine::text_body::underline_spans(&run.text, &mut spans_left) {
+                let mut a: pango::Attribute = pango::AttrInt::new_underline(pango::Underline::Single).into();
+                a.set_start_index(start + from as u32);
+                a.set_end_index(start + to as u32);
+                attrs.insert(a);
+            }
+        }
     }
+    let kept = break_lines_like_impress(&attrs, &buf, &links);
     hang_trailing_spaces(&attrs, &buf);
     layout.set_text(&buf);
     layout.set_attributes(Some(&attrs));
@@ -606,34 +648,122 @@ pub fn set_styled_text(
     // it past the box. Such a link is kept whole a line's worth at a time,
     // so the only places it can break are where Impress breaks it.
     if layout.width() > 0 && !links.is_empty() && layout.extents().1.width() > layout.width() {
-        let chunks: Vec<(u32, u32)> = links.iter().flat_map(|&(s, e)| line_chunks(layout, &attrs, &buf, s, e)).collect();
-        let _ = attrs.filter(|a| a.type_() == pango::AttrType::AllowBreaks);
-        for (s, e) in chunks {
+        // Each link is handed only the attributes that reach into it: a
+        // pass over the whole list for every link costs links times
+        // attributes, both counts the file's (#2999).
+        let mut rest = attrs.attributes().into_iter().peekable();
+        let mut reaching: Vec<pango::Attribute> = Vec::new();
+        let mut chunks = Vec::new();
+        for &(s, e) in &links {
+            reaching.extend(std::iter::from_fn(|| rest.next_if(|a| a.start_index() < e)));
+            reaching.retain(|a| a.end_index() > s);
+            chunks.extend(line_chunks(layout, &reaching, &buf, s, e));
+        }
+        let _ = attrs.filter(|a| a.type_() == pango::AttrType::AllowBreaks && links.binary_search(&(a.start_index(), a.end_index())).is_ok());
+        let kept_whole = chunks.into_iter().map(|(s, e)| {
             let mut a: pango::Attribute = pango::AttrInt::new_allow_breaks(false).into();
             a.set_start_index(s);
             a.set_end_index(e);
-            attrs.insert(a);
-        }
-        // The layout holds this very list, now edited, and keeps its lines
-        // when handed a list equal to its own: clear it first.
-        layout.set_attributes(None);
+            a
+        });
+        attrs = with_attributes(Some(attrs), kept_whole.collect());
         layout.set_attributes(Some(&attrs));
+    }
+    fill_broken_words(layout, &attrs, &kept);
+}
+
+/// `attrs` and `more` in one new list, as inserting `more` one by one
+/// would order them. Pango searches its list for the place of an attribute
+/// that starts before the last one it holds, so many such inserts cost the
+/// square of their count.
+pub(crate) fn with_attributes(attrs: Option<pango::AttrList>, more: Vec<pango::Attribute>) -> pango::AttrList {
+    let mut all = attrs.map_or_else(Vec::new, |a| a.attributes());
+    all.extend(more);
+    all.sort_by_key(|a| a.start_index());
+    let out = pango::AttrList::new();
+    for a in all {
+        out.insert(a);
+    }
+    out
+}
+
+/// Break the lines of `text`, one paragraph, inside its words where Impress
+/// does (`impress_line_breaks`). Attributes only, so the text and its
+/// indices are unchanged. `links` are left alone: they are kept whole.
+/// Returns the byte ranges no line breaks inside.
+fn break_lines_like_impress(attrs: &pango::AttrList, text: &str, links: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let breaks = decks_core::engine::line_breaks::impress_line_breaks(text);
+    let ranges = |found: Vec<std::ops::Range<usize>>| -> Vec<(u32, u32)> {
+        let unlinked = |&(start, end): &(u32, u32)| !links.iter().any(|&(s, e)| start < e && s < end);
+        found.into_iter().map(|r| (r.start as u32, r.end as u32)).filter(unlinked).collect()
+    };
+    let add = |mut a: pango::Attribute, (start, end): (u32, u32)| {
+        a.set_start_index(start);
+        a.set_end_index(end);
+        attrs.insert(a);
+    };
+    for r in ranges(breaks.before) {
+        // Pango lets a line start at a range marked as a word.
+        add(pango::AttrInt::new_word().into(), r);
+    }
+    let kept = ranges(breaks.never);
+    for &r in &kept {
+        add(pango::AttrInt::new_allow_breaks(false).into(), r);
+    }
+    kept
+}
+
+/// Fill the lines of a word too long for one. Such a word breaks wherever
+/// its line is full, and where that is inside a range of `kept` Pango broke
+/// a character early, before the slash and not after it. That range is let
+/// go where its first character fits the line: the text up to it fills that
+/// line, so no earlier one can take it.
+fn fill_broken_words(layout: &pango::Layout, attrs: &pango::AttrList, kept: &[(u32, u32)]) {
+    if layout.width() <= 0 {
+        return;
+    }
+    let text = layout.text();
+    let in_a_word = |at: u32| !text[..at as usize].ends_with(char::is_whitespace);
+    let apply = || {
+        // Cleared first: the layout holds this very list (see above).
+        layout.set_attributes(None);
+        layout.set_attributes(Some(attrs));
+    };
+    let starts = || layout.lines_readonly().iter().skip(1).map(|l| l.start_index() as u32).collect::<Vec<_>>();
+    // Each pass settles one line; a slide has no room for more.
+    let mut settled = 0;
+    for _ in 0..64 {
+        let lines = starts();
+        let Some(&range) = kept.iter().find(|r| r.0 >= settled && lines.contains(&r.0) && in_a_word(r.0)) else {
+            return;
+        };
+        let let_go = attrs.filter(|a| a.type_() == pango::AttrType::AllowBreaks && (a.start_index(), a.end_index()) == range);
+        apply();
+        if starts().contains(&range.0) {
+            // It does not fit: the line ends before it after all.
+            for a in let_go.iter().flat_map(|l| l.attributes()) {
+                attrs.insert(a);
+            }
+            apply();
+        }
+        settled = range.0 + 1;
     }
 }
 
 /// The byte ranges of `buf[start..end]`, a link, that each fill one line of
 /// `layout`'s width when the link starts a line and breaks a character at
 /// a time; the whole range when it fits on one line.
-fn line_chunks(layout: &pango::Layout, attrs: &pango::AttrList, buf: &str, start: u32, end: u32) -> Vec<(u32, u32)> {
+fn line_chunks(layout: &pango::Layout, attrs: &[pango::Attribute], buf: &str, start: u32, end: u32) -> Vec<(u32, u32)> {
     let alone = pango::Layout::new(&layout.context());
     alone.set_font_description(layout.font_description().as_ref());
     alone.set_text(&buf[start as usize..end as usize]);
     // The link's own attributes, moved to its text alone.
     let own = pango::AttrList::new();
-    for mut a in attrs.attributes() {
+    for a in attrs {
         if a.type_() == pango::AttrType::AllowBreaks || a.end_index() <= start || a.start_index() >= end {
             continue;
         }
+        let mut a = a.clone();
         a.set_start_index(a.start_index().max(start) - start);
         a.set_end_index(a.end_index().min(end) - start);
         own.insert(a);
@@ -693,15 +823,6 @@ fn hex_rgb16(hex: &str) -> Option<(u16, u16, u16)> {
     Some((c(0)?, c(2)?, c(4)?))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn draw_slide(
-    cr: &cairo::Context, width: f64, height: f64,
-    slides: &[Slide], slide: usize, selected: Option<usize>,
-    masters: &[MasterSlide], accent: (f64, f64, f64),
-) {
-    draw_slide_multi(cr, width, height, slides, slide, &selected.into_iter().collect::<std::collections::HashSet<_>>(), None, masters, accent, None);
-}
-
 /// What surrounds a slide: the editor's (grey, a shadow and a border, a
 /// margin) or a show's (black, the slide as large as fits).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -726,18 +847,8 @@ pub fn slide_frame(width: f64, height: f64, chrome: Chrome) -> (f64, f64, f64, f
         // own factor and sizes the horizontal one, as the importers map a
         // page of another size onto the model (`SlideScale`).
         Chrome::Export => (0.0, 0.0, width, height),
-        Chrome::Show | Chrome::Preview => {
-            let k = (width / 960.0).min(height / 540.0).max(0.01);
-            let (w, h) = (960.0 * k, 540.0 * k);
-            ((width - w) / 2.0, (height - h) / 2.0, w, h)
-        }
+        Chrome::Show | Chrome::Preview => fit_page(width, height, 1.0, 0.01),
     }
-}
-
-/// A whole slide as a show presents it: black around it, no editor
-/// marks. Used by the audience and presenter windows.
-pub fn draw_slide_show(cr: &cairo::Context, width: f64, height: f64, slides: &[Slide], index: usize, masters: &[MasterSlide]) {
-    draw_slide_in(cr, width, height, slides, index, masters, Chrome::Show);
 }
 
 /// A whole slide with `chrome` around it, without editor marks.
@@ -764,8 +875,46 @@ pub fn draw_slide_objects(
     chrome: Chrome,
     objects: &[decks_core::magic_move::FrameObject],
 ) {
-    let (frame, bg) = draw_slide_base(cr, width, height, slides, index, masters, chrome);
-    let master = master_for(slides, index, masters);
+    draw_slide_objects_at(cr, (width, height), &SlideView::new(slides, index, masters), chrome, objects);
+}
+
+/// `slide` as a show presents it, taken out of its deck, where it stood
+/// `at`: what a transition slides and fades.
+pub fn draw_slide_alone(cr: &cairo::Context, width: f64, height: f64, slide: &Slide, at: SlidePosition, masters: &[MasterSlide]) {
+    let objects: Vec<_> = slide.objects.iter().map(|o| decks_core::magic_move::FrameObject { object: o.clone(), opacity: 1.0 }).collect();
+    draw_slide_objects_at(cr, (width, height), &SlideView::alone(slide, at, masters), Chrome::Show, &objects);
+}
+
+/// The slide being drawn: one of `slides`, over `masters`, and where it
+/// stands in its deck, which its slide number says.
+pub struct SlideView<'a> {
+    slides: &'a [Slide],
+    index: usize,
+    masters: &'a [MasterSlide],
+    at: SlidePosition,
+}
+
+impl<'a> SlideView<'a> {
+    fn new(slides: &'a [Slide], index: usize, masters: &'a [MasterSlide]) -> Self {
+        SlideView { slides, index, masters, at: SlidePosition::of(index, slides) }
+    }
+
+    /// A slide taken out of its deck, as a transition draws one, where it
+    /// stood `at`.
+    pub fn alone(slide: &'a Slide, at: SlidePosition, masters: &'a [MasterSlide]) -> Self {
+        SlideView { slides: std::slice::from_ref(slide), index: 0, masters, at }
+    }
+}
+
+fn draw_slide_objects_at(
+    cr: &cairo::Context,
+    size: (f64, f64),
+    view: &SlideView,
+    chrome: Chrome,
+    objects: &[decks_core::magic_move::FrameObject],
+) {
+    let (frame, bg) = draw_slide_view_base(cr, size, view, chrome);
+    let master = master_for(view.slides, view.index, view.masters);
     let master = master.as_deref();
     let _ = cr.save();
     cr.rectangle(frame.0, frame.1, frame.2, frame.3);
@@ -786,25 +935,6 @@ pub fn draw_slide_objects(
     let _ = cr.restore();
 }
 
-/// The slide-number field PowerPoint caches in a master's or layout's
-/// text (`a:fld type="slidenum"`).
-const SLIDE_NUMBER_FIELD: &str = "\u{2039}#\u{203a}";
-
-/// `obj` with every slide-number field in its text replaced by `number`.
-fn with_slide_number(obj: &SlideObject, number: usize) -> SlideObject {
-    let mut out = obj.clone();
-    if let SlideObject::TextBox { text, runs, .. } = &mut out {
-        if text.contains(SLIDE_NUMBER_FIELD) {
-            let n = number.to_string();
-            *text = text.replace(SLIDE_NUMBER_FIELD, &n);
-            for r in runs.iter_mut() {
-                r.text = r.text.replace(SLIDE_NUMBER_FIELD, &n);
-            }
-        }
-    }
-    out
-}
-
 /// A slide's frame on the canvas `(x, y, w, h)` and the background colour
 /// (Cairo channels) text contrasts with.
 pub type SlideFrame = ((f64, f64, f64, f64), (f64, f64, f64));
@@ -817,18 +947,27 @@ pub fn draw_slide_base(
     cr: &cairo::Context, width: f64, height: f64,
     slides: &[Slide], slide: usize, masters: &[MasterSlide], chrome: Chrome,
 ) -> SlideFrame {
-    suite_common::use_ui_font_rendering(cr);
+    draw_slide_view_base(cr, (width, height), &SlideView::new(slides, slide, masters), chrome)
+}
+
+/// `draw_slide_base` for a [`SlideView`].
+pub fn draw_slide_view_base(cr: &cairo::Context, (width, height): (f64, f64), view: &SlideView, chrome: Chrome) -> SlideFrame {
+    let SlideView { slides, index: slide, masters, at } = *view;
+    use_slide_font_rendering(cr);
     let (ox, oy, slide_w, slide_h) = slide_frame(width, height, chrome);
     if chrome == Chrome::Show {
         cr.set_source_rgb(0.0, 0.0, 0.0);
         cr.paint().unwrap();
     } else if chrome == Chrome::Editor {
-        cr.set_source_rgb(0.86, 0.86, 0.86);
+        let (r, g, b) = suite_common::canvas_backdrop();
+        cr.set_source_rgb(r, g, b);
         cr.paint().unwrap();
-        // Shadow
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.15);
-        cr.rectangle(ox + 3.0, oy + 3.0, slide_w, slide_h);
-        cr.fill().unwrap();
+        // A soft shadow, a little below: rings that add up towards the edge.
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.018);
+        for spread in [1.0, 2.0, 3.0, 4.0, 5.0] {
+            cr.rectangle(ox - spread, oy - spread + 1.5, slide_w + spread * 2.0, slide_h + spread * 2.0);
+            cr.fill().unwrap();
+        }
     }
 
     // Slide background: the slide's own when it states one, else its
@@ -856,16 +995,28 @@ pub fn draw_slide_base(
     } else { cr.set_source_rgb(1.0, 1.0, 1.0); }
     cr.rectangle(ox, oy, slide_w, slide_h);
     cr.fill().unwrap();
-    // A picture the slide's background is filled with, over its colour.
-    if let Some(picture) = slides.get(slide).and_then(|s| s.background_picture.as_ref()) {
-        if let Some(mean) = draw_background_picture(cr, picture, (ox, oy, slide_w, slide_h)) {
-            slide_bg_rgb = mean;
+    // The gradient or picture the slide's background, or the one it
+    // inherits, is filled with, over its colour (a gradient's average).
+    if let Some(s) = slides.get(slide) {
+        let master = master_for(slides, slide, masters);
+        let (gradient, picture) = decks_core::layouts::background_paint(s, master.as_deref());
+        if let Some(gradient) = gradient {
+            cr.set_source(gradient_pattern(gradient, (ox, oy, slide_w, slide_h))).unwrap();
+            cr.rectangle(ox, oy, slide_w, slide_h);
+            cr.fill().unwrap();
+        }
+        if let Some(picture) = picture {
+            if let Some(mean) = draw_background_picture(cr, picture, (ox, oy, slide_w, slide_h)) {
+                let (a, under) = (picture.alpha.unwrap_or(1.0), slide_bg_rgb);
+                let mix = |over: f64, under: f64| over * a + under * (1.0 - a);
+                slide_bg_rgb = (mix(mean.0, under.0), mix(mean.1, under.1), mix(mean.2, under.2));
+            }
         }
     }
 
     if chrome == Chrome::Editor || chrome == Chrome::Preview {
-        // Border
-        cr.set_source_rgb(0.7, 0.7, 0.7);
+        // A hairline that reads on a white slide and a coloured one alike.
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.15);
         cr.set_line_width(1.0);
         cr.rectangle(ox, oy, slide_w, slide_h);
         cr.stroke().unwrap();
@@ -874,8 +1025,14 @@ pub fn draw_slide_base(
     // Draw master slide shapes (background pattern, logos, headers)
     if let Some(master) = master_for(slides, slide, masters) {
         let master: &MasterSlide = &master;
-        for obj in &master.shapes {
+        let fields = slides.get(slide).map(|s| s.fields.clone()).unwrap_or_default();
+        for obj in master.shapes.iter().filter_map(|o| decks_core::page_fields::on_slide(o, &fields, at)) {
+            let obj = &*obj;
             cr.save().unwrap();
+            // Decoration belongs to the slide: what runs off its edge (a
+            // theme's hill) is not drawn on the desk around it.
+            cr.rectangle(ox, oy, slide_w, slide_h);
+            cr.clip();
             // Render master shapes with reduced opacity
             match obj {
                 SlideObject::Rect { x, y, w, h, .. } => {
@@ -889,12 +1046,11 @@ pub fn draw_slide_base(
                 }
                 // Text on the master (a footer, a slide number) is drawn as
                 // a slide's text box is, in its own look and the master's
-                // font, its slide-number field (`‹#›`, as PowerPoint caches
-                // it) reading this slide's number. It used to be drawn grey
-                // at 40% and nudged 4 px, whatever the file said.
+                // font, with this slide's number and texts already in it
+                // (`page_fields::on_slide`). It used to be drawn grey at 40%
+                // and nudged 4 px, whatever the file said.
                 SlideObject::TextBox { .. } => {
-                    let numbered = with_slide_number(obj, slide + 1);
-                    draw_object(cr, &numbered, (ox, oy, slide_w, slide_h), slide_bg_rgb, Some(master));
+                    draw_object(cr, obj, (ox, oy, slide_w, slide_h), slide_bg_rgb, Some(master));
                 }
                 // A styled shape (an odp master's, a theme's decoration)
                 // carries its own paint, and a picture (a logo, a band of
@@ -958,7 +1114,7 @@ pub fn draw_slide_multi(
     masters: &[MasterSlide], accent: (f64, f64, f64),
     preview: Option<&TextPreview>,
 ) {
-    suite_common::use_ui_font_rendering(cr);
+    use_slide_font_rendering(cr);
     let (ar, ag, ab) = accent;
     let ((ox, oy, slide_w, slide_h), slide_bg_rgb) = draw_slide_base(cr, width, height, slides, slide, masters, Chrome::Editor);
 
@@ -999,8 +1155,8 @@ pub fn draw_slide_multi(
         cr.set_dash(&[], 0.0);
     }
 
-    // Empty slide indicator
-    if slide < slides.len() && slides[slide].objects.is_empty() {
+    // Empty slide indicator, where the slide's footer isn't.
+    if slides.get(slide).is_some_and(|s| s.objects.is_empty() && !s.fields.show_footer) {
         cr.set_source_rgba(0.5, 0.5, 0.5, 0.5);
         cr.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
         cr.set_font_size(14.0);
@@ -1008,16 +1164,6 @@ pub fn draw_slide_multi(
         let extents = cr.text_extents(&text).unwrap();
         cr.move_to(ox + (slide_w - extents.width()) / 2.0, oy + slide_h - 20.0);
         cr.show_text(&text).unwrap();
-    }
-
-    // Slide number badge
-    if slide < slides.len() {
-        let badge = format!("{}", slide + 1);
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.4);
-        cr.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
-        cr.set_font_size(11.0);
-        cr.move_to(ox + slide_w - 30.0, oy + 20.0);
-        cr.show_text(&badge).unwrap();
     }
 }
 
@@ -1064,6 +1210,7 @@ fn draw_chart_object(
         let label_offsets: Vec<Option<(f64, f64)>> = chart.label_offsets.iter().map(|o| o.map(|[x, y]| (x * w, y * h))).collect();
         let opts = suite_common::charts::Options {
             stacked: chart.stacked,
+            percent_stacked: chart.percent_stacked,
             labels: chart.labels,
             hide_value_axis: chart.hide_value_axis,
             hole: chart.hole as f64 / 100.0,
@@ -1088,6 +1235,7 @@ fn draw_chart_object(
             label_texts: &chart.label_texts,
             legend_color: chart.legend_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
             legend_below: chart.legend_below,
+            pie_inset: Some(chart.pie_inset.unwrap_or(decks_core::engine::chart::ChartData::PIE_INSET)),
             plot: chart.plot,
             plot_outer: chart.plot_outer,
             unlabelled: &chart.unlabelled,
@@ -1148,7 +1296,12 @@ pub fn draw_object(
             // paragraph: the old single plain layout (no paragraph styles,
             // a 4 px inset) drew a file's plain text box apart from
             // Impress (#1392).
-            crate::text_render::draw_text_body(cr, text, runs, body, (sx, sy, sw, sh), scale, &desc, crate::text_render::Pitch::Slide);
+            let mut body = std::borrow::Cow::Borrowed(body);
+            if body.columns.is_some() {
+                // An export's frame can be the deck's own shape.
+                body.to_mut().text_factor = body.text_factor.in_frame((slide_w, slide_h));
+            }
+            crate::text_render::draw_text_body(cr, text, runs, &body, (sx, sy, sw, sh), (scale, slide_h / 540.0), &desc, crate::text_render::Pitch::Slide);
         }
         SlideObject::Rect { .. } => {
             cr.set_source_rgb(0.3, 0.5, 0.9);
@@ -1160,7 +1313,7 @@ pub fn draw_object(
         }
         SlideObject::Table { table, .. } => {
             let desc = document_font_description(master, 18.0 * slide_w / 960.0);
-            draw_table(cr, table, (sx, sy, sw, sh), slide_w / 960.0, &desc);
+            draw_table(cr, table, (sx, sy, sw, sh), (slide_w / 960.0, slide_h / 540.0), &desc);
         }
         // Drawn by Tables' renderer in the slide's own units (its text is
         // 10 pt of a 960-wide slide) and scaled with the slide, so it
@@ -1273,7 +1426,7 @@ pub fn text_offset_at(obj: &SlideObject, frame: (f64, f64, f64, f64), master: Op
     let point = (mx + dx * cos - dy * sin, my + dx * sin + dy * cos);
     let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).ok()?;
     let cr = cairo::Context::new(&surface).ok()?;
-    suite_common::use_ui_font_rendering(&cr);
+    use_slide_font_rendering(&cr);
     let scale = frame.2 / 960.0;
     let desc = document_font_description(master, 18.0 * scale);
     Some(crate::text_render::offset_at(&cr, text, runs, body, rect, scale, &desc, point))
@@ -1609,6 +1762,22 @@ fn without_effects(style: &decks_core::engine::shape::ShapeStyle) -> std::borrow
     std::borrow::Cow::Owned(s)
 }
 
+/// `grad` across a box. Colours run along its angle (clockwise from
+/// left-to-right): the line through the box's centre, from the box's
+/// projection at one end to the other.
+fn gradient_pattern(grad: &decks_core::engine::shape::LinearGradient, (x, y, w, h): (f64, f64, f64, f64)) -> cairo::LinearGradient {
+    let a = grad.angle.to_radians();
+    let (dx, dy) = (a.cos(), a.sin());
+    let half = (w * dx.abs() + h * dy.abs()) / 2.0;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let pattern = cairo::LinearGradient::new(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
+    for stop in &grad.stops {
+        let (r, g, b) = stop.color.to_f64();
+        pattern.add_color_stop_rgb(stop.pos, r, g, b);
+    }
+    pattern
+}
+
 /// Fill (with `fill`) and outline (with `stroke`) the current path in a
 /// shape's style; the box `(x, y, w, h)` is what a gradient spans.
 fn paint_path(
@@ -1621,19 +1790,7 @@ fn paint_path(
 ) {
     if fill {
         if let Some(grad) = &style.gradient {
-            // Colours run along `angle` (clockwise from left-to-right) across
-            // the box: the line through its centre, from the box's projection
-            // at one end to the other.
-            let a = grad.angle.to_radians();
-            let (dx, dy) = (a.cos(), a.sin());
-            let half = (w * dx.abs() + h * dy.abs()) / 2.0;
-            let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-            let pattern = cairo::LinearGradient::new(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
-            for stop in &grad.stops {
-                let (r, g, b) = stop.color.to_f64();
-                pattern.add_color_stop_rgb(stop.pos, r, g, b);
-            }
-            cr.set_source(&pattern).unwrap();
+            cr.set_source(gradient_pattern(grad, (x, y, w, h))).unwrap();
             cr.fill_preserve().unwrap();
         } else if let Some(fill) = style.fill {
             let (r, g, b) = fill.to_f64();
@@ -1701,6 +1858,71 @@ fn trace_freeform(cr: &cairo::Context, path: &decks_core::engine::freeform::Free
     }
 }
 
+/// Whether lines along the axes can be put on whole pixels: not in a PDF,
+/// which has none, nor under a rotation.
+/// Render a slide's text as the widgets' (`use_ui_font_rendering`), but
+/// unhinted. A slide's lines rest anywhere between two pixels, and Cairo cuts
+/// a hinted glyph moved there to its unmoved box: small capitals lost their
+/// tops ("Uverpayment") at about one window size in four.
+fn use_slide_font_rendering(cr: &cairo::Context) {
+    suite_common::use_ui_font_rendering(cr);
+    if let Ok(mut options) = cr.font_options() {
+        options.set_hint_style(cairo::HintStyle::None);
+        cr.set_font_options(&options);
+    }
+}
+
+fn has_pixel_rows(cr: &cairo::Context) -> bool {
+    let m = cr.matrix();
+    cr.target().type_() != cairo::SurfaceType::Pdf && m.xy().abs() < 1e-9 && m.yx().abs() < 1e-9
+}
+
+/// A table rule's width: a whole number of pixels, so both its sides are
+/// sharp. One thinner than a pixel stays thin.
+fn rule_width(cr: &cairo::Context, width: f64) -> f64 {
+    let px = cr.matrix().xx().abs();
+    if width * px < 1.0 || !has_pixel_rows(cr) {
+        return width;
+    }
+    (width * px).round() / px
+}
+
+/// Add a table rule along an axis to the path, moved onto whole pixels for
+/// the line width set (`rule_width`): between two, a one-pixel rule is a
+/// pale band two pixels wide.
+fn add_rule(cr: &cairo::Context, (x0, y0): (f64, f64), (x1, y1): (f64, f64)) {
+    let (mut from, mut to) = ((x0, y0), (x1, y1));
+    if has_pixel_rows(cr) {
+        let px = (cr.line_width() * cr.matrix().xx().abs()).round() as i64;
+        // An even width straddles a pixel's edge; any other sits in a pixel.
+        let on_pixel = |v: f64| if px > 0 && px % 2 == 0 { v.round() } else { v.floor() + 0.5 };
+        let (dx, dy) = cr.user_to_device(x0, y0);
+        let (sx, sy) = cr.device_to_user(on_pixel(dx), on_pixel(dy)).unwrap_or((x0, y0));
+        if x0 == x1 {
+            (from.0, to.0) = (sx, sx);
+        } else {
+            (from.1, to.1) = (sy, sy);
+        }
+    }
+    cr.move_to(from.0, from.1);
+    cr.line_to(to.0, to.1);
+}
+
+/// Fill a cell's box, its sides moved onto whole pixels: two fills that meet
+/// inside one each cover part of it and leave the slide showing through, a
+/// pale seam between the cells of a table with no rules.
+fn fill_cell(cr: &cairo::Context, (x, y, w, h): (f64, f64, f64, f64)) {
+    let (mut from, mut to) = ((x, y), (x + w, y + h));
+    if has_pixel_rows(cr) {
+        for at in [&mut from, &mut to] {
+            let (dx, dy) = cr.user_to_device(at.0, at.1);
+            *at = cr.device_to_user(dx.round(), dy.round()).unwrap_or(*at);
+        }
+    }
+    cr.rectangle(from.0, from.1, to.0 - from.0, to.1 - from.1);
+    cr.fill().unwrap();
+}
+
 /// Draw a table in the box `(x, y, w, h)` (canvas pixels): each cell's
 /// fill from the table style, its text at DrawingML's default cell margins
 /// (0.1 in across, 0.05 in down), then the style's white 1 pt rules.
@@ -1709,9 +1931,10 @@ pub fn draw_table(
     cr: &cairo::Context,
     table: &decks_core::engine::table::TableData,
     (x, y, w, h): (f64, f64, f64, f64),
-    scale: f64,
+    scale: impl Into<crate::text_render::Scale>,
     font: &pango::FontDescription,
 ) {
+    let scale = scale.into();
     let (cols, _) = table.fitted(w, h);
     let (mx, my) = table.margins();
     // A merged cell is drawn once, over every column and row it spans; a
@@ -1767,8 +1990,7 @@ pub fn draw_table(
             if let Some(fill) = paint.fill {
                 let (fr, fg, fb) = fill.to_f64();
                 cr.set_source_rgb(fr, fg, fb);
-                cr.rectangle(cx, cy, *cw, *rh);
-                cr.fill().unwrap();
+                fill_cell(cr, (cx, cy, *cw, *rh));
             }
             if let Some((text, runs, body)) = body_of(r, c) {
                 let (tr, tg, tb) = paint.text.to_f64();
@@ -1786,9 +2008,12 @@ pub fn draw_table(
     // At least half a pixel, as a shape's outline is: a whole pixel drew
     // a large slide's thin rules (a 22 in dashboard's 0.75 pt grey, 0.34
     // pt on the model) three times as heavy as Impress does.
-    let width = |pt: f64| (pt * 960.0 / 720.0 * scale).max(0.5);
+    let width = |pt: f64| rule_width(cr, (pt * 960.0 / 720.0 * scale.x).max(0.5));
     let col_x: Vec<f64> = std::iter::once(x).chain(cols.iter().scan(x, |at, cw| { *at += cw; Some(*at) })).collect();
     let row_y: Vec<f64> = std::iter::once(y).chain(rows.iter().scan(y, |at, rh| { *at += rh; Some(*at) })).collect();
+    // Square ends, so the rules meeting at a corner fill it.
+    cr.save().unwrap();
+    cr.set_line_cap(cairo::LineCap::Square);
     if let Some(rules) = table.rules() {
         draw_table_rules(cr, &rules, &col_x, &row_y, &owner, width);
     }
@@ -1809,12 +2034,12 @@ pub fn draw_table(
                 let (er, eg, eb) = color.to_f64();
                 cr.set_source_rgb(er, eg, eb);
                 cr.set_line_width(width(*width_pt));
-                cr.move_to(from.0, from.1);
-                cr.line_to(to.0, to.1);
+                add_rule(cr, from, to);
                 cr.stroke().unwrap();
             }
         }
     }
+    cr.restore().unwrap();
 }
 
 /// A table style's rules ("Medium Style 2": white 1 pt rules inside),
@@ -1836,49 +2061,61 @@ fn draw_table_rules(
     for r in 0..rows {
         for c in 0..cols {
             if rules.inside_v && c + 1 < cols && owner(r, c) != owner(r, c + 1) {
-                cr.move_to(col_x[c + 1], row_y[r]);
-                cr.line_to(col_x[c + 1], row_y[r + 1]);
+                add_rule(cr, (col_x[c + 1], row_y[r]), (col_x[c + 1], row_y[r + 1]));
             }
             if rules.inside_h && r + 1 < rows && owner(r, c) != owner(r + 1, c) {
-                cr.move_to(col_x[c], row_y[r + 1]);
-                cr.line_to(col_x[c + 1], row_y[r + 1]);
+                add_rule(cr, (col_x[c], row_y[r + 1]), (col_x[c + 1], row_y[r + 1]));
             }
         }
     }
+    if rules.outer || rules.top_bottom {
+        add_rule(cr, (x, y), (right, y));
+        add_rule(cr, (x, bottom), (right, bottom));
+    }
     if rules.outer {
-        cr.rectangle(x, y, right - x, bottom - y);
-    } else if rules.top_bottom {
-        cr.move_to(x, y);
-        cr.line_to(right, y);
-        cr.move_to(x, bottom);
-        cr.line_to(right, bottom);
+        add_rule(cr, (x, y), (x, bottom));
+        add_rule(cr, (right, y), (right, bottom));
     }
     cr.stroke().unwrap();
     if let (Some(pt), Some(&under)) = (rules.header, row_y.get(1)) {
         cr.set_line_width(width(pt));
-        cr.move_to(x, under);
-        cr.line_to(right, under);
+        add_rule(cr, (x, under), (right, under));
         cr.stroke().unwrap();
     }
 }
 
-/// Render slide `index` at `width` pixels wide (height follows 16:9), its
-/// objects drawn by the same `draw_object` the editor canvas and a show
-/// use, without the editor's own marks. Used by the render lab's Tier A
-/// capture (`test-render-dump`): what we compare against LibreOffice is
-/// the slide the user sees, not the badge and border the editor puts
+/// The narrowest a slide is captured, in pixels: a 13.33 in widescreen
+/// page at 96 dpi.
+const CAPTURE_MIN_WIDTH: f64 = 1280.0;
+
+/// The size in pixels `deck`'s slides are captured at (`render_slide_png`):
+/// its own page at 96 dpi, the size of LibreOffice's reference, or a
+/// smaller page's shape `CAPTURE_MIN_WIDTH` wide. Drawn 1280 x 720 whatever
+/// the page, the overpayment dashboard's 14 x 8.5 in slide was enlarged and
+/// stretched 8% taller onto its reference, and its 6.56 pt captions could
+/// not be read (#3340).
+fn capture_size(deck: &decks_core::engine::Deck) -> (i32, i32) {
+    const EMU_PER_PX: f64 = 914_400.0 / 96.0;
+    let (page_w, page_h) = deck.page_emu();
+    let width = (page_w / EMU_PER_PX).round().max(CAPTURE_MIN_WIDTH);
+    (width as i32, (width * page_h / page_w).round().max(1.0) as i32)
+}
+
+/// Render slide `index` of `deck`, its objects drawn by the same
+/// `draw_object` the editor canvas and a show use, without the editor's own
+/// marks, on the deck's own page (`capture_size`). Used by the render lab's
+/// Tier A capture (`test-render-dump`): what we compare against LibreOffice
+/// is the slide the user sees, not the border the editor puts
 /// around it.
-pub fn render_slide_png(
-    slides: &[Slide], masters: &[MasterSlide], index: usize, width: i32, path: &std::path::Path,
-) -> Result<(), String> {
-    let height = width * 540 / 960;
-    // The slide alone, as an export draws it: no editor badge (the slide's
+pub fn render_slide_png(deck: &decks_core::engine::Deck, index: usize, path: &std::path::Path) -> Result<(), String> {
+    let (width, height) = capture_size(deck);
+    // The slide alone, as an export draws it: no editor chrome (the slide's
     // number, drawn top right in every capture), border or placeholder
     // prompt, none of which is in the document or in LibreOffice's page.
     let out = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).map_err(|e| e.to_string())?;
     {
         let cr = cairo::Context::new(&out).map_err(|e| e.to_string())?;
-        draw_slide_in(&cr, width as f64, height as f64, slides, index, masters, Chrome::Export);
+        draw_slide_in(&cr, width as f64, height as f64, &deck.slides, index, &deck.masters, Chrome::Export);
     }
     let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
     out.write_to_png(&mut file).map_err(|e| e.to_string())
@@ -1889,7 +2126,7 @@ pub fn render_slide_png(
 /// not the Typst path in `export.rs`, which reflows text into plain
 /// paragraphs and replaces shapes with generic rects. Goes through
 /// `draw_slide_in` with `Chrome::Show`, the same chrome-free path presenting
-/// uses (no selection, slide-number badge or editor surround), so the PDF is
+/// uses (no selection or editor surround), so the PDF is
 /// what the audience sees. Used by the headless `--export-pdf` hook.
 pub fn render_slides_pdf(
     slides: &[Slide], masters: &[MasterSlide], path: &std::path::Path,
@@ -1927,6 +2164,59 @@ pub fn render_slides_pdf(
 }
 
 #[cfg(test)]
+mod page_aspect_tests {
+    use super::*;
+
+    /// The editor shows a slide in the deck's own proportions: a 4:3 deck
+    /// (`decks/table-height-sweep-tall-slide`, 12192000 by 9144000 EMU) is
+    /// 4:3 on the canvas and in a show, and a deck with no size is 16:9.
+    /// Model points still map to the same place on the page, each axis by
+    /// its own factor, so a point at the model's foot is at the slide's.
+    #[test]
+    fn the_slide_takes_the_decks_own_proportions() {
+        set_page_size(Some((12_192_000.0, 9_144_000.0)));
+        let (ox, oy, w, h) = slide_geometry(1600.0, 900.0);
+        assert!((w / h - 4.0 / 3.0).abs() < 1e-9, "4:3: {w} by {h}");
+        assert!((h - 900.0 * 0.92).abs() < 1e-9, "the height binds: {h}");
+        assert!((ox - (1600.0 - w) / 2.0).abs() < 1e-9 && (oy - (900.0 - h) / 2.0).abs() < 1e-9, "centred");
+        let (_, foot) = slide_to_canvas(0.0, 540.0, 1600.0, 900.0);
+        assert!((foot - (oy + h)).abs() < 1e-9, "the model's foot is the slide's: {foot}");
+        let (_, _, sw, sh) = slide_frame(1600.0, 900.0, Chrome::Show);
+        assert!((sw / sh - 4.0 / 3.0).abs() < 1e-9 && (sh - 900.0).abs() < 1e-9, "a show fills the height: {sw} by {sh}");
+        set_page_size(None);
+        let (_, _, w, h) = slide_geometry(1600.0, 900.0);
+        assert!((w / h - 16.0 / 9.0).abs() < 1e-9, "16:9 by default: {w} by {h}");
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use decks_core::engine::Deck;
+
+    /// A capture is the deck's own page at 96 dpi, as LibreOffice's
+    /// reference is, and no narrower than 1280 px (#3340).
+    #[test]
+    fn a_slide_is_captured_on_the_decks_own_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("A-1.png");
+        for (page, size) in [
+            (Some((12_801_600.0, 7_772_400.0)), (1344, 816)),
+            // PowerPoint's 13.33 in widescreen, also as python-pptx rounds it.
+            (Some((12_192_000.0, 6_858_000.0)), (1280, 720)),
+            (Some((12_191_695.0, 6_858_000.0)), (1280, 720)),
+            (Some((9_144_000.0, 6_858_000.0)), (1280, 960)),
+            (None, (1280, 720)),
+        ] {
+            let mut deck = Deck::new();
+            deck.page_size = page;
+            super::render_slide_png(&deck, 0, &path).unwrap();
+            let png = cairo::ImageSurface::create_from_png(&mut std::fs::File::open(&path).unwrap()).unwrap();
+            assert_eq!((png.width(), png.height()), size, "{page:?}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod table_tests {
     use decks_core::engine::table::{TableCell, TableData};
     use decks_core::engine::Run;
@@ -1955,19 +2245,122 @@ mod table_tests {
         let lowest = (0..200).rev().find(|&y| data[y * stride + 10 * 4 + 3] > 0).unwrap();
         assert!(lowest > 45, "the rule ends at y = {lowest}");
     }
+
+    /// The painted pixels, as (alpha, position), of a grid of two columns
+    /// at x = 10.3, 40.7 and 71.1 across the row of pixels at y = 20.
+    fn rules_across(angle: f64) -> Vec<(u8, usize)> {
+        let table = TableData {
+            col_widths: vec![30.4, 30.4],
+            row_heights: vec![30.0],
+            rows: vec![vec![TableCell::default(), TableCell::default()]],
+            style_id: Some("{5940675A-B579-460E-94D1-54222C63F5DA}".into()),
+            ..Default::default()
+        };
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 100, 60).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            cr.rotate(angle);
+            let font = pango::FontDescription::from_string("Sans 8");
+            super::draw_table(&cr, &table, (10.3, 10.3, 60.8, 30.0), 1.0, &font);
+        }
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        (0..100).map(|x| (data[20 * stride + x * 4 + 3], x)).filter(|(alpha, _)| *alpha > 0).collect()
+    }
+
+    /// A 1 pt rule is one whole pixel wherever its grid line falls, as in
+    /// the LibreOffice rendering: spread over two pixels it was a wide
+    /// pale band, and OCR read none of the numbers between such rules
+    /// (render lab `decks/table-numeric-cells`).
+    #[test]
+    fn a_rule_is_drawn_on_whole_pixels() {
+        assert_eq!(rules_across(0.0), [(255, 10), (255, 40), (255, 71)]);
+    }
+
+    /// A rotated table's rules follow no row of pixels: they stay where
+    /// the grid puts them.
+    #[test]
+    fn a_rotated_tables_rules_are_not_moved_to_pixels() {
+        assert!(rules_across(0.05).iter().any(|(alpha, _)| *alpha < 255));
+    }
+
+    /// A 960x720 (4:3) slide's table stores its top and bottom cell margins
+    /// in the model's Y units (`scale.y`), so an export at the deck's own
+    /// shape (`Chrome::Export`) must scale them by `slide_h / 540.0`, not
+    /// `slide_w / 960.0` (render lab `decks/table-height-sweep-tall-slide`:
+    /// 21.0 pt/row instead of 22.8 pt/row, 46 pt short over 24 rows).
+    #[test]
+    fn a_tall_slides_table_keeps_its_vertical_cell_margins() {
+        use decks_core::engine::text_body::FileTextFactor;
+        use decks_core::engine::{Deck, RunStyle, SlideObject};
+
+        let render_table_px = |slide_h_pt: f64| -> usize {
+            let (cx, cy) = (960.0 * 12700.0, slide_h_pt * 12700.0);
+            let sx = 960.0 / cx;
+            let sy = 540.0 / cy;
+            let rows = 15usize;
+            let table = TableData {
+                col_widths: vec![140.0 * 12700.0],
+                row_heights: vec![20.0 * 12700.0; rows],
+                rows: (0..rows)
+                    .map(|r| {
+                        vec![TableCell {
+                            runs: vec![Run {
+                                text: format!("T{rows} r{}", r + 1),
+                                style: RunStyle {
+                                    font_size_hp: Some(21),
+                                    font_family: Some("Arial".into()),
+                                    ..Default::default()
+                                },
+                            }],
+                            ..Default::default()
+                        }]
+                    })
+                    .collect(),
+                cell_margins: Some((91440.0 * sx, 45720.0 * sy)),
+                style_id: Some("{5940675A-B579-460E-94D1-54222C63F5DA}".into()),
+                text_factor: FileTextFactor {
+                    type_size: Some(FileTextFactor::thousandths(sx * 9525.0)),
+                    stretch: Some(FileTextFactor::thousandths(sx / sy)),
+                },
+                ..Default::default()
+            };
+            let mut deck = Deck::new();
+            deck.page_size = Some((cx, cy));
+            deck.slides[0].objects.push(SlideObject::Table {
+                x: 35.0 * 12700.0 * sx,
+                y: 36.0 * 12700.0 * sy,
+                w: 140.0 * 12700.0 * sx,
+                h: (rows as f64) * 24.0 * 12700.0 * sy,
+                rotation: 0.0,
+                table,
+            });
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("A-1.png");
+            super::render_slide_png(&deck, 0, &path).unwrap();
+            let mut png = cairo::ImageSurface::create_from_png(&mut std::fs::File::open(&path).unwrap()).unwrap();
+            let height = png.height() as usize;
+            let stride = png.stride() as usize;
+            let data = png.data().unwrap();
+            let x = (135.0_f64 * 4.0 / 3.0).round() as usize;
+            let is_rule = |y: usize| data[y * stride + x * 4] < 200;
+            let top = (0..height).find(|&y| is_rule(y)).unwrap();
+            let bot = (0..height).rev().find(|&y| is_rule(y)).unwrap();
+            bot - top
+        };
+
+        let wide_h = render_table_px(540.0);
+        let tall_h = render_table_px(720.0);
+        assert!(
+            wide_h.abs_diff(tall_h) <= 1,
+            "15-row table height on 720pt slide ({tall_h}px) should match 540pt slide ({wide_h}px)"
+        );
+    }
 }
 
 #[cfg(test)]
 mod underline_tests {
     use decks_core::engine::{Run, RunStyle};
-
-    #[test]
-    fn a_runs_spans_between_tabs_leave_the_tabs_out() {
-        assert_eq!(super::untabbed_spans("UL\t"), [(0, 2)]);
-        assert_eq!(super::untabbed_spans("A\tB"), [(0, 1), (2, 3)]);
-        assert_eq!(super::untabbed_spans("\t\t"), []);
-        assert_eq!(super::untabbed_spans("a  b"), [(0, 4)], "spaces are underlined");
-    }
 
     /// An underlined run is underlined round its tabs, not across them,
     /// as Impress draws it: a lone underlined tab draws nothing.
@@ -2001,6 +2394,24 @@ mod underline_tests {
             .map(|a| (a.start_index(), a.end_index()))
             .collect();
         assert_eq!(underlined, [(0, 1)]);
+    }
+
+    /// One layout's underlines are cut into a bounded count of pieces: the
+    /// run that would pass the count is underlined whole, its tabs too.
+    #[test]
+    fn a_layout_underlines_a_run_whole_past_its_count_of_pieces() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let ul = |text: &str| Run { text: text.into(), style: RunStyle { underline: true, ..Default::default() } };
+        let many = "a\t".repeat(decks_core::engine::text_body::MAX_UNDERLINE_SPANS);
+        let text = format!("b\tc{many}");
+        super::set_styled_text(&layout, &text, &[ul("b\tc"), ul(many.as_str())], 1.0);
+        let underlined: Vec<_> = layout.attributes().unwrap().attributes().iter()
+            .filter(|a| a.type_() == pango::AttrType::Underline)
+            .map(|a| (a.start_index(), a.end_index()))
+            .collect();
+        assert_eq!(underlined, [(0, 1), (2, 3), (3, 3 + many.len() as u32)]);
     }
 }
 
@@ -2056,10 +2467,10 @@ mod font_tests {
             rotation: 0.0,
             style: ShapeStyle { glow: None, shadow: None, fill_alpha: None, fill: Some(c), gradient: None, stroke: None, fill_src: None, stroke_src: None },
         };
-        let slide = Slide { hidden: false,
+        let slide = Slide { hidden: false, fields: Default::default(),
             title: String::new(),
             background: "#ffffff".into(),
-            background_picture: None,
+            background_picture: None, background_gradient: None,
             objects: vec![sq(400.0, 100.0, Color(220, 0, 0)), sq(400.0, 300.0, Color(0, 0, 220))],
             notes: String::new(),
             master_id: None,
@@ -2165,16 +2576,16 @@ mod font_tests {
             default_font: font.into(),
             shapes: vec![],
             theme_id: None,
-            color_map: Default::default(),
+            color_map: Default::default(), background_paint: Default::default(),
             layouts: Vec::new(),
         }
     }
 
     fn slide(master_id: Option<u64>) -> Slide {
-        Slide { hidden: false,
+        Slide { hidden: false, fields: Default::default(),
             title: "S".into(),
             background: "#ffffff".into(),
-            background_picture: None,
+            background_picture: None, background_gradient: None,
             objects: vec![],
             notes: String::new(),
             master_id,
@@ -2219,6 +2630,117 @@ mod font_tests {
         (px.collect(), bg)
     }
 
+    /// The lines of text each half of the slide shows, as `chrome` draws it
+    /// on a `w` by `h` canvas: the runs of pixel rows with ink, each its top
+    /// and foot in model units down the slide.
+    fn lines_per_half(slide: &Slide, (w, h): (i32, i32), chrome: Chrome) -> [Vec<(f64, f64)>; 2] {
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            draw_slide_in(&cr, f64::from(w), f64::from(h), std::slice::from_ref(slide), 0, &[], chrome);
+        }
+        let (fx, fy, fw, fh) = slide_frame(f64::from(w), f64::from(h), chrome);
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        // Clear of the frame's own edge.
+        let half = |from: f64, to: f64| {
+            let xs = (fx + from * fw) as usize..(fx + to * fw) as usize;
+            let (mut lines, mut top) = (Vec::new(), None);
+            for y in (fy + 2.0) as usize..(fy + fh - 2.0) as usize {
+                let at = (y as f64 - fy) / fh * 540.0;
+                match (xs.clone().any(|x| data[y * stride + x * 4 + 1] < 128), top) {
+                    (true, None) => top = Some(at),
+                    (false, Some(t)) => {
+                        lines.push((t, at));
+                        top = None;
+                    }
+                    _ => {}
+                }
+            }
+            lines
+        };
+        [half(0.05, 0.45), half(0.5, 0.85)]
+    }
+
+    /// A box set in columns breaks them at the same line in the editor's
+    /// 16:9 frame and on an export's page of the deck's own shape, where
+    /// the box is already as tall for its type as in the file: stretched
+    /// there too, a 4:3 deck's column ran a third past its box (#1407).
+    #[test]
+    fn columns_break_alike_in_the_editor_and_on_the_decks_own_page() {
+        use decks_core::engine::{text_body::FileTextFactor, Columns, Insets, TextBody};
+        const LINE: f64 = 28.8; // 18 pt type, 1.2 to the line
+        let text = vec!["H"; 13].join("\n");
+        // The 4:3 file's box holds ten lines, and the model's, three
+        // quarters as tall, seven, with room for ten over its foot inset.
+        let body = |autofit| TextBody {
+            insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 2.5 * LINE }),
+            columns: Some(Columns { count: 2, gap: 0.0 }),
+            text_factor: FileTextFactor { type_size: None, stretch: Some(1333) },
+            autofit,
+            ..Default::default()
+        };
+        for autofit in [None, Some(decks_core::engine::Autofit { font_scale: 1.0, line_reduction: 0.0 })] {
+            let boxed = SlideObject::TextBox {
+                x: 96.0, y: 54.0, w: 768.0, h: (7.55 + 2.5) * LINE,
+                runs: vec![decks_core::engine::Run::plain(&text)],
+                text: text.clone(),
+                body: body(autofit),
+                rotation: 0.0,
+            };
+            let slide = Slide { objects: vec![boxed], ..slide(None) };
+            for (what, size, chrome) in [
+                ("the editor", (1200, 675), Chrome::Editor),
+                ("a show", (960, 540), Chrome::Show),
+                ("a 16:9 export", (960, 540), Chrome::Export),
+                ("the deck's own page", (960, 720), Chrome::Export),
+            ] {
+                assert_eq!(lines_per_half(&slide, size, chrome).map(|l| l.len()), [10, 3], "{what}, autofit {autofit:?}");
+            }
+        }
+    }
+
+    /// A 4:3 slide's body box in two columns shows every line inside itself,
+    /// wherever its text is anchored. Broken as in the file, 16 to a column,
+    /// the text ran a third past the model's box: the slide's foot cut two
+    /// lines off, and anchored to the box's foot it stood over the title
+    /// (#1407). On the deck's own page the file's breaks fit.
+    #[test]
+    fn a_four_three_slides_columns_stay_on_the_slide() {
+        use decks_core::engine::{text_body::FileTextFactor, Anchor, Autofit, Columns, TextBody};
+        // Off 457200, 1600200, ext 8229600 x 4525963, on 9144000 x 6858000.
+        let (y, h) = (126.0, 356.375);
+        for (items, on_page) in [(20, [16, 4]), (24, [16, 8])] {
+            let text = vec!["H"; items].join("\n");
+            for anchor in [Anchor::Top, Anchor::Middle, Anchor::Bottom] {
+                for autofit in [None, Some(Autofit { font_scale: 1.0, line_reduction: 0.0 })] {
+                    let boxed = SlideObject::TextBox {
+                        x: 48.0, y, w: 864.0, h,
+                        runs: vec![decks_core::engine::Run::plain(&text)],
+                        text: text.clone(),
+                        body: TextBody {
+                            anchor,
+                            columns: Some(Columns { count: 2, gap: 0.0 }),
+                            text_factor: FileTextFactor { type_size: None, stretch: Some(1333) },
+                            autofit,
+                            ..Default::default()
+                        },
+                        rotation: 0.0,
+                    };
+                    let slide = Slide { objects: vec![boxed], ..slide(None) };
+                    for (what, size, chrome) in [("a show", (960, 540), Chrome::Show), ("the editor", (1200, 675), Chrome::Editor)] {
+                        let lines = lines_per_half(&slide, size, chrome);
+                        let what = format!("{items} items in {what}, {anchor:?}, autofit {autofit:?}: {lines:?}");
+                        assert_eq!(lines.each_ref().map(|l| l.len()), [12, items - 12], "{what}");
+                        assert!(lines.iter().flatten().all(|(top, foot)| *top >= y && *foot <= y + h), "{what}");
+                    }
+                    let page = lines_per_half(&slide, (960, 720), Chrome::Export).map(|l| l.len());
+                    assert_eq!(page, on_page, "{items} items on the deck's own page, {anchor:?}, autofit {autofit:?}");
+                }
+            }
+        }
+    }
+
     fn near(px: [u8; 3], rgb: [u8; 3]) -> bool {
         px.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) < 6)
     }
@@ -2230,7 +2752,7 @@ mod font_tests {
     fn a_background_picture_fills_the_slide() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = slide(None);
-        s.background_picture = Some(BackgroundPicture { path: two_tone_png(dir.path()), fill: Default::default() });
+        s.background_picture = Some(BackgroundPicture { path: two_tone_png(dir.path()), fill: Default::default(), tile: None, alpha: None });
         let (px, bg) = export_pixels(s, &[(20, 20), (200, 270), (760, 270), (940, 520)]);
         let (navy, yellow) = ([23, 42, 69], [255, 217, 0]);
         assert!(near(px[0], navy) && near(px[1], navy), "left half navy: {px:?}");
@@ -2247,7 +2769,7 @@ mod font_tests {
         let dir = tempfile::tempdir().unwrap();
         let mut s = slide(None);
         let fill = decks_core::engine::FillRect { left: -1.0, ..Default::default() };
-        s.background_picture = Some(BackgroundPicture { path: two_tone_png(dir.path()), fill });
+        s.background_picture = Some(BackgroundPicture { path: two_tone_png(dir.path()), fill, tile: None, alpha: None });
         let (px, _) = export_pixels(s, &[(300, 20), (940, 520)]);
         assert!(px.iter().all(|p| near(*p, [255, 217, 0])), "all yellow: {px:?}");
     }
@@ -2295,6 +2817,72 @@ mod font_tests {
         assert_eq!((fg[0].start_index(), fg[0].end_index()), (6, 9), "only the red run");
         assert_eq!(hex_rgb16("#0000c8"), Some((0, 0, 0xC8 * 257)));
         assert_eq!(hex_rgb16("bad"), None);
+    }
+
+    #[test]
+    fn a_highlighted_run_alone_gets_a_background() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let marked = RunStyle { highlight: true, highlight_color: Some("b2e0f1".into()), ..Default::default() };
+        let runs = vec![Run::plain("one "), Run { text: "two".into(), style: marked }, Run::plain(" three")];
+        set_styled_text(&layout, "one two three", &runs, 1.0);
+        let attrs = layout.attributes().expect("attributes set").attributes();
+        let bg: Vec<_> = attrs.iter().filter(|a| a.type_() == pango::AttrType::Background).collect();
+        assert_eq!(bg.len(), 1);
+        let c = bg[0].downcast_ref::<pango::AttrColor>().unwrap().color();
+        assert_eq!((c.red(), c.green(), c.blue()), (0xB2 * 257, 0xE0 * 257, 0xF1 * 257));
+        assert_eq!((bg[0].start_index(), bg[0].end_index()), (4, 7));
+        assert!(!attrs.iter().any(|a| a.type_() == pango::AttrType::Foreground));
+    }
+
+    #[test]
+    fn a_link_uses_its_link_paint_or_falls_back_to_its_text_colour() {
+        use decks_core::engine::{LinkPaint, RunStyle};
+
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let runs = [
+            Run {
+                text: "theme".into(),
+                style: RunStyle {
+                    link: Some("https://example.org/theme".into()),
+                    link_paint: Some(LinkPaint::Theme("003764".into())),
+                    color: Some("2a2d41".into()),
+                    ..Default::default()
+                },
+            },
+            Run {
+                text: " text".into(),
+                style: RunStyle {
+                    link: Some("https://example.org/text".into()),
+                    link_paint: Some(LinkPaint::Text),
+                    color: Some("c00000".into()),
+                    ..Default::default()
+                },
+            },
+        ];
+        set_styled_text(&layout, "theme text", &runs, 1.0);
+        let mut foreground: Vec<_> = layout
+            .attributes()
+            .expect("attributes set")
+            .attributes()
+            .into_iter()
+            .filter(|a| a.type_() == pango::AttrType::Foreground)
+            .map(|a| {
+                let c = a.downcast_ref::<pango::AttrColor>().unwrap().color();
+                (a.start_index(), a.end_index(), (c.red(), c.green(), c.blue()))
+            })
+            .collect();
+        foreground.sort_by_key(|a| a.0);
+        assert_eq!(
+            foreground,
+            [
+                (0, 5, (0, 0x37 * 257, 0x64 * 257)),
+                (5, 10, (0xC0 * 257, 0, 0)),
+            ]
+        );
     }
 
     /// A run's typeface reaches the layout as a family attribute over
@@ -2533,6 +3121,42 @@ mod font_tests {
         Run { text: text.to_string(), style }
     }
 
+    /// Small text keeps its whole letters wherever its lines fall between
+    /// pixels: at some canvas heights an "O" lost its top row.
+    #[test]
+    fn small_letters_are_whole_at_every_canvas_size() {
+        // All the ink of the letters, for a slide of one size.
+        let ink = |half_points: u16, h: i32| {
+            let mut slide = slide(None);
+            slide.objects = vec![SlideObject::TextBox {
+                text: "OOOO".into(), x: 100.0, y: 100.0, w: 300.0, h: 40.0, rotation: 0.0,
+                runs: vec![run("OOOO", RunStyle { font_size_hp: Some(half_points), ..RunStyle::default() })],
+                body: Default::default(),
+            }];
+            let mut surface = cairo::ImageSurface::create(cairo::Format::Rgb24, 1560, h).unwrap();
+            let cr = cairo::Context::new(&surface).unwrap();
+            draw_slide_in(&cr, 1560.0, f64::from(h), std::slice::from_ref(&slide), 0, &[], Chrome::Editor);
+            drop(cr);
+            let (ox, oy, w, sh) = slide_frame(1560.0, f64::from(h), Chrome::Editor);
+            let k = w / 960.0;
+            let stride = surface.stride() as usize;
+            let data = surface.data().unwrap();
+            let mut sum = 0.0;
+            for y in (oy + 0.1 * sh) as usize..(oy + 0.35 * sh) as usize {
+                for x in (ox + 80.0 * k) as usize..(ox + 420.0 * k) as usize {
+                    sum += 255.0 - f64::from(data[y * stride + x * 4]);
+                }
+            }
+            sum / (k * k)
+        };
+        for half_points in [11, 12, 13, 14, 15, 16] {
+            let inks: Vec<f64> = (850..880).map(|h| ink(half_points, h)).collect();
+            let (least, most) = inks.iter().fold((f64::MAX, 0.0_f64), |(a, b), &v| (a.min(v), b.max(v)));
+            assert!(least > 0.0, "the text is drawn");
+            assert!(least > 0.95 * most, "letters lose ink at some sizes: {inks:.0?}");
+        }
+    }
+
     /// A box with no runs is plain text, not a styled box that happens to
     /// have no styles: whatever a previous layout left behind must not
     /// survive into it.
@@ -2591,25 +3215,6 @@ mod font_tests {
             vec![("Plain ".len() as u32, "Plain Bold".len() as u32)],
             "bold did not cover exactly the emphasised run"
         );
-    }
-
-    #[test]
-    fn a_master_slide_number_field_reads_the_slide_it_is_drawn_on() {
-        let field = SLIDE_NUMBER_FIELD;
-        let obj = SlideObject::TextBox {
-            text: format!("Page {field}"),
-            x: 0.0,
-            y: 0.0,
-            w: 100.0,
-            h: 20.0,
-            rotation: 0.0,
-            runs: vec![run("Page ", RunStyle::default()), run(field, RunStyle { bold: true, ..RunStyle::default() })],
-            body: Default::default(),
-        };
-        let SlideObject::TextBox { text, runs, .. } = with_slide_number(&obj, 6) else { unreachable!() };
-        assert_eq!(text, "Page 6");
-        assert_eq!(runs.iter().map(|r| r.text.as_str()).collect::<String>(), "Page 6", "the runs say it too");
-        assert!(runs[1].style.bold, "in the field's own look");
     }
 }
 
@@ -2756,5 +3361,90 @@ mod handle_tests {
         let path = path.to_str().unwrap();
         assert!(!within_pixel_limit(path));
         assert!(load_image(path).is_none());
+    }
+}
+
+#[cfg(test)]
+mod chart_tests {
+    use super::*;
+    use decks_core::engine::chart::{ChartData, ChartKind};
+    use decks_core::engine::Deck;
+
+    /// Render a ring with no legend or title, read from a saved deck of slide
+    /// size `page` onto a 1280px-wide slide, in a frame of `w`×`h` model units.
+    fn ring_surface(hole: u8, page: Option<(f64, f64)>, w: f64, h: f64) -> cairo::ImageSurface {
+        let mut chart = ChartData::one(ChartKind::Pie, "Response", vec![("Yes".into(), 65.0), ("No".into(), 35.0)]);
+        chart.hole = hole;
+        chart.no_legend = true;
+        chart.transparent = true;
+        let object = SlideObject::Chart { x: 0.0, y: 0.0, w, h, rotation: 0.0, chart };
+        let mut deck = Deck { page_size: page, ..Deck::new() };
+        deck.slides[0].objects = vec![object];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ring.pptx");
+        let path = path.to_str().unwrap();
+        decks_core::engine::write_pptx(path, &deck).unwrap();
+        let read = decks_core::engine::read_pptx(path).unwrap();
+        let (chart, frame) = read.slides[0]
+            .objects
+            .iter()
+            .find_map(|o| match o {
+                SlideObject::Chart { x, y, w, h, chart, .. } => Some((chart, (*x, *y, *w, *h))),
+                _ => None,
+            })
+            .expect("the chart");
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 720).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            cr.scale(1280.0 / 960.0, 1280.0 / 960.0);
+            draw_chart_object(&cr, chart, frame, 960.0);
+        }
+        surface
+    }
+
+    /// The extent `(left, top, right, bottom)` of the ring.
+    fn ring_extent(page: Option<(f64, f64)>, w: f64, h: f64) -> (usize, usize, usize, usize) {
+        let mut surface = ring_surface(87, page, w, h);
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        let lit: Vec<(usize, usize)> = (0..720).flat_map(|y| (0..1280).map(move |x| (x, y))).filter(|&(x, y)| data[y * stride + x * 4 + 3] > 127).collect();
+        let xs = lit.iter().map(|p| p.0);
+        let ys = lit.iter().map(|p| p.1);
+        (xs.clone().min().unwrap(), ys.clone().min().unwrap(), xs.max().unwrap() + 1, ys.max().unwrap() + 1)
+    }
+
+    /// A pie or doughnut with nothing beside it stands centred in its frame,
+    /// 0.27in less across than the frame's shorter side, whatever the chart's
+    /// shape or the slide's size: LibreOffice 26.2's rings, measured at
+    /// 96 DPI as 26px less on square, wide and tall frames.
+    #[test]
+    fn a_bare_ring_fills_its_frame_less_a_quarter_inch() {
+        let near = |got: (usize, usize, usize, usize), want: (usize, usize, usize, usize)| {
+            let d = |a: usize, b: usize| a.abs_diff(b) <= 1;
+            assert!(d(got.0, want.0) && d(got.1, want.1) && d(got.2, want.2) && d(got.3, want.3), "got {got:?}, want {want:?}");
+        };
+        // Our own 10in slide: 1280px is 10in, so 0.27in is 34.7px.
+        near(ring_extent(None, 360.0, 360.0), (17, 17, 463, 463));
+        near(ring_extent(None, 600.0, 300.0), (217, 17, 583, 383));
+        near(ring_extent(None, 300.0, 500.0), (17, 150, 383, 516));
+        // A 13.33in slide is 96px to the inch here: 13px a side.
+        let wide = Some((12_192_000.0, 6_858_000.0));
+        near(ring_extent(wide, 360.0, 360.0), (13, 13, 467, 467));
+    }
+
+    #[test]
+    fn a_bare_ring_keeps_the_hole_size_from_the_file() {
+        let (left, top, right, bottom) = ring_extent(None, 360.0, 360.0);
+        let (cx, cy) = ((left + right) / 2, (top + bottom) / 2);
+        let radius = (right - left) / 2;
+        let mut surface = ring_surface(87, None, 360.0, 360.0);
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        let alpha = |fraction: usize| {
+            let x = cx + radius * fraction / 100;
+            data[cy * stride + x * 4 + 3]
+        };
+        assert_eq!(alpha(70), 0, "the 87% hole should be transparent");
+        assert!(alpha(93) > 127, "the outer ring should be drawn");
     }
 }

@@ -1,5 +1,9 @@
 use super::*;
 use std::cell::RefCell;
+#[cfg(unix)]
+use std::io::BufReader;
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener, UnixStream};
 
 struct Fake(RefCell<Option<DocumentContext>>);
 impl ContextSource for Fake {
@@ -162,6 +166,69 @@ fn serve_round_trip_over_pipes_and_notifications_get_no_reply() {
     assert!(lines[1].contains("\\\"revision\\\":3"));
 }
 
+/// What the relay writes for `input`, against a peer running [`serve`] on
+/// the accepted stream, as the app does while a document is shared.
+#[cfg(unix)]
+fn through_relay(tag: &str, revoke: bool, input: String) -> Vec<Value> {
+    let (c, g, s, d) = setup(tag);
+    if revoke {
+        g.revoke();
+    }
+    let socket = d.join("context.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let app = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        serve(&c, &g, &s, BufReader::new(&stream), &stream).unwrap();
+    });
+    let mut out = Vec::new();
+    relay(&socket, std::io::Cursor::new(input), &mut out).unwrap();
+    app.join().unwrap();
+    String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+#[cfg(unix)]
+const GET_CONTEXT: &str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"office_get_context\"}}\n";
+
+#[cfg(unix)]
+#[test]
+fn relay_carries_a_tool_call_to_the_serving_peer_and_back() {
+    let replies = through_relay("relay", false, GET_CONTEXT.into());
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["result"]["structuredContent"]["text"], "hello world");
+}
+
+#[cfg(unix)]
+#[test]
+fn relay_passes_on_a_revoked_grant() {
+    let replies = through_relay("relay-revoked", true, GET_CONTEXT.into());
+    assert_eq!(replies[0]["result"]["structuredContent"]["error"], "selection_revoked");
+    assert_eq!(replies[0]["result"]["structuredContent"]["text"], Value::Null);
+}
+
+#[cfg(unix)]
+#[test]
+fn relay_says_when_nothing_is_listening() {
+    let socket = dir("relay-absent").join("context.sock");
+    let mut out = Vec::new();
+    let err = relay(&socket, std::io::Cursor::new(GET_CONTEXT), &mut out).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    assert!(err.to_string().contains("no document is being shared"), "{err}");
+    assert!(out.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn relay_ends_when_the_app_closes_while_the_client_is_silent() {
+    let socket = dir("relay-closed").join("context.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let app = std::thread::spawn(move || drop(listener.accept().unwrap()));
+    // The client's end stays open and never sends: the relay must not wait on it.
+    let (client, input) = UnixStream::pair().unwrap();
+    relay(&socket, input, Vec::new()).unwrap();
+    app.join().unwrap();
+    drop(client);
+}
+
 #[test]
 fn initialize_negotiates_supported_protocol_version() {
     let (c, g, s, _) = setup("ver");
@@ -174,38 +241,4 @@ fn initialize_negotiates_supported_protocol_version() {
     assert_eq!(req("2025-03-26"), "2025-03-26");
     assert_eq!(req("2025-06-18"), "2025-06-18");
     assert_eq!(req("1999-01-01"), MCP_PROTOCOL_VERSION);
-}
-
-#[test]
-fn grant_slot_requires_explicit_share_and_fails_closed_on_revoke_or_disable() {
-    let (c, _, s, d) = setup("slot");
-    let f = d.join("a.odt");
-    let slot = GrantSlot::new();
-    let call_slot = |enabled: bool, tool: &str, args: Value| -> Value {
-        let line = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":args}}).to_string();
-        serde_json::from_str(&handle_line_with_slot(&c, enabled, &slot, &s, &line).unwrap()).unwrap()
-    };
-
-    assert!(!slot.is_active());
-    assert_eq!(call_slot(true, "office_get_context", json!({}))["result"]["structuredContent"]["error"], "no_document_shared");
-
-    slot.share(&f).unwrap();
-    assert!(slot.is_active());
-    assert_eq!(call_slot(true, "office_get_context", json!({}))["result"]["structuredContent"]["text"], "hello world");
-    assert_eq!(call_slot(true, "office_get_context", json!({"expected_revision":"bad"}))["result"]["structuredContent"]["error"], "invalid_revision");
-    assert_eq!(call_slot(false, "office_get_context", json!({}))["result"]["structuredContent"]["error"], "disabled");
-
-    slot.revoke();
-    assert!(!slot.is_active());
-    assert_eq!(call_slot(true, "office_get_context", json!({}))["result"]["structuredContent"]["error"], "selection_revoked");
-}
-
-#[test]
-fn serve_with_slot_refuses_before_reading_when_disabled() {
-    let (c, _, s, _) = setup("slot-dis");
-    let slot = GrantSlot::new();
-    struct Boom;
-    impl BufRead for Boom { fn fill_buf(&mut self) -> std::io::Result<&[u8]> { panic!("read while disabled") } fn consume(&mut self, _: usize) {} }
-    impl std::io::Read for Boom { fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> { panic!("read while disabled") } }
-    assert!(matches!(serve_with_slot(|| false, &c, &slot, &s, Boom, Vec::new()), Err(ServeError::Disabled)));
 }

@@ -126,6 +126,29 @@ fn field_groups(
         }
     }
 
+    match chat_group(
+        !c.matrix_ids.is_empty(),
+        crate::desktop::mandelbrot::installed_if_known(),
+    ) {
+        ChatGroup::None => {}
+        ChatGroup::Now => append_chat_group(detail, &c.matrix_ids),
+        ChatGroup::AfterLookup => {
+            let slot = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            slot.set_visible(false);
+            detail.append(&slot);
+            let weak = slot.downgrade();
+            let ids = c.matrix_ids.clone();
+            gtk::glib::spawn_future_local(async move {
+                if crate::desktop::mandelbrot::installed().await {
+                    if let Some(slot) = weak.upgrade() {
+                        append_chat_group(&slot, &ids);
+                        slot.set_visible(true);
+                    }
+                }
+            });
+        }
+    }
+
     if !c.phones.is_empty() {
         let list = group(detail, &i18n("Phone"));
         for p in &c.phones {
@@ -197,6 +220,54 @@ fn field_groups(
             row.add_css_class("property");
             list.append(&row);
         }
+    }
+}
+
+/// When the Chat group of a contact is shown, given whether the contact has
+/// any Matrix user ID and whether Mandelbrot is known to be installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChatGroup {
+    /// No Chat group: no Matrix ID, or Mandelbrot is not installed.
+    None,
+    /// Show the Chat group at once.
+    Now,
+    /// Add the Chat group once the installation lookup answers.
+    AfterLookup,
+}
+
+/// Decide whether the Chat group is shown, hidden, or added after the
+/// installation lookup. Kept apart from the widget so the decision is tested
+/// without GTK or a session bus.
+fn chat_group(has_matrix_ids: bool, installed: Option<bool>) -> ChatGroup {
+    match (has_matrix_ids, installed) {
+        (false, _) | (true, Some(false)) => ChatGroup::None,
+        (true, Some(true)) => ChatGroup::Now,
+        (true, None) => ChatGroup::AfterLookup,
+    }
+}
+
+/// The "Chat" group on a contact card: one row per Matrix user ID, with a
+/// copy button and a "Message" action that hands the user ID to Mandelbrot.
+fn append_chat_group(container: &gtk::Box, matrix_ids: &[String]) {
+    let list = group(container, &i18n("Chat"));
+    for id in matrix_ids {
+        let row = adw::ActionRow::new();
+        row.set_title(&gtk::glib::markup_escape_text(id));
+        let message = flat_button("chat-bubbles-text-symbolic", &i18n("Message"));
+        let target = id.clone();
+        message.connect_clicked(move |b| {
+            let window = b.root().and_downcast::<gtk::Window>();
+            crate::desktop::mandelbrot::open_chat(&target, window.as_ref());
+        });
+        row.add_suffix(&copy_button(id));
+        row.add_suffix(&message);
+        row.set_activatable(true);
+        let target = id.clone();
+        row.connect_activated(move |r| {
+            let window = r.root().and_downcast::<gtk::Window>();
+            crate::desktop::mandelbrot::open_chat(&target, window.as_ref());
+        });
+        list.append(&row);
     }
 }
 
@@ -774,5 +845,38 @@ impl ContactsPage {
             photo,
             book,
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{chat_group, ChatGroup};
+
+    /// A contact without a Matrix ID has no Chat group, whatever the lookup
+    /// says or has yet to say.
+    #[test]
+    fn no_matrix_ids_means_no_chat_group_whatever_the_lookup_state() {
+        for installed in [None, Some(false), Some(true)] {
+            assert_eq!(chat_group(false, installed), ChatGroup::None);
+        }
+    }
+
+    /// An installed Mandelbrot shows the Chat group at once.
+    #[test]
+    fn installed_mandelbrot_shows_the_chat_group_now() {
+        assert_eq!(chat_group(true, Some(true)), ChatGroup::Now);
+    }
+
+    /// A lookup that answered "not installed" hides the Chat group.
+    #[test]
+    fn no_mandelbrot_means_no_chat_group() {
+        assert_eq!(chat_group(true, Some(false)), ChatGroup::None);
+    }
+
+    /// While the lookup is pending, the group waits for its answer rather
+    /// than delaying the rest of the card or showing a button that fails.
+    #[test]
+    fn an_unknown_lookup_adds_the_chat_group_later() {
+        assert_eq!(chat_group(true, None), ChatGroup::AfterLookup);
     }
 }

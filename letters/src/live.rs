@@ -50,6 +50,8 @@ pub struct LiveModel {
     /// Track changes: the author edits are recorded as, or None when
     /// edits apply directly (`letters_core::track`).
     pub tracking: Option<String>,
+    /// Run once when another document replaces this one.
+    replaced: Option<Box<dyn FnOnce()>>,
     /// The session this tab's document is part of, when it is shared
     /// (RFC-0005 P5, feature `collab`).
     #[cfg(feature = "collab")]
@@ -141,12 +143,21 @@ impl LiveModel {
             }
         }
         self.history.clear();
+        if let Some(replaced) = self.replaced.take() {
+            replaced();
+        }
         // A fresh epoch: undo starts here, and so does the revision.
         self.revision = 0;
         self.projecting = true;
         self.starts = crate::bridge::render_to_buffer(&doc, buf);
         self.projecting = false;
         self.doc = doc;
+    }
+
+    /// Run `f` when another document is loaded into this model, which
+    /// restarts the revision. `f` must not borrow the model.
+    pub fn on_replaced(&mut self, f: impl FnOnce() + 'static) {
+        self.replaced = Some(Box::new(f));
     }
 
     /// The current document, its paragraphs' buffer starts, and the
@@ -181,8 +192,10 @@ impl LiveModel {
         if comments_changed {
             crate::bridge::set_comments(buf, &self.doc.comments);
         }
-        // So do the header, footer, footnotes, page setup and sections.
-        let notes_changed = (&old.header, &old.footer, &old.footnotes, &old.page, &old.sections) != (&self.doc.header, &self.doc.footer, &self.doc.footnotes, &self.doc.page, &self.doc.sections);
+        // So do the header, footer, footnotes, page setup and sections, and
+        // the document's look (its body font and headings).
+        let look_changed = (&old.base_font, &old.heading_styles) != (&self.doc.base_font, &self.doc.heading_styles);
+        let notes_changed = look_changed || (&old.header, &old.footer, &old.footnotes, &old.page, &old.sections) != (&self.doc.header, &self.doc.footer, &self.doc.footnotes, &self.doc.page, &self.doc.sections);
         if notes_changed {
             crate::bridge::set_page_furniture(buf, &self.doc);
         }
@@ -294,6 +307,9 @@ impl LiveModel {
         // While tracking, a text edit is recorded as a tracked change (an
         // insertion marked, a deletion marked rather than removed); an edit
         // that is not a text edit (a table's structure) applies as it is.
+        // A paragraph restyled or added takes the document's theme.
+        let themed = letters_core::theme::follow(&self.doc, ops);
+        let ops = themed.as_deref().unwrap_or(ops);
         let tracked = self.tracking.as_deref().and_then(|author| letters_core::track::tracked(&self.doc, ops, author, &letters_core::track::now()));
         self.apply_ops(buf, tracked.as_deref().unwrap_or(ops), typing)
     }

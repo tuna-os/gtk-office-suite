@@ -50,11 +50,11 @@ Crate map (arrows point at what a crate depends on):
 
 - `suite-common-core`: pure Rust shared by every app (undo, formats, events,
   search, units).
-- `suite-export` (PDF export) and `suite-collab` (collaboration protocol):
-  GTK-free.
+- `suite-export` (PDF export), `suite-collab` (collaboration protocol) and
+  `suite-context-mcp` (read-only MCP context adapter, RFC-0006): GTK-free.
 - `letters-core`, `tables-core`, `decks-core` → `suite-common-core`: each
   app's model, logic and file I/O. Letters and Tables also use
-  `suite-export`; Letters also uses `suite-collab`. Sibling core crates never
+  `suite-export`; Letters also uses `suite-collab` and `suite-context-mcp`. Sibling core crates never
   depend on one another (ADR 0012).
 - `suite-common` → `suite-common-core`: GTK helpers (dialogs, toasts,
   SuiteApp/SuiteWindow).
@@ -68,7 +68,9 @@ What each crate holds: `docs/ARCHITECTURE.md` (Workspace Structure).
 
 - New logic ⇒ unit test in the same (GTK-free) crate. TDD preferred.
 - **Anything that changes what a document looks like ⇒ a render-lab fixture**
-  (`tools/render-lab/fixtures.py`) whose screenshot is compared against
+  (Letters in `tools/render-lab/fixtures_letters.py`, Tables in
+  `tools/render-lab/fixtures.py`, Decks in
+  `tools/render-lab/fixtures_decks.py`) whose screenshot is compared against
   LibreOffice's rendering of the same file. Passing round-trip tests
   do not prove a feature is drawn; several ✅ PARITY rows were invisible on
   screen. Run `tools/render-lab/run.sh --app <app>` and look at
@@ -179,3 +181,23 @@ running a parallel one. Canonical guidance:
 - Security-sensitive work (auth, crypto, canonicalisation,
   account-recovery, sec-check findings) stays human-gated: shape the
   issue, flag the risk, and stop.
+
+## Brain
+
+The `brain/` directory is an Obsidian vault: persistent memory across
+sessions, from [brainmaxxing](https://github.com/poteto/brainmaxxing).
+
+- **Read first.** Read brain files relevant to your task before acting
+  (`brain/index.md` lists them).
+- **Write** after mistakes, corrections, or notable codebase learnings.
+- **Structure:** One topic per file. Directories with `[[wikilink]]`
+  indexes, no inlined content.
+- **Maintain:** Delete outdated notes and stale artifacts.
+
+The rest of this file wins where a brain note or principle disagrees with
+it, including what stays human-gated. `brain/` is public, like everything
+here: no credentials or private details.
+
+The skills (`brain`, `reflect`, `ruminate`, `meditate`, `plan`, `review`)
+live in `.agents/skills/`. Claude Code only loads `.claude/skills/`, so each
+has a symlink there; add one for any new skill.

@@ -227,6 +227,8 @@ def sweep_check():
     for path, text in text_files(*SWEPT):
         if OLD_ID in text:
             leftovers.append(f"{path}: {OLD_ID}")
+        if path.suffix == ".desktop" and re.search(r"^Name=Hylki$", text, re.M):
+            leftovers.append(f"{path}: Name=Hylki")
         if path.suffix == ".rs" and re.search(r'\.join\("hylki[/"]', text):
             leftovers.append(f'{path}: .join("hylki…")')
     for name in ("build.rs", MANIFEST):
@@ -259,6 +261,7 @@ for path in (ICON, icon_symbolic, *icon_png.values()):
 # --- Files named after the app ID -------------------------------------------
 expected_files = [
     "data/co.hyprlab.Hylki.desktop",
+    "data/co.hyprlab.Hylki.Calendar.desktop",
     "data/co.hyprlab.Hylki.metainfo.xml",
     "data/co.hyprlab.Hylki.Restart.service",
     "data/co.hyprlab.Hylki.search-provider.ini",
@@ -320,6 +323,7 @@ sub(activation, r"^Name=co\.hyprlab\.Hylki$", literal(f"Name={APP_ID}"), count=1
 service = f"data/{APP_ID}.Restart.service"
 sub(service, r"^Name=co\.hyprlab\.Hylki\.Restart$", literal(f"Name={APP_ID}.Restart"), count=1)
 desktop = f"data/{APP_ID}.desktop"
+calendar_desktop = f"data/{APP_ID}.Calendar.desktop"
 sub(desktop, r"^Icon=co\.hyprlab\.Hylki$", literal(f"Icon={APP_ID}"), count=1)
 sub(desktop, r"^StartupWMClass=co\.hyprlab\.Hylki$", literal(f"StartupWMClass={APP_ID}"), count=1)
 metainfo = f"data/{APP_ID}.metainfo.xml"
@@ -378,6 +382,7 @@ for variant, color in (("black", "#1b1e32"), ("white", "#ffffff")):
     )
 desktop_comment = os.environ["DESKTOP_COMMENT"]
 sub(desktop, r"^Name=Hylki$", literal(f"Name={APP_NAME}"), count=1)
+sub(calendar_desktop, r"^Name=Hylki$", literal(f"Name={APP_NAME}"), count=1)
 sub(desktop, r"^Comment=.*$", literal(f"Comment={desktop_comment}"), count=1)
 # Not a rename of Vireo or Veem: those are upstream's own predecessors.
 sub(desktop, r"^# Earlier names.*\nX-Flatpak-RenamedFrom=.*\n", "", count=1)
@@ -576,7 +581,7 @@ MANIFEST.write_text(manifest)
 # that changed. The binaries are installed from there. Each module first puts
 # back the timestamps flatpak-builder's copy loses (fork/ci-mtimes.py); in a
 # build that did not record them, that does nothing.
-for binary in ("tuta-helper", "hylki"):
+for binary in ("tuta-helper", "hylki", "hylki-flatpak-spawn"):
     sub(MANIFEST, rf"^      - install -Dm755 target/release/{binary} ",
         literal(f'      - install -Dm755 "$CARGO_TARGET_DIR"/release/{binary} '), count=1)
 sub(MANIFEST, r"^        CARGO_NET_OFFLINE: 'true'\n",

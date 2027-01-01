@@ -7,20 +7,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOC = ROOT / "docs" / "LETTERS-FIELD-MAP.md"
-MODEL = ROOT / "letters-core" / "src" / "model.rs"
+SRC = ROOT / "letters-core" / "src"
+# model.rs, and the section struct that lives beside its operations.
+MODEL = [(SRC / "model.rs", None), (SRC / "sections.rs", {"DocSection"})]
 # Not document state: an edit command, and a value derived for layout.
 NOT_STATE = {"StylePatch", "ParagraphLayout"}
 CITE = re.compile(r"`([\w\-/]+\.rs)::([a-z0-9_]+)`")
 
 
 def model_fields():
-    src = MODEL.read_text()
     out = set()
-    for m in re.finditer(r"pub struct (\w+)\s*\{(.*?)\n\}", src, re.S):
-        if m.group(1) in NOT_STATE:
-            continue
-        for field in re.findall(r"^\s*pub (\w+):", m.group(2), re.M):
-            out.add(f"{m.group(1)}.{field}")
+    for path, only in MODEL:
+        for m in re.finditer(r"pub struct (\w+)\s*\{(.*?)\n\}", path.read_text(), re.S):
+            if m.group(1) in NOT_STATE or (only and m.group(1) not in only):
+                continue
+            for field in re.findall(r"^\s*pub (\w+):", m.group(2), re.M):
+                out.add(f"{m.group(1)}.{field}")
     return out
 
 

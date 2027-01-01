@@ -1,0 +1,1 @@
+- Release: the daily unreleased security fix check now also counts a merged pull request that has the `security` label or closed an issue with it, and leaves out changes under `.github` (#3018).

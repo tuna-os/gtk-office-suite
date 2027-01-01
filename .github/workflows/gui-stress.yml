@@ -43,6 +43,8 @@ permissions:
 jobs:
   image:
     runs-on: ubuntu-24.04
+    # only 5 runs in 30 days (p95 0.4 min): provisional; a cache miss rebuilds the image (#3199).
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: read
@@ -65,7 +67,7 @@ jobs:
         run: |
           ref="ghcr.io/${REPOSITORY}/gui-test:main"
           if ! docker manifest inspect "$ref" >/dev/null 2>&1; then
-            echo "::error::$ref is not published. Run gui-container.yml on main first."
+            echo "::error::$ref is not published. Run: gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=build-gui-test-image"
             exit 1
           fi
           echo "Using published image $ref"
@@ -74,6 +76,7 @@ jobs:
   campaign:
     needs: image
     runs-on: ubuntu-24.04
+    # Kept: p95 190.9 min, 1 measured job, 2026-12-01..30, run 52734082845, too few to lower; #3324 measured 200 min.
     timeout-minutes: 300
     container:
       image: ${{ needs.image.outputs.ref }}  # zizmor: ignore[unpinned-images] the image job resolves this to the gui-test:main image that gui-container.yml publishes from main; pinning would change which image runs
@@ -90,6 +93,9 @@ jobs:
           persist-credentials: false
 
       - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: rust-stable-gui-container-stress
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build app binaries
         run: cargo build --bin letters --bin tables --bin decks
@@ -236,6 +242,7 @@ jobs:
     if: github.event_name == 'schedule'
     needs: image
     runs-on: ubuntu-24.04
+    # Kept: p95 181.2 min, 1 measured job, 2026-12-01..30, run 52734082845, too few to lower; #3324 measured 228 min.
     timeout-minutes: 300
     container:
       image: ${{ needs.image.outputs.ref }}  # zizmor: ignore[unpinned-images] the image job resolves this to the gui-test:main image that gui-container.yml publishes from main; pinning would change which image runs
@@ -246,6 +253,9 @@ jobs:
           persist-credentials: false
 
       - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: rust-stable-gui-container
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build app binaries
         run: cargo build --bin letters --bin tables --bin decks

@@ -1,0 +1,1 @@
+- Letters: a line with proportional spacing (1.15, 1.5, …) is as tall as LibreOffice makes it, cut to a whole twip, so text no longer sits lower and lower down a page. (#1616)
