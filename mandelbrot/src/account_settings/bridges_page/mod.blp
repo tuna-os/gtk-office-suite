@@ -7,6 +7,13 @@ template $BridgesPage: Adw.PreferencesPage {
   name: "bridges";
 
   Adw.PreferencesGroup {
+    Adw.SwitchRow network_badges_row {
+      title: _("Show Network on Chat Pictures");
+      subtitle: _("A small icon of the network on bridged chats, in all accounts");
+    }
+  }
+
+  Adw.PreferencesGroup {
     title: _("Bridges");
     description: _("Bridges bring chats from other networks, like WhatsApp, Signal or Telegram, into Matrix");
 

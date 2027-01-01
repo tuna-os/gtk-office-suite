@@ -8,6 +8,9 @@ description = "Matrix bridge (mautrix bridgev2) and Beeper protocol types and cl
 
 [dependencies]
 regex = "1"
+# AES-256-GCM and HMAC-SHA-384 for Beeper's FLOE files (`floe`). Already in
+# the tree through rustls.
+ring = "0.17"
 # No crypto provider of our own: the app picks rustls' provider (matrix-sdk is
 # built with `rustls-no-provider` too). Compiling a second provider in made
 # the app crash at startup.
@@ -19,7 +22,8 @@ url = "2"
 
 [dependencies.ruma]
 version = "0.18"
-features = ["events"]
+# `compat-encrypted-stickers`: as matrix-sdk has it in the app.
+features = ["compat-encrypted-stickers", "events"]
 
 [dev-dependencies]
 # The tests run the Markdown that the app makes of a message.

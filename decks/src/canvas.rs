@@ -467,19 +467,6 @@ pub fn document_font_description(
 /// The `opsz` slide text is drawn at, whatever its size.
 pub const TEXT_OPTICAL_SIZE: &str = "opsz=14";
 
-/// The byte ranges of `text` between its tabs, empty ones left out.
-fn untabbed_spans(text: &str) -> Vec<(usize, usize)> {
-    let mut spans = Vec::new();
-    let mut from = 0;
-    for (at, _) in text.match_indices('\t').chain(std::iter::once((text.len(), ""))) {
-        if at > from {
-            spans.push((from, at));
-        }
-        from = at + 1;
-    }
-    spans
-}
-
 /// Put a text box's content into `layout`, styled run by run.
 ///
 /// Slides and master decorations share this so that a run style honoured on
@@ -512,6 +499,8 @@ pub fn set_styled_text(
     let mut buf = String::new();
     // Each linked run's byte range, kept whole below.
     let mut links: Vec<(u32, u32)> = Vec::new();
+    // How many pieces this layout's underlines may still be cut into.
+    let mut spans_left = decks_core::engine::text_body::MAX_UNDERLINE_SPANS;
     for run in runs {
         let start = buf.len() as u32;
         buf.push_str(&run.text);
@@ -526,22 +515,6 @@ pub fn set_styled_text(
         }
         if run.style.italic {
             add(pango::AttrInt::new_style(pango::Style::Italic).into());
-        }
-        // A linked run is drawn underlined, as a link is in PowerPoint and
-        // Impress (#1998); Ctrl+click on it opens the link.
-        // Impress underlines no tab, at a line's end or inside it, though
-        // it underlines spaces: a PDF-converted dashboard's underlined
-        // lone tab (a legend swatch's leftover) drew a rule an inch long
-        // across its chart's bars.
-        // A link that says it has no underline (`u="none"`) is drawn
-        // without one, as Impress draws the status report's footer link.
-        if run.style.underline || (run.style.link.is_some() && !run.style.no_underline) {
-            for (from, to) in untabbed_spans(&run.text) {
-                let mut a: pango::Attribute = pango::AttrInt::new_underline(pango::Underline::Single).into();
-                a.set_start_index(start + from as u32);
-                a.set_end_index(start + to as u32);
-                attrs.insert(a);
-            }
         }
         // Impress lays a linked run out as one field: it breaks nowhere
         // inside, at a hyphen or a slash, and starts a line of its own
@@ -612,6 +585,25 @@ pub fn set_styled_text(
         // pptx `a:highlight`: a band behind the run's own glyphs.
         if let Some((r, g, b)) = run.style.highlight_color.as_deref().and_then(hex_rgb16) {
             add(pango::AttrColor::new_background(r, g, b).into());
+        }
+        // A linked run is drawn underlined, as a link is in PowerPoint and
+        // Impress (#1998); Ctrl+click on it opens the link.
+        // Impress underlines no tab, at a line's end or inside it, though
+        // it underlines spaces: a PDF-converted dashboard's underlined
+        // lone tab (a legend swatch's leftover) drew a rule an inch long
+        // across its chart's bars.
+        // A link that says it has no underline (`u="none"`) is drawn
+        // without one, as Impress draws the status report's footer link.
+        // These come last for the run: a piece starts after the run does,
+        // and Pango searches its whole list for the place of an attribute
+        // that starts before the last one it holds.
+        if run.style.underline || (run.style.link.is_some() && !run.style.no_underline) {
+            for (from, to) in decks_core::engine::text_body::underline_spans(&run.text, &mut spans_left) {
+                let mut a: pango::Attribute = pango::AttrInt::new_underline(pango::Underline::Single).into();
+                a.set_start_index(start + from as u32);
+                a.set_end_index(start + to as u32);
+                attrs.insert(a);
+            }
         }
     }
     let kept = break_lines_like_impress(&attrs, &buf, &links);
@@ -2285,14 +2277,6 @@ mod table_tests {
 mod underline_tests {
     use decks_core::engine::{Run, RunStyle};
 
-    #[test]
-    fn a_runs_spans_between_tabs_leave_the_tabs_out() {
-        assert_eq!(super::untabbed_spans("UL\t"), [(0, 2)]);
-        assert_eq!(super::untabbed_spans("A\tB"), [(0, 1), (2, 3)]);
-        assert_eq!(super::untabbed_spans("\t\t"), []);
-        assert_eq!(super::untabbed_spans("a  b"), [(0, 4)], "spaces are underlined");
-    }
-
     /// An underlined run is underlined round its tabs, not across them,
     /// as Impress draws it: a lone underlined tab draws nothing.
     #[test]
@@ -2325,6 +2309,24 @@ mod underline_tests {
             .map(|a| (a.start_index(), a.end_index()))
             .collect();
         assert_eq!(underlined, [(0, 1)]);
+    }
+
+    /// One layout's underlines are cut into a bounded count of pieces: the
+    /// run that would pass the count is underlined whole, its tabs too.
+    #[test]
+    fn a_layout_underlines_a_run_whole_past_its_count_of_pieces() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let ul = |text: &str| Run { text: text.into(), style: RunStyle { underline: true, ..Default::default() } };
+        let many = "a\t".repeat(decks_core::engine::text_body::MAX_UNDERLINE_SPANS);
+        let text = format!("b\tc{many}");
+        super::set_styled_text(&layout, &text, &[ul("b\tc"), ul(many.as_str())], 1.0);
+        let underlined: Vec<_> = layout.attributes().unwrap().attributes().iter()
+            .filter(|a| a.type_() == pango::AttrType::Underline)
+            .map(|a| (a.start_index(), a.end_index()))
+            .collect();
+        assert_eq!(underlined, [(0, 1), (2, 3), (3, 3 + many.len() as u32)]);
     }
 }
 

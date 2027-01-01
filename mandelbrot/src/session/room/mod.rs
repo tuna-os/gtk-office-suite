@@ -982,11 +982,15 @@ mod imp {
                 RoomState::Joined => {
                     if matrix_room.is_space() {
                         RoomCategory::Space
+                    } else if self.is_inbox_done() {
+                        // Beeper's archive works like low priority: out of
+                        // the way until a new message arrives. It leaves
+                        // `m.favourite`, so the chat is a favorite again
+                        // then.
+                        RoomCategory::LowPriority
                     } else if matrix_room.is_favourite() {
                         RoomCategory::Favorite
-                    } else if matrix_room.is_low_priority() || self.is_inbox_done() {
-                        // Beeper's archive works like low priority: out of
-                        // the way until a new message arrives.
+                    } else if matrix_room.is_low_priority() {
                         RoomCategory::LowPriority
                     } else if self.is_bridge_bot_chat() {
                         RoomCategory::Bridges
@@ -1682,6 +1686,10 @@ mod imp {
             }
 
             self.update_highlight();
+
+            if let Some(session) = self.session.upgrade() {
+                session.notifications().withdraw_read(&self.obj()).await;
+            }
         }
 
         /// Set how this room is highlighted.
@@ -2133,6 +2141,23 @@ impl Room {
         self.imp().matrix_room()
     }
 
+    /// Whether a call started here would reach anyone: nobody on a bridged
+    /// network hears one.
+    pub(crate) fn call_reaches_anyone(&self) -> bool {
+        let beeper_account = self.session().is_some_and(|session| {
+            session
+                .client()
+                .homeserver()
+                .host_str()
+                .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host)
+        });
+        mandelbrot_bridges::gate::call_reaches_anyone(
+            self.is_bridged(),
+            self.is_direct() || self.direct_member().is_some(),
+            beeper_account,
+        )
+    }
+
     /// The ID of this room.
     pub(crate) fn room_id(&self) -> &RoomId {
         self.imp().room_id()
@@ -2255,6 +2280,19 @@ impl Room {
         }
 
         Ok(())
+    }
+
+    /// Mark everything in this room as read, as asked by the user: send the
+    /// read receipt, move the fully-read marker and remove its notifications.
+    pub(crate) async fn mark_as_read(&self) {
+        if let Some(session) = self.session() {
+            session.notifications().withdraw_marked_read(self.room_id());
+        }
+
+        self.send_receipt(ApiReceiptType::Read, ReceiptPosition::End)
+            .await;
+        self.send_receipt(ApiReceiptType::FullyRead, ReceiptPosition::End)
+            .await;
     }
 
     /// Send the given receipt.

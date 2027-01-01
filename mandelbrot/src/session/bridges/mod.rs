@@ -35,6 +35,49 @@ use crate::{prelude::*, session::Session, spawn_tokio};
 /// Global account data holding the user's bridge configuration.
 pub(crate) const CONFIG_EVENT_TYPE: &str = "org.tunaos.mandelbrot.bridges";
 
+/// The key, in the state store, of the bots of a Beeper account's bridges by
+/// bridge name.
+const BRIDGE_BOTS_KEY: &[u8] = b"beeper_bridge_bots";
+
+/// The bots of the Beeper account's bridges, as learned earlier.
+async fn load_bridge_bots(client: matrix_sdk::Client) -> BTreeMap<String, OwnedUserId> {
+    let handle =
+        spawn_tokio!(async move { client.state_store().get_custom_value(BRIDGE_BOTS_KEY).await });
+    match handle.await.expect("task was not aborted") {
+        Ok(bytes) => bytes
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default(),
+        Err(error) => {
+            warn!("Could not load the bots of the bridges: {error}");
+            BTreeMap::new()
+        }
+    }
+}
+
+/// Remember the bots of the Beeper account's bridges.
+async fn save_bridge_bots(client: matrix_sdk::Client, bots: BTreeMap<String, OwnedUserId>) {
+    let Ok(bytes) = serde_json::to_vec(&bots) else {
+        return;
+    };
+    let handle = spawn_tokio!(async move {
+        client
+            .state_store()
+            .set_custom_value(BRIDGE_BOTS_KEY, bytes)
+            .await
+    });
+    if let Err(error) = handle.await.expect("task was not aborted") {
+        warn!("Could not save the bots of the bridges: {error}");
+    }
+}
+
+/// Show `bridge` as one that did not answer.
+fn set_unavailable(bridge: &Bridge) {
+    // What it said last may no longer be true.
+    bridge.clear_logins();
+    bridge.set_health(BridgeHealth::Error);
+    bridge.set_status_text(gettextrs::gettext("Unavailable"));
+}
+
 /// One configured bridge.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct BridgeConfig {
@@ -255,7 +298,7 @@ impl BridgeManager {
             if !beeper_bots.contains(bridge.bot_id()) {
                 bridge.set_beeper_name(None);
             }
-            if !bridge.is_managed() {
+            if !bridge.is_managed() && !bridge.is_placeholder() {
                 bridge.set_health(BridgeHealth::Unknown);
                 bridge.set_status_text(gettextrs::gettext("Managed through its bot chat"));
             }
@@ -315,16 +358,31 @@ impl BridgeManager {
     /// Beeper's account API lists the bridges by name; each one's bot and
     /// logins come from its provisioning API, which Beeper's homeserver
     /// proxies at `/_matrix/client/unstable/com.beeper.bridge/{name}`.
+    ///
+    /// The bots are remembered on this device, so that the account's bridges
+    /// are known while offline or while one of them doesn't answer. Such a
+    /// bridge is listed as unavailable.
     async fn discover_beeper_bridges(&self, session: &Session) -> Vec<OwnedUserId> {
         let client = session.client();
         let is_beeper = client
             .homeserver()
             .host_str()
             .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host);
-        let access_token = client.access_token().filter(|_| is_beeper);
-        let Some(access_token) = access_token else {
+        if !is_beeper {
             self.set_beeper_account(None, false);
             return Vec::new();
+        }
+
+        // What an earlier run learned counts before anything is asked.
+        let saved = load_bridge_bots(client.clone()).await;
+        for (name, bot_id) in &saved {
+            let bridge = self.get_or_add(bot_id);
+            bridge.set_beeper_name(Some(name.clone()));
+        }
+        let saved_bots = || saved.values().cloned().collect();
+
+        let Some(access_token) = client.access_token() else {
+            return saved_bots();
         };
         let homeserver = client.homeserver();
         let user_id = session.user_id().clone();
@@ -353,8 +411,8 @@ impl BridgeManager {
                         }
                         Err(error) => Ok(Err(error)),
                     };
-                    match result {
-                        Ok(Ok(bridge_whoami)) => Some((name, version, bridge_whoami)),
+                    let answer = match result {
+                        Ok(Ok(bridge_whoami)) => Some(bridge_whoami),
                         Ok(Err(error)) => {
                             warn!(bridge = %name, "Could not reach Beeper bridge: {error}");
                             None
@@ -363,37 +421,85 @@ impl BridgeManager {
                             warn!(bridge = %name, "Beeper bridge did not answer in time");
                             None
                         }
-                    }
+                    };
+                    (name, version, answer)
                 }
             });
-            let found: Vec<_> = futures_util::future::join_all(requests)
-                .await
-                .into_iter()
-                .flatten()
-                .collect();
-            Ok::<_, mandelbrot_bridges::Error>((found, whoami.user_info))
+            let listed = futures_util::future::join_all(requests).await;
+            Ok::<_, mandelbrot_bridges::Error>((listed, whoami.user_info))
         });
 
-        let (found, user_info) = match handle.await.expect("task was not aborted") {
+        let (listed, user_info) = match handle.await.expect("task was not aborted") {
             Ok(result) => result,
             Err(error) => {
                 warn!("Could not list the Beeper account's bridges: {error}");
-                return Vec::new();
+                for bot_id in saved.values() {
+                    if let Some(bridge) = self.bridge(bot_id) {
+                        set_unavailable(&bridge);
+                    }
+                }
+                return saved_bots();
             }
         };
         self.set_beeper_account(
             user_info.support_room_id.map(|id| id.to_string()),
             user_info.bridge_changes_locked,
         );
-        let mut bots = Vec::with_capacity(found.len());
-        for (name, version, whoami) in found {
-            let bridge = self.get_or_add(&whoami.bridge_bot);
+
+        let bots = mandelbrot_bridges::beeper::bridge_bots(
+            &saved,
+            listed.iter().map(|(name, _, answer)| {
+                let bot_id = answer.as_ref().map(|whoami| whoami.bridge_bot.clone());
+                (name.as_str(), bot_id)
+            }),
+        );
+        self.remove_placeholders();
+        for (name, version, answer) in listed {
+            let bridge = if let Some(bot_id) = bots.get(&name) {
+                self.get_or_add(bot_id)
+            } else {
+                let Some(bridge) = Bridge::placeholder(&name) else {
+                    continue;
+                };
+                self.imp().list().append(&bridge);
+                bridge
+            };
             bridge.set_beeper_name(Some(name));
             bridge.set_version(version);
-            bridge.apply_whoami(session, &whoami);
-            bots.push(whoami.bridge_bot);
+            match answer {
+                Some(whoami) => bridge.apply_whoami(session, &whoami),
+                None => set_unavailable(&bridge),
+            }
         }
-        bots
+
+        if bots != saved {
+            save_bridge_bots(client, bots.clone()).await;
+        }
+        // The stand-ins count as Beeper's, so that nothing else is made of
+        // them.
+        let placeholders = self
+            .imp()
+            .list()
+            .iter::<Bridge>()
+            .flatten()
+            .filter(Bridge::is_placeholder)
+            .map(|bridge| bridge.bot_id().clone())
+            .collect::<Vec<_>>();
+        bots.into_values().chain(placeholders).collect()
+    }
+
+    /// Remove the bridges that stand in for ones whose bot is not known.
+    fn remove_placeholders(&self) {
+        let list = self.imp().list();
+        for position in (0..list.n_items()).rev() {
+            if list
+                .item(position)
+                .and_downcast::<Bridge>()
+                .is_some_and(|bridge| bridge.is_placeholder())
+            {
+                list.remove(position);
+            }
+        }
     }
 
     /// Remember the support room and the lock of a Beeper account.
