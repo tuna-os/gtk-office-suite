@@ -260,9 +260,9 @@ files of `KUnifiedPush`. The current specification also has version 2
 to end with KUnifiedPush's distributor (see
 [End-to-end test against a real distributor](#end-to-end-test-against-a-real-distributor)).
 
-Version 2 is not planned: the trial with a real distributor passed with version
-1. It gets a new issue only if a distributor that users need does not offer
-version 1.
+Version 2 is not planned: the trial with a real distributor passed with
+version 1. It gets a new issue only if a distributor that users need does not
+offer version 1.
 
 ### End-to-end test against a real distributor
 
