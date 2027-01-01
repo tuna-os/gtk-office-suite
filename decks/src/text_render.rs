@@ -33,7 +33,7 @@ fn text_layout(cr: &cairo::Context) -> pango::Layout {
 /// The stops are the paragraph's explicit ones (`a:tabLst`), then one every
 /// `defTabSz`, as Impress sets them (`ParaStyle::layout_tab_stops`).
 /// Pango's own are eight spaces apart.
-#[allow(clippy::disallowed_methods)]
+#[expect(clippy::disallowed_methods, reason = "the one place a layout gets its indent and tab stops, both bounded (#2999)")]
 fn set_indent_and_tabs(layout: &pango::Layout, st: &ParaStyle, file: FileTextFactor, k: f64, g: &ParaGeometry, indent: f64) {
     layout.set_indent((indent * pango::SCALE as f64) as i32);
     let stops = st.layout_tab_stops(file, k, g, indent);

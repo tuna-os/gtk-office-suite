@@ -442,7 +442,7 @@ impl PangoShaper {
 /// Pango steps from stop to stop through the indent to place a tab, so both
 /// come from a request `paragraph_request_at` or `header_footer_tabs` has
 /// bounded. `scale` is how much the text is drawn stretched across.
-#[allow(clippy::disallowed_methods)]
+#[expect(clippy::disallowed_methods, reason = "the one place a layout gets its indent and tab stops, both bounded (#2999)")]
 fn set_indent_and_tabs(layout: &pango::Layout, req: &ShapeRequest<'_>, scale: f64) {
     layout.set_indent(to_units(req.first_line_indent_pt / scale));
     if req.right_tab {
