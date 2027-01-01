@@ -398,7 +398,8 @@ jobs:
           retention-days: 7
 
   # The built bundle joins a real call, driven through its UI, against a local
-  # Synapse, lk-jwt-service and LiveKit (mandelbrot/tests/e2e/run-gui-call.sh).
+  # Synapse, lk-jwt-service and LiveKit (mandelbrot/tests/e2e/run-gui-call.sh),
+  # then two instances of it join an encrypted call (run-gui-call-e2ee.sh).
   # On ubuntu-26.04 for the reasons given at the smoke job. Not one of the
   # gate's `needs`: like bridges-e2e it reports separately, until it has a
   # record of stable runs.
@@ -449,6 +450,12 @@ jobs:
           # The runner also has podman; the stack belongs to Docker.
           COMPOSE: docker compose
         run: mandelbrot/tests/e2e/run-gui-call.sh "$GITHUB_WORKSPACE/Mandelbrot-CI.flatpak"
+      # Two instances of the app in an encrypted room: the Olm key exchange
+      # and decrypted media, which the bot above cannot show.
+      - name: Run the encrypted two-app call journey
+        env:
+          COMPOSE: docker compose
+        run: mandelbrot/tests/e2e/run-gui-call-e2ee.sh "$GITHUB_WORKSPACE/Mandelbrot-CI.flatpak"
       - name: Print the journey's logs
         if: failure()
         run: |
