@@ -235,7 +235,8 @@ this device.
 
 Turning push off unregisters the token with the distributor and asks the homeserver to delete its
 pusher. If the pusher cannot be deleted, its push key is kept locally and the deletion is retried
-when Mandelbrot starts again. UnifiedPush has not yet been tried against a real distributor.
+when Mandelbrot starts again. UnifiedPush is tested with KUnifiedPush's distributor;
+other distributors are untested.
 
 End-to-end encryption limits for notifications:
 

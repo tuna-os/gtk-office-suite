@@ -2,6 +2,23 @@
 scoring so check_shards.py can rebuild it without numpy or PIL."""
 
 
+def rows(board):
+    """The entries of a scoreboard() table, by document: what a published
+    board says about a document this run did not render. The scores are the
+    table's, rounded."""
+    out = {}
+    for line in board.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 6 or not cells[0].isdigit():
+            continue
+        ours, lo = cells[-1].split()[0].split("/")
+        out[cells[1].strip("`")] = {
+            "score": float(cells[2]), "band": float(cells[-3]), "first_page": float(cells[-2]),
+            "pages_ours": int(ours), "pages_lo": int(lo),
+        }
+    return out
+
+
 def scoreboard(report, title, previous=None, limit=None):
     """The report as a Markdown table, worst document first: the work queue.
     `previous` ({fixture: score}) adds each score's change since."""

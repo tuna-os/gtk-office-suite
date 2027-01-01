@@ -17,9 +17,24 @@ use crate::{
     components::{RoomMemberDestructiveAction, confirm_room_member_destructive_action_dialog},
     hand_off, lifafa,
     prelude::*,
-    session::{Event, Membership, MessageState, Room},
+    session::{
+        Event, Membership, MessageState, Room, can_mark_unread_from_here, mark_unread_opt_in,
+    },
     spawn, spawn_tokio, toast,
 };
+
+/// Whether "mark unread from here" makes sense for the given event: it is a
+/// message in the live history of a room that we are in, not in a thread, the
+/// pinned messages or the history around one event, and an earlier event is
+/// loaded.
+fn can_be_marked_unread_from(room: &Room, event: &Event) -> bool {
+    event.is_message_like()
+        && room.is_joined()
+        && event.timeline() == room.live_timeline()
+        && event
+            .event_id()
+            .is_some_and(|event_id| room.previous_event_id(&event_id).is_some())
+}
 
 /// Trait to help a row that presents an `Event` to provide the proper actions.
 pub(crate) trait EventActionsGroup: ObjectSubclass {
@@ -350,7 +365,73 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                 .build()]);
         }
 
+        self.update_mark_unread_action(action_group, room, event);
         self.add_message_actions(action_group, room, event);
+    }
+
+    /// Add or remove the action to mark unread from the given event, if the
+    /// user opted in to this prototype.
+    ///
+    /// Call this again before showing the actions: whether there is an earlier
+    /// event changes when the history is loaded, which rebuilds nothing.
+    fn update_mark_unread_action(
+        &self,
+        action_group: &gio::SimpleActionGroup,
+        room: &Room,
+        event: &Event,
+    ) where
+        Self: glib::clone::Downgrade,
+        Self::Type: IsA<gtk::Widget>,
+        Self::Weak: 'static,
+        <Self::Weak as glib::clone::Upgrade>::Strong: Deref,
+        <<Self::Weak as glib::clone::Upgrade>::Strong as Deref>::Target: EventActionsGroup,
+        <<<Self::Weak as glib::clone::Upgrade>::Strong as Deref>::Target as ObjectSubclass>::Type:
+            IsA<gtk::Widget>,
+    {
+        const NAME: &str = "mark-unread-from-here";
+
+        let Some(opt_in) = mark_unread_opt_in() else {
+            return;
+        };
+        if !can_be_marked_unread_from(room, event) {
+            action_group.remove_action(NAME);
+            return;
+        }
+        if action_group.has_action(NAME) {
+            return;
+        }
+        let Some(session) = room.session() else {
+            return;
+        };
+
+        let entry = gio::ActionEntry::builder(NAME)
+            .activate(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_, _, _| {
+                    spawn!(async move {
+                        imp.mark_unread_from_here().await;
+                    });
+                }
+            ))
+            .build();
+
+        // Added once we know that the server supports it.
+        let client = session.client();
+        spawn!(clone!(
+            #[weak]
+            action_group,
+            async move {
+                let handle =
+                    spawn_tokio!(
+                        async move { can_mark_unread_from_here(&client, Some(&opt_in)).await }
+                    );
+
+                if handle.await.expect("task was not aborted") {
+                    action_group.add_action_entries([entry]);
+                }
+            }
+        ));
     }
 
     /// Add actions to the given action group for the given event, if it
@@ -868,6 +949,24 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
 
         if event.room().redact(&[event_id], None).await.is_err() {
             toast!(obj, gettext("Could not remove message"));
+        }
+    }
+
+    /// Mark the messages from the event of this row as unread.
+    async fn mark_unread_from_here(&self)
+    where
+        Self::Type: IsA<gtk::Widget>,
+    {
+        let Some(event) = self.event() else {
+            return;
+        };
+        let Some(event_id) = event.event_id() else {
+            return;
+        };
+        let obj = self.obj();
+
+        if event.room().mark_unread_from(&event_id).await.is_err() {
+            toast!(obj, gettext("Could not mark messages as unread"));
         }
     }
 

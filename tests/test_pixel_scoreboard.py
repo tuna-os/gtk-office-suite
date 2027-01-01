@@ -257,7 +257,7 @@ class Board(unittest.TestCase):
             b, s = os.path.join(d, "b.md"), os.path.join(d, "s.json")
             open(b, "w").write("| table |")
             open(s, "w").write(json.dumps(scores))
-            a = argparse.Namespace(board=b, scores=s, key="fixtures", title="t", run_url=None)
+            a = argparse.Namespace(board=b, scores=s, key="fixtures", title="t", run_url=None, merge=False)
             with mock.patch.object(pixel_board, "find", return_value=(7, "old")) as find, \
                     mock.patch.object(pixel_board, "gh", return_value="") as gh, \
                     mock.patch.object(pixel_board.subprocess, "run") as run:
@@ -275,6 +275,78 @@ class Board(unittest.TestCase):
         find.assert_called_once()
         self.assertEqual(find.call_args[0][0], "fixtures")
         self.assertEqual(gh.call_args[0][:3], ("issue", "edit", "7"))
+
+
+def entry(score, ours=1, lo=1):
+    return {"score": score, "band": score / 2, "first_page": score, "pages_ours": ours, "pages_lo": lo}
+
+
+class PartialPublish(unittest.TestCase):
+    """A push to main renders only the apps it changed (#3521): its scores are
+    merged into the published board, which keeps the other apps'."""
+
+    def board_body(self, report, previous=None):
+        scores = {k: v["score"] for k, v in report.items()}
+        return pixel_board.body(pixel_diff.scoreboard(report, "Pixels", previous), scores, "fixtures", None)
+
+    def publish(self, report, published):
+        """`publish --merge` of `report` over the `published` body; the new body, or None."""
+        with tempfile.TemporaryDirectory() as d:
+            board, scores = os.path.join(d, "b.md"), os.path.join(d, "s.json")
+            with open(board, "w") as f:
+                f.write(pixel_diff.scoreboard(report, "Pixels"))
+            with open(scores, "w") as f:
+                json.dump({k: v["score"] for k, v in report.items()}, f)
+            found = None if published is None else (7, published)
+            with mock.patch.object(pixel_board, "find", return_value=found), \
+                    mock.patch.object(pixel_board, "gh", return_value="") as gh, \
+                    mock.patch.object(pixel_board.subprocess, "run"), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                pixel_board.main(["publish", board, scores, "--key", "fixtures", "--title", "Pixels", "--merge"])
+        return gh.call_args.kwargs["input"] if gh.called else None
+
+    def test_the_other_apps_keep_their_rows_and_the_ranking_is_rebuilt(self):
+        # The published board has a Change column of its own, as a second run's does.
+        published = self.board_body({"letters/a": entry(0.5, 2, 3), "decks/a": entry(0.4),
+                                     "decks/b": entry(0.1)}, previous={"decks/a": 0.2})
+        text = self.publish({"decks/a": entry(0.9), "decks/b": entry(0.1), "decks/c": entry(0.2)}, published)
+        self.assertEqual(json.loads(pixel_board.SCORES.search(text).group(1)),
+                         {"letters/a": 0.5, "decks/a": 0.9, "decks/b": 0.1, "decks/c": 0.2})
+        rows = [line for line in text.splitlines() if line.startswith("| ") and "`" in line]
+        self.assertEqual(rows, [
+            "| 1 | `decks/a` | 0.900 | +0.500 | 0.450 | 0.900 | 1/1 |",
+            "| 2 | `letters/a` | 0.500 | = | 0.250 | 0.500 | 2/3 ⚠ |",
+            "| 3 | `decks/c` | 0.200 | new | 0.100 | 0.200 | 1/1 |",
+            "| 4 | `decks/b` | 0.100 | = | 0.050 | 0.100 | 1/1 |",
+        ])
+        self.assertIn("### Pixels", text)
+        self.assertIn("4 documents; mean pixel miss **0.425**", text)
+
+    def test_a_merged_board_can_be_merged_into_again(self):
+        first = self.publish({"decks/a": entry(0.9)},
+                             self.board_body({"letters/a": entry(0.5, 2, 3), "decks/a": entry(0.4)}))
+        text = self.publish({"letters/a": entry(0.3)}, first)
+        self.assertEqual(json.loads(pixel_board.SCORES.search(text).group(1)),
+                         {"letters/a": 0.3, "decks/a": 0.9})
+
+    def test_with_no_board_to_merge_into_nothing_partial_is_published(self):
+        self.assertIsNone(self.publish({"decks/a": entry(0.9)}, None))
+
+    def test_a_board_whose_rows_cannot_be_read_is_left_alone(self):
+        published = self.board_body({"letters/a": entry(0.5)}).replace("| 1 | `letters/a`", "| gone")
+        self.assertIsNone(self.publish({"decks/a": entry(0.9)}, published))
+        self.assertIsNone(self.publish({"decks/a": entry(0.9)}, "edited by hand"))
+
+    def test_the_workflow_merges_when_a_run_skipped_an_app(self):
+        import yaml
+
+        root = os.path.dirname(os.path.dirname(LAB))
+        with open(os.path.join(root, ".github", "workflows", "render-parity.yml")) as f:
+            steps = yaml.safe_load(f)["jobs"]["report-post"]["steps"]
+        step = next(s for s in steps if s.get("name") == "Publish the pixel scoreboard")
+        self.assertNotIn("skipped", step["if"])
+        self.assertEqual(step["env"]["MERGE"], "${{ needs.report.outputs.skipped != '' && '--merge' || '' }}")
+        self.assertIn("$MERGE", step["run"])
 
 
 class CraftReference(unittest.TestCase):

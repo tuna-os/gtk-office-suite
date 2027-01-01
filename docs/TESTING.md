@@ -203,8 +203,10 @@ app's fixtures render in two parallel `Render lab` shards
 fixture no shard captured. `compare.py` and `pixel_diff.py` score fixtures in
 one process per CPU (`RENDER_LAB_JOBS=1` for a serial run). Its
 two report jobs run on every PR and fail when the scope or a lab in scope did
-not succeed, so they are its verdict. A docs-only PR starts no lab; push to
-`main`, the nightly schedule and a requested run render every app. A draft PR
+not succeed, so they are its verdict. A docs-only PR starts no lab. A push to
+`main` renders the apps changed since the last successful push run (every app
+if there is none to diff against); the nightly schedule and a requested run
+render every app. A draft PR
 renders nothing in either workflow unless it carries the `render-ci` label
 (#2921): the scope comes out empty, as for a docs-only PR, so the checks
 still report. The label takes effect on the next push, and marking the
