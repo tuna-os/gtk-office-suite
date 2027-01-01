@@ -1,6 +1,7 @@
 # RFC-0006: a local, read-only MCP document-context adapter (evaluation)
 
-Status: evaluation with a prototype (#1786). Not wired into any app.
+Status: evaluation with a prototype (#1786). Letters has a `ContextSource`
+(`letters-core/src/context.rs`); no app serves it yet.
 
 ## What was evaluated
 
@@ -45,10 +46,17 @@ Three ideas carry over; one does not.
 
 ## Not done / open
 
-- No app implements `ContextSource` yet, so the acceptance item "context agrees
-  with the actual GUI document" is **not** shown. It needs the Letters/Tables/
-  Decks wiring, a user-facing enable and share control (and its wording), and a
-  GUI test that compares the answer with the window.
+- No app serves the adapter yet, so the acceptance item "context agrees with
+  the actual GUI document" is **not** shown. It needs the Letters app to feed
+  `LettersContext` from its live model, a user-facing enable and share control
+  (and its wording), and a GUI test that compares the answer with the window.
+  Tables and Decks have no `ContextSource` yet.
+- Letters' source shares only the selected characters when there is a
+  selection (no tables). Footnote texts, text boxes, headers and footers are
+  not shared.
+- Letters' edit counter restarts at 0 when a document is loaded into a tab, so
+  the app wiring must revoke the grant then; otherwise an old
+  `expected_revision` could match the reloaded document.
 - No run against a real external MCP client; the prototype is tested over
   in-memory pipes with hand-written JSON-RPC.
 - Only the MCP stdio basics are implemented (`initialize`, `ping`,
