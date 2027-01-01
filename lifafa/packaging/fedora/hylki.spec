@@ -5,7 +5,7 @@
 %global debug_package %{nil}
 
 Name:           hylki
-Version:        2.1.0
+Version:        2.1.3
 Release:        1%{?dist}
 Summary:        A clean, fast GNOME-native email client
 # The Tuta helper, /usr/bin/hylki-tuta (tuta-helper from tuta-unofficial-sdk,
