@@ -546,6 +546,11 @@ pub fn set_styled_text(
         if run.style.link.is_some() {
             add(pango::AttrInt::new_allow_breaks(false).into());
             links.push((start, end));
+        } else if run.style.field {
+            // A field breaks nowhere, even where it is wider than its line
+            // (a slide number in a box 8 px wide): LibreOffice lets it run
+            // past the box, as a link is not.
+            add(pango::AttrInt::new_allow_breaks(false).into());
         }
         // The run's own typeface (pptx a:latin, theme fonts resolved; odp
         // fo:font-family). Without it every run took the master's font.

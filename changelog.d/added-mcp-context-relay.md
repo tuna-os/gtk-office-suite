@@ -1,0 +1,1 @@
+- The MCP context adapter (RFC-0006) gained the relay an external client will use to reach a running app over a local Unix socket, and Letters' context source no longer includes text deleted under change tracking. Letters does not serve the adapter yet (#1786).

@@ -101,6 +101,8 @@ struct PendingShape {
     paras_seen: usize,
     /// `a:r`/`a:fld` elements seen so far.
     runs_seen: usize,
+    /// Whether the run being read is a field (`a:fld`), not an `a:r`.
+    in_field: bool,
     /// For each line of text, the `a:p` it came from. Empty paragraphs at
     /// the start and end make no line, so this is not simply 0..n.
     line_paras: Vec<usize>,
@@ -179,7 +181,7 @@ impl PendingShape {
         }
         close_paragraphs(&mut self.runs, self.pending_breaks);
         self.pending_breaks = 0;
-        self.runs.push(Run { text, style: self.cur_style.clone() });
+        self.runs.push(Run { text, style: RunStyle { field: self.in_field, ..self.cur_style.clone() } });
         self.run_refs.push(self.runs_seen.checked_sub(1));
         self.run_scheme_mod.push(self.cur_scheme_mod);
     }
@@ -205,6 +207,7 @@ impl PendingShape {
                     style: RunStyle {
                         link: r.style.link.clone(),
                         link_paint: r.style.link_paint.clone(),
+                        field: r.style.field,
                         color: if r.style.link.is_some() && !self.run_scheme_mod.get(k).copied().unwrap_or(false) { r.style.color.clone().or_else(|| style.color.clone()) } else { style.color.clone() },
                         ..style.clone()
                     },
@@ -599,6 +602,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     runs_seen: 0,
                                     line_paras: Vec::new(),
                                     run_refs: Vec::new(),
+                                    in_field: false,
                                     run_scheme_mod: Vec::new(),
                                     cur_scheme_mod: false,
                                     cur_link_hued: false,
@@ -722,6 +726,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             "a:r" | "a:fld" => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.runs_seen += 1;
+                                    shape.in_field = name.as_ref() == "a:fld";
                                     // A link is the run's own: a next run
                                     // with no properties is not linked.
                                     shape.cur_style.link = None;

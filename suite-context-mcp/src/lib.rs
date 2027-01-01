@@ -5,8 +5,10 @@
 //! Boundaries (see `docs/rfc/0006-mcp-context-adapter.md`):
 //!
 //! - Disabled by default ([`Config::default`]); [`serve`] refuses to read a byte
-//!   while disabled. No listener, no network, no discovery: the only input is
-//!   the stdio pair the app hands in.
+//!   while disabled. No network, no discovery: [`serve`] reads only the stream
+//!   the app hands in, and this crate listens on nothing.
+//! - An external client spawns its own stdio server, so that process is only a
+//!   [`relay`] to the Unix socket the app listens on while a document is shared.
 //! - The adapter never opens a document file. Content comes from the app's live
 //!   model through [`ContextSource`], so the agent sees what the GUI shows
 //!   (unsaved edits included) and nothing can bypass undo.
@@ -20,8 +22,16 @@
 //! - Only read tools exist. Any other `tools/call` is an unknown tool.
 
 use std::io::{BufRead, Read, Write};
+#[cfg(unix)]
+use std::io::ErrorKind;
+#[cfg(unix)]
+use std::net::Shutdown;
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
+use std::sync::mpsc;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -266,6 +276,48 @@ pub fn serve<R: BufRead, W: Write>(cfg: &Config, grant: &Grant, src: &dyn Contex
             writeln!(out, "{r}").map_err(ServeError::Io)?;
             out.flush().map_err(ServeError::Io)?;
         }
+    }
+}
+
+/// The stdio side of a running app: copy `input` to the Unix socket at `path`
+/// and the socket's bytes to `output`. It opens no document and reads nothing
+/// it forwards; the app's [`serve`] does all the checking.
+///
+/// Returns once the app closes the connection, which it also does after
+/// answering the last request when `input` ends. If the app closes first, a
+/// thread stays blocked on `input`, so the caller should then exit.
+#[cfg(unix)]
+pub fn relay<R: Read + Send + 'static, W: Write>(path: &Path, mut input: R, mut output: W) -> std::io::Result<()> {
+    let mut socket = UnixStream::connect(path).map_err(|e| {
+        std::io::Error::new(e.kind(), format!("no document is being shared: cannot connect to {}: {e}", path.display()))
+    })?;
+    let mut to_app = socket.try_clone()?;
+    let (sent, input_result) = mpsc::channel();
+    std::thread::spawn(move || {
+        let result = std::io::copy(&mut input, &mut to_app);
+        // Report before the half-close, which is what lets the app finish.
+        let _ = sent.send(result);
+        let _ = to_app.shutdown(Shutdown::Write);
+    });
+    let mut buf = [0; 8192];
+    loop {
+        match socket.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                output.write_all(&buf[..n])?;
+                output.flush()?;
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            // The app closed with bytes of ours still unread.
+            Err(e) if e.kind() == ErrorKind::ConnectionReset => break,
+            Err(e) => return Err(e),
+        }
+    }
+    let _ = socket.shutdown(Shutdown::Both);
+    match input_result.try_recv() {
+        // A broken pipe is the app having closed first, not a failure.
+        Ok(Err(e)) if !matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset) => Err(e),
+        _ => Ok(()),
     }
 }
 
