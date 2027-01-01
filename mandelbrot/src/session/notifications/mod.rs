@@ -30,7 +30,7 @@ mod notifications_settings;
 mod policy_tests;
 mod reply;
 #[cfg(test)]
-mod reply_tests;
+pub(crate) mod reply_tests;
 mod tracked;
 mod unsent_replies;
 
