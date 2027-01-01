@@ -63,7 +63,7 @@ use crate::{
     session::{
         CallManager, Event, LiveLocationManager, Member, MemberList, Membership,
         MembershipListKind, ReceiptPosition, Room, SearchHit, TargetRoomCategory, Timeline,
-        TimestampToEventError, VirtualItem, VirtualItemKind, date_jump_opt_in, format_local_time,
+        TimestampToEventError, VirtualItem, VirtualItemKind, format_local_time,
     },
     session_view::CallState,
     spawn, toast,
@@ -105,6 +105,17 @@ fn update_live_location_banner(
     banner.set_revealed(end_time.is_some());
 }
 
+/// Convert a calendar date to its local start-of-day timestamp.
+fn date_to_timestamp(date: &glib::DateTime) -> Option<MilliSecondsSinceUnixEpoch> {
+    let midnight =
+        glib::DateTime::from_local(date.year(), date.month(), date.day_of_month(), 0, 0, 0.0)
+            .ok()?;
+    let seconds = u64::try_from(midnight.to_unix()).ok()?;
+    UNIX_EPOCH
+        .checked_add(Duration::from_secs(seconds))
+        .and_then(MilliSecondsSinceUnixEpoch::from_system_time)
+}
+
 mod imp {
     use std::{
         cell::{Cell, OnceCell, RefCell},
@@ -128,7 +139,7 @@ mod imp {
         #[template_child]
         room_title: TemplateChild<RoomHistoryTitle>,
         #[template_child]
-        room_menu: TemplateChild<gtk::MenuButton>,
+        pub(super) room_menu: TemplateChild<gtk::MenuButton>,
         #[template_child]
         live_location_banner: TemplateChild<adw::Banner>,
         #[template_child]
@@ -955,15 +966,7 @@ mod imp {
                         return;
                     }
 
-                    let date = calendar.date();
-                    let Some(seconds) = u64::try_from(date.to_unix()).ok() else {
-                        toast!(imp.obj(), gettext("Could not use that date"));
-                        return;
-                    };
-                    let Some(timestamp) = UNIX_EPOCH
-                        .checked_add(Duration::from_secs(seconds))
-                        .and_then(MilliSecondsSinceUnixEpoch::from_system_time)
-                    else {
+                    let Some(timestamp) = date_to_timestamp(&calendar.date()) else {
                         toast!(imp.obj(), gettext("Could not use that date"));
                         return;
                     };
@@ -983,7 +986,12 @@ mod imp {
                 #[weak(rename_to = imp)]
                 self,
                 async move {
-                    match room.timestamp_to_event(timestamp).await {
+                    let result = room.timestamp_to_event(timestamp).await;
+                    if imp.room().as_ref() != Some(&room) {
+                        return;
+                    }
+
+                    match result {
                         Ok(event_id) => imp.show_event(event_id),
                         Err(TimestampToEventError::NotFound) => {
                             toast!(imp.obj(), gettext("No message found on or after this date"))
@@ -1235,7 +1243,7 @@ mod imp {
             );
             obj.action_set_enabled(
                 "room-history.jump-to-date",
-                membership == Membership::Join && date_jump_opt_in(),
+                matches!(membership, Membership::Join | Membership::Leave),
             );
             if lifafa_installed.is_none() {
                 spawn!(clone!(
@@ -2106,11 +2114,6 @@ glib::wrapper! {
 }
 
 impl RoomHistory {
-    /// Find and show the first room event on or after the given timestamp.
-    pub(super) fn jump_to_timestamp(&self, timestamp: MilliSecondsSinceUnixEpoch) {
-        self.imp().jump_to_timestamp(timestamp);
-    }
-
     pub fn new() -> Self {
         glib::Object::new()
     }

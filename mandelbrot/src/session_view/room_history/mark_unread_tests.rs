@@ -11,7 +11,7 @@ use super::{EventRow, RoomHistory};
 use crate::{
     config::tests::BUILD_DIR,
     session::{
-        DATE_JUMP_OPT_IN_ENV, Event, Room, Session, Timeline, date_jump_opt_in,
+        Event, Room, Session, Timeline,
         pinned_events_tests::{Server, event_ids, session_and_room, sync, wait_until},
         reply_tests::{application, run_in_own_process},
     },
@@ -211,35 +211,16 @@ async fn the_action_is_not_offered_without_the_opt_in() {
     assert!(!has_action(row.action_group()));
 }
 
-/// Whether this process is only for the given test, with the date-jump
-/// prototype enabled or disabled.
-fn is_date_jump_process(test: &str, opt_in: Option<&str>) -> bool {
-    run_in_own_process(
+#[gtk::test]
+async fn date_jump_action_opens_the_returned_event() {
+    if !run_in_own_process(
         module_path!(),
-        test,
+        "date_jump_action_opens_the_returned_event",
         false,
-        &[(DATE_JUMP_OPT_IN_ENV, opt_in)],
-    )
-}
-
-#[gtk::test]
-async fn timestamp_to_event_is_not_opted_in_by_default() {
-    if !is_date_jump_process("timestamp_to_event_is_not_opted_in_by_default", None) {
-        return;
-    }
-
-    assert!(!date_jump_opt_in());
-}
-
-#[gtk::test]
-async fn timestamp_to_event_action_opens_the_returned_event() {
-    if !is_date_jump_process(
-        "timestamp_to_event_action_opens_the_returned_event",
-        Some("1"),
+        &[],
     ) {
         return;
     }
-
     let _app = application();
     let server = Server::default();
     let timestamp = ruma::MilliSecondsSinceUnixEpoch::now();
@@ -252,20 +233,99 @@ async fn timestamp_to_event_action_opens_the_returned_event() {
     );
     let (_session, room, history) = room_and_history(&server).await;
     history.set_timeline(Some(room.live_timeline()));
+    let window = adw::Window::new();
+    window.set_content(Some(&history));
+    window.present();
 
-    assert!(date_jump_opt_in());
+    let menu = history.imp().room_menu.menu_model().unwrap();
+    assert!(has_item(&menu, "room-history.jump-to-date"));
     assert!(
         history
             .activate_action("room-history.jump-to-date", None)
             .is_ok()
     );
-    history.jump_to_timestamp(timestamp);
+
+    wait_until("the date picker is open", || {
+        window.visible_dialog().is_some()
+    })
+    .await;
+    let dialog = window
+        .visible_dialog()
+        .and_downcast::<adw::AlertDialog>()
+        .expect("the date picker should be an alert dialog");
+    let calendar = dialog
+        .extra_child()
+        .and_downcast::<gtk::Calendar>()
+        .expect("the date picker should contain a calendar");
+    let date = calendar.date();
+    let midnight =
+        glib::DateTime::from_local(date.year(), date.month(), date.day_of_month(), 0, 0, 0.0)
+            .unwrap();
+    dialog.emit_by_name::<()>("response", &[&"jump"]);
+
     wait_until("the selected event is loaded", || {
         history.timeline().is_some_and(|timeline| {
             timeline.is_focused() && event_ids(&timeline).contains(&"$date-jump".to_owned())
         })
     })
     .await;
+    assert!(
+        server
+            .timestamp_to_event_requests()
+            .iter()
+            .any(|request| request.contains(&format!("ts={}", midnight.to_unix() * 1000)))
+    );
+}
+
+#[gtk::test]
+async fn date_jump_does_not_open_an_event_in_a_room_selected_after_request() {
+    let server = Server::default();
+    server.set_timestamp_to_event_response(
+        200,
+        json!({
+            "event_id": "$previous-room-event",
+            "origin_server_ts": 1,
+        }),
+    );
+    let (session, room, history) = room_and_history(&server).await;
+
+    server.set_room_id(room_id!("!other:matrix.example"));
+    let updates = sync(&session.client()).await;
+    session.room_list().handle_room_updates(updates);
+    let other = session
+        .room_list()
+        .get(room_id!("!other:matrix.example"))
+        .unwrap();
+    let other_timeline = other.live_timeline();
+
+    server.hold_next("timestamp_to_event");
+    history.set_timeline(Some(room.live_timeline()));
+    history
+        .imp()
+        .jump_to_timestamp(ruma::MilliSecondsSinceUnixEpoch::now());
+    wait_until("the timestamp request is held", || server.is_holding()).await;
+
+    history.set_timeline(Some(other_timeline.clone()));
+    server.release();
+    wait_until("the timestamp request is handled", || {
+        !server.timestamp_to_event_requests().is_empty()
+    })
+    .await;
+    settle().await;
+
+    assert_eq!(history.timeline(), Some(other_timeline));
+    assert_eq!(history.room().unwrap().room_id(), other.room_id());
+}
+
+#[test]
+fn date_to_timestamp_uses_start_of_day() {
+    let date = glib::DateTime::from_local(2026, 12, 31, 14, 23, 42.0).unwrap();
+    let midnight = glib::DateTime::from_local(2026, 12, 31, 0, 0, 0.0).unwrap();
+
+    assert_eq!(
+        super::date_to_timestamp(&date).unwrap().get(),
+        u64::try_from(midnight.to_unix()).unwrap() * 1000
+    );
 }
 
 #[gtk::test]

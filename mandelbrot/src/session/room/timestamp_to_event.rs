@@ -1,7 +1,5 @@
 //! Looking up the first event in a room at or after a timestamp.
 
-use std::ffi::OsStr;
-
 use ruma::{
     MilliSecondsSinceUnixEpoch,
     api::{client::room::get_event_by_timestamp::v1::Request, error::ErrorKind},
@@ -9,16 +7,6 @@ use ruma::{
 
 use super::Room;
 use crate::spawn_tokio;
-
-/// The environment variable that opts into the date-jump prototype.
-pub(crate) const DATE_JUMP_OPT_IN_ENV: &str = "MANDELBROT_EXPERIMENTAL_DATE_JUMP";
-
-/// Whether the date-jump prototype is opted into.
-pub(crate) fn date_jump_opt_in() -> bool {
-    std::env::var_os(DATE_JUMP_OPT_IN_ENV)
-        .as_deref()
-        .is_some_and(|value| value == OsStr::new("1"))
-}
 
 /// Why an event could not be found at the requested timestamp.
 #[derive(Debug)]

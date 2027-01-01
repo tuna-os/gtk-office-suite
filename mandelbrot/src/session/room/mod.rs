@@ -83,7 +83,7 @@ pub(crate) use self::{
     permissions::*,
     search::{MessageSearch, SearchHit, SearchStatus, SearchView, is_search_query},
     timeline::*,
-    timestamp_to_event::{DATE_JUMP_OPT_IN_ENV, TimestampToEventError, date_jump_opt_in},
+    timestamp_to_event::TimestampToEventError,
     typing_list::TypingList,
     widgets::{OpenedWidget, WIDGET_EVENT_TYPE, Widget, WidgetContext, WidgetWindowAction},
 };
