@@ -147,6 +147,10 @@ async fn put_json(
         .await
         .expect("homeserver reachable");
     let status = response.status();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the server is the test's own homeserver"
+    )]
     let text = response.text().await.unwrap_or_default();
     assert!(status.is_success(), "PUT {path}: {status} {text}");
     serde_json::from_str(&text).unwrap_or_default()
@@ -160,6 +164,10 @@ async fn get_json(http: &reqwest::Client, token: &str, path: &str) -> serde_json
         .await
         .expect("homeserver reachable");
     let status = response.status();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the server is the test's own homeserver"
+    )]
     let text = response.text().await.unwrap_or_default();
     assert!(status.is_success(), "GET {path}: {status} {text}");
     serde_json::from_str(&text).expect("JSON body")
@@ -176,7 +184,12 @@ async fn try_get_json(
     if !response.status().is_success() {
         return None;
     }
-    serde_json::from_str(&response.text().await.ok()?).ok()
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the server is the test's own homeserver"
+    )]
+    let text = response.text().await.ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 /// Poll until `check` returns `Some`, for at most `secs` seconds.
