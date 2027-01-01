@@ -1,0 +1,1 @@
+- Mandelbrot: an experimental "Mark Unread From Here" message action, off by default, on servers that can move the fully-read marker backward (MSC4446). Set `MANDELBROT_EXPERIMENTAL_MARK_UNREAD=1` to try it. It is not yet checked against Beeper (#2856).

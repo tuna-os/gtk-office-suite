@@ -378,7 +378,7 @@ assuming they still reproduce unchanged.
 | Stopped self-hosted bridges | A stopped `sh-*` bridge answers 410 `COM.BEEPER.BRIDGE_UNAVAILABLE` or times out, which used to hold up the Bridges page. | Fixed in #2618: parallel queries with a timeout and "The bridge is not running". |
 | Bridge list with classic sync | The list arrived too late on classic sync. | Fixed in #2618. |
 | Startup rate limiting | The first pass found 18 × 429 and 9 failed timeline loads from background timeline preloads. | Fixed in 0267562d: one background preload at a time. Measured on the same account: 0 rate-limit errors and 0 failed loads over the first two minutes. |
-| Fully-read marker | `com.beeper.msc4446` advertises that the marker can be moved backward. matrix-sdk 0.21 cannot ask for that, and no live check of "mark unread from here" has been done. | #2856: see "Moving the fully-read marker backward" below. |
+| Fully-read marker | `com.beeper.msc4446` advertises that the marker can be moved backward. matrix-sdk 0.21 cannot ask for that, so Mandelbrot has an opt-in "mark unread from here" prototype with its own request. It has not been checked against Beeper. | #2856: see "Moving the fully-read marker backward" below. |
 
 **Backed-up room keys that do not import (#2854).** The first pass did not
 capture the whole error or the failing entry, and it ran on matrix-sdk 0.19,
@@ -538,11 +538,25 @@ Upstream, the MSC was still open and labelled `needs-implementation`, and the
 [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk/blob/main/crates/matrix-sdk/src/room/mod.rs)
 had no `allow_backward` in the receipt requests or `Room`.
 
-Still open:
+**Prototype.** "Mark Unread From Here" in the message menu is off by default.
+It is offered only when `MANDELBROT_EXPERIMENTAL_MARK_UNREAD=1` is set and the
+server advertises `com.beeper.msc4446`, in the live history of a room (not in
+threads, pinned messages or the history around one event). It:
 
-* On a test Beeper account, record what Beeper's own clients send for "mark
-  unread from here".
-* Mandelbrot could send its own ruma request with the flag through
-  `Client::send`, without waiting for upstream. This has not been tried. It
-  would also have to stop the open room's automatic `m.fully_read` update from
-  moving the marker forward again, and redraw the line.
+1. sends `/read_markers` with `m.fully_read` and
+   `com.beeper.allow_backward: true`, in a request of our own through
+   `Client::send` (`src/session/room/mark_unread.rs`);
+2. if that succeeds, sets `m.marked_unread`;
+3. holds back the automatic read receipt and `m.fully_read` updates until the
+   user leaves the room or marks it as read.
+
+The marker goes to the loaded event just before the selected one, so that the
+selected message is the first unread one. **That target is our assumption**, not
+something we saw Beeper do. The read-marker line is not redrawn, which is out of
+scope for the prototype. The public read receipt is not moved.
+
+It has not been checked against Beeper. Still open, on a test Beeper account:
+
+* record what Beeper's own clients send for "mark unread from here", and compare
+  it with the above;
+* confirm that Beeper's apps agree after Mandelbrot's action.
