@@ -256,12 +256,13 @@ and `devices`; no event content is required or sent by this format.
 
 This is version 1 of the interfaces, with the signatures of the introspection
 files of `KUnifiedPush`. The current specification also has version 2
-(`Connector2`, `Distributor2`), which is not implemented. Neither side was
-tried against a real distributor.
+(`Connector2`, `Distributor2`), which is not implemented. Version 1 works end
+to end with KUnifiedPush's distributor (see
+[End-to-end test against a real distributor](#end-to-end-test-against-a-real-distributor)).
 
-Version 2 is deferred, on purpose: version 1 stays until a trial with a real
-distributor, or a distributor that users need, shows that version 2 is
-required.
+Version 2 is not planned: the trial with a real distributor passed with version
+1. It gets a new issue only if a distributor that users need does not offer
+version 1.
 
 ### End-to-end test against a real distributor
 
@@ -280,18 +281,14 @@ cd tests/e2e
 ./run-gui-unifiedpush.sh path/to/Mandelbrot.flatpak
 ```
 
-The whole script has not passed yet. Without the app (no Flatpak bundle could
-be built), the rest was tried once: KUnifiedPush's distributor 26.12 from
-Fedora, ntfy 2.41.0 and Synapse 1.167.1, with a small D-Bus connector in the
-app's place. The distributor registered it, Synapse pushed to ntfy over https,
-and the distributor started the stopped connector over D-Bus and delivered the
-`event_id_only` payload. That says nothing about the app's side.
-
-### What remains
-
-* A passing run of `run-gui-unifiedpush.sh`: the app has not yet been tried
-  against a real distributor.
-* Version 2, only once a trial or a needed distributor shows it is required.
+The script passed on `main` at commit `e5105eb0` on 2027-01-01, in the
+`Mandelbrot UnifiedPush e2e` job of
+[`mandelbrot.yml` run 53145374603](https://github.com/tuna-os/gtk-office-suite/actions/runs/53145374603).
+It asserts that turning push on in Account Settings sets one `event_id_only`
+pusher, that the distributor starts the stopped app and calls
+`Connector1.Message`, that there is exactly one notification, and that the
+pusher is gone after turning push off. It does not cover an encrypted room,
+other distributors, or a public gateway.
 
 ## Status and manual verification
 
@@ -306,9 +303,8 @@ and the distributor started the stopped connector over D-Bus and delivered the
    `NotificationProcessSetup::SingleProcess { sync_service }` and the
    event-ID deduplication rule above. E2EE limits are documented in `PRIVACY.md`.
 4. Done for version 1: the core, registration lifecycle, and settings controls
-   of UnifiedPush (see above). The real-distributor e2e exists but has not
-   passed yet. Version 2 is deferred until a trial or a needed distributor
-   shows it is required.
+   of UnifiedPush (see above). The real-distributor e2e passed. Version 2 is
+   not planned.
 
 Step 2 and the sync-driven notification path (which shares the
 resolve/dedup rule with step 3, but does not call `app.push-notification`) are checked end to end by
