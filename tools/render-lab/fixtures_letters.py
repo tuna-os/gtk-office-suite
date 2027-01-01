@@ -190,6 +190,20 @@ def letters(img):
     save(x, "indents", "First paragraph has a 0.5in first-line indent; second is indented 1in on the left")
 
     x = doc()
+    p = x.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    p.paragraph_format.first_line_indent = Inches(0.5)
+    for line in range(70):
+        p.add_run(f"Forced line {line + 1} stays in the same justified paragraph.")
+        if line < 69:
+            p.add_run().add_break(WD_BREAK.LINE)
+    save(
+        x,
+        "many-forced-line-breaks",
+        "One paragraph with 70 manual breaks: only its first line is indented, and the forced lines are justified",
+    )
+
+    x = doc()
     # 22 fillers leave room for a few lines but not the ten-line kept
     # paragraph, so keeping together must move it whole; without the
     # flag orphan/widow control would split it across the break.
