@@ -234,15 +234,17 @@ pub fn missing_media(deck: &Deck) -> Vec<MissingMedia> {
         let layout = deck.layout_of(slide);
         // Match effective_master's additive decorations without cloning a master;
         // a layout that hides the master's shapes (`showMasterSp="0"`) drops them.
-        let show_master = layout.is_none_or(|l| l.show_master_shapes);
+        let show_master = layout.is_none_or(|l| l.show_master_shapes) && !slide.fields.hide_master_objects;
+        let own_background = layout.is_some_and(|l| l.background.is_some());
+        let (_, background) = crate::layouts::background_paint(slide, master.filter(|_| !own_background));
         let pictures = slide.objects.iter()
             .chain(master.filter(|_| show_master).into_iter().flat_map(|m| m.shapes.iter()))
-            .chain(layout.into_iter().flat_map(|l| l.shapes.iter()))
+            .chain(layout.filter(|_| !slide.fields.hide_master_objects).into_iter().flat_map(|l| l.shapes.iter()))
             .filter_map(|object| match object {
                 SlideObject::Image { path, .. } => Some(path),
                 _ => None,
             });
-        slide.background_picture.as_ref().map(|p| &p.path).into_iter()
+        background.map(|p| &p.path).into_iter()
             .chain(pictures)
             .filter(|path| !Path::new(path).is_file())
             .map(move |path| MissingMedia { slide_index, path: path.clone() })
@@ -292,8 +294,8 @@ mod tests {
     fn deck() -> Deck {
         Deck {
             slides: vec![
-                Slide { hidden: false, fields: Default::default(), title: "Opening".into(), background: "#fff".into(), background_picture: None, objects: vec![], notes: "Welcome".into(), master_id: None, transition: Default::default(), builds: Vec::new(), ids: Default::default(), layout_id: None },
-                Slide { hidden: false, fields: Default::default(), title: "Details".into(), background: "#fff".into(), background_picture: None, objects: vec![], notes: "Explain this".into(), master_id: None, transition: Default::default(), builds: Vec::new(), ids: Default::default(), layout_id: None },
+                Slide { hidden: false, fields: Default::default(), title: "Opening".into(), background: "#fff".into(), background_picture: None, background_gradient: None, objects: vec![], notes: "Welcome".into(), master_id: None, transition: Default::default(), builds: Vec::new(), ids: Default::default(), layout_id: None },
+                Slide { hidden: false, fields: Default::default(), title: "Details".into(), background: "#fff".into(), background_picture: None, background_gradient: None, objects: vec![], notes: "Explain this".into(), master_id: None, transition: Default::default(), builds: Vec::new(), ids: Default::default(), layout_id: None },
             ],
             masters: vec![],
             page_size: None,
@@ -411,7 +413,7 @@ mod tests {
     #[test]
     fn a_missing_background_picture_is_reported() {
         let mut deck = deck();
-        deck.slides[0].background_picture = Some(crate::engine::BackgroundPicture { path: "/missing/bg.png".into(), fill: Default::default() });
+        deck.slides[0].background_picture = Some(crate::engine::BackgroundPicture { path: "/missing/bg.png".into(), fill: Default::default(), tile: None, alpha: None });
         assert_eq!(missing_media(&deck), vec![MissingMedia { slide_index: 0, path: "/missing/bg.png".into() }]);
     }
 
@@ -426,7 +428,7 @@ mod tests {
         let mut deck = deck();
         deck.masters.push(crate::engine::MasterSlide {
             id: 0, name: "Master".into(), background: "#fff".into(), default_font: "Sans".into(),
-            shapes: Vec::new(), theme_id: None, color_map: Default::default(), layouts: Vec::new(),
+            shapes: Vec::new(), theme_id: None, color_map: Default::default(), background_paint: Default::default(), layouts: Vec::new(),
         });
         deck.masters[0].shapes.push(image(&path("master")));
         deck.masters[0].layouts = crate::layouts::standard();

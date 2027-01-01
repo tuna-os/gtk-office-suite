@@ -100,7 +100,7 @@ fn each_slide_shows_the_fields_it_switches_on() {
                 vec!["No. 3"],
                 vec!["4 May", "R&D  review", "No. 4"],
                 vec!["5 of 6", "No. 5"],
-                vec!["No. 6"],
+                vec![],
             ]
         );
         assert_eq!(deck.slides[2].fields.footer, "R&D  review", "a footer that is off keeps its text");
@@ -182,7 +182,7 @@ fn fields_switched_on_in_decks_read_back_switched_on() {
         let (slides, masters) = decks_core::templates::deck(n).unwrap();
         let ctl = decks_core::DecksController::new(slides, masters);
         let ids: Vec<u64> = (0..ctl.slide_count()).filter_map(|i| ctl.slide_id_at(i)).collect();
-        let want = PageFields { show_number: true, show_footer: true, footer: "R&D".into(), show_date: true, date: SlideDate::Fixed("4 May".into()) };
+        let want = PageFields { show_number: true, show_footer: true, footer: "R&D".into(), show_date: true, date: SlideDate::Fixed("4 May".into()), ..Default::default() };
         assert!(ctl.set_page_fields(&ids, &want));
         for ext in ["odp", "pptx"] {
             let path = dir.path().join(format!("{n}.{ext}"));

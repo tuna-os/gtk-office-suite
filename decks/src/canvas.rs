@@ -65,7 +65,10 @@ fn mean_rgb(path: &str, surf: &cairo::ImageSurface) -> Option<(f64, f64, f64)> {
 pub fn draw_background_picture(cr: &cairo::Context, picture: &BackgroundPicture, (ox, oy, w, h): (f64, f64, f64, f64)) -> Option<(f64, f64, f64)> {
     let surf = load_image(&picture.path)?;
     let (iw, ih) = (f64::from(surf.width()).max(1.0), f64::from(surf.height()).max(1.0));
-    let (px, py, pw, ph) = picture.fill.place(ox, oy, w, h);
+    let (px, py, pw, ph) = match picture.tile {
+        Some(t) => (ox + t.x / 960.0 * w, oy + t.y / 540.0 * h, t.w / 960.0 * w, t.h / 540.0 * h),
+        None => picture.fill.place(ox, oy, w, h),
+    };
     cr.save().ok()?;
     cr.rectangle(ox, oy, w, h);
     cr.clip();
@@ -74,9 +77,15 @@ pub fn draw_background_picture(cr: &cairo::Context, picture: &BackgroundPicture,
     let painted = cr.set_source_surface(&surf, 0.0, 0.0).is_ok() && {
         // Edge pixels reach the edge: scaled up, the picture would
         // otherwise fade into what lies beyond it.
-        cr.source().set_extend(cairo::Extend::Pad);
-        cr.rectangle(0.0, 0.0, iw, ih);
-        cr.fill().is_ok()
+        match picture.tile {
+            Some(_) => cr.source().set_extend(cairo::Extend::Repeat),
+            None => {
+                cr.source().set_extend(cairo::Extend::Pad);
+                cr.rectangle(0.0, 0.0, iw, ih);
+                cr.clip();
+            }
+        }
+        cr.paint_with_alpha(picture.alpha.unwrap_or(1.0)).is_ok()
     };
     cr.restore().ok()?;
     if painted { mean_rgb(&picture.path, &surf) } else { None }
@@ -948,10 +957,22 @@ pub fn draw_slide_view_base(cr: &cairo::Context, (width, height): (f64, f64), vi
     } else { cr.set_source_rgb(1.0, 1.0, 1.0); }
     cr.rectangle(ox, oy, slide_w, slide_h);
     cr.fill().unwrap();
-    // A picture the slide's background is filled with, over its colour.
-    if let Some(picture) = slides.get(slide).and_then(|s| s.background_picture.as_ref()) {
-        if let Some(mean) = draw_background_picture(cr, picture, (ox, oy, slide_w, slide_h)) {
-            slide_bg_rgb = mean;
+    // The gradient or picture the slide's background, or the one it
+    // inherits, is filled with, over its colour (a gradient's average).
+    if let Some(s) = slides.get(slide) {
+        let master = master_for(slides, slide, masters);
+        let (gradient, picture) = decks_core::layouts::background_paint(s, master.as_deref());
+        if let Some(gradient) = gradient {
+            cr.set_source(gradient_pattern(gradient, (ox, oy, slide_w, slide_h))).unwrap();
+            cr.rectangle(ox, oy, slide_w, slide_h);
+            cr.fill().unwrap();
+        }
+        if let Some(picture) = picture {
+            if let Some(mean) = draw_background_picture(cr, picture, (ox, oy, slide_w, slide_h)) {
+                let (a, under) = (picture.alpha.unwrap_or(1.0), slide_bg_rgb);
+                let mix = |over: f64, under: f64| over * a + under * (1.0 - a);
+                slide_bg_rgb = (mix(mean.0, under.0), mix(mean.1, under.1), mix(mean.2, under.2));
+            }
         }
     }
 
@@ -1702,6 +1723,22 @@ fn without_effects(style: &decks_core::engine::shape::ShapeStyle) -> std::borrow
     std::borrow::Cow::Owned(s)
 }
 
+/// `grad` across a box. Colours run along its angle (clockwise from
+/// left-to-right): the line through the box's centre, from the box's
+/// projection at one end to the other.
+fn gradient_pattern(grad: &decks_core::engine::shape::LinearGradient, (x, y, w, h): (f64, f64, f64, f64)) -> cairo::LinearGradient {
+    let a = grad.angle.to_radians();
+    let (dx, dy) = (a.cos(), a.sin());
+    let half = (w * dx.abs() + h * dy.abs()) / 2.0;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let pattern = cairo::LinearGradient::new(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
+    for stop in &grad.stops {
+        let (r, g, b) = stop.color.to_f64();
+        pattern.add_color_stop_rgb(stop.pos, r, g, b);
+    }
+    pattern
+}
+
 /// Fill (with `fill`) and outline (with `stroke`) the current path in a
 /// shape's style; the box `(x, y, w, h)` is what a gradient spans.
 fn paint_path(
@@ -1714,19 +1751,7 @@ fn paint_path(
 ) {
     if fill {
         if let Some(grad) = &style.gradient {
-            // Colours run along `angle` (clockwise from left-to-right) across
-            // the box: the line through its centre, from the box's projection
-            // at one end to the other.
-            let a = grad.angle.to_radians();
-            let (dx, dy) = (a.cos(), a.sin());
-            let half = (w * dx.abs() + h * dy.abs()) / 2.0;
-            let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-            let pattern = cairo::LinearGradient::new(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
-            for stop in &grad.stops {
-                let (r, g, b) = stop.color.to_f64();
-                pattern.add_color_stop_rgb(stop.pos, r, g, b);
-            }
-            cr.set_source(&pattern).unwrap();
+            cr.set_source(gradient_pattern(grad, (x, y, w, h))).unwrap();
             cr.fill_preserve().unwrap();
         } else if let Some(fill) = style.fill {
             let (r, g, b) = fill.to_f64();
@@ -2358,7 +2383,7 @@ mod font_tests {
         let slide = Slide { hidden: false, fields: Default::default(),
             title: String::new(),
             background: "#ffffff".into(),
-            background_picture: None,
+            background_picture: None, background_gradient: None,
             objects: vec![sq(400.0, 100.0, Color(220, 0, 0)), sq(400.0, 300.0, Color(0, 0, 220))],
             notes: String::new(),
             master_id: None,
@@ -2464,7 +2489,7 @@ mod font_tests {
             default_font: font.into(),
             shapes: vec![],
             theme_id: None,
-            color_map: Default::default(),
+            color_map: Default::default(), background_paint: Default::default(),
             layouts: Vec::new(),
         }
     }
@@ -2473,7 +2498,7 @@ mod font_tests {
         Slide { hidden: false, fields: Default::default(),
             title: "S".into(),
             background: "#ffffff".into(),
-            background_picture: None,
+            background_picture: None, background_gradient: None,
             objects: vec![],
             notes: String::new(),
             master_id,
@@ -2640,7 +2665,7 @@ mod font_tests {
     fn a_background_picture_fills_the_slide() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = slide(None);
-        s.background_picture = Some(BackgroundPicture { path: two_tone_png(dir.path()), fill: Default::default() });
+        s.background_picture = Some(BackgroundPicture { path: two_tone_png(dir.path()), fill: Default::default(), tile: None, alpha: None });
         let (px, bg) = export_pixels(s, &[(20, 20), (200, 270), (760, 270), (940, 520)]);
         let (navy, yellow) = ([23, 42, 69], [255, 217, 0]);
         assert!(near(px[0], navy) && near(px[1], navy), "left half navy: {px:?}");
@@ -2657,7 +2682,7 @@ mod font_tests {
         let dir = tempfile::tempdir().unwrap();
         let mut s = slide(None);
         let fill = decks_core::engine::FillRect { left: -1.0, ..Default::default() };
-        s.background_picture = Some(BackgroundPicture { path: two_tone_png(dir.path()), fill });
+        s.background_picture = Some(BackgroundPicture { path: two_tone_png(dir.path()), fill, tile: None, alpha: None });
         let (px, _) = export_pixels(s, &[(300, 20), (940, 520)]);
         assert!(px.iter().all(|p| near(*p, [255, 217, 0])), "all yellow: {px:?}");
     }

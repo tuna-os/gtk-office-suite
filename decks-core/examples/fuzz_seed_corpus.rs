@@ -33,7 +33,7 @@ fn decks() -> Vec<(&'static str, Deck)> {
             .map(|index| Slide { hidden: false, fields: Default::default(),
                 title: format!("Slide {index}"),
                 background: String::new(),
-                background_picture: None,
+                background_picture: None, background_gradient: None,
                 objects: vec![text_box(40.0, 40.0, &format!("Slide {index}"), Vec::new())],
                 notes: format!("Speaker notes for slide {index}"),
                 master_id: None,
