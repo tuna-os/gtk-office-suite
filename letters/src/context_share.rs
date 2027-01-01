@@ -11,11 +11,12 @@ use gtk4::{self as gtk, gio, glib};
 use libadwaita as adw;
 use letters_core::context::{LettersContext, OpenDocument};
 use std::cell::{Cell, RefCell};
+use std::io;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::mpsc;
 use std::time::Duration;
-use suite_context_mcp::{Config, Grant, Share};
+use suite_context_mcp::{Config, Grant, GrantError, Share};
 
 use crate::doc_tab::tab_data_get;
 
@@ -150,12 +151,12 @@ fn start(host: &Rc<Host>) {
         last.set(last.get() + 1);
         last.get()
     });
-    let started = Grant::new(&path).map_err(|e| format!("{e:?}")).and_then(|grant| {
+    let started = Grant::new(&path).map_err(refusal).and_then(|grant| {
         let cfg = Config { enabled: true, ..Config::default() };
         Share::start(&socket, cfg, grant, move || {
             LettersContext(move || ask_main_thread(move || read(id), ANSWER_TIMEOUT).flatten())
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| socket_failure(&e))
     });
     match started {
         Ok(share) => {
@@ -170,6 +171,27 @@ fn start(host: &Rc<Host>) {
         }
     }
     host.refresh();
+}
+
+/// Why the document cannot be shared, as the end of the toast's sentence.
+fn refusal(error: GrantError) -> String {
+    use suite_common::i18n;
+    // A literal in each call, which is what the template is made from.
+    match error {
+        GrantError::NotFound => i18n("the file is no longer there"),
+        GrantError::Symlink => i18n("the file is reached through a symbolic link"),
+        GrantError::NotRegularFile => i18n("the document is not a regular file"),
+    }
+}
+
+/// The same for the socket. What the system said goes to the log.
+fn socket_failure(error: &io::Error) -> String {
+    use suite_common::i18n;
+    eprintln!("letters: cannot share with a local agent: {error}");
+    match error.kind() {
+        io::ErrorKind::AddrInUse => i18n("another document is already being shared"),
+        _ => i18n("the connection for the agent could not be set up"),
+    }
 }
 
 /// End the share, if there is one.
