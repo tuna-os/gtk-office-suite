@@ -1,0 +1,171 @@
+name: Print from the installed Flatpaks
+
+# Print to PDF from the installed Tables and Decks Flatpaks, through the print
+# portal's real dialog (#2839). tests/flatpak/print_portal.py drives it and
+# reads the PDF. Nothing is published, and no physical printer is involved.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/print-flatpak.yml'
+      - 'tests/flatpak/print_portal.py'
+      - 'suite-common/src/print_file.rs'
+      - 'suite-common/src/charts.rs'
+      - 'suite-common-core/src/print.rs'
+      - 'suite-export/src/**'
+      - 'tables/src/print_ui.rs'
+      - 'tables-core/src/export.rs'
+      - 'tables-core/src/paginate.rs'
+      - 'tables-core/src/header_footer.rs'
+      - 'decks/src/export_ui.rs'
+      - 'decks/src/export.rs'
+      - 'decks/src/canvas.rs'
+      - 'decks/src/text_render.rs'
+      - 'flatpak/org.tunaos.tables.json'
+      - 'flatpak/org.tunaos.decks.json'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/print-flatpak.yml'
+      - 'tests/flatpak/print_portal.py'
+      - 'suite-common/src/print_file.rs'
+      - 'suite-common/src/charts.rs'
+      - 'suite-common-core/src/print.rs'
+      - 'suite-export/src/**'
+      - 'tables/src/print_ui.rs'
+      - 'tables-core/src/export.rs'
+      - 'tables-core/src/paginate.rs'
+      - 'tables-core/src/header_footer.rs'
+      - 'decks/src/export_ui.rs'
+      - 'decks/src/export.rs'
+      - 'decks/src/canvas.rs'
+      - 'decks/src/text_render.rs'
+      - 'flatpak/org.tunaos.tables.json'
+      - 'flatpak/org.tunaos.decks.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # As publish-flatpak.yml builds them.
+  build:
+    name: Build org.tunaos.${{ matrix.app }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [tables, decks]
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50@sha256:1de59efef01a946d9f28f1ec3458bf6f61dcee3507d7fecdd473f8134da4ec77
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # See publish-flatpak.yml for why.
+      - name: Make the image's Flatpak installation writable
+        run: |
+          set -euo pipefail
+          cp -a /var/lib/flatpak /var/lib/flatpak.rw
+          rm -rf /var/lib/flatpak
+          mv /var/lib/flatpak.rw /var/lib/flatpak
+
+      - name: Build org.tunaos.${{ matrix.app }}
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6.8
+        with:
+          manifest-path: flatpak/org.tunaos.${{ matrix.app }}.json
+          bundle: org.tunaos.${{ matrix.app }}.flatpak
+          cache: false
+          upload-artifact: false
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: print-bundle-${{ matrix.app }}
+          path: org.tunaos.${{ matrix.app }}.flatpak
+          retention-days: 1
+          if-no-files-found: error
+
+  print:
+    name: Print to PDF through the portal
+    needs: build
+    runs-on: ubuntu-24.04
+    container:
+      # Fedora, as chat-share-flatpak.yml: the portals are packages of it.
+      image: docker.io/library/fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      # FUSE, for the Documents portal, and nested sandboxes.
+      options: --privileged
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: print-bundle-*
+          merge-multiple: true
+
+      - name: Install Flatpak, the portals, a display and AT-SPI
+        run: |
+          dnf install -y --setopt=install_weak_deps=False flatpak xdg-desktop-portal xdg-desktop-portal-gtk \
+            dbus-daemon dbus-tools fuse3 glib2 python3 python3-gobject python3-pyatspi at-spi2-core \
+            gobject-introspection xorg-x11-server-Xvfb xorg-x11-xauth poppler-utils
+          # AT-SPI's typelib needs gobject-introspection's DBus one, which no
+          # package above depends on: fail here, not after the apps started.
+          python3 -c 'import pyatspi'
+
+      - name: Install the runtime and the two bundles
+        run: |
+          set -euo pipefail
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          for attempt in 1 2 3; do
+            flatpak install --user -y --noninteractive --no-static-deltas flathub org.gnome.Platform//50 && break
+            [ "$attempt" = 3 ] && exit 1
+            sleep 30
+          done
+          for app in tables decks; do
+            flatpak install --user -y --noninteractive --bundle "org.tunaos.$app.flatpak"
+          done
+
+      - name: Print from Tables and Decks
+        run: |
+          set -euo pipefail
+          XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export XDG_RUNTIME_DIR
+          mkdir -p "$XDG_RUNTIME_DIR" "$HOME/Documents" "$HOME/.config/xdg-desktop-portal"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          # xdg-documents, which the apps' sandboxes may read.
+          echo "XDG_DOCUMENTS_DIR=\"\$HOME/Documents\"" > "$HOME/.config/user-dirs.dirs"
+          printf '[preferred]\ndefault=gtk\n' > "$HOME/.config/xdg-desktop-portal/portals.conf"
+          test -s /etc/machine-id || dbus-uuidgen --ensure=/etc/machine-id
+          # Also annotates what raises nothing in the driver, such as a crash.
+          # A file, not a pipe: a portal that outlives the bus would hold it open.
+          status=0
+          timeout 900 xvfb-run -a dbus-run-session -- python3 tests/flatpak/print_portal.py \
+            > print-run.log 2>&1 || status=$?
+          cat print-run.log
+          if [ "$status" != 0 ]; then
+            tail=$(sed '/^::/d' print-run.log | tail -n 30 | tail -c 3000 | sed 's/%/%25/g; s/\r/%0D/g')
+            echo "::error title=Print check output::${tail//$'\n'/%0A}"
+            exit 1
+          fi
+
+      - name: Keep the printed PDFs and the apps' logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: printed-pdfs
+          path: |
+            org.tunaos.*.pdf
+            org.tunaos.*.log
+            print-error.log
+            print-run.log
+          retention-days: 7
+          if-no-files-found: ignore
