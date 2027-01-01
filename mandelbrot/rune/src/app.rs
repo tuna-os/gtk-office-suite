@@ -5,13 +5,13 @@ use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc};
 use adw::{prelude::*, rune};
 use jiff::tz::TimeZone;
 use mandelbrot_core::{
-    Body, Command, Delivery, Event as EngineEvent, MediaKind, Message, Older, Recovery,
-    RoomSummary, SessionState, Trust, VerificationStep,
+    Body, Command, Delivery, Event as EngineEvent, LoginStep, MediaKind, Message, Notice, Older,
+    Recovery, RoomSummary, SessionState, Trust, VerificationStep,
 };
 
 use crate::{
     composer::Composer,
-    rooms, timeline,
+    rooms, signin, timeline,
     trust::{self, Sheet},
 };
 
@@ -38,12 +38,12 @@ pub(crate) enum History {
 
 pub struct Mandelbrot {
     engine: Rc<dyn Fn(Command)>,
-    session: SessionState,
+    pub(crate) session: SessionState,
     online: bool,
-    error: Option<String>,
-    homeserver: String,
-    username: String,
-    password: String,
+    pub(crate) error: Option<String>,
+    pub(crate) homeserver: String,
+    pub(crate) username: String,
+    pub(crate) password: String,
     pub(crate) draft: String,
     pub(crate) rooms: Vec<RoomSummary>,
     pub(crate) open: Option<String>,
@@ -52,6 +52,9 @@ pub struct Mandelbrot {
     /// Changes when the open room's messages do.
     pub(crate) revision: u64,
     pub(crate) history: History,
+    pub(crate) login_step: Option<LoginStep>,
+    pub(crate) qr_code: Option<Picture>,
+    pub(crate) check_code: String,
     pub(crate) writing: Writing,
     /// The key of the message to be deleted, while asking.
     pub(crate) deleting: Option<String>,
@@ -91,6 +94,9 @@ impl Mandelbrot {
             revision: 0,
             history: History::Loading,
             near_start: false,
+            login_step: None,
+            qr_code: None,
+            check_code: String::new(),
             writing: Writing::New,
             deleting: None,
             avatars: HashMap::new(),
@@ -110,6 +116,11 @@ impl Mandelbrot {
     pub fn apply(&mut self, event: EngineEvent) {
         match event {
             EngineEvent::Session(session) => {
+                if session != SessionState::LoggingIn {
+                    self.login_step = None;
+                    self.qr_code = None;
+                    self.check_code.clear();
+                }
                 if !matches!(session, SessionState::LoggedIn { .. }) {
                     self.rooms.clear();
                     self.open = None;
@@ -168,6 +179,14 @@ impl Mandelbrot {
                 }
             }
             EngineEvent::Saved(path) => self.saved = Some(path),
+            EngineEvent::Login(step) => {
+                if let LoginStep::QrCode(data) = &step {
+                    self.qr_code = signin::qr_code(data);
+                }
+                self.login_step = Some(step);
+            }
+            // Raised by `main`, which can reach the desktop.
+            EngineEvent::Notice(_) => {}
             EngineEvent::Paginated { room_id, older } => {
                 if self.open.as_ref() != Some(&room_id) {
                     return;
@@ -232,7 +251,38 @@ impl Mandelbrot {
         }
     }
 
-    fn log_in(&mut self) {
+    /// Signs in through the browser, or by showing another device a code.
+    pub(crate) fn log_in_elsewhere(&mut self, qr: bool) {
+        if self.homeserver.trim().is_empty() {
+            self.error = Some("Enter your homeserver first".into());
+            return;
+        }
+        self.error = None;
+        self.password.clear();
+        let homeserver = self.homeserver.clone();
+        self.command(if qr {
+            Command::LoginWithQrCode { homeserver }
+        } else {
+            Command::LoginInBrowser { homeserver }
+        });
+    }
+
+    pub(crate) fn send_check_code(&mut self) {
+        let digits = self.check_code.trim();
+        if digits.len() == 2
+            && let Ok(code) = digits.parse()
+        {
+            self.check_code.clear();
+            self.command(Command::CheckCode(code));
+        }
+    }
+
+    /// Whether to raise a notification, given whether the app is looked at.
+    pub(crate) fn wants_notice(&self, notice: &Notice, focused: bool) -> bool {
+        !(focused && self.open.as_deref() == Some(&notice.room_id) && self.at_bottom)
+    }
+
+    pub(crate) fn log_in(&mut self) {
         let ready = self.session == SessionState::LoggedOut
             && !self.homeserver.trim().is_empty()
             && !self.username.trim().is_empty()
@@ -361,45 +411,6 @@ impl Mandelbrot {
                 ))
             }
         }
-    }
-
-    fn login_window(&self) -> Window<Self> {
-        let busy = self.session == SessionState::LoggingIn;
-        let field = |key: &str, label: &str, text: &str, set: fn(&mut Self, String)| {
-            Entry::new(key, label, text)
-                .placeholder(label)
-                .enabled(!busy)
-                .on_change(move |app: &mut Self, text, _| set(app, text))
-                .on_activate(|app: &mut Self, _| app.log_in())
-        };
-        let mut form = vbox(12.0)
-            .margin(0.0, 24.0)
-            .child(field(
-                "homeserver",
-                "Homeserver",
-                &self.homeserver,
-                |a, t| a.homeserver = t,
-            ))
-            .child(field("username", "Username", &self.username, |a, t| {
-                a.username = t
-            }))
-            .child(
-                field("password", "Password", &self.password, |a, t| {
-                    a.password = t
-                })
-                .secret(),
-            );
-        if let Some(error) = &self.error {
-            form = form.child(Paragraph::new(error.clone()));
-        }
-        let label = if busy { "Logging In…" } else { "Log In" };
-        let button = Button::new("log-in", label)
-            .style(ButtonStyle::Suggested)
-            .pill()
-            .enabled(!busy)
-            .on_press(|app: &mut Self, _| app.log_in());
-        form = form.child(hbox(0.0).centered().child(button));
-        Window::new(Page::content("Log In", Clamp::new(form).max_width(360.0)))
     }
 
     fn sidebar(&self, query: &str) -> Sidebar<Self> {
@@ -537,7 +548,7 @@ impl App for Mandelbrot {
                 }
                 Window::new(Page::status("Mandelbrot", status))
             }
-            SessionState::LoggedOut | SessionState::LoggingIn => self.login_window(),
+            SessionState::LoggedOut | SessionState::LoggingIn => signin::window(self),
             SessionState::LoggedIn { .. } => Window::new(self.room_page())
                 .sidebar(self.sidebar(&cx.search))
                 .dialog(trust::dialog(self))
@@ -731,6 +742,52 @@ mod tests {
         t.runtime().window_focus(true);
         t.settle();
         assert_eq!(read(), 1);
+    }
+
+    #[test]
+    fn signing_in_elsewhere_needs_only_the_homeserver_and_can_be_cancelled() {
+        let (mut t, sent) = tester(vec![EngineEvent::Session(SessionState::LoggedOut)]);
+        t.click("log-in-browser");
+        assert!(sent.borrow().is_empty());
+        t.act(|app, _| app.homeserver = "example.org".into());
+        t.click("log-in-qr");
+        t.act(|app, _| {
+            app.apply(EngineEvent::Session(SessionState::LoggingIn));
+            app.apply(EngineEvent::Login(LoginStep::QrCode(b"invented".to_vec())));
+        });
+        assert!(t.app().qr_code.is_some());
+        t.act(|app, _| app.apply(EngineEvent::Login(LoginStep::CheckCode)));
+        t.click("check-code-entry");
+        t.type_text("07");
+        t.press(rune::Key::Enter);
+        t.click("cancel-login");
+        assert!(matches!(
+            &sent.borrow()[..],
+            [
+                Command::LoginWithQrCode { .. },
+                Command::CheckCode(7),
+                Command::CancelLogin
+            ]
+        ));
+        t.act(|app, _| app.apply(EngineEvent::Session(SessionState::LoggedOut)));
+        assert!(t.has("log-in-browser"));
+    }
+
+    #[test]
+    fn the_room_being_read_is_not_announced() {
+        let (mut t, _) = tester(demo::logged_in());
+        t.click(demo::ROOM);
+        let notice = |room: &str| Notice {
+            room_id: room.into(),
+            room_name: "Allotment Committee".into(),
+            sender_name: "Juniper Vale".into(),
+            body: "Saturday?".into(),
+            noisy: false,
+        };
+        let app = t.app();
+        assert!(!app.wants_notice(&notice(demo::ROOM), true));
+        assert!(app.wants_notice(&notice(demo::ROOM), false));
+        assert!(app.wants_notice(&notice("!tide:example.org"), true));
     }
 
     #[test]

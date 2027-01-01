@@ -62,7 +62,7 @@ with the GTK app closed, that copies rather than moves.
    focus or scroll handling beyond following the newest message.
 2. **Trust.** Secrets in the Secret Service instead of a file; device verification and recovery key
    entry, without which older encrypted messages stay unreadable. Then it can hold a real account.
-   OAuth (MAS) login and QR login in both directions follow.
+   Signing in with OAuth (MAS) or single sign-on, and by showing a QR code, is done.
 3. **Reading.** Room list and timeline virtualised (done: `ListView`); pictures for avatars; images, files, audio and
    video; formatted text, links, replies, reactions, edits, redactions; read receipts and unread
    markers; the pinned-chat grid with large round avatars.
@@ -84,8 +84,10 @@ State in the Rune app: **yes**, **partly**, or empty for not started.
 | Feature | Rune | Stage |
 | --- | --- | --- |
 | Password login, session restore, logout | yes | 1 |
-| SSO and OAuth login | | 2 |
-| Login with QR code, and linking another device (MSC4108) | | 2 |
+| SSO and OAuth login, in the system browser | yes | 2 |
+| Login by showing a QR code to a signed-in device (MSC4108) | yes | 2 |
+| Login by scanning the other device's code (needs a camera) | | 6 |
+| Linking a new device from this one (it can show the code, so needs no camera) | | 5 |
 | Beeper login | | 6 |
 | Several accounts | | 5 |
 | Verification with another of your devices (emoji), recovery key, setting recovery up | yes | 2 |
@@ -106,7 +108,9 @@ State in the Rune app: **yes**, **partly**, or empty for not started.
 | Sending text (Markdown) | yes | 1 |
 | Multiline composer, mentions, attachments, voice messages | | 4 |
 | Spell checking | | 4 |
-| Notifications, background running, UnifiedPush, launcher badge | | 4 |
+| Notifications as the push rules say, opening the room when clicked | partly | 4 |
+| Notification pictures and actions, per-room settings | | 4 |
+| Background running, UnifiedPush, launcher badge | | 4 |
 | Threads | | 5 |
 | Pinned messages | | 5 |
 | Spaces | | 5 |
@@ -149,6 +153,7 @@ State in the Rune app: **yes**, **partly**, or empty for not started.
 | No map widget | Locations can only be linked to |
 | No emoji picker | Reactions and the composer need one made here |
 | No HTML-to-rich-text conversion | Formatted messages need their own converter |
+| No camera capture | QR codes can be shown but not scanned |
 | No CSS | Styling is done in code; the GTK app's stylesheet is not reused |
 | `ListView` rows have GtkListView's padding, with no way to change it | Grouped messages sit further apart than in the GTK app |
 | `ListView` rows can't open popovers | A message's actions are a context menu |
@@ -167,5 +172,5 @@ cargo run -- --scene room --snap room.png --settle --size 900x640 --scale 2
 cd .. && cargo test -p mandelbrot-core          # the core
 ```
 
-`core/tests/live.rs` logs in to a real, throwaway homeserver; how to run it is at the top of the
-file.
+`core/tests/live.rs` logs in to a real, throwaway homeserver, and `core/tests/signin.rs` signs in
+through one with Matrix Authentication Service; how to run each is at the top of the file.

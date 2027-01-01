@@ -381,6 +381,19 @@ fn replies_reactions_receipts_and_files_between_two_people() {
     message(&their_events, |m| {
         m.key == edited.key && m.body == Body::Redacted
     });
+    // A new message is announced to the other person, not to its sender.
+    let ping = format!("ping {word}");
+    ours.send(Command::Send {
+        room_id: id(),
+        body: ping.clone(),
+        reply_to: None,
+    });
+    let notice = until(&their_events, |e| match e {
+        Event::Notice(n) if n.body == ping => Some(n),
+        _ => None,
+    });
+    assert_eq!(notice.room_id, room_id);
+    assert!(!notice.sender_name.is_empty());
     ours.send(Command::Logout);
     theirs.send(Command::Logout);
 }

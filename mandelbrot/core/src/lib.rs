@@ -9,17 +9,21 @@
 
 mod engine;
 mod format;
+mod login;
 mod media;
 mod model;
+mod notify;
 mod storage;
 mod timeline;
 mod trust;
 
 pub use engine::{Command, Engine, Event, Older, SessionState};
 pub use format::{Block, BlockKind, Mark, MarkStyle, Rich};
+pub use login::LoginStep;
 pub use model::{
     Body, Delivery, Media, MediaKind, Message, Quote, Reaction, RoomSummary, filter_rooms,
     sort_rooms,
 };
+pub use notify::Notice;
 pub use storage::{Paths, SecretStore, StorageError, check_homeserver_url};
 pub use trust::{Emoji, Recovery, Trust, VerificationStep};

@@ -25,7 +25,14 @@ url = "2"
 [dependencies.matrix-sdk]
 version = "0.21"
 default-features = false
-features = ["e2e-encryption", "markdown", "qrcode", "sqlite"]
+features = [
+    "e2e-encryption",
+    "local-server",
+    "markdown",
+    "qrcode",
+    "sqlite",
+    "sso-login",
+]
 
 [dependencies.matrix-sdk-ui]
 version = "0.21"
@@ -42,6 +49,10 @@ live-tests = []
 
 [[test]]
 name = "live"
+required-features = ["live-tests"]
+
+[[test]]
+name = "signin"
 required-features = ["live-tests"]
 
 [dev-dependencies]

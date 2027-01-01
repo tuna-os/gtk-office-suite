@@ -1,34 +1,41 @@
 //! The Matrix client behind a front end: login, sync, rooms and timelines.
 
-use std::{path::PathBuf, sync::Arc, thread, time::Duration};
+use std::{path::PathBuf, pin::pin, sync::Arc, thread, time::Duration};
 
 use matrix_sdk::{
     Client, Room, RoomState, SessionChange, SessionMeta,
-    authentication::matrix::MatrixSession,
+    authentication::{
+        matrix::MatrixSession,
+        oauth::{ClientId, OAuthSession, UserSession},
+    },
     config::SyncSettings,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
     ruma::{
         OwnedRoomId, RoomId, UserId,
         api::{FeatureFlag, client::receipt::create_receipt::v3::ReceiptType},
     },
+    store::RoomLoadSettings,
 };
 use matrix_sdk_ui::{
     sync_service::{State as SyncState, SyncService},
     timeline::{RoomExt, Timeline},
 };
-use rand::distr::{Alphanumeric, SampleString};
-use tokio::{sync::mpsc, task::JoinHandle, time::sleep};
+use tokio::{
+    sync::mpsc,
+    task::JoinHandle,
+    time::{sleep, timeout},
+};
 use tracing::{debug, warn};
 
 use crate::{
-    Message, Paths, RoomSummary, Trust, VerificationStep, check_homeserver_url, media, sort_rooms,
-    storage::{DataLock, PublicSession, Secrets, StoredSession},
+    LoginStep, Message, Notice, Paths, RoomSummary, StorageError, Trust, VerificationStep,
+    login::{self, Method},
+    media, notify, sort_rooms,
+    storage::{DataLock, StoredSession},
     timeline::{self, Action},
     trust::{self, Flow},
 };
 
-/// The name the homeserver's session list shows for this device.
-const DEVICE_NAME: &str = "Mandelbrot (Rune preview)";
 /// How many events to ask for when a room opens, and on each request for more.
 const PAGE: u16 = 40;
 
@@ -40,6 +47,14 @@ pub enum Command {
         username: String,
         password: String,
     },
+    /// Signs in on the homeserver's own page: see [`Event::Login`].
+    LoginInBrowser { homeserver: String },
+    /// Shows a QR code for a signed-in device to scan: see [`Event::Login`].
+    LoginWithQrCode { homeserver: String },
+    /// The two digits the other device shows.
+    CheckCode(u8),
+    /// Gives up on the login under way.
+    CancelLogin,
     /// Signs out and deletes this front end's data.
     Logout,
     /// Follows a room's timeline, instead of any other.
@@ -132,6 +147,10 @@ pub enum Event {
     Error(String),
     /// Every joined room, ordered as [`sort_rooms`] does.
     Rooms(Vec<RoomSummary>),
+    /// What the user has to do for the login under way.
+    Login(LoginStep),
+    /// Something new arrived that the user wants to hear about.
+    Notice(Notice),
     /// The encoded picture of an image message of the open room, or none if it
     /// can't be had.
     Picture {
@@ -257,8 +276,29 @@ impl Account {
         self.open = None;
         self.verification = None;
         if let Some(sync) = &self.sync {
-            sync.stop().await;
+            stop_sync(sync).await;
         }
+    }
+}
+
+/// [`SyncService::stop`], which waits for ever if it is called just after the
+/// sync started: the room list loses a stop signal sent before it listens. So
+/// the signal is repeated, and the wait is bounded.
+async fn stop_sync(service: &SyncService) {
+    let stopped = async {
+        let mut stop = pin!(service.stop());
+        loop {
+            tokio::select! {
+                () = &mut stop => break,
+                () = sleep(Duration::from_millis(100)) => {
+                    // An error only says that nothing is syncing.
+                    let _ = service.room_list_service().stop_sync();
+                }
+            }
+        }
+    };
+    if timeout(Duration::from_secs(5), stopped).await.is_err() {
+        warn!("Sync did not stop in time");
     }
 }
 
@@ -288,9 +328,28 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
         }
     };
 
+    // The login under way, and where it reports.
+    let mut signing_in: Option<Task> = None;
+    let (done, mut finished) = mpsc::unbounded_channel::<Result<Client, String>>();
+    let mut code_sender: Option<mpsc::UnboundedSender<u8>> = None;
+
     loop {
         let command = tokio::select! {
             command = commands.recv() => command,
+            Some(result) = finished.recv() => {
+                signing_in = None;
+                match result {
+                    Ok(client) => {
+                        account =
+                            Some(start_account(client, &paths, &listener, &expired_sender).await);
+                    }
+                    Err(error) => {
+                        listener(Event::Error(error));
+                        listener(Event::Session(SessionState::LoggedOut));
+                    }
+                }
+                continue;
+            }
             Some(flow_id) = next_request(&mut account) => {
                 if let Some(account) = &mut account {
                     // One at a time: a newer request waits until this one ends.
@@ -353,19 +412,36 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
                 username,
                 password,
             }) => {
-                if account.is_some() {
-                    continue;
+                if account.is_none() && signing_in.is_none() {
+                    let method = Method::Password { username, password };
+                    signing_in = Some(sign_in(&paths, homeserver, method, &listener, &done));
                 }
-                listener(Event::Session(SessionState::LoggingIn));
-                match login(&paths, &homeserver, &username, &password).await {
-                    Ok(client) => {
-                        account =
-                            Some(start_account(client, &paths, &listener, &expired_sender).await);
-                    }
-                    Err(error) => {
-                        listener(Event::Error(error));
-                        listener(Event::Session(SessionState::LoggedOut));
-                    }
+            }
+            Some(Command::LoginInBrowser { homeserver }) => {
+                if account.is_none() && signing_in.is_none() {
+                    let method = Method::Browser;
+                    signing_in = Some(sign_in(&paths, homeserver, method, &listener, &done));
+                }
+            }
+            Some(Command::LoginWithQrCode { homeserver }) => {
+                if account.is_none() && signing_in.is_none() {
+                    let (sender, check_code) = mpsc::unbounded_channel();
+                    code_sender = Some(sender);
+                    let method = Method::Qr { check_code };
+                    signing_in = Some(sign_in(&paths, homeserver, method, &listener, &done));
+                }
+            }
+            Some(Command::CheckCode(code)) => {
+                if let Some(sender) = &code_sender {
+                    let _ = sender.send(code);
+                }
+            }
+            Some(Command::CancelLogin) => {
+                if signing_in.take().is_some() {
+                    login::clean_up(&paths).await;
+                    // It may have finished while the news was on its way.
+                    while finished.try_recv().is_ok() {}
+                    listener(Event::Session(SessionState::LoggedOut));
                 }
             }
             Some(Command::Logout) => {
@@ -373,7 +449,7 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
                     continue;
                 };
                 old.stop().await;
-                if let Err(error) = old.client.matrix_auth().logout().await {
+                if let Err(error) = old.client.logout().await {
                     listener(Event::Error(format!(
                         "Signed out here, but the server was not told: {error}"
                     )));
@@ -539,10 +615,16 @@ async fn next_request(account: &mut Option<Account>) -> Option<String> {
     }
 }
 
-async fn build_client(paths: &Paths, homeserver: &str, passphrase: &str) -> Result<Client, String> {
+pub(crate) async fn build_client(
+    paths: &Paths,
+    homeserver: &str,
+    passphrase: &str,
+) -> Result<Client, String> {
     Client::builder()
         .server_name_or_homeserver_url(homeserver)
         .sqlite_store_with_cache_path(paths.store(), paths.cache_store(), Some(passphrase))
+        // Access tokens from OAuth 2.0 are short-lived.
+        .handle_refresh_tokens()
         .with_encryption_settings(EncryptionSettings {
             auto_enable_cross_signing: true,
             backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure,
@@ -559,77 +641,54 @@ async fn restore(paths: &Paths) -> Result<Option<Client>, String> {
     };
     let StoredSession { public, secrets } = stored;
     let client = build_client(paths, &public.homeserver, &secrets.passphrase).await?;
-    client
-        .restore_session(MatrixSession {
-            meta: public.meta,
-            tokens: secrets.tokens,
-        })
-        .await
-        .map_err(|error| format!("Could not restore the session: {error}"))?;
+    let restored = match public.client_id {
+        Some(client_id) => {
+            let session = OAuthSession {
+                client_id: ClientId::new(client_id),
+                user: UserSession {
+                    meta: public.meta,
+                    tokens: secrets.tokens,
+                },
+            };
+            client
+                .oauth()
+                .restore_session(session, RoomLoadSettings::default())
+                .await
+        }
+        None => {
+            client
+                .restore_session(MatrixSession {
+                    meta: public.meta,
+                    tokens: secrets.tokens,
+                })
+                .await
+        }
+    };
+    restored.map_err(|error| format!("Could not restore the session: {error}"))?;
     Ok(Some(client))
 }
 
-async fn login(
+async fn keep_tokens(paths: &Paths, client: &Client) -> Result<(), StorageError> {
+    let (Some(mut stored), Some(tokens)) = (paths.load().await?, client.session_tokens()) else {
+        return Ok(());
+    };
+    stored.secrets.tokens = tokens;
+    paths.save(&stored).await
+}
+
+/// Signs in on a task of its own, which is stopped if dropped.
+fn sign_in(
     paths: &Paths,
-    homeserver: &str,
-    username: &str,
-    password: &str,
-) -> Result<Client, String> {
-    let homeserver = homeserver.trim();
-    // Refuse before anything is requested over plain HTTP.
-    if homeserver.contains("://")
-        && !url::Url::parse(homeserver).is_ok_and(|u| check_homeserver_url(&u))
-    {
-        return Err("The homeserver must use HTTPS".into());
-    }
-    paths
-        .check_secret_store()
-        .await
-        .map_err(|e| e.to_string())?;
-    // What is left of an earlier account can't be used by a new device.
-    paths.clear().await.map_err(|e| e.to_string())?;
-    let passphrase = Alphanumeric.sample_string(&mut rand::rng(), 32);
-
-    let result = async {
-        let client = build_client(paths, homeserver, &passphrase).await?;
-        // Discovery can lead to another URL than the one typed.
-        if !check_homeserver_url(&client.homeserver()) {
-            return Err("The homeserver must use HTTPS".to_owned());
-        }
-        client
-            .matrix_auth()
-            .login_username(username.trim(), password)
-            .initial_device_display_name(DEVICE_NAME)
-            .await
-            .map_err(|error| format!("Could not sign in: {error}"))?;
-        let session = client
-            .matrix_auth()
-            .session()
-            .ok_or("The server did not give a session")?;
-        paths
-            .save(&StoredSession {
-                public: PublicSession {
-                    homeserver: client.homeserver().to_string(),
-                    meta: session.meta,
-                    client_id: None,
-                },
-                secrets: Secrets {
-                    passphrase: passphrase.clone(),
-                    tokens: session.tokens,
-                },
-            })
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(client)
-    }
-    .await;
-
-    if result.is_err()
-        && let Err(error) = paths.clear().await
-    {
-        warn!("Could not clean up after a failed login: {error}");
-    }
-    result
+    homeserver: String,
+    method: Method,
+    listener: &Listener,
+    done: &mpsc::UnboundedSender<Result<Client, String>>,
+) -> Task {
+    listener(Event::Session(SessionState::LoggingIn));
+    let (paths, listener, done) = (paths.clone(), listener.clone(), done.clone());
+    Task(tokio::spawn(async move {
+        let _ = done.send(login::run(paths, homeserver, method, listener).await);
+    }))
 }
 
 async fn start_account(
@@ -650,13 +709,23 @@ async fn start_account(
 
     let mut changes = client.subscribe_to_session_changes();
     let expired = expired.clone();
+    let (stored, refreshed) = (paths.clone(), client.clone());
     tasks.push(Task(tokio::spawn(async move {
         while let Ok(change) = changes.recv().await {
-            if matches!(change, SessionChange::UnknownToken(_)) {
-                let _ = expired.send(());
+            match change {
+                SessionChange::UnknownToken(_) => {
+                    let _ = expired.send(());
+                }
+                // The old tokens stop working: the next start needs these.
+                SessionChange::TokensRefreshed => {
+                    if let Err(error) = keep_tokens(&stored, &refreshed).await {
+                        warn!("Could not save the new tokens: {error}");
+                    }
+                }
             }
         }
     })));
+    notify::listen(&client, show.clone()).await;
 
     // Before sync starts, so that no request is missed.
     let (request_sender, requests) = mpsc::unbounded_channel();
