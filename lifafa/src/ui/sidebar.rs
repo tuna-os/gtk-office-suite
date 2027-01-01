@@ -32,13 +32,16 @@ mod messages;
 mod open_state;
 mod picks;
 mod rail;
+mod rail_lists;
 mod rebuild;
+mod refresh;
 mod selection;
 mod totals;
 mod tree;
 mod types;
 mod unified;
 mod unified_ring;
+mod update;
 mod widgets;
 
 pub(crate) use account_rail::{RailScope, ACCOUNT_RAIL_WIDTH};
@@ -75,9 +78,31 @@ pub(crate) struct Sidebar {
     /// Whether each folder row shows how many messages it holds beside
     /// its unread chip (#720, Settings → Sidebar).
     message_totals: bool,
+    /// Whether Trash and Junk wear unread chips (Settings → Sidebar); off,
+    /// like Sent, they wear none.
+    trash_junk_unread: bool,
     /// Whether the New Message button is drawn (#750); off, the message
     /// list header's + takes its place.
     compose_button: bool,
+    /// Whether the account rail has Refresh at its foot, above Settings,
+    /// rather than at the top (#780).
+    refresh_bottom: bool,
+    /// Whether a long press on a strip item lists its folders under it
+    /// (Settings → Sidebar), as the classic rail does; see `rail_lists`.
+    rail_hold_lists: bool,
+    /// The strip items whose folders are listed under them, for the
+    /// session.
+    rail_lists_open: HashSet<RailScope>,
+    /// The accounts whose custom folders under their strip item show as
+    /// they do not in the sidebar (`custom_expanded`).
+    rail_custom_flip: HashSet<u32>,
+    /// Those lists' rows, as last built, and the counts on them.
+    rail_list_rows: Vec<(rail_lists::RailListItem, gtk::ListBoxRow)>,
+    rail_list_badges: Vec<((u32, u32), gtk::Label)>,
+    /// The Folders row's count of the folders it hides, and which.
+    rail_list_heading_badges: Vec<(gtk::Label, Vec<(u32, u32)>)>,
+    /// Whether the header's height is being followed (see `place_strip`).
+    header_watched: bool,
     /// Icon rail: the sections that fold up by themselves when the sidebar
     /// collapses (Settings → Sidebar → Icon rail).
     rail_fold: crate::config::RailFold,
@@ -132,7 +157,8 @@ pub(crate) struct Sidebar {
     calendar_row: Option<gtk::ListBoxRow>,
     /// The footer's Contacts row, when Contacts is placed there.
     contacts_row: Option<gtk::ListBoxRow>,
-    /// Refresh/spinner stack + spinner beside the "New Message" button.
+    /// The sidebar's own Refresh (see `refresh`): its icon/spinner stack
+    /// and the spinner.
     sync_stack: Option<gtk::Stack>,
     sync_spinner: Option<gtk::Spinner>,
     /// Whether any account is syncing (drives the refresh spinner).
@@ -306,6 +332,9 @@ pub(crate) struct Sidebar {
     tags_placement: crate::config::SectionPlacement,
     favorites_placement: crate::config::SectionPlacement,
     contacts_placement: crate::config::SectionPlacement,
+    /// The update indicator's tooltip while an update is pending (see
+    /// `update`).
+    update: Option<String>,
 }
 
 /// The sidebar's fixed frame: the boxes its per-account sections are
@@ -321,6 +350,7 @@ pub(crate) struct SidebarWidgets {
     sidebar_scroller: gtk::ScrolledWindow,
     normal_box: gtk::Box,
     footer_box: gtk::Box,
+    update_button: gtk::Button,
     freeze_frame: gtk::Picture,
 }
 
@@ -343,12 +373,34 @@ fn build_widgets(root: &gtk::Box) -> SidebarWidgets {
         .build();
     // Pinned footer, below the scroller: the Contacts and Attachments rows
     // stay put against the sidebar's bottom edge no matter how tall the
-    // account list above grows.
-    let footer_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    // account list above grows. The update indicator stands beside it, at
+    // the sidebar's bottom right corner (see `update`).
+    let footer_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .hexpand(true)
+        .build();
+    // Centred on the footer's last row (46px, in the list's 6px), at the
+    // sidebar's 12px edge.
+    let update_button = gtk::Button::builder()
+        .visible(false)
+        .valign(gtk::Align::End)
+        .margin_start(6)
+        .margin_end(12)
+        .margin_top(6)
+        .margin_bottom(12)
+        .icon_name("arrows-circle-rotated-symbolic")
+        // `sync_update_button` replaces this with the current state.
+        .tooltip_text(i18n("Update Available"))
+        .action_name("win.updates")
+        .css_classes(["circular", "update-indicator"])
+        .build();
+    let footer_line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    footer_line.append(&footer_box);
+    footer_line.append(&update_button);
     let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
     column.append(&pinned_box);
     column.append(&sidebar_scroller);
-    column.append(&footer_box);
+    column.append(&footer_line);
 
     // The account rail's strip (when it is on), then the sidebar itself.
     let rail_box = gtk::Box::builder()
@@ -390,6 +442,7 @@ fn build_widgets(root: &gtk::Box) -> SidebarWidgets {
         sidebar_scroller,
         normal_box,
         footer_box,
+        update_button,
         freeze_frame,
     }
 }
@@ -422,7 +475,16 @@ impl Component for Sidebar {
             account_click_folds: false,
             rail_dots: false,
             message_totals: false,
+            trash_junk_unread: false,
             compose_button: true,
+            refresh_bottom: false,
+            rail_hold_lists: false,
+            rail_lists_open: HashSet::new(),
+            rail_custom_flip: HashSet::new(),
+            rail_list_rows: Vec::new(),
+            rail_list_badges: Vec::new(),
+            rail_list_heading_badges: Vec::new(),
+            header_watched: false,
             rail_fold: crate::config::RailFold::default(),
             revealers: HashMap::new(),
             chevrons: HashMap::new(),
@@ -454,7 +516,7 @@ impl Component for Sidebar {
             sync_button: None,
             outbox_list: None,
             color_provider,
-            selected: Sel::None,
+            selected: init.opening.filter(|_| !init.mirror).unwrap_or(Sel::None),
             collapsed: init.collapsed,
             quiet: std::rc::Rc::new(std::cell::Cell::new(false)),
             mirror: init.mirror,
@@ -538,6 +600,7 @@ impl Component for Sidebar {
             tags_placement: crate::config::SectionPlacement::AboveAccounts,
             favorites_placement: crate::config::SectionPlacement::AboveAccounts,
             contacts_placement: crate::config::SectionPlacement::AboveAccounts,
+            update: None,
         };
 
         let widgets = build_widgets(&root);
@@ -594,6 +657,9 @@ impl Sidebar {
             SidebarInput::ContactsFooterClicked => self.on_contacts_footer_clicked(sender),
             SidebarInput::AllContacts => self.on_contacts_row_clicked(sender),
             SidebarInput::RailPick(scope) => self.on_rail_pick(scope, widgets, sender),
+            SidebarInput::ToggleRailList(scope) => self.on_toggle_rail_list(scope, widgets, &sender),
+            SidebarInput::RailListPick(sel) => self.on_rail_list_pick(sel, widgets, &sender),
+            SidebarInput::ToggleRailCustom(id) => self.on_toggle_rail_custom(id, widgets, &sender),
             SidebarInput::DropStart => self.on_drop_start(&sender),
             SidebarInput::Reannounce => self.on_reannounce(sender),
             SidebarInput::MirrorSelection(sel) => self.on_mirror_selection(sel),
@@ -619,6 +685,7 @@ impl Sidebar {
             }
             SidebarInput::OutboxRowSelected => self.on_outbox_row_selected(sender),
             SidebarInput::SetOutboxCount(count) => self.on_set_outbox_count(count, widgets, sender),
+            SidebarInput::SetUpdate(label) => self.on_set_update(label, widgets, sender),
             SidebarInput::UnifiedInboxRowSelected(index) => {
                 self.on_unified_inbox_row_selected(index, sender)
             }
@@ -677,7 +744,8 @@ impl Sidebar {
             SidebarInput::SetCalendarRow(show) => self.on_set_calendar_row(show, widgets, sender),
             SidebarInput::HoldModules(on) => self.on_hold_modules(on, widgets, &sender),
             SidebarInput::SetBusy(busy) => self.on_set_busy(busy),
-            SidebarInput::SetOffline(offline) => self.on_set_offline(offline),
+            SidebarInput::SetOffline(offline) => self.on_set_offline(offline, widgets, &sender),
+            SidebarInput::HeaderResized => self.place_strip(widgets, &sender),
             SidebarInput::SetCollapsed(collapsed) => {
                 self.on_set_collapsed(collapsed, widgets, sender)
             }
@@ -702,6 +770,14 @@ impl Sidebar {
                 path: dest,
                 payload,
             } => self.on_drop_on_folder(dest_account, dest, payload, sender),
+        }
+        // A click leaves the keyboard on the row it picked: hand it back to
+        // the message list, so Ctrl+A and the single keys reach it (#797).
+        if !follow && self.selected != was && self.selected.lists_mail() && picks::pointer_pick() {
+            let _ = after.output(SidebarOutput::PointerPicked);
+        }
+        if self.selected != was {
+            self.mark_rail_lists();
         }
         self.follow_contacts_view(&was, widgets, &after);
         self.follow_panel_views(&was, widgets, &after);

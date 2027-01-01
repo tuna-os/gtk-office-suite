@@ -7,7 +7,7 @@ Xvfb GTK can read the keymap before the remap lands: the first CI run typed
 "שלום" as "ללםם". That is the harness, not the editor, and a gate that
 flakes on it would hide real results. The model evidence that does gate is
 `grapheme_selection_maps_gtk_offsets` and the random-session property in
-decks-core/tests/rich_text.rs; a real IME and Orca are manual DCK-019
+decks-core/tests/it/rich_text.rs; a real IME and Orca are manual DCK-019
 evidence. Run it by hand: tests/gui/run_gui_tests.sh test_decks_ime.py
 """
 

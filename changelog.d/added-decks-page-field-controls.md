@@ -1,0 +1,3 @@
+- Decks: the inspector's new Slide Number and Footer group switches the slide number, footer and date on or off for a slide or for every slide, with a typed date or one that follows the calendar. Themes without a place for them get one.
+- Decks: a slide's number, footer and date saved as PPTX stay a number, footer and date when the file is opened again, instead of becoming plain text boxes.
+- Decks: the editor no longer draws a grey page number in the corner of every slide; the slide list and the status text still say which slide it is.

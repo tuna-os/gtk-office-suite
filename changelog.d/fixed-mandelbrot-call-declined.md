@@ -1,0 +1,1 @@
+- Mandelbrot: starting a call in a direct chat rings the other person, and if they decline, the call ends and says so.

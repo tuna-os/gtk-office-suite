@@ -1,0 +1,1 @@
+- Decks: left-aligned titles saved to .odp stay at the left in LibreOffice Impress instead of being centred (#3581).

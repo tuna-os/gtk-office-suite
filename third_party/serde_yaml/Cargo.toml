@@ -1,0 +1,11 @@
+[package]
+name = "serde_yaml"
+# The version typst-library and hayagriva ask for, so the patch applies.
+version = "0.9.34"
+edition = "2021"
+description = "Stand-in for the deprecated serde_yaml: re-exports the maintained yaml_serde"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+yaml_serde = "0.10.7"

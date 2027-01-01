@@ -6,7 +6,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use crate::i18n::i18n;
 
@@ -31,11 +31,18 @@ impl Gpgsm {
     }
 
     pub(crate) fn command(&self) -> Command {
-        let mut c = Command::new("gpgsm");
+        let mut c = self.tool("gpgsm");
         c.args(["--batch", "--no-tty", "--status-fd", "2"]);
+        c
+    }
+
+    /// Another GnuPG program, on the same home and so the same gpg-agent.
+    pub(crate) fn tool(&self, program: &str) -> Command {
+        let mut c = Command::new(program);
         if let Some(h) = &self.home {
             c.env("GNUPGHOME", h);
         }
+        crate::mail::pgp::sandbox_free_env(&mut c);
         c
     }
 }
@@ -223,6 +230,19 @@ pub(crate) fn sign_detached(
     data: &[u8],
     signer: &str,
 ) -> Result<(Vec<u8>, &'static str), SignError> {
+    sign_detached_naming(gpgsm, data, signer).map(|(der, micalg, _)| (der, micalg))
+}
+
+/// A signature, its `micalg` and the fingerprint of the certificate that made
+/// it.
+type Signed = (Vec<u8>, &'static str, String);
+
+/// [`sign_detached`] that also says which certificate gpgsm used.
+pub(crate) fn sign_detached_naming(
+    gpgsm: &Gpgsm,
+    data: &[u8],
+    signer: &str,
+) -> Result<Signed, SignError> {
     match run_sign(gpgsm, data, signer, false) {
         Err(Refused {
             crl_failed: true, ..
@@ -240,27 +260,37 @@ struct Refused {
     crl_failed: bool,
 }
 
-fn run_sign(
-    gpgsm: &Gpgsm,
-    data: &[u8],
-    signer: &str,
-    skip_crl: bool,
-) -> Result<(Vec<u8>, &'static str), Refused> {
+fn run_sign(gpgsm: &Gpgsm, data: &[u8], signer: &str, skip_crl: bool) -> Result<Signed, Refused> {
     let mut command = gpgsm.command();
     if skip_crl {
         command.arg("--disable-crl-checks");
     }
-    let spawned = command
-        .args(["--detach-sign", "--local-user", signer])
+    command.args(["--detach-sign", "--local-user", signer]);
+    let out = output_fed(command, data).map_err(|e| Refused {
+        error: SignError::Other(format!("gpgsm: {e}")),
+        crl_failed: false,
+    })?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let created = stderr
+        .lines()
+        .find_map(|l| l.strip_prefix("[GNUPG:] SIG_CREATED "));
+    match created {
+        Some(rest) if out.status.success() && !out.stdout.is_empty() => {
+            // The fingerprint is SIG_CREATED's last field.
+            let fingerprint = rest.split_whitespace().last().unwrap_or_default();
+            Ok((out.stdout, micalg(rest), fingerprint.to_string()))
+        }
+        _ => Err(refusal(&stderr)),
+    }
+}
+
+/// What `command` says when `data` is its standard input.
+pub(crate) fn output_fed(mut command: Command, data: &[u8]) -> std::io::Result<Output> {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn();
-    let other = |e: std::io::Error| Refused {
-        error: SignError::Other(format!("gpgsm: {e}")),
-        crl_failed: false,
-    };
-    let mut child = spawned.map_err(other)?;
+        .spawn()?;
     // Fed from a thread: gpgsm may write before it has read everything, and
     // a pipe full both ways is a deadlock.
     let stdin = child.stdin.take();
@@ -270,18 +300,9 @@ fn run_sign(
             let _ = s.write_all(&input);
         }
     });
-    let out = child.wait_with_output().map_err(other)?;
+    let out = child.wait_with_output()?;
     let _ = feeder.join();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let created = stderr
-        .lines()
-        .find_map(|l| l.strip_prefix("[GNUPG:] SIG_CREATED "));
-    match created {
-        Some(rest) if out.status.success() && !out.stdout.is_empty() => {
-            Ok((out.stdout, micalg(rest)))
-        }
-        _ => Err(refusal(&stderr)),
-    }
+    Ok(out)
 }
 
 /// What gpgsm's status and log lines say went wrong. The `INV_SGNR`
@@ -328,6 +349,150 @@ fn micalg(sig_created: &str) -> &'static str {
         Some("11") => "sha-224",
         _ => "sha-256",
     }
+}
+
+/// Whether a test that needs `tools` can run. A missing one skips the test on
+/// a developer's machine and fails it in CI (ADR 0019).
+#[cfg(test)]
+pub(crate) fn test_tools(tools: &[&str]) -> bool {
+    tools.iter().all(|tool| {
+        let there = Command::new(tool).arg("--version").output().is_ok();
+        assert!(
+            there || std::env::var_os("CI").is_none(),
+            "{tool} is not installed, and CI may not skip this test"
+        );
+        if !there {
+            eprintln!("skipped: {tool} is not installed");
+        }
+        there
+    })
+}
+
+/// Has `home`'s agent answer every prompt with an empty passphrase: importing
+/// a PKCS#12 file asks for one, and a test has nobody to type it.
+#[cfg(test)]
+pub(crate) fn silent_pinentry(home: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let program = home.join("pinentry");
+    let script = "#!/bin/sh\necho OK\nwhile read -r line; do echo OK; \
+                  [ \"$line\" = BYE ] && exit; done\n";
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // No prompt to trust a root either.
+    let conf = format!(
+        "pinentry-program {}\nno-allow-mark-trusted\n",
+        program.display()
+    );
+    std::fs::write(home.join("gpg-agent.conf"), conf).unwrap();
+}
+
+/// One of the user's certificates: one gpgsm has the private key for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Certificate {
+    /// The subject's common name, or the whole subject without one.
+    pub(crate) subject: String,
+    pub(crate) emails: Vec<String>,
+    /// The issuer's common name, or its whole name.
+    pub(crate) issuer: String,
+    pub(crate) fingerprint: String,
+    pub(crate) expires: Option<i64>,
+    /// Revoked or expired, as gpgsm's validity field says.
+    pub(crate) unusable: bool,
+}
+
+/// gpgsm's version ("2.4.9"), or `None` when there is no gpgsm.
+pub(crate) fn version(gpgsm: &Gpgsm) -> Option<String> {
+    let out = gpgsm.command().arg("--version").output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.lines()
+        .next()?
+        .split_whitespace()
+        .last()
+        .map(str::to_string)
+}
+
+/// The certificates gpgsm can sign with, for Settings → Encryption.
+pub(crate) fn own_certificates(gpgsm: &Gpgsm) -> Vec<Certificate> {
+    let Ok(out) = gpgsm
+        .command()
+        .args(["--with-colons", "--list-secret-keys"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    parse_certificates(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `--with-colons` records for X.509 (doc/DETAILS): `crs` opens a
+/// certificate with its issuer in field 10, `fpr` names it, and its `uid`
+/// records are the subject and then its addresses.
+fn parse_certificates(text: &str) -> Vec<Certificate> {
+    let mut out: Vec<Certificate> = Vec::new();
+    let mut expect_fpr = false;
+    for line in text.lines() {
+        let f: Vec<&str> = line.split(':').collect();
+        let field = |i: usize| f.get(i).copied().unwrap_or("");
+        match f.first().copied() {
+            Some("crs") | Some("crt") => {
+                let expires = x509_time(field(6));
+                out.push(Certificate {
+                    subject: String::new(),
+                    emails: Vec::new(),
+                    issuer: common_name(&unescape(field(9))),
+                    fingerprint: String::new(),
+                    expires,
+                    unusable: field(1).starts_with(['r', 'e'])
+                        || expires.is_some_and(|e| e <= crate::datefmt::now()),
+                });
+                expect_fpr = true;
+            }
+            Some("fpr") if expect_fpr => {
+                if let Some(c) = out.last_mut() {
+                    c.fingerprint = field(9).to_string();
+                }
+                expect_fpr = false;
+            }
+            Some("uid") => {
+                if let Some(c) = out.last_mut() {
+                    let uid = unescape(field(9));
+                    if let Some(addr) = uid.strip_prefix('<').and_then(|u| u.strip_suffix('>')) {
+                        c.emails.push(addr.to_string());
+                    } else if c.subject.is_empty() {
+                        c.subject = common_name(&uid);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out.retain(|c| !c.fingerprint.is_empty());
+    out
+}
+
+/// gpgsm writes a colon in a name as `\x3a`.
+fn unescape(s: &str) -> String {
+    s.replace("\\x3a", ":")
+}
+
+/// The `CN=` part of a distinguished name, or the whole name.
+fn common_name(dn: &str) -> String {
+    dn.split(',')
+        .find_map(|part| part.trim().strip_prefix("CN="))
+        .map(str::to_string)
+        .unwrap_or_else(|| dn.to_string())
+}
+
+/// gpgsm's time: `20280101T000000` in UTC, or seconds since 1970.
+fn x509_time(s: &str) -> Option<i64> {
+    if s.is_empty() {
+        return None;
+    }
+    if s.bytes().all(|b| b.is_ascii_digit()) {
+        return s.parse().ok().filter(|t: &i64| *t > 0);
+    }
+    chrono::NaiveDateTime::parse_from_str(s, "%Y%m%dT%H%M%S")
+        .ok()
+        .map(|t| t.and_utc().timestamp())
 }
 
 #[cfg(test)]
@@ -398,11 +563,8 @@ mod tests {
 
     #[test]
     fn imports_pkcs12_and_signs_pdf_through_gpgsm() {
-        for program in ["openssl", "gpgsm"] {
-            if Command::new(program).arg("--version").output().is_err() {
-                eprintln!("{program} not installed; skipping S/MIME import integration test");
-                return;
-            }
+        if !test_tools(&["openssl", "gpgsm"]) {
+            return;
         }
 
         let temp = TestDir::new();
@@ -453,6 +615,7 @@ mod tests {
             String::from_utf8_lossy(&bundled.stderr)
         );
 
+        silent_pinentry(&home);
         let gpgsm = Gpgsm::at(home.clone());
         let summary = import_certificate(&gpgsm, &bundle).unwrap();
         assert!(summary.imported + summary.unchanged > 0);
@@ -480,6 +643,9 @@ mod tests {
 
     #[test]
     fn an_empty_keybox_has_no_signing_certificate() {
+        if !test_tools(&["gpgsm"]) {
+            return;
+        }
         let home = std::env::temp_dir().join(format!("hylki-empty-gpgsm-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let gpgsm = Gpgsm::at(home.clone());
@@ -521,5 +687,26 @@ mod tests {
         let r = refusal(revoked);
         assert_eq!(r.error, SignError::Revoked);
         assert!(!r.crl_failed, "a revoked certificate is not retried");
+    }
+
+    /// gpgsm 2.4.9's listing of a self-signed certificate.
+    #[test]
+    fn reads_the_certificates_gpgsm_lists() {
+        let text = "/tmp/gh/pubring.kbx\n\
+            ---------------------\n\
+            crs:n:2048:1:DF93FEDE2F7C57ED:20261212T142410:20280101T000000:172034EA42F0189D::CN=Sam Test,O=Example,C=FI::esES::::::23:\n\
+            fpr:::::::::CA34DBB32ACB95166619B398DF93FEDE2F7C57ED:::CA34DBB32ACB95166619B398DF93FEDE2F7C57ED:\n\
+            grp:::::::::237FF1137666D2D7CCF2BB3B6B9F5AEA2B896287:\n\
+            uid:n::::::::CN=Sam Test,O=Example,C=FI:::\n\
+            uid:n::::::::<sam@example.org>::\n";
+        let certs = parse_certificates(text);
+        assert_eq!(certs.len(), 1);
+        let c = &certs[0];
+        assert_eq!(c.subject, "Sam Test");
+        assert_eq!(c.issuer, "Sam Test");
+        assert_eq!(c.emails, vec!["sam@example.org".to_string()]);
+        assert_eq!(c.fingerprint, "CA34DBB32ACB95166619B398DF93FEDE2F7C57ED");
+        assert_eq!(c.expires, Some(1830297600));
+        assert!(!c.unusable);
     }
 }

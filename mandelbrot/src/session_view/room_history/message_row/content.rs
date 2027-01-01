@@ -1,6 +1,7 @@
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, glib, glib::clone};
+use mandelbrot_bridges::floe::FloeContent;
 use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::timeline::{
     EncryptedMessage, MsgLikeKind, TimelineDetails, TimelineEventItemId, TimelineItemContent,
@@ -243,16 +244,32 @@ impl MessageContent {
                     // The quote of a relayed message shows the relayed name as
                     // its sender too, so its fallback prefix goes as well.
                     PROFILE_FALLBACK.replace(
-                        quoted_event.and_then(|quoted| quoted.per_message_fallback_name()),
+                        quoted_event
+                            .as_ref()
+                            .and_then(Event::per_message_fallback_name),
                     );
-                    reply.related_content().build_content(
-                        replied_to_event.content,
-                        ContentFormat::Compact,
-                        &replied_to_sender,
-                        replied_to_detect_at_room,
-                        None,
-                        event.reply_to_id(),
-                    );
+                    if let Some(content) = quoted_event.as_ref().and_then(Event::floe_content) {
+                        reply.related_content().build_floe_content(
+                            content,
+                            ContentFormat::Compact,
+                            &replied_to_sender,
+                            replied_to_sender.can_notify_room(),
+                            MessageCacheKey {
+                                transaction_id: None,
+                                event_id: event.reply_to_id(),
+                                is_edited: false,
+                            },
+                        );
+                    } else {
+                        reply.related_content().build_content(
+                            replied_to_event.content,
+                            ContentFormat::Compact,
+                            &replied_to_sender,
+                            replied_to_detect_at_room,
+                            None,
+                            event.reply_to_id(),
+                        );
+                    }
                     PROFILE_FALLBACK.replace(event.per_message_fallback_name());
                     reply.content().build_content(
                         event.content(),
@@ -274,7 +291,20 @@ impl MessageContent {
         }
 
         PROFILE_FALLBACK.replace(event.per_message_fallback_name());
-        if let TimelineItemContent::FailedToParseMessageLike { event_type, error } = event.content()
+        if let Some(content) = event.floe_content() {
+            self.build_floe_content(
+                content,
+                format,
+                &event.sender(),
+                event.sender().can_notify_room(),
+                MessageCacheKey {
+                    transaction_id: event.transaction_id(),
+                    event_id: event.event_id(),
+                    is_edited: false,
+                },
+            );
+        } else if let TimelineItemContent::FailedToParseMessageLike { event_type, error } =
+            event.content()
         {
             self.build_failed_message_content(event, &event_type, &error, format);
         } else {
@@ -364,6 +394,10 @@ trait MessageContentContainer: ChildPropertyExt {
                     let child = self.child_or_default::<MessagePoll>();
                     child.set_poll(&room, event_id, &poll_state, format);
                 }
+                MsgLikeKind::LiveLocation(live_location) => {
+                    let child = self.child_or_default::<MessageLocation>();
+                    child.set_live_location(&live_location, format);
+                }
                 MsgLikeKind::UnableToDecrypt(encrypted) => {
                     let advice = match encrypted {
                         EncryptedMessage::MegolmV1AesSha2 { cause, .. } => {
@@ -447,6 +481,40 @@ trait MessageContentContainer: ChildPropertyExt {
         };
         let child = self.child_or_default::<MessageInfo>();
         child.set_info(MessageInfoIcon::Warning, &text);
+    }
+
+    /// Build the content widget of a media message that only Mandelbrot can
+    /// read (FLOE) as a child of this widget.
+    fn build_floe_content(
+        &self,
+        content: FloeContent,
+        format: ContentFormat,
+        sender: &Member,
+        detect_at_room: bool,
+        cache_key: MessageCacheKey,
+    ) {
+        match content {
+            FloeContent::Message(content) => {
+                let detect_at_room =
+                    detect_at_room && content.mentions.as_ref().is_none_or(|m| m.room);
+                self.build_message_content(
+                    &content.msgtype,
+                    format,
+                    sender,
+                    detect_at_room,
+                    cache_key,
+                );
+            }
+            FloeContent::Sticker(content) => {
+                self.build_media_message_content(
+                    (*content).into(),
+                    format,
+                    &sender.room(),
+                    detect_at_room,
+                    cache_key,
+                );
+            }
+        }
     }
 
     /// Build the content widget of the given message as a child of this widget.
@@ -567,10 +635,7 @@ trait MessageContentContainer: ChildPropertyExt {
             }
             MediaMessage::File(file) => {
                 let widget = self.child_or_default::<MessageFile>();
-
-                let media_message = MediaMessage::from(file);
-                widget.set_filename(Some(media_message.display_name()));
-                widget.set_format(format);
+                widget.set_file_message(file, room, format, cache_key);
             }
             MediaMessage::Image(image) => {
                 let widget = self.child_or_default::<MessageVisualMedia>();

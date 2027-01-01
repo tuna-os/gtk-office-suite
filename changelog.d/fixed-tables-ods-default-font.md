@@ -1,0 +1,1 @@
+- Tables opens an ODS that names no default cell font in Calc's own default, Liberation Sans 10, instead of Calibri 11. The render lab also stops reading a paged capture that ends on its last column's gridline as a cut-off viewport. That gridline had made it squeeze our headings into the page, so paginated-ods-header-margin scored amber; it is green again.

@@ -183,7 +183,7 @@ not inspect the artifact's per-fixture hashes.
       unchanged, the "Cannot save in this format" prompt, Save As offering `budget.xlsx`, and that workbook holding the
       edit. With the guards in `save_engine_to_xlsx` and the save action removed, the journey fails (#1204).
 - [x] Test formulas, cached values, styles, charts, rules, names, protection and hidden/filter state against a declared XLSX loss budget.
-      `tables-core/tests/xlsx_loss_budget.rs` declares the budget, feature by feature, and saves one workbook carrying all
+      `tables-core/tests/it/xlsx_loss_budget.rs` declares the budget, feature by feature, and saves one workbook carrying all
       of them through the real byte path (`save_sheets_to_xlsx_bytes` with the engine, then `load_workbook`). It fails both
       ways: a feature declared kept that comes back wrong, and one declared lost that survives, so the declared losses
       stay exactly the real ones. Writing it found two losses, both fixed here (#1204): **sheet protection** was written

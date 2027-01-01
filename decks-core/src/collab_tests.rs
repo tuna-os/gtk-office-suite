@@ -34,10 +34,10 @@ fn rect(x: f64) -> SlideObject {
 }
 
 fn slide(title: &str, objects: Vec<SlideObject>) -> Slide {
-    Slide { hidden: false,
+    Slide { hidden: false, fields: Default::default(),
         title: title.into(),
         background: "#ffffff".into(),
-        background_picture: None,
+        background_picture: None, background_gradient: None,
         objects,
         notes: String::new(),
         master_id: None,
@@ -312,7 +312,7 @@ fn image(path: &str) -> SlideObject {
 }
 
 fn background(path: &str) -> Option<crate::engine::BackgroundPicture> {
-    Some(crate::engine::BackgroundPicture { path: path.into(), fill: Default::default() })
+    Some(crate::engine::BackgroundPicture { path: path.into(), fill: Default::default(), tile: None, alpha: None })
 }
 
 /// Each slide's background picture path and its picture objects' paths.

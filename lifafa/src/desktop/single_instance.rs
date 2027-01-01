@@ -2,6 +2,7 @@
 //! over D-Bus and exits.
 
 use crate::APP_ID;
+pub(crate) use super::new_event::NewEventRequest;
 
 /// What an argument or an opened file's URI asks for, by its scheme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,6 +11,8 @@ pub(crate) enum UriKind {
     Mailto,
     /// A Message-ID link (`mid:`, #130): open that message.
     Mid,
+    /// A `lifafa:` link (#3284): open a pre-filled view such as a new event.
+    Lifafa,
     /// A path or any other URI: a saved message, or files to attach.
     Other,
 }
@@ -20,6 +23,8 @@ impl UriKind {
             UriKind::Mailto
         } else if arg.starts_with("mid:") || arg.starts_with("MID:") {
             UriKind::Mid
+        } else if arg.starts_with("lifafa:") {
+            UriKind::Lifafa
         } else {
             UriKind::Other
         }
@@ -125,9 +130,13 @@ pub(crate) enum HandOff {
 ///
 /// A `view` (a launcher action) is asked for with that app action instead of
 /// `Activate`; it goes through the same remote path, so it carries the token.
-pub(crate) fn relay_to_primary(args: &[String], view: Option<StartView>) -> HandOff {
+pub(crate) fn relay_to_primary(
+    args: &[String],
+    view: Option<StartView>,
+    new_event: Option<&NewEventRequest>,
+) -> HandOff {
     use gtk::gio::prelude::ApplicationExt;
-    let files: Vec<gtk::gio::File> = args
+    let mut files: Vec<gtk::gio::File> = args
         .iter()
         .skip(1)
         .map(|a| {
@@ -140,6 +149,9 @@ pub(crate) fn relay_to_primary(args: &[String], view: Option<StartView>) -> Hand
             }
         })
         .collect();
+    if let Some(req) = new_event {
+        files.push(gtk::gio::File::for_uri(&req.to_uri()));
+    }
     let remote = gtk::Application::builder()
         .application_id(APP_ID)
         .flags(gtk::gio::ApplicationFlags::HANDLES_OPEN)
@@ -233,5 +245,10 @@ mod tests {
         assert_eq!(UriKind::of("file:///home/me/a.pdf"), UriKind::Other);
         assert_eq!(UriKind::of("--hidden"), UriKind::Other);
         assert_eq!(UriKind::of(""), UriKind::Other);
+        assert_eq!(
+            UriKind::of("lifafa:new-event?title=Sync"),
+            UriKind::Lifafa
+        );
+        assert_eq!(UriKind::of("LIFAFA:new-event"), UriKind::Other);
     }
 }

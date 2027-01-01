@@ -1,0 +1,1 @@
+- Decks draws a hyperlink in the theme's hyperlink colour even when its text has a colour of its own, as PowerPoint and Impress do, and saves the text's colour and a link's "use the text colour" setting unchanged (#3005).

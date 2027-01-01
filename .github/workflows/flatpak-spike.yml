@@ -1,0 +1,140 @@
+name: Flatpak setup-cost spike
+
+# By hand only, and nothing depends on it: one container, one SDK install, the
+# three suite Flatpaks built at once. Its timings decide whether ci.yml's
+# three `flatpak` lanes become one job (#3136,
+# docs/adr/0020-flatpak-ci-setup-cost.md).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  combined:
+    name: Flatpak spike (three apps, one job)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # The image and options of ci.yml's `flatpak` job, so the timings compare.
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50@sha256:1de59efef01a946d9f28f1ec3458bf6f61dcee3507d7fecdd473f8134da4ec77
+      options: --privileged
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Record the runner
+        run: |
+          set -euo pipefail
+          {
+            echo "- CPUs: $(nproc)"
+            echo "- Free disk before: $(df -h --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ')"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Why: see the same step in ci.yml.
+      - name: Make the image's Flatpak installation writable
+        run: |
+          set -euo pipefail
+          SECONDS=0
+          cp -a /var/lib/flatpak /var/lib/flatpak.rw
+          rm -rf /var/lib/flatpak
+          mv /var/lib/flatpak.rw /var/lib/flatpak
+          echo "- Writable copy: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # One after another: they share one Flatpak installation.
+      - name: Install the SDK and extensions (retried)
+        run: |
+          set -euo pipefail
+          SECONDS=0
+          for app in letters tables decks; do
+            tools/ci/flatpak-deps.sh "flatpak/org.tunaos.$app.json"
+          done
+          echo "- Dependency install: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Everything an app writes is under its own directory outside the
+      # checkout: each manifest copies the checkout (its `dir` source), which
+      # must not pick up another app's build.
+      - name: Build the three Flatpaks at once
+        run: |
+          # No -e, which `shell: bash` turns on: a failed build must still be
+          # timed, and the other two waited for.
+          set +e -uo pipefail
+          apps=(letters tables decks)
+          declare -A pids
+          SECONDS=0
+          for app in "${apps[@]}"; do
+            dir="$RUNNER_TEMP/$app"
+            mkdir -p "$dir"
+            (
+              SECONDS=0
+              flatpak-builder --force-clean --disable-rofiles-fuse \
+                --state-dir="$dir/state" --repo="$dir/repo" --default-branch=master \
+                "$dir/build" "flatpak/org.tunaos.$app.json"
+              status=$?
+              echo "$SECONDS" > "$dir/seconds"
+              exit "$status"
+            ) > "$RUNNER_TEMP/$app.log" 2>&1 &
+            pids[$app]=$!
+          done
+
+          built=()
+          failed=()
+          for app in "${apps[@]}"; do
+            if wait "${pids[$app]}"; then
+              built+=("$app")
+              result=built
+            else
+              failed+=("$app")
+              result=FAILED
+            fi
+            echo "- Build $app: $(cat "$RUNNER_TEMP/$app/seconds")s ($result)" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          echo "- Total build wall time: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          for app in "${built[@]}"; do
+            SECONDS=0
+            if flatpak build-bundle "$RUNNER_TEMP/$app/repo" "$RUNNER_TEMP/$app/$app.flatpak" \
+              "org.tunaos.$app" master >> "$RUNNER_TEMP/$app.log" 2>&1; then
+              echo "- Bundle $app: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              failed+=("$app")
+              echo "- Bundle $app: FAILED" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+          for app in "${failed[@]}"; do
+            echo "::group::$app log"
+            cat "$RUNNER_TEMP/$app.log"
+            echo "::endgroup::"
+            echo "::error::the $app Flatpak failed; its log is above"
+          done
+          [ "${#failed[@]}" -eq 0 ]
+
+      - name: Record the disk left
+        if: always()
+        run: |
+          echo "- Free disk after: $(df -h --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Copied into the workspace once the builds are over: in a container job
+      # `runner.temp` names the host's path, which the upload cannot see.
+      - name: Gather the build logs
+        if: always()
+        run: |
+          mkdir -p spike-logs
+          for log in "$RUNNER_TEMP"/{letters,tables,decks}.log; do
+            [ ! -f "$log" ] || cp "$log" spike-logs/
+          done
+
+      - name: Upload the build logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: flatpak-spike-logs
+          path: spike-logs/
+          retention-days: 3
+          if-no-files-found: ignore

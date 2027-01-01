@@ -21,6 +21,8 @@ template $CallPrescreen: Adw.Bin {
       orientation: vertical;
       valign: center;
       spacing: 24;
+      // A box is generic by default, and GTK gives a generic widget no name.
+      accessible-role: group;
 
       accessibility {
         label: _("Join Call");

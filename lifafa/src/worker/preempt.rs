@@ -134,6 +134,7 @@ fn leaves_alone(ahead: &MailRequest, path: &str, uids: &[u32]) -> bool {
         | MailRequest::SetFlags { .. }
         | MailRequest::SetFlagged { .. }
         | MailRequest::SetKeyword { .. }
+        | MailRequest::SetKeywordMany { .. }
         | MailRequest::MarkAllRead { .. }
         | MailRequest::Settle { .. } => true,
         MailRequest::MoveMessage { path: p, uid, .. }

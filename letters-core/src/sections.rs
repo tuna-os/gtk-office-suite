@@ -22,7 +22,8 @@
 // - A section's `header`/`footer` of `None` continues the one before it
 //   (Word's "link to previous"); the first section's falls back to the
 //   document's own (`Document::header`, its pictures and alignment).
-//   `Some("")` is a section with no header.
+//   `Some("")` is a section with no header. Pictures make a story the
+//   section's own too: `None` with pictures reads as "" (`own_story`).
 // - Ids are stable: an id is never given again once used
 //   (`Document::next_section_id`), and an undo puts the vector back
 //   verbatim (`edit::apply`).
@@ -33,7 +34,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::edit::{self, Op};
-use crate::model::{Document, PageGeometry};
+use crate::model::{Document, HfLine, PageGeometry, Run};
 
 /// Paragraphs `start..end` of the document (indexes into
 /// `Document::paragraphs`, end exclusive).
@@ -62,7 +63,9 @@ impl ParagraphRange {
 }
 
 /// One section: its paragraphs, its page, and its own header and footer
-/// text (`None` continues the section before's).
+/// text (`None` continues the section before's, see `own_story`), pictures,
+/// and each line of the text
+/// (`Document::header_lines`' like, empty where the file keeps none).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DocSection {
     pub id: u32,
@@ -72,6 +75,14 @@ pub struct DocSection {
     pub header: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footer: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub header_lines: Vec<HfLine>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footer_lines: Vec<HfLine>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub header_pictures: Vec<Run>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footer_pictures: Vec<Run>,
 }
 
 /// Whether `sections` is a valid section list for `doc`'s paragraphs (see
@@ -135,26 +146,54 @@ pub fn runs(doc: &Document, default_page: PageGeometry) -> Vec<(ParagraphRange, 
     doc.sections.iter().map(|s| (s.range, s.geometry)).collect()
 }
 
+/// Section `s`'s own header (`header`) or footer text, "" for one that is
+/// pictures alone, or `None` when it continues the one before. Its text,
+/// lines and pictures all go by this.
+pub fn own_story(s: &DocSection, header: bool) -> Option<&str> {
+    let (text, pictures) = if header { (&s.header, &s.header_pictures) } else { (&s.footer, &s.footer_pictures) };
+    text.as_deref().or((!pictures.is_empty()).then_some(""))
+}
+
+/// The section whose own header or footer shows on section `k`'s pages;
+/// `None` for the document's.
+fn owner(doc: &Document, k: usize, header: bool) -> Option<&DocSection> {
+    let upto = (k + 1).min(doc.sections.len());
+    doc.sections[..upto].iter().rev().find(|s| own_story(s, header).is_some())
+}
+
 /// The header text on section `k`'s pages, and whether it is the
-/// document's own (`Document::header`, which its pictures go with).
+/// document's own (`Document::header`).
 pub fn header(doc: &Document, k: usize) -> (Option<&str>, bool) {
-    story(doc, k, |s| &s.header, &doc.header)
+    owner(doc, k, true).map_or((doc.header.as_deref(), true), |s| (own_story(s, true), false))
 }
 
 /// The footer text on section `k`'s pages, and whether it is the
 /// document's own.
 pub fn footer(doc: &Document, k: usize) -> (Option<&str>, bool) {
-    story(doc, k, |s| &s.footer, &doc.footer)
+    owner(doc, k, false).map_or((doc.footer.as_deref(), true), |s| (own_story(s, false), false))
 }
 
-fn story<'a>(doc: &'a Document, k: usize, own: impl Fn(&'a DocSection) -> &'a Option<String>, default: &'a Option<String>) -> (Option<&'a str>, bool) {
-    let upto = k.min(doc.sections.len().saturating_sub(1));
-    for s in doc.sections.iter().take(upto + 1).rev() {
-        if let Some(text) = own(s) {
-            return (Some(text.as_str()), false);
-        }
+/// The lines of the header (`header`) or footer text on section `k`'s
+/// pages: those of the section whose own text shows there, or the
+/// document's.
+pub fn lines(doc: &Document, k: usize, header: bool) -> &[HfLine] {
+    match owner(doc, k, header) {
+        Some(s) if header => &s.header_lines,
+        Some(s) => &s.footer_lines,
+        None if header => &doc.header_lines,
+        None => &doc.footer_lines,
     }
-    (default.as_deref(), true)
+}
+
+/// The pictures of the header (`header`) or footer on section `k`'s pages:
+/// those of the section whose own story shows there, or the document's.
+pub fn pictures(doc: &Document, k: usize, header: bool) -> &[Run] {
+    match owner(doc, k, header) {
+        Some(s) if header => &s.header_pictures,
+        Some(s) => &s.footer_pictures,
+        None if header => &doc.header_pictures,
+        None => &doc.footer_pictures,
+    }
 }
 
 /// Follow a change to the paragraph list: paragraphs `at..at + removed`
@@ -253,6 +292,10 @@ pub fn insert_break(doc: &Document, at: usize, default_page: PageGeometry) -> Op
             geometry: after.page.unwrap_or(default_page),
             header: None,
             footer: None,
+            header_lines: Vec::new(),
+            footer_lines: Vec::new(),
+            header_pictures: Vec::new(),
+            footer_pictures: Vec::new(),
         }]
     } else {
         after.sections.clone()
@@ -267,6 +310,10 @@ pub fn insert_break(doc: &Document, at: usize, default_page: PageGeometry) -> Op
         geometry: sections[k].geometry,
         header: None,
         footer: None,
+        header_lines: Vec::new(),
+        footer_lines: Vec::new(),
+        header_pictures: Vec::new(),
+        footer_pictures: Vec::new(),
     };
     sections[k].range.end = start;
     sections.insert(k + 1, new);
@@ -306,6 +353,14 @@ pub struct CarriedBreak {
     pub header: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footer: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub header_lines: Vec<HfLine>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footer_lines: Vec<HfLine>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub header_pictures: Vec<Run>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footer_pictures: Vec<Run>,
 }
 
 /// The section breaks inside `start..end` (sequence offsets) of `doc`, as
@@ -321,6 +376,10 @@ pub fn carried(doc: &Document, start: usize, end: usize) -> Vec<CarriedBreak> {
             geometry: pair[0].geometry,
             header: pair[0].header.clone(),
             footer: pair[0].footer.clone(),
+            header_lines: pair[0].header_lines.clone(),
+            footer_lines: pair[0].footer_lines.clone(),
+            header_pictures: pair[0].header_pictures.clone(),
+            footer_pictures: pair[0].footer_pictures.clone(),
         })
         .collect()
 }
@@ -345,6 +404,10 @@ pub fn paste(doc: &Document, at: usize, content: &[crate::model::Paragraph], bre
             geometry: after.page.unwrap_or(default_page),
             header: None,
             footer: None,
+            header_lines: Vec::new(),
+            footer_lines: Vec::new(),
+            header_pictures: Vec::new(),
+            footer_pictures: Vec::new(),
         }]
     } else {
         after.sections.clone()
@@ -363,6 +426,10 @@ pub fn paste(doc: &Document, at: usize, content: &[crate::model::Paragraph], bre
             geometry: b.geometry,
             header: b.header.clone(),
             footer: b.footer.clone(),
+            header_lines: b.header_lines.clone(),
+            footer_lines: b.footer_lines.clone(),
+            header_pictures: b.header_pictures.clone(),
+            footer_pictures: b.footer_pictures.clone(),
         };
         id += 1;
         placed = true;

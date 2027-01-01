@@ -51,6 +51,7 @@ pub struct SlideProps {
     pub title: String,
     pub background: String,
     pub background_picture: Option<crate::engine::BackgroundPicture>,
+    pub background_gradient: Option<crate::engine::shape::LinearGradient>,
     pub notes: String,
     /// The slide's master, by stable master id — never a position in the
     /// deck's masters, which reordering or a master insert invalidates.
@@ -59,6 +60,8 @@ pub struct SlideProps {
     pub builds: Vec<Build>,
     /// The slide's layout, by stable layout id within its master.
     pub layout_id: Option<u64>,
+    /// Which of its master's slide number, footer and date it shows.
+    pub fields: crate::page_fields::PageFields,
 }
 
 impl SlideProps {
@@ -67,11 +70,13 @@ impl SlideProps {
             title: s.title.clone(),
             background: s.background.clone(),
             background_picture: s.background_picture.clone(),
+            background_gradient: s.background_gradient.clone(),
             notes: s.notes.clone(),
             master_id: s.master_id,
             transition: s.transition,
             builds: s.builds.clone(),
             layout_id: s.layout_id,
+            fields: s.fields.clone(),
         }
     }
 
@@ -79,11 +84,13 @@ impl SlideProps {
         s.title = self.title;
         s.background = self.background;
         s.background_picture = self.background_picture;
+        s.background_gradient = self.background_gradient;
         s.notes = self.notes;
         s.master_id = self.master_id;
         s.transition = self.transition;
         s.builds = self.builds;
         s.layout_id = self.layout_id;
+        s.fields = self.fields;
     }
 }
 
@@ -430,10 +437,10 @@ mod tests {
     use super::*;
 
     fn slide(title: &str, n: usize) -> Slide {
-        Slide { hidden: false,
+        Slide { hidden: false, fields: Default::default(),
             title: title.into(),
             background: "#ffffff".into(),
-            background_picture: None,
+            background_picture: None, background_gradient: None,
             objects: (0..n).map(|i| SlideObject::Rect { x: i as f64 * 10.0, y: 0.0, w: 5.0, h: 5.0, rotation: 0.0 }).collect(),
             notes: String::new(),
             master_id: None,
@@ -535,7 +542,7 @@ mod tests {
             default_font: "Sans".into(),
             shapes: vec![SlideObject::Rect { x: 1.0, y: 2.0, w: 3.0, h: 4.0, rotation: 0.0 }],
             theme_id: None,
-            color_map: Default::default(),
+            color_map: Default::default(), background_paint: Default::default(),
             layouts: Vec::new(),
         };
         let mut doc = DeckDoc { slides: vec![slide("a", 1)], masters: vec![master("#ffffff")] };

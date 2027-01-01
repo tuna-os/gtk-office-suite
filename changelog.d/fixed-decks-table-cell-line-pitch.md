@@ -1,0 +1,1 @@
+- Decks spaces a table cell's lines by the font's own height again, as Impress does: 1.12 times the size in Arial or Liberation Sans, 1.22 in Calibri or Carlito. Lines 1.2 sizes apart made the HR-to-Pay deck's annex tables run long and pushed text off the slide.

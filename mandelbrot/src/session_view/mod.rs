@@ -18,23 +18,29 @@ mod invite_request;
 mod media_viewer;
 mod room_details;
 mod room_history;
+mod share_room_dialog;
 mod sidebar;
 mod space_overview;
 
-pub(crate) use self::create_direct_chat_dialog::CreateDirectChatDialog;
+#[cfg(test)]
+pub(crate) use self::room_history::{ComposerState, RelationInfo};
 use self::{
     content::Content, create_room_dialog::CreateRoomDialog, explore::Explore, invite::Invite,
     invite_request::InviteRequest, media_viewer::MediaViewer, room_details::RoomDetails,
     room_history::RoomHistory, sidebar::Sidebar, space_overview::SpaceOverview,
 };
+pub(crate) use self::{
+    create_direct_chat_dialog::CreateDirectChatDialog, share_room_dialog::ShareRoomDialog,
+};
 use crate::{
     Window,
     components::{RoomPreviewDialog, UserProfileDialog},
+    hand_off::{self, StartCallView},
     intent::SessionIntent,
     prelude::*,
     session::{
         IdentityVerification, Room, RoomCategory, RoomList, Session, SidebarItemList,
-        SidebarListModel, VerificationKey,
+        SidebarListModel, SidebarPins, VerificationKey,
     },
     utils::matrix::{MatrixEventIdUri, MatrixIdUri, MatrixRoomIdUri, VisualMediaMessage},
 };
@@ -470,12 +476,30 @@ mod imp {
             };
 
             let selection_list = sidebar_list_model.selection_model();
-            let len = selection_list.n_items();
-            let current_index = selection_list.selected().min(len);
+            // The rooms in the order that the sidebar shows them: the pins are
+            // one item of the list that holds several rooms.
+            let mut rooms = Vec::new();
+            for item in (0..selection_list.n_items()).filter_map(|i| selection_list.item(i)) {
+                if let Some(pins) = item.downcast_ref::<SidebarPins>() {
+                    let pinned = pins.rooms();
+                    rooms.extend(
+                        (0..pinned.n_items()).filter_map(|i| pinned.item(i).and_downcast::<Room>()),
+                    );
+                } else if let Ok(room) = item.downcast::<Room>() {
+                    rooms.push(room);
+                }
+            }
 
-            let search_order: Box<dyn Iterator<Item = u32>> = {
-                // Iterate over every item except the current one.
-                let order = ((current_index + 1)..len).chain(0..current_index);
+            let len = rooms.len();
+            let selected = self.selected_room();
+            let current_index = rooms
+                .iter()
+                .position(|room| Some(room) == selected.as_ref());
+
+            let search_order: Box<dyn Iterator<Item = usize>> = {
+                // Iterate over every room except the current one.
+                let after = current_index.map_or(0, |index| index + 1);
+                let order = (after..len).chain(0..current_index.unwrap_or(0));
                 match direction {
                     Direction::Up => Box::new(order.rev()),
                     Direction::Down => Box::new(order),
@@ -483,15 +507,9 @@ mod imp {
             };
 
             for index in search_order {
-                let Some(item) = selection_list.item(index) else {
-                    // The list of rooms was mutated: let's give up responding to the key binding.
-                    return;
-                };
-
-                if let Ok(room) = item.downcast::<Room>()
-                    && (read_state == ReadState::Any || !room.is_read())
-                {
-                    self.select_room(room);
+                let room = &rooms[index];
+                if read_state == ReadState::Any || !room.is_read() {
+                    self.select_room(room.clone());
                     return;
                 }
             }
@@ -619,6 +637,8 @@ mod imp {
         }
 
         /// Send the given file in the room being shown, if a room is.
+        ///
+        /// Returns `false` if it could not be.
         pub(super) async fn send_file(&self, file: gio::File) -> bool {
             self.content.send_file(file).await
         }
@@ -650,7 +670,20 @@ mod imp {
         pub(super) fn process_intent(&self, intent: SessionIntent) {
             match intent {
                 SessionIntent::ShowMatrixId(matrix_uri) => {
-                    self.show_matrix_uri(matrix_uri);
+                    // Only an external hand-off (Lifafa's `open-room`, through
+                    // `application.rs`) selects an existing direct chat; in-app
+                    // user links still show the profile via `show_matrix_uri`.
+                    match hand_off::route_matrix_id(matrix_uri, |user_id| {
+                        self.session
+                            .upgrade()
+                            .and_then(|session| session.room_list().direct_chat(user_id))
+                    }) {
+                        hand_off::MatrixIdRoute::SelectRoom(room) => self.select_room(room),
+                        hand_off::MatrixIdRoute::ShowProfile(user_id) => {
+                            self.show_user_profile_dialog(user_id);
+                        }
+                        hand_off::MatrixIdRoute::ShowUri(uri) => self.show_matrix_uri(uri),
+                    }
                 }
                 SessionIntent::ShowIdentityVerification(key) => {
                     self.select_identity_verification_by_id(&key);
@@ -658,13 +691,22 @@ mod imp {
                 SessionIntent::ShowRoomCall(room_uri) => {
                     self.show_room_call(&room_uri);
                 }
+                SessionIntent::ReplyToMessage(target) => {
+                    if self.select_room_if_exists((*target.room_id).into()) {
+                        self.content
+                            .focus_composer(target.thread_root_id.as_deref());
+                    } else {
+                        warn!("Could not find room {} to reply in", target.room_id);
+                    }
+                }
                 SessionIntent::CreateRoom => {
                     self.create_room();
                 }
             }
         }
 
-        /// Show the call view of the room with the given URI.
+        /// Show the call view of the room with the given URI, or only the room
+        /// if this account cannot call in it.
         pub(super) fn show_room_call(&self, uri: &MatrixIdUri) {
             let (MatrixIdUri::Room(room_uri)
             | MatrixIdUri::Event(MatrixEventIdUri { room_uri, .. })) = uri
@@ -674,14 +716,34 @@ mod imp {
             let Some(session) = self.session.upgrade() else {
                 return;
             };
-            if !self.select_room_if_exists(&room_uri.id) {
-                return;
-            }
-            let Some(room) = self.selected_room() else {
-                return;
-            };
 
-            present_call_dialog(&*self.obj(), &session, &room);
+            let room = session.room_list().get_by_identifier(&room_uri.id);
+            // Ask the SDK for the state: `Room::is_joined()` is not loaded yet when a link
+            // has just started the application.
+            let view = StartCallView::new(room.as_ref().map(|room| {
+                let matrix_room = room.matrix_room();
+                (matrix_room.state(), matrix_room.is_space())
+            }));
+
+            match (view, room) {
+                // A link can name a room this account is not in: offer the
+                // room, as opening the link does, rather than nothing.
+                (StartCallView::Preview, _) | (_, None) => {
+                    self.preview_room(Some(room_uri.clone()));
+                }
+                (StartCallView::Room, Some(room)) => self.select_room(room),
+                (StartCallView::Call, Some(room)) => {
+                    self.select_room(room.clone());
+                    // As the room's call button: only a call that is there to
+                    // join, or that someone would hear.
+                    if room.is_call()
+                        || session.call_manager().is_call_active(room.room_id())
+                        || room.call_reaches_anyone()
+                    {
+                        present_call_dialog(&*self.obj(), &session, &room);
+                    }
+                }
+            }
         }
 
         /// Show the given `MatrixIdUri`.
@@ -741,7 +803,8 @@ impl SessionView {
 
     /// Send the given file in the room being shown, if a room is.
     ///
-    /// Returns `false` if no room is shown.
+    /// Returns `false` if no room is shown, or if its composer cannot take the
+    /// file.
     pub(crate) async fn send_file(&self, file: gio::File) -> bool {
         self.imp().send_file(file).await
     }

@@ -13,6 +13,7 @@ use matrix_sdk::{
     config::RequestConfig,
     deserialized_responses::RawAnySyncOrStrippedTimelineEvent,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
+    search_index::SearchIndexStoreKind,
 };
 use ruma::{
     EventId, IdParseError, MatrixToUri, MatrixUri, MatrixUriError, MilliSecondsSinceUnixEpoch,
@@ -28,9 +29,12 @@ use ruma::{
 };
 use thiserror::Error;
 
+#[cfg(test)]
+mod backed_up_room_key;
 pub(crate) mod ext_traits;
 pub(crate) mod failed_message;
 mod media_message;
+mod store;
 pub(crate) mod utd;
 
 pub(crate) use self::media_message::*;
@@ -217,9 +221,22 @@ pub(crate) async fn client_with_stored_session(
         auto_enable_backups: false,
     };
 
-    let mut client_builder = Client::builder()
+    let media_sync_normal =
+        std::env::var_os(store::MEDIA_SYNC_NORMAL_ENV).is_some_and(|value| value == "1");
+    let client_builder = store::set_up_stores(
+        Client::builder(),
+        &data_path,
+        &cache_path,
+        &passphrase,
+        media_sync_normal,
+    )
+    .await?;
+
+    let mut client_builder = client_builder
         .homeserver_url(homeserver)
-        .sqlite_store_with_cache_path(data_path, cache_path, Some(&passphrase))
+        // Never keep the index on disk: the SDK uses the room ID as its path
+        // unchecked, so a homeserver could reach, and delete, other folders.
+        .search_index_store(SearchIndexStoreKind::InMemory)
         // force_auth option to solve an issue with some servers configuration to require
         // auth for profiles:
         // https://gitlab.gnome.org/World/fractal/-/issues/934

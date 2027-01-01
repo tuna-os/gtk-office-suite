@@ -22,6 +22,9 @@ tempfile = "3"
 # letters-core — not gated behind a feature. `collab` only adds the Loro
 # document layer on top of the model's serialization.
 loro = { version = "1.16", optional = true }
+# Today, for a slide date that follows the calendar (page_fields.rs):
+# already in the workspace lock through letters-core.
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 base64 = "0.23"

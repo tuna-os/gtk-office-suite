@@ -21,7 +21,7 @@ use crate::worker::helper::Transport;
 use crate::worker::ids::hash_uid;
 use crate::worker::offline::Offline;
 use crate::worker::test_support::sample_outgoing;
-use crate::worker::WorkerEvent;
+use crate::worker::{MailRequest, WorkerEvent};
 
 type Events = Rc<RefCell<Vec<WorkerEvent>>>;
 
@@ -232,7 +232,7 @@ async fn mail_is_erased_from_the_trash_and_by_way_of_it() {
     assert!(errors(&events).is_empty());
     assert!(matches!(
         events.borrow().last(),
-        Some(WorkerEvent::BulkComplete)
+        Some(WorkerEvent::BulkSettled { ok: true, .. })
     ));
 }
 
@@ -430,6 +430,126 @@ async fn unsnoozing_mail_no_longer_there_is_done_and_a_failure_is_retried() {
         events.borrow().last(),
         Some(WorkerEvent::Unsnoozed { done: false, .. })
     ));
+}
+
+/// `n` rows cached and resolvable in the Inbox, and their uids.
+fn inbox_rows(w: &mut TutaWorker<impl Fn(WorkerEvent)>, n: usize) -> Vec<u32> {
+    (0..n)
+        .map(|i| {
+            let id = format!("l/{i}");
+            let uid = cache_row(w, "Inbox", &id);
+            w.state.uids.insert(uid, id);
+            uid
+        })
+        .collect()
+}
+
+fn labeled_rows(w: &TutaWorker<impl Fn(WorkerEvent)>) -> usize {
+    w.cache
+        .as_ref()
+        .unwrap()
+        .load_messages(1, "Inbox", folder_id(&w.state, "Inbox"))
+        .iter()
+        .filter(|m| !m.labels.is_empty())
+        .count()
+}
+
+#[tokio::test]
+async fn a_chunk_of_tags_goes_to_the_helper_in_batches() {
+    let (transport, asked) = fake(|op, request| match op {
+        "create_label" => Ok(json!({"id": "t/9"})),
+        "apply_labels" => {
+            let rows: Vec<Value> = request["ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|id| json!({"id": id, "code": null}))
+                .collect();
+            Ok(json!({"outcomes": rows}))
+        }
+        _ => Err("unsupported_operation"),
+    });
+    let (mut w, events) = worker(transport);
+    let uids = inbox_rows(&mut w, 60);
+    let none = vec![String::new(); uids.len()];
+    w.on_set_keyword_many(
+        "Inbox".into(),
+        uids.clone(),
+        none,
+        "hylki-test-many".into(),
+        true,
+    )
+    .await;
+    assert_eq!(
+        ops(&asked),
+        ["create_label", "apply_labels", "apply_labels"]
+    );
+    assert_eq!(labeled_rows(&w), 60);
+    assert!(errors(&events).is_empty());
+    assert!(matches!(
+        events.borrow().as_slice(),
+        [WorkerEvent::TagsSettled { ok: true, uids: settled, .. }] if *settled == uids
+    ));
+}
+
+#[tokio::test]
+async fn a_refused_chunk_of_tags_stops_and_is_said_once() {
+    // The first batch goes, the second is refused.
+    let batches = std::sync::atomic::AtomicUsize::new(0);
+    let (transport, asked) = fake(move |op, request| match op {
+        "create_label" => Ok(json!({"id": "t/9"})),
+        "apply_labels" => {
+            if batches.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+                return Err("helper_failed");
+            }
+            let rows: Vec<Value> = request["ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|id| json!({"id": id, "code": null}))
+                .collect();
+            Ok(json!({"outcomes": rows}))
+        }
+        _ => Err("unsupported_operation"),
+    });
+    let (mut w, events) = worker(transport);
+    let uids = inbox_rows(&mut w, 120);
+    let none = vec![String::new(); uids.len()];
+    w.on_set_keyword_many("Inbox".into(), uids, none, "hylki-test-many".into(), true)
+        .await;
+    assert_eq!(
+        ops(&asked),
+        ["create_label", "apply_labels", "apply_labels"]
+    );
+    // What the helper took is shown; the rest is not.
+    assert_eq!(labeled_rows(&w), 50);
+    assert_eq!(errors(&events).len(), 1, "{:?}", errors(&events));
+    assert!(matches!(
+        events.borrow().last(),
+        Some(WorkerEvent::TagsSettled { ok: false, .. })
+    ));
+}
+
+#[test]
+fn a_clicked_message_goes_ahead_of_a_queued_chunk_of_tags() {
+    let chunk = |from: u32| MailRequest::SetKeywordMany {
+        path: "Inbox".into(),
+        uids: (from..from + 500).collect(),
+        message_ids: vec![String::new(); 500],
+        keyword: "work".into(),
+        add: true,
+    };
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    tx.send(chunk(500)).unwrap();
+    tx.send(MailRequest::LoadBody {
+        message_id: 1,
+        path: "Inbox".into(),
+        uid: 42,
+    })
+    .unwrap();
+    let mut backlog = std::collections::VecDeque::new();
+    let first = crate::worker::preempt::reorder_reader_loads(chunk(0), &mut rx, &mut backlog);
+    assert!(matches!(first, MailRequest::LoadBody { uid: 42, .. }));
 }
 
 #[tokio::test]
@@ -1074,4 +1194,219 @@ async fn one_failed_message_in_a_batch_leaves_the_others() {
     w.on_load_bodies(vec![(1, a), (2, b)], "Work".into()).await;
     assert_eq!(bodies(&events), vec![2]);
     assert_eq!(errors(&events).len(), 1, "{:?}", errors(&events));
+}
+
+// Upstream's sweep sends a big change in chunks and waits for each answer:
+// without it the next chunk never goes.
+#[tokio::test]
+async fn every_chunk_of_a_sweep_is_answered() {
+    let (transport, _) = fake(|_, _| Err("unsupported_operation"));
+    let (mut w, events) = worker(transport);
+    let uid = cache_row(&w, "Work", "w/1");
+    w.state.uids.insert(uid, "w/1".into());
+    let path = || "Work".to_string();
+    let uids = || vec![uid];
+    let dest = || "Inbox".to_string();
+    for request in [
+        MailRequest::MoveMessages {
+            path: path(),
+            uids: uids(),
+            dest: dest(),
+        },
+        MailRequest::MarkHamMany {
+            path: path(),
+            uids: uids(),
+            dest: dest(),
+        },
+        MailRequest::PurgeMessages {
+            path: path(),
+            uids: uids(),
+        },
+    ] {
+        events.borrow_mut().clear();
+        w.handle(request).await;
+        assert!(matches!(
+            events.borrow().last(),
+            Some(WorkerEvent::BulkSettled { ok: false, .. })
+        ));
+    }
+    events.borrow_mut().clear();
+    w.handle(MailRequest::SetKeywordMany {
+        path: path(),
+        uids: uids(),
+        message_ids: vec![String::new()],
+        keyword: "Work".into(),
+        add: true,
+    })
+    .await;
+    assert!(matches!(
+        events.borrow().last(),
+        Some(WorkerEvent::TagsSettled { ok: false, .. })
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn goa_tuta_watch_falls_back_to_polling_without_keyring_session() {
+    use crate::worker::helper::goa::test_support::FakeGoaTutaService;
+    use crate::worker::helper::HelperClient;
+
+    let svc = FakeGoaTutaService::start("account_tuta_1", |op, params| {
+        assert_eq!(op, "sync");
+        assert!(params.get("session").is_none());
+        Ok(json!({
+            "folders": folder_rows(),
+            "folder": "f/inbox",
+            "messages": [header("m/polled", 2_000_000, true)],
+            "all_ids": ["m/polled"]
+        })
+        .to_string())
+    });
+
+    let goa_account = crate::config::AccountConfig {
+        email: "me@tuta.com".into(),
+        protocol: crate::config::Protocol::Tuta,
+        goa_id: Some("account_tuta_1".into()),
+        goa_tuta: true,
+        helper_session: String::new(),
+        password: String::new(),
+        push: Some(true),
+        ..crate::worker::test_support::sample_account()
+    };
+    assert!(goa_account.is_goa_tuta());
+
+    // Even if spawn_tuta_push is called directly with a sessionless GOA
+    // client, watch refuses with unsupported_operation and stops for good.
+    let client =
+        HelperClient::without_session(super::SPEC, svc.transport.clone(), &goa_account.email);
+    let (direct_tx, mut direct_rx) = mpsc::unbounded_channel();
+    super::push::spawn_tuta_push(client, None, direct_tx);
+    let mut got_ended = false;
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    while Instant::now() < deadline {
+        match direct_rx.try_recv() {
+            Ok(PushSignal::Ended) => got_ended = true,
+            Ok(other) => panic!("unexpected signal: {other:?}"),
+            Err(mpsc::error::TryRecvError::Disconnected) => break,
+            Err(mpsc::error::TryRecvError::Empty) => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
+    assert!(got_ended);
+    assert!(svc.calls.lock().unwrap().is_empty());
+
+    let mut state = TutaState::new(&goa_account);
+    state.transport = svc.transport.clone();
+    assert!(state.client(&goa_account).is_ok());
+
+    let events: Events = Rc::default();
+    let log = events.clone();
+    let (tx, rx) = mpsc::unbounded_channel();
+    let (push_tx, push_rx) = mpsc::unbounded_channel();
+    let mut w = TutaWorker {
+        account_id: 1,
+        account: goa_account,
+        rx,
+        backlog: std::collections::VecDeque::new(),
+        emit: move |e| log.borrow_mut().push(e),
+        cache: Cache::in_memory().ok(),
+        state,
+        offline: Offline::default(),
+        push_rx,
+        push_tx: Some(push_tx),
+        push_live: false,
+        polled: Instant::now(),
+        open: None,
+        asks: super::recipients::Asks::detached(),
+    };
+    w.start_push();
+    assert!(!w.push_live);
+
+    let poll_secs = match crate::config::load_privacy().fetch_interval_secs {
+        0 => 120,
+        s => s.max(60),
+    };
+    assert!(poll_secs >= 60);
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let handle = tokio::task::spawn_local(w.run());
+            // Let the worker create its interval, consume the first tick and
+            // reach its select before the clock moves: an interval made after
+            // the advance would first fire a full period later.
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::advance(std::time::Duration::from_secs(poll_secs - 1)).await;
+            tokio::task::yield_now().await;
+            assert!(
+                svc.calls.lock().unwrap().is_empty(),
+                "must not poll faster than the configured poll interval"
+            );
+
+            tokio::time::advance(std::time::Duration::from_secs(2)).await;
+            let deadline = Instant::now() + std::time::Duration::from_secs(5);
+            while Instant::now() < deadline {
+                tokio::task::yield_now().await;
+                let polled = !svc.calls.lock().unwrap().is_empty();
+                let emitted = events.borrow().iter().any(|e| {
+                    matches!(e, WorkerEvent::Messages { messages, .. } if !messages.is_empty())
+                });
+                if polled && emitted {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+
+            let ops: Vec<String> = svc
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(op, _)| op.clone())
+                .collect();
+            assert_eq!(ops, ["sync"]);
+            assert!(events.borrow().iter().any(|e| {
+                matches!(
+                    e,
+                    WorkerEvent::Messages { messages, .. }
+                        if messages.iter().any(|m| m.subject == "Hello")
+                )
+            }));
+
+            drop(tx);
+            handle.await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_body_the_uid_map_lacks_waits_on_a_one_header_snapshot_not_a_listing() {
+    // A worker started from the cache knows no ids: the click finds the
+    // message's id in the folder's snapshot, which one header brings, and
+    // never waits on a listing page that loads each header in turn.
+    let (transport, asked) = fake(|op, request| match op {
+        "sync" if request["limit"] == 1 => Ok(sync_reply(
+            request,
+            &[],
+            json!([header("l/9", 2_000_000, false)]),
+            json!(["l/9", "l/7"]),
+        )),
+        "message" => Ok(json!({
+            "header": header("l/7", 1_000_000, false),
+            "html": "<p>Hi</p>", "headers": "", "to": [], "cc": [], "reply_to": [],
+            "attachments": []
+        })),
+        _ => Err("unsupported_operation"),
+    });
+    let (mut w, events) = worker(transport);
+    let uid = cache_row(&w, "Inbox", "l/7");
+    w.on_load_bodies(vec![(42, uid)], "Inbox".into()).await;
+    assert_eq!(ops(&asked), ["sync", "message"]);
+    assert_eq!(request(&asked, "message")["id"], "l/7");
+    assert!(errors(&events).is_empty());
+    assert!(events.borrow().iter().any(
+        |e| matches!(e, WorkerEvent::Body { message_id: 42, body, .. } if body.contains("Hi"))
+    ));
 }

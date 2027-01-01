@@ -287,6 +287,29 @@ where
     }
 }
 
+/// A registered application for a widget test. Call it inside [`run`].
+///
+/// Each one has its own id. Registering exports the application on the
+/// session bus at a path made from its id, even when it is `NON_UNIQUE`, and
+/// every application without an id shares `/org/gtk/Application/anonymous`.
+/// GTK can keep an application alive after its test has returned, so under
+/// `cargo test`, which runs a binary's tests in one process, the second
+/// application without an id failed to register ("An object is already
+/// exported"). nextest runs a process per test and a machine with no session
+/// bus exports nothing, so only the nightly coverage run showed it.
+pub fn registered_application() -> libadwaita::Application {
+    use gtk4::{gio, prelude::*};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let id = format!("org.tunaos.gtktest.App{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let app = libadwaita::Application::builder()
+        .application_id(id)
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).expect("register");
+    app
+}
+
 /// Whether GTK is usable in this process, for tests that need to assert
 /// something about the skip path itself.
 pub fn is_available() -> bool {
@@ -302,6 +325,18 @@ pub fn unavailable_reason() -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    /// Two at once, so a run with a session bus fails here if they ever
+    /// share an object path again, also where each test has its own process.
+    #[test]
+    fn registered_applications_coexist() {
+        use gtk4::prelude::*;
+        super::run(|| {
+            let (first, second) = (super::registered_application(), super::registered_application());
+            assert!(first.is_registered() && second.is_registered());
+            assert_ne!(first.application_id(), second.application_id());
+        });
+    }
+
     /// The canary for #241: one clearly-named failure when a run has no
     /// display and did not say so, instead of every widget test quietly
     /// passing. This is what a CI job that forgets Xvfb now trips over.

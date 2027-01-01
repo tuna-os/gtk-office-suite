@@ -1,6 +1,8 @@
 # RFC-0006: a local, read-only MCP document-context adapter (evaluation)
 
-Status: evaluation with a prototype (#1786). Not wired into any app.
+Status: evaluation with a prototype (#1786). Letters has a `ContextSource`
+(`letters-core/src/context.rs`) and the crate has the client-side relay; no app
+serves them yet.
 
 ## What was evaluated
 
@@ -17,9 +19,19 @@ Three ideas carry over; one does not.
 
 ## Design
 
-- **Transport:** stdio only, started by the app (or a launcher the user starts).
-  No listener, no remote endpoint, no external model call. The crate depends on
-  `serde_json` alone.
+- **Transport:** stdio to the client, a Unix socket to the app. An external MCP
+  client spawns its own stdio server, so it cannot use the running app's
+  stdio. The client starts a small relay (`suite_context_mcp::relay`) that
+  copies bytes between its stdio and the app's socket, and opens no document.
+  The app listens only while a document is shared, on a socket in a user-only
+  (0700) directory under `$XDG_RUNTIME_DIR/app/org.tunaos.letters/`, and runs
+  `serve` on each accepted connection. There is no network listener, no remote
+  endpoint, no new Flatpak permission and no external model call. The crate
+  depends on `serde_json` alone.
+- **Who can connect:** any process of the same user can connect while sharing
+  is on; the socket does not tell the chosen agent from another program.
+  Revoking or stopping the share must close the socket and every connection
+  accepted on it, not only refuse later calls.
 - **Off by default:** `Config::default().enabled == false`; `serve` returns
   `Disabled` before reading a byte. No background discovery: the adapter has no
   way to enumerate documents.
@@ -45,12 +57,22 @@ Three ideas carry over; one does not.
 
 ## Not done / open
 
-- No app implements `ContextSource` yet, so the acceptance item "context agrees
-  with the actual GUI document" is **not** shown. It needs the Letters/Tables/
-  Decks wiring, a user-facing enable and share control (and its wording), and a
-  GUI test that compares the answer with the window.
+- No app serves the adapter yet, so the acceptance item "context agrees with
+  the actual GUI document" is **not** shown. It needs the Letters app to feed
+  `LettersContext` from its live model, to create the socket and its directory
+  and close them and their connections on revoke or stop, a user-facing enable
+  and share control (and its wording), and a GUI test that compares the answer
+  with the window. Tables and Decks have no `ContextSource` yet.
+- `relay` is a library function: nothing ships a program a client can start.
+- Letters' source shares only the selected characters when there is a
+  selection (no tables). Footnote texts, text boxes, headers and footers are
+  not shared. Neither is text marked as a tracked deletion (tracked insertions
+  are). Paragraph breaks are not tracked, so a deletion across one keeps it.
+- Letters' edit counter restarts at 0 when a document is loaded into a tab, so
+  the app wiring must revoke the grant then; otherwise an old
+  `expected_revision` could match the reloaded document.
 - No run against a real external MCP client; the prototype is tested over
-  in-memory pipes with hand-written JSON-RPC.
+  in-memory pipes and a temporary Unix socket with hand-written JSON-RPC.
 - Only the MCP stdio basics are implemented (`initialize`, `ping`,
   `tools/list`, `tools/call`). Version negotiation is not.
 - Mutation stays out. Any later tool needs its own design: edits applied

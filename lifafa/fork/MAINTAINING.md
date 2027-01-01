@@ -8,8 +8,7 @@ and is maintained, released and followed there: issues go to the suite's
 tracker, releases are `lifafa-v*` tags of the suite, and the upstream merge
 is the suite's `lifafa-upstream-sync.yml`
 (`docs/CUTOVER-LIFAFA-MANDELBROT.md`). [tuna-os/lifafa](https://github.com/tuna-os/lifafa),
-where it used to live, keeps only the Pages Flatpak repository existing
-installs follow. The fork exists for one
+where it used to live, is archived. The fork exists for one
 reason: upstream declined native Tuta
 ([#584](https://github.com/hyprlab/hylki/pull/584)) and native Proton
 ([#586](https://github.com/hyprlab/hylki/pull/586)) accounts, and we want
@@ -68,6 +67,32 @@ no Tuta or Proton account configured. If it would, it goes upstream.
   data directories, the fork's keyring service and icon), so the rebrand
   never conflicts with upstream and a rename edits only that block.
 
+## The updater offers Flatpak updates only
+
+Upstream's updater (`src/desktop/updates*`, `src/app/updates*`) serves four
+kinds of install. Lifafa ships as a Flatpak alone, and the AppImage, RPM and
+DEB sources in it are Hylki's servers and repositories. Those files stay as
+upstream has them, so that syncs stay small, but `Install::detect` passes its
+answer through the fork-only `src/desktop/updates/lifafa.rs`, which keeps only
+`Install::Flatpak`. For any other install the app never checks, and shows no
+indicator, menu entry or setting. When a sync touches `detect`, keep that
+call; a test in `lifafa.rs` fails without it. If upstream adds a kind of
+install, it stays off until `with_channel` lets it through.
+
+For a Flatpak, only what the portal's update monitor reports is offered: a
+newer build on the remote this copy was installed from. Upstream's **Check for
+Updates…** asks Hylki's repository, which has no Lifafa in it, so `can_check_now`
+in `lifafa.rs` hides the entry while there is nothing to report and keeps
+`check` from going there. When a sync touches `check` or the menu label, keep
+those two calls; tests in `lifafa.rs` and `app/updates/lifafa_tests.rs` fail
+without them.
+
+The portal knows commits, not versions, and upstream looks the version up in
+Hylki's apt repository (`newer_on_channel`). That number is Hylki's, not
+Lifafa's, so `channel_is_ours` in `lifafa.rs` keeps the function from asking
+and the dialog names no version. When a sync touches `newer_on_channel` or
+`channel_version`, keep that call; a test in `lifafa.rs` fails without it.
+
 ## Keeping up with upstream
 
 `lifafa/` was imported into the suite as a snapshot, so git has no shared
@@ -76,7 +101,8 @@ upstream commit last applied, and `fork/sync-upstream.sh` applies upstream's
 diff since then to `lifafa/`.
 
 - **Automatic:** the suite's `.github/workflows/lifafa-upstream-sync.yml` runs
-  every Monday, and on demand. It:
+  every Monday, and on demand
+  (`gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=sync-lifafa-upstream`). It:
   1. runs `fork/sync-upstream.sh` against hyprlab/hylki `main`, a three-way
      apply that records the new base;
   2. opens a pull request with the result, conflicts included;
@@ -194,6 +220,21 @@ diff since then to `lifafa/`.
   - every artifact they create is cleaned up;
   - secrets come from a password manager into the environment and are never
     printed.
+- **Two-step sign-in against Tuta** (#2246), from the `lifafa` directory,
+  with `hylki-tuta` on `PATH` (see [HELPERS.md](HELPERS.md#tuta-helper)):
+
+  ```sh
+  TUTA_LIVE=<address> TUTA_LIVE_PASSWORD="$PASSWORD" \
+    cargo test --locked live_tuta_totp_sign_in -- --ignored --nocapture
+  ```
+
+  The account needs an authenticator app; type its current code when asked.
+  A pass proves that the password, a wrong code and then the right one all
+  go to one pending sign-in, which opens one session (ended afterwards). It
+  runs the sign-in code under the account form, not the GTK widgets.
+  Throttling is checked only when Tuta happens to throttle the run, which
+  then fails and must be repeated later; do not provoke it. The fake-helper
+  tests cover it otherwise.
 - **Before a fork release:** run the full suite, both helpers' suites, the
   live Tuta test, and a Flatpak build of the rebranded tree.
 
@@ -212,15 +253,16 @@ diff since then to `lifafa/`.
   (`tools/release/app_release.py`). A change only in the shared crates, or only
   to Markdown, does not start one. To release sooner, push the tag by hand.
 - **Building:** the suite's `.github/workflows/lifafa-flatpak.yml` builds the
-  rebranded Flatpak (both helpers included) for x86_64 and aarch64. A tag
-  publishes it as OCI images on `ghcr.io/tuna-os/lifafa`, and then
-  `.github/workflows/lifafa-release.yml` attaches bundles of the same build
-  and the FlatPark tarballs to the tag's GitHub release, with no approval
-  step. Before tagging, a manual run on the branch builds everything without
-  publishing it.
+  rebranded Flatpak (both helpers included) for x86_64 and aarch64. It
+  publishes nothing itself. After a run on a tag,
+  `.github/workflows/lifafa-release.yml` pushes that build's OCI images to
+  `ghcr.io/tuna-os/lifafa` and attaches its bundles and the FlatPark tarballs
+  to the tag's GitHub release, with no approval step. It refuses a tag whose
+  commit is not on `main` (#1690). Before tagging, a manual run on the branch
+  builds everything without publishing it.
 - **No Pages repository:** since 2026-12-17 nothing signs or publishes the
   Pages Flatpak repository at tuna-os.github.io/lifafa, so no signing key is
   needed. Installs from there stay on the last release published there and
-  move over by installing a release bundle or the GHCR image.
+  move over by uninstalling and installing a release bundle or the GHCR image.
 - **Release notes** list the upstream version merged, plus the fork-only
   changes since the last tag.

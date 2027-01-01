@@ -3,6 +3,9 @@ use gtk::{glib, glib::clone};
 
 mod group_page;
 mod network_page;
+mod search_results;
+#[cfg(test)]
+mod tests;
 mod user;
 mod user_list;
 
@@ -44,8 +47,20 @@ impl CreateDirectChatDialogPage {
     }
 }
 
+/// The state of the creation of a direct chat.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum ChatCreation {
+    /// No chat was requested for the current search term.
+    #[default]
+    None,
+    /// A chat is being created.
+    InProgress,
+    /// The chat could not be created.
+    Failed,
+}
+
 mod imp {
-    use std::sync::LazyLock;
+    use std::{cell::Cell, sync::LazyLock};
 
     use glib::subclass::{InitializingObject, Signal};
 
@@ -65,16 +80,20 @@ mod imp {
         #[template_child]
         networks_list: TemplateChild<gtk::ListBox>,
         #[template_child]
-        list_box: TemplateChild<gtk::ListBox>,
+        pub(super) list_box: TemplateChild<gtk::ListBox>,
         #[template_child]
-        search_entry: TemplateChild<gtk::SearchEntry>,
+        pub(super) search_entry: TemplateChild<gtk::SearchEntry>,
         #[template_child]
-        stack: TemplateChild<gtk::Stack>,
+        pub(super) stack: TemplateChild<gtk::Stack>,
         #[template_child]
-        error_page: TemplateChild<adw::StatusPage>,
+        pub(super) error_page: TemplateChild<adw::StatusPage>,
         /// The current session.
         #[property(get, set = Self::set_session, explicit_notify, nullable)]
         session: glib::WeakRef<Session>,
+        /// The state of the creation of a direct chat.
+        ///
+        /// While it is not `None`, its page is shown instead of the results.
+        chat_creation: Cell<ChatCreation>,
     }
 
     #[glib::object_subclass]
@@ -117,41 +136,7 @@ mod imp {
             }
 
             if let Some(session) = session {
-                let user_list = DirectChatUserList::new(session);
-
-                // We don't need to disconnect this signal since the `DirectChatUserList` will
-                // be disposed once unbound from the `gtk::ListBox`
-                user_list.connect_loading_state_notify(clone!(
-                    #[weak(rename_to = imp)]
-                    self,
-                    move |model| {
-                        imp.update_view(model);
-                    }
-                ));
-                user_list.connect_items_changed(clone!(
-                    #[weak(rename_to = imp)]
-                    self,
-                    move |model, _, _, _| {
-                        imp.update_view(model);
-                    }
-                ));
-
-                self.search_entry
-                    .bind_property("text", &user_list, "search-term")
-                    .sync_create()
-                    .build();
-
-                self.list_box.bind_model(Some(&user_list), |user| {
-                    let source = user
-                        .downcast_ref::<PillSource>()
-                        .expect("DirectChatUserList should only contain DirectChatUsers");
-                    let row = PillSourceRow::new();
-                    row.set_source(Some(source.clone()));
-
-                    row.upcast()
-                });
-
-                self.update_view(&user_list);
+                self.bind_user_list(&DirectChatUserList::new(session));
                 self.bind_networks(session);
             } else {
                 self.list_box.unbind_model();
@@ -160,6 +145,55 @@ mod imp {
 
             self.session.set(session);
             self.obj().notify_session();
+        }
+
+        /// Search in the given user list, and present its results.
+        pub(super) fn bind_user_list(&self, user_list: &DirectChatUserList) {
+            // We don't need to disconnect this signal since the `DirectChatUserList` will
+            // be disposed once unbound from the `gtk::ListBox`
+            user_list.connect_loading_state_notify(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |model| {
+                    imp.update_view(model);
+                }
+            ));
+            user_list.connect_items_changed(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |model, _, _, _| {
+                    imp.update_view(model);
+                }
+            ));
+
+            user_list.connect_search_term_notify(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    // The person moved on from the error. The view is updated when the new
+                    // search starts.
+                    if imp.chat_creation.get() == ChatCreation::Failed {
+                        imp.chat_creation.set(ChatCreation::None);
+                    }
+                }
+            ));
+
+            self.search_entry
+                .bind_property("text", user_list, "search-term")
+                .sync_create()
+                .build();
+
+            self.list_box.bind_model(Some(user_list), |user| {
+                let source = user
+                    .downcast_ref::<PillSource>()
+                    .expect("DirectChatUserList should only contain DirectChatUsers");
+                let row = PillSourceRow::new();
+                row.set_source(Some(source.clone()));
+
+                row.upcast()
+            });
+
+            self.update_view(user_list);
         }
 
         /// List the accounts on bridged networks to start chats on.
@@ -206,6 +240,13 @@ mod imp {
 
         /// Update the view for the current state of the user list.
         fn update_view(&self, user_list: &DirectChatUserList) {
+            if self.chat_creation.get() != ChatCreation::None {
+                // Contacts can be picked before all the results have arrived. Late results
+                // must not allow to pick another user now, nor hide that the chat could not
+                // be created.
+                return;
+            }
+
             let page = match user_list.loading_state() {
                 LoadingState::Initial => CreateDirectChatDialogPage::NoSearchTerm,
                 LoadingState::Loading => CreateDirectChatDialogPage::Loading,
@@ -242,12 +283,14 @@ mod imp {
                 return;
             };
 
+            self.chat_creation.set(ChatCreation::InProgress);
             self.set_visible_page(CreateDirectChatDialogPage::Loading);
             self.search_entry.set_sensitive(false);
 
             if let Ok(room) = user.get_or_create_direct_chat().await {
                 self.obj().open_room(room, None);
             } else {
+                self.chat_creation.set(ChatCreation::Failed);
                 self.show_error(&gettext("Could not create a new Direct Chat"));
                 self.search_entry.set_sensitive(true);
             }

@@ -1,0 +1,1 @@
+- Decks draws a pie or doughnut chart with no legend, title or data labels at the size LibreOffice does, centred in its frame. Before, it was drawn a little small.

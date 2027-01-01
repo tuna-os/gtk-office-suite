@@ -159,6 +159,13 @@ mod imp {
 
             self.load_window_size();
 
+            // Calls keep the screen on only while the window can be seen.
+            self.obj().connect_visible_notify(|_| {
+                for call_manager in Application::default().session_list().call_managers() {
+                    call_manager.update_inhibitor();
+                }
+            });
+
             self.main_stack.connect_transition_running_notify(clone!(
                 #[weak(rename_to = imp)]
                 self,
@@ -197,6 +204,10 @@ mod imp {
                 }
             ));
 
+            // The notification only comes on a change, and the list starts empty:
+            // without this, the first run's greeter offers a way back.
+            self.obj().action_set_enabled("win.show-session", false);
+
             let app = Application::default();
             let session_list = app.session_list();
 
@@ -230,6 +241,13 @@ mod imp {
             if Application::default().run_in_background() {
                 self.obj().set_visible(false);
                 return glib::Propagation::Stop;
+            }
+
+            // Closing the last window quits the application: leave the calls,
+            // which holds it until that is done.
+            let application = Application::default();
+            if application.windows().len() <= 1 {
+                application.session_list().leave_all_calls();
             }
 
             glib::Propagation::Proceed
@@ -549,6 +567,23 @@ impl Window {
     /// The `SessionView` of this window.
     pub(crate) fn session_view(&self) -> &SessionView {
         &self.imp().session_view
+    }
+
+    /// The session that the window shows, if it shows one that is ready.
+    pub(crate) fn shown_session(&self) -> Option<Session> {
+        (self.imp().visible_page() == WindowPage::Session)
+            .then(|| self.session_view().session())
+            .flatten()
+            .filter(|session| session.state() == SessionState::Ready)
+    }
+
+    /// Whether the window shows a page that only the person can leave: the
+    /// login or an error page.
+    pub(crate) fn waits_for_person(&self) -> bool {
+        matches!(
+            self.imp().visible_page(),
+            WindowPage::Login | WindowPage::Error
+        )
     }
 
     /// Open the error page and display the given secret error message.

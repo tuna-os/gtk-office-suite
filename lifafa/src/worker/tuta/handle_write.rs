@@ -31,7 +31,6 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
             &[uid],
             seen,
             self.cache.as_ref(),
-            emit,
         )
         .await;
         emit(WorkerEvent::SeenSettled { path, uid });
@@ -59,7 +58,6 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
                     &uids,
                     on,
                     self.cache.as_ref(),
-                    emit,
                 )
                 .await;
                 applied.len() == uids.len()
@@ -103,7 +101,6 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
             &unread,
             true,
             self.cache.as_ref(),
-            emit,
         )
         .await;
         emit(WorkerEvent::FolderUnread {
@@ -121,7 +118,7 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
         uids: Vec<u32>,
         dest: String,
         failure: impl Fn(&str) -> String,
-    ) {
+    ) -> bool {
         let account_id = self.account_id;
         let emit = &self.emit;
         if let Err(e) = tuta_move_uids(
@@ -137,7 +134,9 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
         .await
         {
             emit(WorkerEvent::error(failure(&e.message())));
+            return false;
         }
+        true
     }
 
     /// Spam and Not Spam are moves: Tuta learns from where mail is filed,
@@ -166,6 +165,7 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
                 None => Err(HelperError::new("not_trash_or_spam")),
             },
         };
+        let ok = erased.is_ok();
         if let Err(e) = erased {
             tracing::warn!(
                 "[account {account_id}] could not erase {} message(s) in {path}: {}",
@@ -179,7 +179,7 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
             // The list took the rows out when it asked.
             self.reload(&path).await;
         }
-        (self.emit)(WorkerEvent::BulkComplete);
+        (self.emit)(WorkerEvent::BulkSettled { path, uids, ok });
     }
 
     /// Erase `uids`, which are in the Trash or Spam folder `path`.
@@ -258,16 +258,7 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
 
     /// A uid's compound id in `path`.
     pub(super) async fn resolve(&mut self, path: &str, uid: u32) -> Result<String, HelperError> {
-        tuta_resolve(
-            &self.account,
-            self.account_id,
-            &mut self.state,
-            path,
-            uid,
-            self.cache.as_ref(),
-            &self.emit,
-        )
-        .await
+        tuta_resolve(&self.account, &mut self.state, path, uid).await
     }
 
     /// Show a folder as the server has it, after a change that did not go.
@@ -403,7 +394,6 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
                     &uids,
                     false,
                     self.cache.as_ref(),
-                    &self.emit,
                 )
                 .await;
                 let moved = tuta_move_uids(

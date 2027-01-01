@@ -1,0 +1,1 @@
+- Mandelbrot: zbus, its D-Bus library, is now 6.11.0, which fixes RUSTSEC-2026-0740: a single D-Bus message could cut the app off from the bus or use up its memory (#3262).

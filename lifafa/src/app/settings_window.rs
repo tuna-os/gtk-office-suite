@@ -117,6 +117,7 @@ impl AppModel {
             reader_default: self.reader_default,
             reader_zoom: self.zoom_default,
             card_attachments: self.card_attachments,
+            attached_messages: self.attached_messages,
             attachment_drawer: self.drawer_enabled,
             previewer_pictures: self.previewer_pictures,
             thread_expansion: self.thread_expansion,
@@ -178,7 +179,10 @@ impl AppModel {
             rail_dots: self.rail_dots,
             seen_counts: self.seen_counts,
             message_totals: self.message_totals,
+            trash_junk_unread: self.trash_junk_unread,
             compose_button: self.compose_button,
+            refresh_bottom: self.refresh_bottom,
+            rail_hold_lists: self.rail_hold_lists,
             rail_fold: self.rail_fold,
             reader_toolbar: self.reader_toolbar.clone(),
             focus: self.focus,
@@ -618,6 +622,12 @@ impl AppModel {
                 if let Some(p) = &self.prefs {
                     p.emit(PrefInput::ShowPageById("accounts".into()));
                     p.emit(PrefInput::AddCalendarAccount);
+                }
+            }
+            AppMsg::ShowLocalCalendars => {
+                if let Some(p) = &self.prefs {
+                    p.emit(PrefInput::ShowPageById("accounts".into()));
+                    p.emit(PrefInput::ShowLocalCalendars);
                 }
             }
 

@@ -97,7 +97,7 @@ impl fmt::Display for SidebarSectionName {
             SidebarSectionName::InviteRequest => gettext("Invite Requests"),
             SidebarSectionName::Invited => gettext("Invited"),
             SidebarSectionName::Space => gettext("Spaces"),
-            SidebarSectionName::Favorite => gettext("Favorites"),
+            SidebarSectionName::Favorite => gettext("Pinned"),
             SidebarSectionName::Normal => gettext("Rooms"),
             SidebarSectionName::LowPriority => gettext("Low Priority"),
             SidebarSectionName::Bridges => gettext("Bridges"),

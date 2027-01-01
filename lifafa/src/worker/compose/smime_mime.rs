@@ -85,7 +85,7 @@ mod tests {
     /// `sender@hylki.invalid` that gpgsm trusts, or `None` without gpgsm.
     fn keybox(home: &std::path::Path) -> Option<Gpgsm> {
         let gpgsm = Gpgsm::at(home.to_path_buf());
-        if gpgsm.command().arg("--version").output().is_err() {
+        if !crate::mail::smime::test_tools(&["gpgsm"]) {
             return None;
         }
         let _ = std::fs::remove_dir_all(home);
@@ -175,7 +175,6 @@ mod tests {
         let home = std::env::temp_dir().join(format!("hylki-gpgsm-{}", std::process::id()));
         let _cleanup = DropKeybox(home.clone());
         let Some(gpgsm) = keybox(&home) else {
-            eprintln!("gpgsm not installed; skipping");
             return;
         };
         let entity = || PgpEntity::Single(SinglePart::plain(String::from("signed body text")));

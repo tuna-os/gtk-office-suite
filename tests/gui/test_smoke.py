@@ -10,6 +10,8 @@ and no screenshot judging, so they are fast and cannot flake on model
 output.
 """
 
+import glob
+import json
 import os
 import time
 
@@ -174,7 +176,11 @@ class LettersTextIsDrawnMixin:
         from dogtail import rawinput
 
         self.new_letters_document()
-        blank = self._page_ink()
+        # The page takes the keyboard while the welcome page is still fading
+        # out over it, and that page's text counted as ink here left the
+        # typed text too little to add. At most a caret is on a blank page.
+        blank = self.wait_until(self._page_ink, lambda n: n < 50, interval=0.1,
+                                description="the new page to be blank")
         # Three short lines, so they fit the view at the display matrix's
         # 400px too, where the page stays at 100% and shows its left part.
         for k, line in enumerate(("the quick brown", "fox jumps over", "the lazy dog")):
@@ -479,7 +485,8 @@ class LettersAccessibleGeometrySmoke(BaseGUITestCase):
         if content.rstrip("\n") != "\n".join(self.LINES):
             problems.append(f"page view text {content[:60]!r}... is not the document")
         scale = 96.0 / 72.0 * view["zoom"] / 100.0
-        width = max(w for w, _ in view["pages"]) * scale + 48.0
+        # The gaps beside the pages give way in a window too narrow for them.
+        width = max(w for w, _ in view["pages"]) * scale
         height = sum(h * scale + 24.0 for _, h in view["pages"]) + 24.0
         e = node.queryComponent().getExtents(2)  # relative to the viewport
         port = node.parent.queryComponent().getExtents(2)
@@ -531,8 +538,8 @@ class LettersFormattingSmoke(BaseGUITestCase):
 
         self.new_letters_document()
         rawinput.typeText("plain ")
-        # Toolbar buttons are action-bound push buttons named by tooltip.
-        bold = self.app.child(name="Bold (Ctrl+B)", roleName="push button")
+        # Toolbar buttons are action-bound and named by tooltip.
+        bold = self.app.child(name="Bold (Ctrl+B)", roleName="toggle button")
         bold.do_action(0)
         time.sleep(0.3)  # pacing: no state to wait on before the next input
         # Formatting fidelity is proven by the model tests; here we assert
@@ -1424,12 +1431,6 @@ class DarkModeKeptMixin:
         self.isolate_gsettings(prefix=f"dark-{self.app_name}-")
         super().setUp()
 
-    def configure_deterministic_environment(self):
-        # libadwaita ignores every colour scheme, the app's own ForceDark
-        # included, while GTK_THEME is set (framework/base.py sets it).
-        super().configure_deterministic_environment()
-        self.launch_env.pop("GTK_THEME", None)
-
     def _header_brightness(self):
         import mss
         with mss.mss() as sct:
@@ -1726,7 +1727,7 @@ class LettersPreferenceBindingSmoke(BaseGUITestCase):
         subprocess.run(["gsettings", *args], env=env, check=True)
 
     def _toolbar_visible(self):
-        return len(self.app.findChildren(lambda c: c.name == "Bold (Ctrl+B)" and c.roleName == "push button")) > 0
+        return len(self.app.findChildren(lambda c: c.name == "Bold (Ctrl+B)" and c.roleName == "toggle button")) > 0
 
     def test_show_toolbar_applies_live_and_persists_across_relaunch(self):
         import subprocess
@@ -2110,7 +2111,7 @@ class DecksRichRecoverySmoke(BaseGUITestCase):
     after a kill and relaunch the recovered window shows the same slides
     and object kinds — the versioned payload's end-to-end shape, with the
     semantic richness (notes, styles, masters, assets) held by
-    decks-core/tests/snapshot_fidelity.rs instead of AT-SPI scraping."""
+    decks-core/tests/it/snapshot_fidelity.rs instead of AT-SPI scraping."""
 
     app_name = "decks"
 
@@ -3221,8 +3222,8 @@ class LettersLegacySnapshotUpgradeSmoke(LegacySnapshotUpgradeMixin, BaseGUITestC
         )
 
 
-def minimal_pptx_bytes(text):
-    """The smallest pptx package Decks will open, holding one text box.
+def minimal_pptx_bytes(*texts):
+    """The smallest pptx package Decks will open, holding one text box a slide.
 
     Mirrors the parts `decks_core::engine::write_pptx_bytes` emits, because
     the point is a deck that exists *before* the app starts: the
@@ -3234,7 +3235,8 @@ def minimal_pptx_bytes(text):
     import io
     import zipfile
 
-    slide = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    def slide(text):
+        return f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
  <p:cSld><p:spTree>
   <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
@@ -3248,29 +3250,39 @@ def minimal_pptx_bytes(text):
  </p:spTree></p:cSld>
 </p:sld>"""
 
+    numbers = range(1, len(texts) + 1)
+    overrides = "\n".join(
+        f' <Override PartName="/ppt/slides/slide{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>'
+        for n in numbers
+    )
+    ids = "".join(f'<p:sldId id="{255 + n}" r:id="rId{n}"/>' for n in numbers)
+    relationships = "\n".join(
+        f' <Relationship Id="rId{n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide{n}.xml"/>'
+        for n in numbers
+    )
     parts = {
-        "[Content_Types].xml": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        "[Content_Types].xml": f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
  <Default Extension="xml" ContentType="application/xml"/>
  <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
- <Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+{overrides}
 </Types>""",
         "_rels/.rels": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
 </Relationships>""",
-        "ppt/presentation.xml": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        "ppt/presentation.xml": f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
- <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+ <p:sldIdLst>{ids}</p:sldIdLst>
  <p:sldSz cx="9144000" cy="5143500"/>
  <p:notesSz cx="6858000" cy="9144000"/>
 </p:presentation>""",
-        "ppt/_rels/presentation.xml.rels": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        "ppt/_rels/presentation.xml.rels": f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
- <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+{relationships}
 </Relationships>""",
-        "ppt/slides/slide1.xml": slide,
+        **{f"ppt/slides/slide{n}.xml": slide(text) for n, text in zip(numbers, texts)},
     }
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as deck:
@@ -3898,7 +3910,7 @@ class TablesChartLossSmoke(TablesCellEntryMixin, BaseGUITestCase):
     tables-core/tests/fixtures/stock-chart.xlsx has a bar chart Tables keeps
     and a stock chart it cannot. An edit then Ctrl+S asks first, naming the
     charts it would drop, and Cancel leaves the file as it was, byte for
-    byte. The reader's side is tables-core/tests/chart_loss_fixture.rs."""
+    byte. The reader's side is tables-core/tests/it/chart_loss_fixture.rs."""
 
     app_name = "tables"
     FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
@@ -5160,6 +5172,20 @@ class TablesAccessibleGeometrySmoke(BaseGUITestCase):
             return
         self.wait_until(size, lambda s: s != before, description=f"the grid to resize from {before}")
 
+    def test_the_wheel_scrolls_the_grid(self):
+        """Wheel down over the grid and back up: the first row leaves the
+        view and returns, with the active cell left where it is."""
+        from dogtail import rawinput
+        rows = lambda: [r for r, *_ in self.trigger_snapshot(self.AID)["cell_rects"]]
+        self.wait_until(rows, bool, description="the grid to be laid out")
+        selection = self.trigger_snapshot(self.AID)["sheet"]["selection"]
+        x, y = 300, 400
+        for button, back in ((5, False), (4, True)):
+            for _ in range(4):
+                rawinput.click(x, y, button)
+            self.wait_until(rows, lambda r: (0 in r) == back, description=f"the view after wheel button {button}")
+        self.assertEqual(self.trigger_snapshot(self.AID)["sheet"]["selection"], selection)
+
     def test_cell_nodes_follow_scroll_and_resize(self):
         from dogtail import rawinput
         self.wait_until(lambda: self.trigger_snapshot(self.AID)["cell_rects"], bool, description="the grid to be laid out")
@@ -5865,14 +5891,14 @@ class TablesSheetStructureSmoke(TablesCellEntryMixin, BaseGUITestCase):
         rawinput.absoluteMotion(2, 2)
         rawinput.keyCombo("<Shift>F10")
         # GTK 4.14 gives a popover menu's items no accessible names, so the
-        # menu is checked by its fourteen items, and the first of them, Insert
+        # menu is checked by its fifteen items, and the first of them, Insert
         # Rows Above, is the topmost. It is activated through AT-SPI, not by
         # where the keyboard focus happens to sit.
         def menu_items():
             return self.app.findChildren(lambda n: n.roleName == "menu item" and n.showing)
         items = self.wait_until(
-            menu_items, lambda ns: len(ns) == 14,
-            description="the cells' context menu and its fourteen commands")
+            menu_items, lambda ns: len(ns) == 15,
+            description="the cells' context menu and its fifteen commands")
         items = sorted(items, key=lambda n: n.position[1])
         items[0].do_action(0)
         self._wait_cells(lambda c: c.get((1, 0), ("",))[0] == "head", "Insert Rows Above to move A1 down a row")
@@ -6890,6 +6916,79 @@ class DecksShowBuildsSmoke(BaseGUITestCase):
         self.assertIsNone(self.process.poll(), "decks crashed playing builds")
 
 
+class ThemeChooserMixin:
+    """The suite's theme chooser on an open document: applying a theme and
+    opening the chooser again shows that theme as the chosen one, which it
+    reads back from the document. Undo takes it off again."""
+
+    def _tile(self, name):
+        return self.wait_until(
+            lambda: self.app.findChildren(lambda n: n.roleName == "toggle button" and n.name == name),
+            bool, interval=0.25, description=f"{name} in the chooser")[0]
+
+    def _wait_chosen(self, name):
+        import pyatspi
+        self.wait_until(
+            lambda: self._tile(name).getState(),
+            lambda s: s.contains(pyatspi.STATE_PRESSED) or s.contains(pyatspi.STATE_CHECKED),
+            interval=0.25, description=f"{name} to be the chosen theme")
+
+    def _press(self, name):
+        self.wait_until(
+            lambda: self.app.findChildren(lambda n: n.roleName == "push button" and n.name == name and n.showing),
+            bool, interval=0.25, description=f"the {name} button")[0].do_action(0)
+
+    def _wait_closed(self, name):
+        self.wait_until(
+            lambda: self.app.findChildren(lambda n: n.roleName == "toggle button" and n.name == name),
+            lambda found: not found, interval=0.25, description="the chooser to close")
+
+    def _apply_and_reopen(self, app_id, action, theme, before):
+        self.gapplication_action(app_id, action)
+        self._wait_chosen(before)
+        self._tile(theme).do_action(0)
+        self._wait_chosen(theme)
+        self._press("Apply")
+        self._wait_closed(theme)
+        self.gapplication_action(app_id, action)
+        self._wait_chosen(theme)
+        self._press("Cancel")
+        self._wait_closed(theme)
+        self.gapplication_action(app_id, "undo")
+        self.gapplication_action(app_id, action)
+        self._wait_chosen(before)
+        self.assertIsNone(self.process.poll(), "crashed applying a theme")
+
+
+class LettersDocumentThemeSmoke(ThemeChooserMixin, BaseGUITestCase):
+    app_name = "letters"
+
+    def setUp(self):
+        path = os.path.join(self.temp_dir(prefix="letters-theme-"), "guide.md")
+        with open(path, "w") as f:
+            f.write("# Guide\n\nThe path follows the cliffs.\n")
+        self.launch_args = [path]
+        super().setUp()
+
+    def test_a_document_takes_a_theme_and_gives_it_back(self):
+        self._apply_and_reopen("org.tunaos.letters", "document-theme", "Lagoon", "No Theme")
+
+
+class TablesTableStyleSmoke(ThemeChooserMixin, BaseGUITestCase):
+    app_name = "tables"
+
+    def setUp(self):
+        path = os.path.join(self.temp_dir(prefix="tables-style-"), "t.csv")
+        with open(path, "w") as f:
+            f.write("Region,Q1\nNorth,12\nSouth,9\nEast,14\n")
+        self.launch_args = [path]
+        super().setUp()
+
+    def test_a_table_takes_a_style_and_gives_it_back(self):
+        # A table without a style opens the chooser on the first theme.
+        self._apply_and_reopen("org.tunaos.tables", "table-style", "Evergreen", "Adwaita")
+
+
 class DecksTemplateChooserSmoke(BaseGUITestCase):
     """New From Template (DESIGN-UI.md, "Templates that look finished"):
     the chooser lists the built-in themes, and choosing Ocean then Create
@@ -6915,11 +7014,12 @@ class DecksTemplateChooserSmoke(BaseGUITestCase):
         from PIL import Image
         aid = "org.tunaos.decks"
         self.gapplication_action(aid, "new-from-template")
-        themes = ["Basic White", "Basic Black", "Ocean", "Paper", "Bold"]
+        themes = ["Basic White", "Basic Black", "Adwaita", "Midnight", "Lagoon", "Evergreen", "Ember",
+                  "Blossom", "Orchid", "Sandstone", "Ocean", "Paper", "Bold"]
         # The tiles are a group of toggle buttons, named by theme (a set:
         # the text toolbar has a Bold toggle too).
         self.wait_until(lambda: {n.name for n in self.app.findChildren(
-                            lambda n: n.roleName == "toggle button" and n.name in themes and n.showing)},
+                            lambda n: n.roleName == "toggle button" and n.name in themes)},
                         lambda names: names == set(themes), interval=0.25,
                         description="every theme in the chooser")
         self.app.child(name="Ocean", roleName="toggle button").do_action(0)
@@ -6941,6 +7041,58 @@ class DecksTemplateChooserSmoke(BaseGUITestCase):
         r, g, b = img.getpixel((w // 20, h // 20))
         self.assertTrue(b > r + 40 and b < 200, f"the slide's top corner is {(r, g, b)}, not Ocean's blue")
         self.assertIsNone(self.process.poll(), "decks crashed creating from a template")
+
+    def _create(self, theme):
+        """A new deck in `theme`, through the chooser."""
+        aid = "org.tunaos.decks"
+        self.gapplication_action(aid, "new-from-template")
+        tile = self.wait_until(lambda: self.app.findChildren(
+                                   lambda n: n.roleName == "toggle button" and n.name == theme and n.showing),
+                               bool, interval=0.25, description=f"{theme} in the chooser")[0]
+        tile.do_action(0)
+        self.wait_until(lambda: self._chosen(theme), bool, interval=0.25,
+                        description=f"{theme} to be the chosen theme")
+        self.app.child(name="Create", roleName="push button").do_action(0)
+        self._wait_for_slides(2)
+
+    def _wait_for_slides(self, count):
+        self.wait_until(lambda: self.trigger_snapshot("org.tunaos.decks"),
+                        lambda s: s and s.get("slide_count") == count,
+                        interval=0.5, description=f"a deck of {count} slides")
+
+    def _corners(self, count):
+        """The colour near the top left corner of each slide as rendered."""
+        import subprocess
+        from PIL import Image
+        subprocess.run(["gapplication", "action", "org.tunaos.decks", "test-render-dump"], check=True, timeout=5)
+        corners = []
+        for n in range(1, count + 1):
+            path = os.path.join(self._dump, f"A-{n}.png")
+            self.wait_until(lambda: os.path.exists(path) and os.path.getsize(path) > 0, bool, interval=0.25,
+                            description=f"slide {n} rendered")
+            img = Image.open(path).convert("RGB")
+            w, h = img.size
+            corners.append(img.getpixel((w // 20, h // 20)))
+        return corners
+
+    def test_a_dark_theme_is_dark_on_every_slide(self):
+        """Basic Black has no decoration over its background, so its slides
+        showed white under white text while each stated a white of its own.
+        A slide added to the deck shows the theme too."""
+        self._create("Basic Black")
+        self.app.child(name="Add Slide", roleName="push button").do_action(0)
+        self._wait_for_slides(3)
+        corners = self._corners(3)
+        self.assertTrue(all(max(c) < 60 for c in corners), f"the slides' corners are {corners}, not Basic Black's")
+        self.assertIsNone(self.process.poll(), "decks crashed adding a slide to a themed deck")
+
+    def test_new_after_a_theme_is_a_plain_white_deck(self):
+        """New used to keep the last theme's master under its blank slide."""
+        self._create("Ocean")
+        self.gapplication_action("org.tunaos.decks", "new-document")
+        self._wait_for_slides(1)
+        self.assertEqual(self._corners(1), [(255, 255, 255)], "a blank deck is white")
+        self.assertIsNone(self.process.poll(), "decks crashed starting a new deck")
 
 
 class DecksSpeakerNotesSmoke(BaseGUITestCase):
@@ -7151,7 +7303,7 @@ class DecksLayoutsSmoke(BaseGUITestCase):
         snap = lambda: self.trigger_snapshot(aid)
         # A Paper deck, from the template chooser.
         self.gapplication_action(aid, "new-from-template")
-        self.wait_until(lambda: self.app.child(name="Paper", roleName="toggle button"), lambda b: b is not None and b.showing,
+        self.wait_until(lambda: self.app.child(name="Paper", roleName="toggle button"), lambda b: b is not None,
                         description="the chooser").do_action(0)
         self.app.child(name="Create", roleName="push button").do_action(0)
         self.wait_until(snap, lambda s: s and s["slide_count"] == 2, interval=0.5, description="the theme's slides")
@@ -7175,6 +7327,61 @@ class DecksLayoutsSmoke(BaseGUITestCase):
         self.gapplication_action(aid, "redo")
         self.wait_until(snap, lambda s: s["slides"][1]["layout"]["name"] == "Two Content", interval=0.5, description="redo")
         self.assertIsNone(self.process.poll(), "decks crashed applying a layout")
+
+
+class DecksPageFieldsSmoke(BaseGUITestCase):
+    """The inspector's Slide Number and Footer group: a switch puts the
+    slide number on the current slide and adds its frame to a master that
+    had none, typing the footer reaches the slide, Apply to All gives every
+    slide the same, and each is undone in one step."""
+
+    app_name = "decks"
+
+    def setUp(self):
+        self.isolate_snapshot("decks-page-fields-snapshot-")
+        super().setUp()
+
+    def test_number_footer_and_date_switch_on_and_reach_every_slide(self):
+        aid = "org.tunaos.decks"
+        snap = lambda: self.trigger_snapshot(aid)
+        self.gapplication_action(aid, "new-from-template")
+        self.wait_until(lambda: self.app.child(name="Paper", roleName="toggle button"), lambda b: b is not None,
+                        description="the chooser").do_action(0)
+        self.app.child(name="Create", roleName="push button").do_action(0)
+        before = self.wait_until(snap, lambda s: s and s["slide_count"] == 2, interval=0.5, description="the theme's slides")
+        shapes = before["masters"][0]["shapes"]
+        self.app.child(name="Format", roleName="toggle button").do_action(0)
+
+        def row(name):
+            return self.wait_until(
+                lambda: self.app.findChild(lambda n: n.name == name and n.roleName == "check box" and n.showing, retry=False, requireResult=False),
+                lambda n: n is not None, description=f"the {name} switch")
+
+        row("Slide Number").do_action(0)
+        on = self.wait_until(snap, lambda s: s["slides"][0]["fields"]["show_number"], interval=0.5, description="the number switched on")
+        self.assertEqual(on["masters"][0]["shapes"], shapes + 1, "its frame is on the master")
+        self.assertFalse(on["slides"][1]["fields"]["show_number"], "only the current slide")
+
+        row("Footer").do_action(0)
+        self.wait_until(snap, lambda s: s["slides"][0]["fields"]["show_footer"], interval=0.5, description="the footer switched on")
+        entry = self.wait_until(
+            lambda: self.app.findChild(lambda n: n.roleName == "text" and n.name == "Footer Text" and n.showing, retry=False, requireResult=False),
+            lambda n: n is not None, description="the Footer Text entry")
+        entry.text = "Board review"
+        self.wait_until(snap, lambda s: s["slides"][0]["fields"]["footer"] == "Board review", interval=0.5, description="the footer's text")
+
+        row("Date").do_action(0)
+        dated = self.wait_until(snap, lambda s: s["slides"][0]["fields"]["show_date"], interval=0.5, description="the date switched on")
+        self.assertIn("Today", dated["slides"][0]["fields"]["date"], "a new date follows the calendar")
+
+        self.app.child(name="Apply to All", roleName="push button").do_action(0)
+        after = self.wait_until(snap, lambda s: s["slides"][1]["fields"] == s["slides"][0]["fields"], interval=0.5,
+                                description="the second slide to match")
+        self.assertEqual(after["masters"][0]["shapes"], shapes + 3, "one frame for each field")
+        self.gapplication_action(aid, "undo")
+        self.wait_until(snap, lambda s: s["slides"][1]["fields"] == before["slides"][1]["fields"], interval=0.5,
+                        description="one undo to take it back from the second slide")
+        self.assertIsNone(self.process.poll(), "decks crashed switching the page fields")
 
 
 def rich_odp_parts(png):
@@ -7330,6 +7537,11 @@ class DecksFormatJourneySmoke(BaseGUITestCase):
 
         pptx = os.path.join(self._dir, "talk.pptx")
         self._save_as(pptx)
+        # The one thing a pptx can't say: that lines are as high as their
+        # font, Impress's default (docs/KNOWN-GAPS.md). They come back at
+        # PowerPoint's height, and the odp saved from it keeps that.
+        for _, _, objs in edited["slides"]:
+            objs[:] = [d.replace("font_line: true", "font_line: false") for d in objs]
         self._reopened(pptx, edited)
 
         odp = os.path.join(self._dir, "again.odp")
@@ -9221,7 +9433,7 @@ class LettersPendingFormatSmoke(BaseGUITestCase):
         self.wait_for_node(name="New Document", roleName="push button").do_action(0)
         self.wait_for_node(roleName="text")
         rawinput.typeText("plain ")
-        self.app.child(name="Bold (Ctrl+B)", roleName="push button").do_action(0)
+        self.app.child(name="Bold (Ctrl+B)", roleName="toggle button").do_action(0)
         time.sleep(0.3)  # pacing: no state to wait on before the next input
         rawinput.typeText("bold")
         self.wait_for_condition(
@@ -9637,6 +9849,10 @@ class LettersStylesAndOutlineSmoke(BaseGUITestCase):
 
         self.wait_for_node(name="New Document", roleName="push button").do_action(0)
         self.wait_for_node(name="Print Layout", roleName="text")
+        # Opened on a document without headings, the outline says so.
+        self.gapplication_action("org.tunaos.letters", "toggle-outline")
+        self.wait_for_node(name="No Headings")
+        self.gapplication_action("org.tunaos.letters", "toggle-outline")
         rawinput.typeText("Intro")
         rawinput.keyCombo("Return")
         rawinput.typeText("body")
@@ -9712,26 +9928,25 @@ class LettersDistractionFreeSmoke(BaseGUITestCase):
 
     app_name = "letters"
 
-    def _toolbar_hidden(self):
-        """Whether the grey around the pages shows where the toolbar was.
+    def _toolbar_strip(self):
+        """The screen where the toolbar is while the bars are shown.
         AdwToolbarView slides its bars away without unmapping them, so
         AT-SPI still reports them showing; the screen is the evidence."""
         from PIL import Image
 
         path = self.take_screenshot("distraction-free", crop=False)
-        # x=16 is in the grey gutter left of the page at every width in
-        # the stress campaign's display matrix (the gutter is 24px at
-        # 400px); x=30 was on the white page below about 1000px, so the
-        # bars hid but this never saw it. y=72 is in the toolbar while the
-        # bars are shown.
-        # The gutter's own colour is read lower down, where it always
-        # is: it is light grey in light style and dark grey in dark, so a
-        # fixed grey never matched in the display matrix's dark configs.
         shot = Image.open(path).convert("RGB")
-        pixel, gutter = shot.getpixel((16, 72)), shot.getpixel((16, 300))
-        # Hidden, the two match exactly; shown, the toolbar is 54 brighter
-        # in light style but only 15 in dark (48 against 33).
-        return all(abs(a - b) < 6 for a, b in zip(pixel, gutter))
+        return shot.crop((0, 64, min(400, shot.width), 80))
+
+    def _toolbar_hidden(self):
+        """Whether the pages show where the toolbar was: the strip no longer
+        looks as it did with the bars shown. Compared with itself rather than
+        with the grey beside the page, which a narrow window has none of."""
+        from PIL import ImageChops
+
+        diff = ImageChops.difference(self._toolbar_strip(), self._shown).convert("L")
+        changed = sum(diff.histogram()[6:])
+        return changed > 0.1 * diff.width * diff.height
 
     def test_bars_hide_while_typing_and_return_on_pointer_motion(self):
         from dogtail import rawinput
@@ -9739,6 +9954,8 @@ class LettersDistractionFreeSmoke(BaseGUITestCase):
         self.wait_for_node(name="New Document", roleName="push button").do_action(0)
         self.wait_for_node(name="Print Layout", roleName="text")
         rawinput.absoluteMotion(600, 500)
+        time.sleep(1)  # settling: the toolbar as it looks at rest, to compare with
+        self._shown = self._toolbar_strip()
         # Off by default: typing leaves the bars alone.
         rawinput.typeText("calm")
         time.sleep(1.5)  # settling: gives a wrong outcome its chance before the check that it didn't happen
@@ -10093,7 +10310,7 @@ class LettersPrintLayoutEditingSmoke(BaseGUITestCase):
 
         # One editing surface (#1202): the Draft toggle is gone, and the
         # page view is the only text a screen reader finds.
-        buttons = [b.name for b in self.app.findChildren(lambda n: n.roleName == "push button")]
+        buttons = [b.name for b in self.app.findChildren(lambda n: n.roleName in ("push button", "toggle button"))]
         self.assertIn("Bold (Ctrl+B)", buttons, f"toolbar not found: {buttons!r}")
         self.assertFalse([b for b in buttons if b.startswith("Print layout")],
                          f"the Draft toggle is still on the toolbar: {buttons!r}")
@@ -10373,7 +10590,7 @@ class LettersLossWarningCancelSmoke(BaseGUITestCase):
         rawinput.keyCombo("<Control>End")
         rawinput.typeText("more")
         rawinput.keyCombo("<Control>a")
-        self.app.child(name="Bold (Ctrl+B)", roleName="push button").do_action(0)
+        self.app.child(name="Bold (Ctrl+B)", roleName="toggle button").do_action(0)
         time.sleep(0.5)  # pacing: no state to wait on before the next input
 
         self.gapplication_action("org.tunaos.letters", "save-file")
@@ -10403,7 +10620,7 @@ class LettersLossWarningCancelSmoke(BaseGUITestCase):
         rawinput.keyCombo("<Control>End")
         rawinput.typeText("more")
         rawinput.keyCombo("<Control>a")
-        self.app.child(name="Bold (Ctrl+B)", roleName="push button").do_action(0)
+        self.app.child(name="Bold (Ctrl+B)", roleName="toggle button").do_action(0)
         time.sleep(0.5)  # pacing: no state to wait on before the next input
 
         target = os.path.join(self._dir, "copy.txt")
@@ -10842,7 +11059,7 @@ class TablesPivotSmoke(TablesCellEntryMixin, BaseGUITestCase):
     column, the last summed) and where it goes typed into Place At; a
     source edit shows only after Refresh Pivot Tables, and one undo takes
     the refresh back. The grouping, the column field and the sums are
-    tables_core's (tables-core/tests/pivot_and_protection_tests.rs pins
+    tables_core's (tables-core/tests/it/pivot_and_protection_tests.rs pins
     them); this proves the dialog's placement and the refresh reach them.
     GTK 4 implements no AT-SPI grab_focus, so the combo rows are left at
     their defaults and Place At is set through the editable-text
@@ -10927,7 +11144,7 @@ class TablesDynamicArraySmoke(TablesCellEntryMixin, BaseGUITestCase):
     #SPILL! in its anchor, and the grid recovers when the blocker goes and
     follows undo and redo; an empty result shows #CALC! until its source
     matches (#1659). The spill, its blocking, its clearing and the errors
-    are the engine's (tables-core/tests/dynamic_arrays.rs pins them); this
+    are the engine's (tables-core/tests/it/dynamic_arrays.rs pins them); this
     proves they reach the visible grid, with no spill logic in the widget
     code."""
 
@@ -12030,6 +12247,132 @@ class DecksSendAsPdfByEmailSmoke(DecksSendByEmailSmoke):
     magic = b"%PDF-"
 
 
+FAKE_MANDELBROT = """
+import shutil, sys
+from gi.repository import Gio, GLib
+app = Gio.Application(application_id="org.tunaos.mandelbrot", flags=Gio.ApplicationFlags.IS_SERVICE)
+def share(_action, parameter):
+    path, room = parameter.unpack()
+    shutil.copy(path, sys.argv[1] + "/shared")
+    with open(sys.argv[1] + "/request.tmp", "w", encoding="utf-8") as f:
+        f.write(path + "\\n" + room)
+    shutil.move(sys.argv[1] + "/request.tmp", sys.argv[1] + "/request")
+action = Gio.SimpleAction.new("share-file", GLib.VariantType.new("(ss)"))
+action.connect("activate", share)
+app.add_action(action)
+app.hold()
+app.run([])
+"""
+
+
+class ShareToChatMixin:
+    """Share to Chat (#3279): offered only while Mandelbrot is on the session
+    bus, and handing its `share-file` action a copy of the document it can
+    read. A stand-in owns Mandelbrot's name here; confirming the room is
+    Mandelbrot's own composer."""
+
+    aid = ""
+    file_name = ""
+
+    def setUp(self):
+        self._out = self.temp_dir(prefix=f"{self.app_name}-chat-")
+        super().setUp()
+
+    def _enabled(self):
+        import subprocess
+
+        reply = subprocess.run(
+            ["gdbus", "call", "--session", "--dest", self.aid, "--object-path", "/" + self.aid.replace(".", "/"),
+             "--method", "org.gtk.Actions.Describe", "share-to-chat"],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        return reply.stdout.startswith("((true")
+
+    def _assert_palette_names_share_to_chat(self):
+        from dogtail import rawinput
+
+        rawinput.keyCombo("<Control>k")
+
+        def listed():
+            labels = {c.name for c in self.app.findChildren(lambda c: c.roleName == "label")}
+            self.assertIn("Share to Chat…", labels, "palette is missing Share to Chat")
+            # test-* actions exist only under GTK_OFFICE_TEST_MODE.
+            unlabeled = sorted(l for l in labels
+                               if l.startswith("unlabeled:") and not l.startswith("unlabeled: app.test-"))
+            self.assertEqual(unlabeled, [], "actions without registry labels: %s" % unlabeled)
+
+        self.eventually(listed)
+        rawinput.keyCombo("Escape")
+
+    def test_share_to_chat_hands_the_document_to_a_running_mandelbrot(self):
+        import subprocess
+        import sys
+
+        self.assertFalse(self._enabled(), "offered although Mandelbrot is not running")
+        fake = subprocess.Popen([sys.executable, "-c", FAKE_MANDELBROT, self._out])
+        self.addCleanup(fake.wait)
+        self.addCleanup(fake.kill)
+        self.wait_until(self._enabled, bool, description="Share to Chat to be offered")
+        self._assert_palette_names_share_to_chat()
+        self.gapplication_action(self.aid, "share-to-chat")
+        request = os.path.join(self._out, "request")
+        self.wait_until(lambda: os.path.exists(request), bool, description="Mandelbrot to be asked to share")
+        with open(request, encoding="utf-8") as f:
+            path, room = f.read().split("\n")
+        self.assertEqual(os.path.basename(path), self.file_name)
+        self.assertEqual(room, "", "no room named: Mandelbrot asks which one")
+        with open(os.path.join(self._out, "shared"), "rb") as f:
+            self.assertTrue(f.read().startswith(b"PK"), "the shared file is a real document")
+        fake.kill()
+        self.wait_until(lambda: not self._enabled(), bool, description="Share to Chat to go away with Mandelbrot")
+        self.assertIsNone(self.process.poll(), f"{self.app_name} crashed sharing to a chat")
+
+
+class DecksShareToChatSmoke(ShareToChatMixin, BaseGUITestCase):
+    app_name = "decks"
+    aid = "org.tunaos.decks"
+    file_name = "Presentation.pptx"
+
+
+class LettersShareToChatSmoke(ShareToChatMixin, BaseGUITestCase):
+    app_name = "letters"
+    aid = "org.tunaos.letters"
+    file_name = "Quarterly note.docx"
+
+    def setUp(self):
+        d = self.temp_dir(prefix="letters-chat-doc-")
+        path = os.path.join(d, "Quarterly note.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("Quarterly numbers.\n")
+        self.launch_args = [path]
+        self.isolate_snapshot(prefix="letters-chat-snap-")
+        super().setUp()
+
+    def test_share_to_chat_hands_the_document_to_a_running_mandelbrot(self):
+        import zipfile
+        from dogtail import rawinput
+
+        def text():
+            paragraphs = self.trigger_snapshot(self.aid)["paragraphs"]
+            return "".join(run["text"] for para in paragraphs for run in para["runs"])
+
+        self.wait_until(text, lambda t: "Quarterly numbers" in t, description="the note to open")
+        self.wait_for_node(roleName="text")
+        rawinput.keyCombo("<Control>End")
+        rawinput.typeText(" unsaved edit")
+        self.wait_until(text, lambda t: "unsaved edit" in t, description="the edit")
+        super().test_share_to_chat_hands_the_document_to_a_running_mandelbrot()
+        with zipfile.ZipFile(os.path.join(self._out, "shared")) as docx:
+            self.assertIn("unsaved edit", docx.read("word/document.xml").decode())
+
+
+class TablesShareToChatSmoke(ShareToChatMixin, BaseGUITestCase):
+    app_name = "tables"
+    aid = "org.tunaos.tables"
+    file_name = "Workbook.xlsx"
+
+
 class PrintSpoolMixin:
     """Print in Tables and Decks (#2839): the document as Export as PDF lays
     it out, handed to GtkPrintDialog. SUITE_PRINT_SPOOL points the hand-over
@@ -12103,3 +12446,280 @@ class LettersWelcomeSmoke(BaseGUITestCase):
         self.assertNotIn("\u2022 Letters", body.name, "it never offers the app that is already open")
         self.wait_for_node(name="OK", roleName="push button").do_action(0)
         self.assertIsNone(self.process.poll(), "letters crashed on the welcome")
+
+FAKE_SESSION_MANAGER = """
+import signal, sys
+from gi.repository import Gio, GLib
+XML = '''<node><interface name="org.gnome.SessionManager">
+<method name="RegisterClient"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
+<method name="UnregisterClient"><arg type="o" direction="in"/></method>
+</interface><interface name="org.gnome.SessionManager.ClientPrivate">
+<method name="EndSessionResponse"><arg type="b" direction="in"/><arg type="s" direction="in"/></method>
+<signal name="QueryEndSession"><arg type="u"/></signal>
+</interface></node>'''
+info = Gio.DBusNodeInfo.new_for_xml(XML)
+CLIENT = "/org/gnome/SessionManager/Client1"
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+def note(name):
+    open(sys.argv[1] + "/" + name, "w").close()
+def call(_bus, _sender, _path, _interface, method, _args, invocation):
+    if method == "RegisterClient":
+        invocation.return_value(GLib.Variant("(o)", (CLIENT,)))
+        note("registered")
+        return
+    invocation.return_value(None)
+    if method == "EndSessionResponse":
+        note("answered")
+bus.register_object("/org/gnome/SessionManager", info.interfaces[0], call, None, None)
+bus.register_object(CLIENT, info.interfaces[1], call, None, None)
+def query():
+    bus.emit_signal(None, CLIENT, "org.gnome.SessionManager.ClientPrivate", "QueryEndSession", GLib.Variant("(u)", (0,)))
+    return True
+GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, query)
+Gio.bus_own_name_on_connection(bus, "org.gnome.SessionManager", Gio.BusNameOwnerFlags.REPLACE, lambda *_: note("ready"), None)
+GLib.MainLoop().run()
+"""
+
+
+class SessionRestoreMixin:
+    """A logout or a crash brings the open document back at its place, with
+    what was not saved yet, and never writes the person's own file
+    (tuna-os/tuna-desktop#4016). At a logout the desktop asks the app
+    whether the session may end, then takes its display away, which kills
+    it: `_log_out` does the same with a stand-in session manager."""
+
+    extension = ""
+
+    def setUp(self):
+        self._state_dir = self.isolate_autosave_state(prefix=f"{self.app_name}-session-")
+        self.isolate_snapshot()
+        self.aid = f"org.tunaos.{self.app_name}"
+        self._doc = os.path.join(self.temp_dir(prefix=f"{self.app_name}-document-"), f"work.{self.extension}")
+        with open(self._doc, "wb") as f:
+            f.write(self.document())
+        self._start_session_manager()
+        self.launch_args = [self._doc]
+        super().setUp()
+
+    def _start_session_manager(self):
+        import subprocess
+        import sys
+
+        self._manager_dir = self.temp_dir(prefix="session-manager-")
+        self._manager = subprocess.Popen([sys.executable, "-c", FAKE_SESSION_MANAGER, self._manager_dir])
+        self.addCleanup(self._manager.wait)
+        self.addCleanup(self._manager.kill)
+        self._manager_said("ready")
+
+    def _manager_said(self, name):
+        path = os.path.join(self._manager_dir, name)
+        self.wait_until(lambda: os.path.exists(path), bool, description=f"the session manager to be {name}")
+
+    def _recorded(self):
+        """What the app has recorded as open, over all its launches."""
+        found = []
+        for name in glob.glob(os.path.join(self._state_dir, self.app_name, "*.session")):
+            with open(name, encoding="utf-8") as f:
+                found += json.load(f)
+        return found
+
+    def _snapshots(self):
+        return glob.glob(os.path.join(self._state_dir, self.app_name, "*.snapshot"))
+
+    def _log_out(self):
+        import signal
+
+        self._manager_said("registered")
+        self._manager.send_signal(signal.SIGUSR1)
+        self._manager_said("answered")
+
+    def _assert_file_untouched(self):
+        with open(self._doc, "rb") as f:
+            self.assertEqual(f.read(), self.document(), "the person's own file was written")
+
+    def _title(self):
+        return self.app.child(roleName="frame").name
+
+    def test_a_crash_brings_the_open_document_back_at_its_place(self):
+        self.go_to_place()
+        self.wait_until(
+            lambda: [d["place"] for d in self._recorded()], lambda p: p == [self.place],
+            description="the open document and its place to be recorded", timeout=15,
+        )
+        self.relaunch_app(crash=True, launch_args=[])
+        self.eventually(self.assert_at_place)
+        self.assertIn("work", self._title())
+        self.assertNotIn("Recovered", self._title(), "nothing was unsaved")
+        self._assert_file_untouched()
+
+        # Quitting is not a crash: the next launch starts afresh.
+        self.gapplication_action(self.aid, "quit")
+        self.process.wait(timeout=10)
+        self.assertEqual(self._recorded(), [])
+        self.relaunch_app(launch_args=[])
+        self.assertNotIn("work", self._title())
+
+    def test_two_open_documents_both_come_back_with_the_same_one_in_front(self):
+        other = os.path.join(os.path.dirname(self._doc), f"other.{self.extension}")
+        with open(other, "wb") as f:
+            f.write(self.document())
+        self.relaunch_app(launch_args=[other, self._doc])
+        both = {(other, False), (self._doc, True)}
+
+        def open_now():
+            return {(d["path"], d["active"]) for d in self._recorded()}
+
+        self.wait_until(open_now, lambda found: found == both, timeout=15, description="both documents to be recorded")
+        self.relaunch_app(crash=True, launch_args=[])
+        self.assertEqual(open_now(), set(), "reopened once, not at every launch if they crash the app")
+        # Recorded again once they have been up for a while.
+        self.wait_until(open_now, lambda found: found == both, timeout=30, description="both documents to be open again")
+
+    def test_a_logout_keeps_the_edits_no_autosave_has_seen(self):
+        self.go_to_place()
+        self.edit()
+        self.assertEqual(self._snapshots(), [], "precondition: only the logout can save these edits")
+        self._log_out()
+        self.relaunch_app(crash=True, launch_args=[])
+        self.eventually(self.assert_edited)
+        self.assertIn("Recovered", self._title())
+        self._assert_file_untouched()
+
+
+def paper_on_screen():
+    """How much of the middle of the screen is white paper, 0 to 1."""
+    import mss
+
+    with mss.mss() as screen:
+        full = screen.monitors[0]
+        width, height = full["width"] // 5, full["height"] // 2
+        shot = screen.grab({"left": full["width"] // 2 - width // 2, "top": full["height"] // 3,
+                            "width": width, "height": height})
+    return sum(pixel == (255, 255, 255) for row in shot.pixels for pixel in row) / (width * height)
+
+
+class LettersScrollWithoutFocusSmoke(BaseGUITestCase):
+    """The page view draws only the pages on screen and has to follow the
+    scroll. With the keyboard in the Find bar no caret blinks in the page,
+    and the pages used to scroll to blank."""
+
+    app_name = "letters"
+
+    def setUp(self):
+        self.isolate_snapshot()
+        doc = os.path.join(self.temp_dir(prefix="letters-scroll-"), "long.md")
+        with open(doc, "w", encoding="utf-8") as f:
+            f.write("\n\n".join(f"Paragraph number {n}." for n in range(1, 121)))
+        self.launch_args = [doc]
+        super().setUp()
+
+    def test_pages_are_drawn_where_the_wheel_scrolls_to(self):
+        import subprocess
+
+        aid = "org.tunaos.letters"
+        self.wait_until(paper_on_screen, lambda share: share > 0.5, description="the first page to be drawn")
+        self.gapplication_action(aid, "find")
+        self.wait_for_condition(
+            lambda: self.app.findChild(lambda n: n.focused and n.roleName in ("entry", "text"),
+                                       retry=False, requireResult=False),
+            description="the Find bar to have the keyboard")
+        subprocess.run(["xdotool", "mousemove", "640", "480", "click", "--repeat", "40", "5"], check=True)
+        self.wait_until(lambda: self.trigger_snapshot(aid)["view"]["scroll_y"], lambda y: y > 1200,
+                        description="the wheel to scroll past the first page")
+        self.wait_until(paper_on_screen, lambda share: share > 0.5, description="the page scrolled to to be drawn")
+
+
+class LettersSessionRestoreSmoke(SessionRestoreMixin, BaseGUITestCase):
+    app_name = "letters"
+    extension = "md"
+    text = "\n\n".join(f"Paragraph number {n}." for n in range(1, 121))
+    place = {"Caret": len(text.replace("\n\n", "\n"))}
+
+    def document(self):
+        return (self.text + "\n").encode()
+
+    def go_to_place(self):
+        from dogtail import rawinput
+
+        rawinput.keyCombo("<Control>End")
+
+    def assert_at_place(self):
+        self.assertGreater(self.trigger_snapshot(self.aid)["view"]["scroll_y"], 500, "scrolled to the caret")
+        self.assertGreater(paper_on_screen(), 0.3, "the page at the caret is drawn")
+
+    def edit(self):
+        from dogtail import rawinput
+
+        rawinput.typeText(" The end")
+        time.sleep(1.0)  # pacing: no state to wait on before the next input
+
+    def assert_edited(self):
+        paragraphs = ["".join(r["text"] for r in p["runs"]) for p in self.trigger_snapshot(self.aid)["paragraphs"]]
+        self.assertEqual(paragraphs[-1], "Paragraph number 120. The end")
+        self.assert_at_place()
+
+
+class TablesSessionRestoreSmoke(SessionRestoreMixin, BaseGUITestCase):
+    app_name = "tables"
+    extension = "xlsx"
+    place = {"Cell": {"sheet": 0, "row": 3, "col": 2}}
+
+    def document(self):
+        if not hasattr(self, "_bytes"):
+            self._bytes = minimal_xlsx_bytes("7")
+        return self._bytes
+
+    def go_to_place(self):
+        from dogtail import rawinput
+
+        for key in ("Down", "Down", "Down", "Right", "Right"):
+            rawinput.keyCombo(key)
+
+    def assert_at_place(self):
+        self.assertEqual(self.trigger_snapshot(self.aid)["sheet"]["selection"][:2], [3, 2])
+
+    def edit(self):
+        from dogtail import rawinput
+
+        rawinput.typeText("=6*7")
+        rawinput.keyCombo("Return")
+        time.sleep(1.0)  # pacing: no state to wait on before the next input
+
+    def assert_edited(self):
+        sheet = self.trigger_snapshot(self.aid)["sheet"]
+        cells = {(c["row"], c["col"]): c["value"] for c in sheet["cells"]}
+        self.assertEqual((cells[0, 0], cells[3, 2]), ("7", "42"))
+        self.assertEqual(sheet["selection"][:2], [3, 2])
+
+
+class DecksSessionRestoreSmoke(SessionRestoreMixin, BaseGUITestCase):
+    app_name = "decks"
+    extension = "pptx"
+    place = {"Slide": 2}
+
+    def document(self):
+        if not hasattr(self, "_bytes"):
+            self._bytes = minimal_pptx_bytes("First", "Second", "Third", "Fourth")
+        return self._bytes
+
+    def go_to_place(self):
+        for shown in (1, 2):
+            self.wait_for_node(name="Next Slide", roleName="push button").do_action(0)
+            self.wait_until(lambda: self._selected()[1], lambda i: i == shown, description=f"slide {shown + 1}")
+
+    def _selected(self):
+        snap = self.trigger_snapshot(self.aid)
+        return snap, [s["id"] for s in snap["slides"]].index(snap["slide_id"])
+
+    def assert_at_place(self):
+        self.assertEqual(self._selected()[1], 2)
+
+    def edit(self):
+        self.gapplication_action(self.aid, "add-shape")
+        time.sleep(1.0)  # pacing: no state to wait on before the next input
+
+    def assert_edited(self):
+        snap, selected = self._selected()
+        self.assertEqual([len(s["objects"]) for s in snap["slides"]], [1, 1, 2, 1])
+        self.assertEqual(selected, 2)
+

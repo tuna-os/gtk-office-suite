@@ -30,6 +30,7 @@ pub const ICONS: &[(&str, &[u8])] = &[
     ("office-row-insert-symbolic", include_bytes!("../icons/office-row-insert-symbolic.svg")),
     ("office-shapes-symbolic", include_bytes!("../icons/office-shapes-symbolic.svg")),
     ("office-table-symbolic", include_bytes!("../icons/office-table-symbolic.svg")),
+    ("office-theme-symbolic", include_bytes!("../icons/office-theme-symbolic.svg")),
 ];
 
 /// Make the suite's icons available by name to every widget on `display`.
@@ -99,6 +100,17 @@ mod tests {
             }
         }
         out
+    }
+
+    /// Cargo reruns build.rs when the list it writes is newer than its last
+    /// run, so a list with the time of writing relinks every app on every
+    /// build (#3295).
+    #[test]
+    fn the_generated_icon_list_does_not_rerun_the_build_script() {
+        let modified = |path: &std::path::Path| std::fs::metadata(path).unwrap().modified().unwrap();
+        let list = std::path::Path::new(env!("OUT_DIR")).join("suite-icons.gresource.xml");
+        let icons = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons");
+        assert!(modified(&list) < modified(&icons));
     }
 
     /// Every file in icons/ is installed, and every installed icon is a

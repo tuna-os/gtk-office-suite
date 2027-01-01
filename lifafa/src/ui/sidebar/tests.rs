@@ -3,11 +3,13 @@
 
 use super::dnd::parse_move_payload;
 use super::dnd::{folder_drop_zone, FolderDrop};
+use super::open_state::counts_unread;
 use super::tree::folder_depth;
 use super::tree::hidden_by_collapse;
 use super::tree::{
     container_ancestors, is_main_row, nests_in_inbox, order_folders, placed_run, under_inbox,
 };
+use super::widgets::{build_folder_row, FolderGlyph};
 use crate::config::FolderSort;
 use crate::models::{Folder, FolderHierarchy, FolderKind};
 
@@ -770,4 +772,54 @@ fn arrange_keeps_ranked_items_and_slots_the_rest_after_their_predecessor() {
     };
     assert_eq!(arrange(vec![0, 1, 2, 3, 4], rank, |i| i), [0, 3, 4, 1, 2]);
     assert_eq!(arrange(vec![2, 0], |_| None, |i| i), [0, 2]);
+}
+
+#[test]
+fn sent_never_wears_an_unread_chip() {
+    assert!(!counts_unread(FolderKind::Sent, false));
+    assert!(!counts_unread(FolderKind::Sent, true));
+}
+
+#[test]
+fn trash_and_junk_wear_unread_chips_only_by_choice() {
+    for kind in [FolderKind::Trash, FolderKind::Junk] {
+        assert!(!counts_unread(kind, false), "{kind:?}");
+        assert!(counts_unread(kind, true), "{kind:?}");
+    }
+}
+
+#[test]
+fn other_folders_always_wear_unread_chips() {
+    for kind in [FolderKind::Inbox, FolderKind::Drafts, FolderKind::Custom] {
+        assert!(counts_unread(kind, false), "{kind:?}");
+        assert!(counts_unread(kind, true), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_folder_row_that_is_not_counted_has_no_chip_to_update() {
+    suite_common::gtk_test::run(|| {
+        adw::init().unwrap();
+        let mut folder = custom(1, "Trash");
+        folder.kind = FolderKind::Trash;
+        folder.unread = 3;
+        for collapsed in [false, true] {
+            let badge = |counted| {
+                build_folder_row(
+                    &folder,
+                    collapsed,
+                    0,
+                    None,
+                    false,
+                    FolderGlyph::Plain,
+                    &slash(),
+                    false,
+                    counted,
+                )
+                .badge
+            };
+            assert!(badge(false).is_none(), "collapsed: {collapsed}");
+            assert_eq!(badge(true).expect("a chip").label(), "3");
+        }
+    });
 }

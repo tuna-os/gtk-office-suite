@@ -1,0 +1,1 @@
+- Letters: text in a vertically merged table cell now sits in the middle or at the bottom of the whole cell when the file says so, instead of at its top (#1616).

@@ -286,6 +286,9 @@ msgstr ""
 msgid "Day Panel"
 msgstr ""
 
+msgid "Task Panel"
+msgstr ""
+
 msgid "Focus Mode"
 msgstr ""
 
@@ -749,14 +752,18 @@ msgstr ""
 msgid "Empty"
 msgstr ""
 
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
 msgstr[0] ""
 msgstr[1] ""
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
 
 msgid "Empty Trash in Every Account?"
@@ -766,11 +773,12 @@ msgid "Empty Junk in Every Account?"
 msgstr ""
 
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
 
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
+msgid "{count} message"
+msgid_plural "{count} messages"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -1254,6 +1262,9 @@ msgstr ""
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+msgid "Load remote content"
+msgstr ""
+
 msgid "Print the message you are reading"
 msgstr ""
 
@@ -1649,6 +1660,9 @@ msgstr ""
 msgid "The new language applies after app restarts."
 msgstr ""
 
+msgid "Quote Selection"
+msgstr ""
+
 msgid "Edit this message"
 msgstr ""
 
@@ -1790,11 +1804,6 @@ msgstr ""
 msgid "Snooze until"
 msgstr ""
 
-msgid "One message could not be changed on the server."
-msgid_plural "{n} messages could not be changed on the server."
-msgstr[0] ""
-msgstr[1] ""
-
 msgid "Marking one message as read…"
 msgid_plural "Marking messages as read: {done} of {n}…"
 msgstr[0] ""
@@ -1815,10 +1824,48 @@ msgid_plural "Removing the star from messages: {done} of {n}…"
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "Moving one message to {folder}…"
+msgid_plural "Moving messages to {folder}: {done} of {n}…"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Erasing one message…"
+msgid_plural "Erasing messages: {done} of {n}…"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Adding the tag {tag} to one message…"
+msgid_plural "Adding the tag {tag} to messages: {done} of {n}…"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Removing the tag {tag} from one message…"
+msgid_plural "Removing the tag {tag} from messages: {done} of {n}…"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "One message could not be changed on the server."
+msgid_plural "{n} messages could not be changed on the server."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "One message could not be moved on the server."
+msgid_plural "{n} messages could not be moved on the server."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "One message could not be erased on the server."
+msgid_plural "{n} messages could not be erased on the server."
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "Could not add the event: {e}"
 msgstr ""
 
 msgid "Could not add the task: {e}"
+msgstr ""
+
+msgid "the connection to the server was restarted"
 msgstr ""
 
 msgid "One message could not be copied to {account}: {error}"
@@ -1938,6 +1985,89 @@ msgstr ""
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr ""
 
+msgid "Hylki {version} Is Available"
+msgstr ""
+
+msgid "You have {old}."
+msgstr ""
+
+msgid "Update Available"
+msgstr ""
+
+msgid "A newer version of Hylki is available."
+msgstr ""
+
+msgid "Install it with Software, or in a terminal:"
+msgstr ""
+
+msgid "Skip This Version"
+msgstr ""
+
+msgid "Copy Command"
+msgstr ""
+
+msgid "Update"
+msgstr ""
+
+msgid "Updating to {version}"
+msgstr ""
+
+msgid "Updating Hylki"
+msgstr ""
+
+msgid "Hide"
+msgstr ""
+
+msgid "Updated to {version}"
+msgstr ""
+
+msgid "Restart to use it."
+msgstr ""
+
+msgid "Restart to Update"
+msgstr ""
+
+msgid "A newer version of Hylki is installed. Restart to use it."
+msgstr ""
+
+msgid "Close the messages you are writing first."
+msgstr ""
+
+msgid "Hylki Is Up to Date"
+msgstr ""
+
+msgid "Version {version} is the newest."
+msgstr ""
+
+msgid "OK"
+msgstr ""
+
+msgid ""
+"Could not restart automatically. Quit and open Hylki again to use the new "
+"version."
+msgstr ""
+
+msgid "Update Available…"
+msgstr ""
+
+msgid "Updating…"
+msgstr ""
+
+msgid "Restart to Update…"
+msgstr ""
+
+msgid "Check for Updates…"
+msgstr ""
+
+msgid "Could Not Check for Updates"
+msgstr ""
+
+msgid "Software, or flatpak update in a terminal, can install it instead."
+msgstr ""
+
+msgid "Could Not Update"
+msgstr ""
+
 msgid "No message with the ID {id} was found"
 msgstr ""
 
@@ -1971,6 +2101,9 @@ msgid "Search messages (Ctrl+F)"
 msgstr ""
 
 msgid "Search, filters and sort"
+msgstr ""
+
+msgid "Task Panel (Ctrl+Shift+O)"
 msgstr ""
 
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -2142,6 +2275,33 @@ msgid "The file has no rows below its first."
 msgstr ""
 
 msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot start its agent and your secret keys cannot be used. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot start its agent "
+"and your secret keys cannot be used. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid "certifies"
+msgstr ""
+
+msgid "signs"
+msgstr ""
+
+msgid "encrypts"
+msgstr ""
+
+msgid "authenticates"
+msgstr ""
+
+msgid "No usage set"
+msgstr ""
+
+msgid ""
 "The signing key is not for {addr}, the address this message is from, so the "
 "signature does not show who sent it."
 msgstr ""
@@ -2182,6 +2342,12 @@ msgid "Trusted"
 msgstr ""
 
 msgid "Your own key"
+msgstr ""
+
+msgid "OpenPGP v{version}"
+msgstr ""
+
+msgid "{uid} ({id}, Sequoia)"
 msgstr ""
 
 msgid "No key was found in that file."
@@ -2226,6 +2392,45 @@ msgid "Signed with key {id}."
 msgstr ""
 
 msgid "Import the sender’s public key to verify it."
+msgstr ""
+
+msgid "No key of yours in Sequoia’s key store opened the message."
+msgstr ""
+
+msgid "no OpenPGP key for {addr}"
+msgstr ""
+
+msgid "Key {id} cannot encrypt."
+msgstr ""
+
+msgid "There is no home directory."
+msgstr ""
+
+msgid "Sequoia’s key store has no signing key for this key."
+msgstr ""
+
+msgid ""
+"Enter the password of your OpenPGP key in Sequoia’s key store:\n"
+"{uid}\n"
+"{fingerprint}"
+msgstr ""
+
+msgid "Wrong password. Try again."
+msgstr ""
+
+msgid "The key could not be unlocked: the password was wrong."
+msgstr ""
+
+msgid "Password:"
+msgstr ""
+
+msgid "Cancelled."
+msgstr ""
+
+msgid "gpg-agent did not answer."
+msgstr ""
+
+msgid "That key is not in your keyring."
 msgstr ""
 
 msgid "Labeled"
@@ -3117,9 +3322,6 @@ msgstr ""
 msgid "Every tag in your mailboxes is already set up here."
 msgstr ""
 
-msgid "OK"
-msgstr ""
-
 msgid "Tags Found"
 msgstr ""
 
@@ -3382,6 +3584,12 @@ msgstr ""
 msgid "Save All Attachments"
 msgstr ""
 
+msgid "Share to Chat…"
+msgstr ""
+
+msgid "Could Not Share to Chat"
+msgstr ""
+
 msgid "Open"
 msgstr ""
 
@@ -3398,8 +3606,8 @@ msgid "Key imported"
 msgstr ""
 
 msgid ""
-"The key is in your keyring now. Trust it under Settings → OpenPGP, once you "
-"have checked its fingerprint with its owner."
+"The key is in your keyring now. Trust it under Settings → Encryption, once "
+"you have checked its fingerprint with its owner."
 msgstr ""
 
 msgid "Already in your keyring"
@@ -3704,6 +3912,9 @@ msgstr ""
 msgid "Store Unencrypted"
 msgstr ""
 
+msgid "Edit Task"
+msgstr ""
+
 msgid "New Event"
 msgstr ""
 
@@ -3800,6 +4011,14 @@ msgid ""
 "series."
 msgstr ""
 
+msgid "Answer a Repeating Event?"
+msgstr ""
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+
 msgid "Only This Event"
 msgstr ""
 
@@ -3849,6 +4068,15 @@ msgid "Tomorrow"
 msgstr ""
 
 msgid "Repeats"
+msgstr ""
+
+msgid "Mark as Not Completed"
+msgstr ""
+
+msgid "Mark as Completed"
+msgstr ""
+
+msgid "Overdue"
 msgstr ""
 
 msgid "Loading the calendar list"
@@ -3989,6 +4217,12 @@ msgstr ""
 msgid "fifth"
 msgstr ""
 
+msgid "Calendar color"
+msgstr ""
+
+msgid "Not supported by {provider}"
+msgstr ""
+
 msgid "all-day"
 msgstr ""
 
@@ -4053,8 +4287,30 @@ msgstr ""
 msgid "Calendar files"
 msgstr ""
 
-#. Which calendar the events go to.
 msgid "Import Events"
+msgstr ""
+
+msgid "Unsubscribe from {name}?"
+msgstr ""
+
+msgid "Its events go from here. The published calendar is not changed."
+msgstr ""
+
+msgid "Delete {name}?"
+msgstr ""
+
+msgid "The calendar and every event in it are deleted from this computer."
+msgstr ""
+
+msgid "{name} Cannot Be Deleted"
+msgstr ""
+
+msgid ""
+"Evolution Data Server will not allow this to be deleted. You can instead "
+"switch it off in Settings."
+msgstr ""
+
+msgid "Open Settings"
 msgstr ""
 
 msgid "Could not read the file: {e}"
@@ -4071,18 +4327,6 @@ msgstr[1] ""
 msgid "Could not import: {e}"
 msgstr ""
 
-msgid "Unsubscribe from {name}?"
-msgstr ""
-
-msgid "Its events go from here. The published calendar is not changed."
-msgstr ""
-
-msgid "Delete {name}?"
-msgstr ""
-
-msgid "The calendar and every event in it are deleted from this computer."
-msgstr ""
-
 msgid "Previous Day"
 msgstr ""
 
@@ -4095,10 +4339,15 @@ msgstr ""
 msgid "Yesterday"
 msgstr ""
 
-msgid "Nothing Coming Up"
+msgid "No events in the week ahead."
 msgstr ""
 
-msgid "No events in the week ahead."
+msgid "No events in the next {n} day."
+msgid_plural "No events in the next {n} days."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Nothing Coming Up"
 msgstr ""
 
 msgid "More Details…"
@@ -4252,6 +4501,27 @@ msgstr ""
 msgid "Delete Calendar…"
 msgstr ""
 
+msgid "Overdue since {date}"
+msgstr ""
+
+msgid "Due {date}"
+msgstr ""
+
+msgid "Due Today"
+msgstr ""
+
+msgid "Due Tomorrow"
+msgstr ""
+
+msgid "Due in a Week"
+msgstr ""
+
+msgid "No Due Date"
+msgstr ""
+
+msgid "New Task Here"
+msgstr ""
+
 msgid "Go to today (T)"
 msgstr ""
 
@@ -4310,7 +4580,47 @@ msgid_plural "{n} minutes"
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "Tasks"
+msgstr ""
+
+msgid "Show tasks in the calendar"
+msgstr ""
+
+msgid "Each task with a due date, on its day beside the events."
+msgstr ""
+
+msgid "Show completed tasks"
+msgstr ""
+
+msgid "Show overdue tasks on today"
+msgstr ""
+
+msgid "Disabled when tasks are not shown in the calendar"
+msgstr ""
+
 msgid "Off removes it from the sidebar and stops its reminders."
+msgstr ""
+
+msgid "Appearance"
+msgstr ""
+
+msgid "Dim past events"
+msgstr ""
+
+msgid "Show the day's hours"
+msgstr ""
+
+msgid "{n} week"
+msgid_plural "{n} weeks"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Coming Up shows"
 msgstr ""
 
 msgid "First day of the week"
@@ -4878,12 +5188,12 @@ msgstr ""
 
 msgid ""
 "There is no OpenPGP key of your own for {addr}. Generate one under Settings "
-"→ OpenPGP, or choose a key in the account’s settings."
+"→ Encryption, or choose a key in the account’s settings."
 msgstr ""
 
 msgid ""
 "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch "
-"it under Settings → OpenPGP."
+"it under Settings → Encryption."
 msgstr ""
 
 msgid "Encrypt to Keys You Have Not Checked?"
@@ -4893,7 +5203,13 @@ msgid ""
 "Nothing confirms that the keys for {addresses} belong to them. If one is "
 "someone else’s, that person can read this message and the recipient cannot. "
 "To check a key, compare its fingerprint with its owner and trust it under "
-"Settings → OpenPGP. Send Anyway does not ask about these keys again."
+"Settings → Encryption. Send Anyway does not ask about these keys again."
+msgstr ""
+
+msgid "OpenPGP Key"
+msgstr ""
+
+msgid "In Sequoia’s key store"
 msgstr ""
 
 msgid "Send later"
@@ -6145,6 +6461,9 @@ msgstr ""
 msgid "Older"
 msgstr ""
 
+msgid "Double-click to open in a new window"
+msgstr ""
+
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
 msgstr[0] ""
@@ -6168,6 +6487,9 @@ msgid "Copied"
 msgstr ""
 
 msgid "Puts the code on the clipboard"
+msgstr ""
+
+msgid "Not sent:"
 msgstr ""
 
 msgid "The actions above the list apply to all of them."
@@ -6222,9 +6544,6 @@ msgid "Hide quoted text"
 msgstr ""
 
 msgid "Copy Address"
-msgstr ""
-
-msgid "Double-click to open in a new window"
 msgstr ""
 
 msgid "{n} recipient"
@@ -6375,8 +6694,8 @@ msgid "Key trusted."
 msgstr ""
 
 msgid ""
-"Generate a key of your own first (Settings → OpenPGP): trusting a key means "
-"signing it with yours."
+"Generate a key of your own first (Settings → Encryption): trusting a key "
+"means signing it with yours."
 msgstr ""
 
 msgid "From:"
@@ -6535,16 +6854,22 @@ msgstr ""
 msgid "Status bar ({n})"
 msgstr ""
 
-msgid "Ask Again"
+msgid "Paste the fingerprint they gave you"
 msgstr ""
 
-msgid "All keys"
+msgid "The fingerprints match."
 msgstr ""
 
-msgid "Not trusted"
+msgid "The fingerprints do not match. Do not trust this key."
 msgstr ""
 
-msgid "Expired or revoked"
+msgid "Primary key"
+msgstr ""
+
+msgid "Subkey"
+msgstr ""
+
+msgid "created {date}"
 msgstr ""
 
 msgid "expires {date}"
@@ -6553,27 +6878,55 @@ msgstr ""
 msgid "expired {date}"
 msgstr ""
 
-msgid "signs and encrypts"
+msgid "Not valid"
 msgstr ""
 
-msgid "signs only: no encryption subkey"
+msgid "secret key available"
 msgstr ""
 
-msgid "{n} more address"
-msgid_plural "{n} more addresses"
-msgstr[0] ""
-msgstr[1] ""
-
-msgid "Export public key…"
+msgid "Fingerprint"
 msgstr ""
 
-msgid "Delete this key"
+msgid "Copy Fingerprint"
 msgstr ""
 
-msgid "Trust…"
+msgid "Version"
 msgstr ""
 
-msgid "Remove this key"
+msgid "Sequoia’s key store"
+msgstr ""
+
+msgid "Sequoia’s certificate store"
+msgstr ""
+
+msgid "GnuPG"
+msgstr ""
+
+msgid "Kept by"
+msgstr ""
+
+msgid "User IDs"
+msgstr ""
+
+msgid "Keys"
+msgstr ""
+
+msgid "Key Details"
+msgstr ""
+
+msgid "issued by {issuer}"
+msgstr ""
+
+msgid "gpgsm {version} found."
+msgstr ""
+
+msgid "gpgsm was not found. Install it to sign mail with S/MIME."
+msgstr ""
+
+msgid "No certificate of your own"
+msgstr ""
+
+msgid "Import one with gpgsm --import."
 msgstr ""
 
 msgid "2 years"
@@ -6583,84 +6936,6 @@ msgid "1 year"
 msgstr ""
 
 msgid "5 years"
-msgstr ""
-
-msgid "GnuPG"
-msgstr ""
-
-msgid "Look up recipients’ keys"
-msgstr ""
-
-msgid "Each recipient’s domain (WKD) learns that you write to them."
-msgstr ""
-
-msgid "Also ask a keyserver"
-msgstr ""
-
-msgid "keys.openpgp.org learns who you write to."
-msgstr ""
-
-msgid "Finding keys"
-msgstr ""
-
-msgid "Keys found here are kept apart from your keyring."
-msgstr ""
-
-msgid "Your keys"
-msgstr ""
-
-msgid ""
-"Your key signs what you send and opens what is encrypted to you. Share its "
-"public half with people who write to you."
-msgstr ""
-
-msgid "Import…"
-msgstr ""
-
-msgid "Generate…"
-msgstr ""
-
-msgid "Search by name, address or key ID"
-msgstr ""
-
-msgid "Other people’s keys"
-msgstr ""
-
-msgid ""
-"Keys you encrypt to and check signatures with. Check a fingerprint with its "
-"owner before trusting it."
-msgstr ""
-
-msgid "Fetch by address…"
-msgstr ""
-
-msgid "Unchecked keys you encrypt to"
-msgstr ""
-
-msgid "Send Anyway stopped the warning for these keys."
-msgstr ""
-
-msgid "No keys from other people yet."
-msgstr ""
-
-msgid "GnuPG {version} found."
-msgstr ""
-
-msgid ""
-"GnuPG was not found. Install the gnupg package to read encrypted mail and "
-"check signatures."
-msgstr ""
-
-msgid "No key of your own yet. Generate one for your address."
-msgstr ""
-
-msgid "Your key is ready."
-msgstr ""
-
-msgid "Could not generate the key: {e}"
-msgstr ""
-
-msgid "No key found: {e}"
 msgstr ""
 
 msgid "Generate a Key"
@@ -6692,6 +6967,121 @@ msgstr ""
 msgid "Generating the key…"
 msgstr ""
 
+msgid "Ask Again"
+msgstr ""
+
+msgid "All keys"
+msgstr ""
+
+msgid "Not trusted"
+msgstr ""
+
+msgid "Expired or revoked"
+msgstr ""
+
+msgid "signs and encrypts"
+msgstr ""
+
+msgid "signs only: no encryption subkey"
+msgstr ""
+
+msgid "in Sequoia’s key store"
+msgstr ""
+
+msgid "{n} more address"
+msgid_plural "{n} more addresses"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Export public key…"
+msgstr ""
+
+msgid "Delete this key"
+msgstr ""
+
+msgid "Trust…"
+msgstr ""
+
+msgid "Remove this key"
+msgstr ""
+
+msgid ""
+"Each account chooses its key and whether it signs and encrypts by default."
+msgstr ""
+
+msgid "Look up recipients’ keys"
+msgstr ""
+
+msgid "Each recipient’s domain (WKD) learns that you write to them."
+msgstr ""
+
+msgid "Also ask a keyserver"
+msgstr ""
+
+msgid "keys.openpgp.org learns who you write to."
+msgstr ""
+
+msgid "Finding keys"
+msgstr ""
+
+msgid "Keys found here are kept apart from your keyring."
+msgstr ""
+
+msgid "Your keys"
+msgstr ""
+
+msgid "Import…"
+msgstr ""
+
+msgid "Generate…"
+msgstr ""
+
+msgid "Search by name, address or key ID"
+msgstr ""
+
+msgid "Other people’s keys"
+msgstr ""
+
+msgid "Fetch by address…"
+msgstr ""
+
+msgid "Unchecked keys you encrypt to"
+msgstr ""
+
+msgid "Send Anyway stopped the warning for these keys."
+msgstr ""
+
+msgid "S/MIME"
+msgstr ""
+
+msgid ""
+"Your certificates, kept by gpgsm. Each account turns on S/MIME signing in "
+"its settings."
+msgstr ""
+
+msgid "No keys from other people yet."
+msgstr ""
+
+msgid "GnuPG {version} found."
+msgstr ""
+
+msgid ""
+"GnuPG was not found. Install the gnupg package to read encrypted mail and "
+"check signatures."
+msgstr ""
+
+msgid "No key of your own yet. Generate one for your address."
+msgstr ""
+
+msgid "Your key is ready."
+msgstr ""
+
+msgid "Could not generate the key: {e}"
+msgstr ""
+
+msgid "No key found: {e}"
+msgstr ""
+
 msgid "Import Key"
 msgstr ""
 
@@ -6702,6 +7092,12 @@ msgid "Export Public Key"
 msgstr ""
 
 msgid "Delete Your Key?"
+msgstr ""
+
+msgid ""
+"{uid} will be removed from Sequoia’s key store, secret half included, so sq "
+"loses it too. Mail encrypted to it can never be read again, unless you have "
+"a backup of the key."
 msgstr ""
 
 msgid ""
@@ -7016,6 +7412,12 @@ msgstr ""
 msgid "Add a word"
 msgstr ""
 
+msgid "Top of the sidebar"
+msgstr ""
+
+msgid "Bottom of the sidebar"
+msgstr ""
+
 msgid "All Inboxes"
 msgstr ""
 
@@ -7107,10 +7509,6 @@ msgid "Translation"
 msgstr ""
 
 msgid "General"
-msgstr ""
-
-#. Rendered as Pango markup — a bare "&" breaks it.
-msgid "Appearance"
 msgstr ""
 
 #. The sidebar keeps the user's layout and settings; the mode only
@@ -7327,6 +7725,12 @@ msgid "Following the reading order puts it where the conversation ends."
 msgstr ""
 
 msgid "Attachments on each message"
+msgstr ""
+
+msgid "Show attached messages in full"
+msgstr ""
+
+msgid "Below the message they came with."
 msgstr ""
 
 msgid "Attachment drawer"
@@ -7624,6 +8028,15 @@ msgstr ""
 msgid "Show New Message button"
 msgstr ""
 
+msgid "Refresh button position"
+msgstr ""
+
+msgid "Show folders on long press in rail"
+msgstr ""
+
+msgid "Disabled when sidebar is expanded"
+msgstr ""
+
 msgid "Open at startup"
 msgstr ""
 
@@ -7658,6 +8071,9 @@ msgid "Show message totals"
 msgstr ""
 
 msgid "Beside each folder's unread count."
+msgstr ""
+
+msgid "Show unread counts on Trash and Junk"
 msgstr ""
 
 msgid "Highlight only new unread mail"
@@ -7712,6 +8128,12 @@ msgid "Fold up expanded items"
 msgstr ""
 
 msgid "The items below start folded up in the rail. Long-press to open one."
+msgstr ""
+
+msgid "Disabled when classic layout is enabled"
+msgstr ""
+
+msgid "Disabled when standard layout is enabled"
 msgstr ""
 
 msgid ""
@@ -7921,6 +8343,71 @@ msgstr ""
 
 msgid "Insert"
 msgstr ""
+
+msgid "Could not read the task lists: {e}"
+msgstr ""
+
+#. Never narrower than All Tasks: the panel is held wide enough for it
+#. and every button beside it, and a longer name shortens instead.
+msgid "All Tasks"
+msgstr ""
+
+msgid "Next due {date}"
+msgstr ""
+
+msgid "Task completed"
+msgstr ""
+
+msgid "Task moved"
+msgstr ""
+
+msgid "Task deleted"
+msgstr ""
+
+msgid "Task Lists"
+msgstr ""
+
+msgid "Show Only This List"
+msgstr ""
+
+msgid "Task Lists: {n} hidden"
+msgid_plural "Task Lists: {n} hidden"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "This Week"
+msgstr ""
+
+msgid "Completed ({n})"
+msgstr ""
+
+msgid "Add to {list}"
+msgstr ""
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+msgid "No Task Lists"
+msgstr ""
+
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+
+msgid "Every Task List Hidden"
+msgstr ""
+
+msgid "No Tasks"
+msgstr ""
+
+msgid "Delete “{task}”?"
+msgstr ""
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "Show or hide favorites"
 msgstr ""
@@ -8264,11 +8751,8 @@ msgstr ""
 msgid "The draft could not be decrypted."
 msgstr ""
 
-msgid "no OpenPGP key for {addr}"
-msgstr ""
-
 msgid ""
-"no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
+"no OpenPGP key of your own for {addr}; generate one in Settings → Encryption"
 msgstr ""
 
 msgid ""
@@ -8364,9 +8848,19 @@ msgstr ""
 msgid "Could not remove the attachment: {e}"
 msgstr ""
 
+#. Signed in through Hylki's own Microsoft app (#329) rather
+#. than GNOME Online Accounts: it is Hylki's sign-in to renew.
 msgid ""
-"Microsoft did not accept the saved sign-in for {email}. Open Hylki’s "
-"Settings → Mail Accounts and sign in to it again."
+"Microsoft did not accept the saved sign-in for {email} ({reason}). Open "
+"Hylki’s Settings → Mail Accounts and sign in to it again."
+msgstr ""
+
+#. Nothing wrong with the sign-in: the network or the keyring
+#. was not ready, at login most often (#790). The bar clears
+#. at the next sync that gets through.
+msgid ""
+"Could not renew the sign-in for {email} ({reason}). Hylki tries again at the "
+"next sync."
 msgstr ""
 
 msgid "The attachment is no longer in the message on the server"
@@ -8633,6 +9127,13 @@ msgstr ""
 msgid "Message sent, but saving to Sent failed: {e}"
 msgstr ""
 
+msgid ""
+"This server does not store tags, so they are kept on this computer only."
+msgstr ""
+
+msgid "Could not tag messages: {e}"
+msgstr ""
+
 msgid "Could not update message: {e}"
 msgstr ""
 
@@ -8640,10 +9141,6 @@ msgid "Could not update messages: {e}"
 msgstr ""
 
 msgid "Could not change the star: {e}"
-msgstr ""
-
-msgid ""
-"This server does not store tags, so they are kept on this computer only."
 msgstr ""
 
 msgid "Could not tag message: {e}"
@@ -8926,13 +9423,16 @@ msgstr ""
 msgid "Run every filter over the mail already in your inboxes"
 msgstr ""
 
-msgid "Keys are managed under OpenPGP in the sidebar."
+msgid "Keys are managed under Encryption in the sidebar."
 msgstr ""
 
 msgid "Automatic uses the key whose address matches."
 msgstr ""
 
 msgid "Sign messages by default"
+msgstr ""
+
+msgid "Encrypt when every recipient has a key"
 msgstr ""
 
 msgid "Hide the subject of encrypted mail"
@@ -8953,10 +9453,7 @@ msgstr ""
 msgid "Mail to people who ask for the same is encrypted."
 msgstr ""
 
-msgid "S/MIME"
-msgstr ""
-
-msgid "Certificates are managed with gpgsm."
+msgid "Certificates are listed under Encryption in the sidebar."
 msgstr ""
 
 msgid "The Send menu turns it off for one message."
@@ -9277,6 +9774,12 @@ msgstr ""
 msgid "Evolution Data Server keeps it; its sign-in is changed in Evolution."
 msgstr ""
 
+msgid "Kept on this computer"
+msgstr ""
+
+msgid "Switched off, a calendar is gone from the calendar's list too."
+msgstr ""
+
 msgid "Add Account"
 msgstr ""
 
@@ -9318,6 +9821,9 @@ msgid "Their calendars are not added yet."
 msgstr ""
 
 msgid "Show its calendars"
+msgstr ""
+
+msgid "Show its calendars and task lists"
 msgstr ""
 
 msgid "A CardDAV account in Settings → Contacts"
@@ -9705,6 +10211,12 @@ msgstr ""
 msgid "Shows a console in the status bar."
 msgstr ""
 
+msgid "Check for updates"
+msgstr ""
+
+msgid "Asks the server this copy was installed from, once a day."
+msgstr ""
+
 msgid "For bug reports. Addresses are cut to their domain for privacy."
 msgstr ""
 
@@ -9762,9 +10274,6 @@ msgid "Links"
 msgstr ""
 
 msgid "Open links in"
-msgstr ""
-
-msgid "Update"
 msgstr ""
 
 msgid "Install"

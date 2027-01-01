@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 use zip::write::SimpleFileOptions;
 use quick_xml::events::{Event, BytesStart, BytesEnd, BytesDecl, BytesText};
 use quick_xml::Writer;
-use suite_common_core::document::{Run, RunStyle};
+use suite_common_core::document::{LinkPaint, Run, RunStyle};
 use super::text_body::{Anchor, Bullet, Insets, MarkerSize, ParaAlign, ParaStyle, Spacing, TextBody};
 
 /// A slide's text hyperlinks: each link target's relationship id
@@ -182,7 +182,15 @@ fn write_body_pr<W: std::io::Write>(writer: &mut Writer<W>, body: &TextBody) -> 
         }
     }
     let Some(fit) = body.autofit else {
-        writer.write_event(Event::Empty(b))?;
+        // A box that grows to hold its text says so: its columns break
+        // where the text needs, and a table after it fills its frame.
+        if body.grows {
+            writer.write_event(Event::Start(b))?;
+            writer.write_event(Event::Empty(BytesStart::new("a:spAutoFit")))?;
+            writer.write_event(Event::End(BytesEnd::new("a:bodyPr")))?;
+        } else {
+            writer.write_event(Event::Empty(b))?;
+        }
         return Ok(());
     };
     writer.write_event(Event::Start(b))?;
@@ -222,7 +230,10 @@ fn write_para_pr<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, plac
     if st.level != 0 {
         p.push_attribute(("lvl", st.level.to_string().as_str()));
     }
-    if st.indent != 0.0 || placeholder {
+    // Stating an `indent`, 0 included, can leave tab stops undrawn
+    // (`ParaStyle::draws_tab_stops`): a paragraph with stops must not gain
+    // one, and keeps the one it had.
+    if st.indent != 0.0 || st.indent_stated || (placeholder && st.tab_stops.is_empty()) {
         p.push_attribute(("indent", emu(st.indent).as_str()));
     }
     if st.align != ParaAlign::Left || placeholder {
@@ -302,6 +313,16 @@ fn write_para_pr<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, plac
             }
             writer.write_event(Event::Empty(e))?;
         }
+    }
+    if !st.tab_stops.is_empty() {
+        writer.write_event(Event::Start(BytesStart::new("a:tabLst")))?;
+        for tab in &st.tab_stops {
+            let mut e = BytesStart::new("a:tab");
+            e.push_attribute(("pos", emu(tab.pos).as_str()));
+            e.push_attribute(("algn", tab.align.to_drawingml()));
+            writer.write_event(Event::Empty(e))?;
+        }
+        writer.write_event(Event::End(BytesEnd::new("a:tabLst")))?;
     }
     writer.write_event(Event::End(BytesEnd::new("a:pPr")))?;
     Ok(())
@@ -383,8 +404,18 @@ fn write_end_para<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, wro
 }
 
 /// One `a:r`: `text` in the look `style` gives it.
+///
+/// A run that is a master's slide-number mark is the field again (`a:fld`),
+/// which PowerPoint fills in; as plain text every slide would show the mark.
 fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: &str, links: &LinkRels) -> Result<(), quick_xml::Error> {
-    writer.write_event(Event::Start(BytesStart::new("a:r")))?;
+    let mut run = BytesStart::new("a:r");
+    if text == crate::page_fields::SLIDE_NUMBER_MARK {
+        run = BytesStart::new("a:fld");
+        run.push_attribute(("id", "{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}"));
+        run.push_attribute(("type", "slidenum"));
+    }
+    let end = run.to_end().into_owned();
+    writer.write_event(Event::Start(run))?;
     let mut r_pr = BytesStart::new("a:rPr");
     r_pr.push_attribute(("lang", "en-US"));
     // The exact size where the reader kept one: a 19 pt run on a
@@ -409,15 +440,16 @@ fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: 
     }
     let family = style.font_family.as_deref().map(str::trim).filter(|f| !f.is_empty());
     let link = style.link.as_ref().and_then(|target| links.get(target));
-    if style.color.is_some() || family.is_some() || link.is_some() {
+    if style.color.is_some() || style.highlight_color.is_some() || family.is_some() || link.is_some() {
         writer.write_event(Event::Start(r_pr))?;
-        // CT_TextCharacterProperties order: the fill, then a:latin.
-        if let Some(color) = &style.color {
-            writer.write_event(Event::Start(BytesStart::new("a:solidFill")))?;
+        // CT_TextCharacterProperties order: the fill, the highlight, then a:latin.
+        for (tag, color) in [("a:solidFill", &style.color), ("a:highlight", &style.highlight_color)] {
+            let Some(color) = color else { continue };
+            writer.write_event(Event::Start(BytesStart::new(tag)))?;
             let mut clr = BytesStart::new("a:srgbClr");
             clr.push_attribute(("val", color.to_uppercase().as_str()));
             writer.write_event(Event::Empty(clr))?;
-            writer.write_event(Event::End(BytesEnd::new("a:solidFill")))?;
+            writer.write_event(Event::End(BytesEnd::new(tag)))?;
         }
         if let Some(family) = family {
             let mut latin = BytesStart::new("a:latin");
@@ -428,17 +460,39 @@ fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: 
         if let Some(rel) = link {
             let mut click = BytesStart::new("a:hlinkClick");
             click.push_attribute(("r:id", rel.as_str()));
-            writer.write_event(Event::Empty(click))?;
+            if style.link_paint == Some(LinkPaint::Text) {
+                writer.write_event(Event::Start(click))?;
+                write_keep_text_colour(writer)?;
+                writer.write_event(Event::End(BytesEnd::new("a:hlinkClick")))?;
+            } else {
+                writer.write_event(Event::Empty(click))?;
+            }
         }
         writer.write_event(Event::End(BytesEnd::new("a:rPr")))?;
     } else {
         writer.write_event(Event::Empty(r_pr))?;
     }
     writer.write_event(Event::Start(BytesStart::new("a:t")))?;
-    let escaped = quick_xml::escape::escape(text);
-    writer.write_event(Event::Text(BytesText::new(&escaped)))?;
+    // `BytesText::new` escapes: escaping here as well saved "R&D" as
+    // "R&amp;D", once more on every save.
+    writer.write_event(Event::Text(BytesText::new(text)))?;
     writer.write_event(Event::End(BytesEnd::new("a:t")))?;
-    writer.write_event(Event::End(BytesEnd::new("a:r")))?;
+    writer.write_event(Event::End(end))?;
+    Ok(())
+}
+
+/// The `a:extLst` of a link drawn in its text's colour.
+fn write_keep_text_colour<W: std::io::Write>(writer: &mut Writer<W>) -> Result<(), quick_xml::Error> {
+    writer.write_event(Event::Start(BytesStart::new("a:extLst")))?;
+    let mut ext = BytesStart::new("a:ext");
+    ext.push_attribute(("uri", "{A12FA001-AC4F-418D-AE19-62706E023703}"));
+    writer.write_event(Event::Start(ext))?;
+    let mut clr = BytesStart::new("ahyp:hlinkClr");
+    clr.push_attribute(("xmlns:ahyp", "http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor"));
+    clr.push_attribute(("val", "tx"));
+    writer.write_event(Event::Empty(clr))?;
+    writer.write_event(Event::End(BytesEnd::new("a:ext")))?;
+    writer.write_event(Event::End(BytesEnd::new("a:extLst")))?;
     Ok(())
 }
 
@@ -474,6 +528,7 @@ pub(crate) fn placeholder_idx(role: crate::layouts::Placeholder, nth_body: u32) 
         crate::layouts::Placeholder::Title => None,
         crate::layouts::Placeholder::Subtitle => Some(1),
         crate::layouts::Placeholder::Body => Some(nth_body + 1),
+        _ => None,
     }
 }
 
@@ -489,13 +544,14 @@ fn write_text_box<W: std::io::Write>(
     ph_idx: Option<u32>,
     links: &LinkRels,
 ) -> Result<(), quick_xml::Error> {
+    let held = crate::page_fields::field_of(body);
     writer.write_event(Event::Start(BytesStart::new("p:sp")))?;
 
     // nvSpPr
     writer.write_event(Event::Start(BytesStart::new("p:nvSpPr")))?;
     let mut c_nv_pr = BytesStart::new("p:cNvPr");
     c_nv_pr.push_attribute(("id", id.to_string().as_str()));
-    let name = match body.placeholder {
+    let name = match body.placeholder.or(held) {
         Some(role) => format!("{role:?} {name_idx}"),
         None => format!("TextBox {name_idx}"),
     };
@@ -511,6 +567,11 @@ fn write_text_box<W: std::io::Write>(
                 None => (role.to_pptx(), ph_idx),
             };
             write_placeholder_nv(writer, ty, idx)?
+        }
+        // A slide's own number, footer or date keeps saying which it is.
+        None if held.is_some() => {
+            let key = body.placeholder_key.as_ref();
+            write_placeholder_nv(writer, held.map_or("", |f| f.to_pptx()), key.and_then(|k| k.idx))?
         }
         None => {
             let mut c_nv_sp_pr = BytesStart::new("p:cNvSpPr");
@@ -1828,6 +1889,9 @@ pub fn write_pptx_bytes(deck: &Deck) -> Result<Vec<u8>, String> {
             if slide.hidden {
                 sld.push_attribute(("show", "0"));
             }
+            if slide.fields.hide_master_objects {
+                sld.push_attribute(("showMasterSp", "0"));
+            }
             writer.write_event(Event::Start(sld)).map_err(|e| e.to_string())?;
 
             // The slide's name, which is what `Slide::title` is. The master
@@ -1925,6 +1989,22 @@ pub fn write_pptx_bytes(deck: &Deck) -> Result<Vec<u8>, String> {
                 }
             }
 
+            // The number, footer and date an ODP slide takes from its
+            // master (page_fields): text boxes of the slide's own, under the
+            // rest, which is how a pptx slide holds them.
+            let at = crate::page_fields::SlidePosition::of(i, &deck.slides);
+            let layout = deck.layout_of(slide);
+            let master = deck.master_of(slide).filter(|_| layout.is_none_or(|l| l.show_master_shapes));
+            let frames = master.into_iter().flat_map(|m| &m.shapes).chain(layout.into_iter().flat_map(|l| &l.shapes));
+            let fields = frames
+                .filter_map(|o| crate::page_fields::held_on_slide(o, &slide.fields, at));
+            for (k, field) in fields.enumerate() {
+                if let SlideObject::TextBox { text, x, y, w, h, runs, rotation, body } = &field {
+                    let n = slide.objects.len() + k;
+                    write_text_box(&mut writer, 2 + n, n + 1, Placement { x: *x, y: *y, w: *w, h: *h, rotation: *rotation }, text, runs, body, None, &links).map_err(|e| e.to_string())?;
+                }
+            }
+
             let mut bodies = 0u32;
             for (j, obj) in slide.objects.iter().enumerate() {
                 let id = 2 + j;
@@ -2006,7 +2086,7 @@ pub fn write_pptx_bytes(deck: &Deck) -> Result<Vec<u8>, String> {
             .or(if deck.masters.is_empty() { None } else { Some(0) })
             .and_then(|k| {
                 let j = slide.layout_id.and_then(|id| deck.masters[k].layouts.iter().position(|l| l.id == id));
-                layout_part_of(&parts, k, j)
+                layout_part_of(&parts, k, j.or_else(|| deck.masters[k].plain_layout()))
             });
         if !slide_rels.is_empty() || has_notes || layout.is_some() {
             let mut rels_str = String::from(
@@ -2124,6 +2204,7 @@ pub fn write_pptx_bytes(deck: &Deck) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tab_stop_tests {
     use super::*;
+    use super::super::text_body::{TabAlign, TabStop};
 
     fn para_pr(st: &ParaStyle) -> String {
         let mut writer = Writer::new(Vec::new());
@@ -2137,6 +2218,23 @@ mod tab_stop_tests {
         let half_inch = ParaStyle { tab_size: Some(48.0), ..Default::default() };
         assert!(para_pr(&half_inch).contains(r#"defTabSz="457200""#), "{}", para_pr(&half_inch));
         assert!(!para_pr(&ParaStyle { align: ParaAlign::Center, ..Default::default() }).contains("defTabSz"));
+    }
+
+    /// Explicit stops are written back in EMU. An `indent` is stated only
+    /// where it was, or Impress would draw none of them on reopening; live
+    /// stops in a placeholder state none.
+    #[test]
+    fn a_paragraphs_tab_stops_are_written_back() {
+        let tab_stops = vec![TabStop { pos: 48.0, align: TabAlign::Left }, TabStop { pos: 96.0, align: TabAlign::Decimal }];
+        let st = ParaStyle { tab_stops, ..Default::default() };
+        let mut writer = Writer::new(Vec::new());
+        write_para_pr(&mut writer, &st, true).expect("write");
+        let live = String::from_utf8(writer.into_inner()).expect("utf-8");
+        assert!(live.contains(r#"<a:tabLst><a:tab pos="457200" algn="l"/><a:tab pos="914400" algn="dec"/></a:tabLst>"#), "{live}");
+        assert!(!live.contains("indent="), "{live}");
+        assert!(live.find("a:buNone") < live.find("a:tabLst"), "the schema's order: {live}");
+        let ignored = para_pr(&ParaStyle { indent_stated: true, ..st });
+        assert!(ignored.contains(r#"indent="0""#) && ignored.contains("a:tabLst"), "{ignored}");
     }
 
     /// A right margin is written back in EMU; none states nothing.
@@ -2156,10 +2254,10 @@ mod emu_rounding_tests {
     /// One slide holding a single text box at (`at`, `at`).
     fn deck_with_box(text: &str, at: f64, w: f64, h: f64) -> Deck {
         Deck {
-            slides: vec![Slide { hidden: false,
+            slides: vec![Slide { hidden: false, fields: Default::default(),
                 title: String::new(),
                 background: String::new(),
-                background_picture: None,
+                background_picture: None, background_gradient: None,
                 notes: String::new(),
                 master_id: None,
                 objects: vec![SlideObject::TextBox {

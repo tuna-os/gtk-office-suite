@@ -1,0 +1,2 @@
+- Decks: slides of an ODP deck show their slide number, footer and date, where each slide switches them on and at the size the master gives them. Saving keeps the switches, the texts and dates that follow the calendar; saving as PPTX puts them on the slides.
+- Decks: saving as PPTX no longer turns `&`, `<`, `>` and quotes in slide text into codes such as `&amp;`, once more on every save.

@@ -1,0 +1,1 @@
+- Decks: a paragraph indent as long as a .pptx may state no longer makes every tab of the paragraph cost millions of steps to place, which could hold the window for minutes on a slide of a few kilobytes. The tab stops of such a paragraph are set further apart instead; a paragraph of ordinary size keeps its stops (#2999).

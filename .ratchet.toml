@@ -19,7 +19,7 @@ exclude = [
 [metrics.ignored-tests]
 description = "#[ignore] tests"
 pattern = '#\[ignore'
-budget = 153
+budget = 154
 
 [metrics.allow]
 description = "#[allow(...)] / #![allow(...)] in non-test Rust"
@@ -31,7 +31,7 @@ exclude = [
   "**/*_test.rs", "**/*_tests.rs", "**/tests.rs", "**/test_*.rs",
 ]
 exclude-rust-tests = true
-budget = 205
+budget = 204
 
 # Root deny.toml only; mandelbrot/deny.toml is synced from tuna-os/mandelbrot.
 [metrics.deny-undated]

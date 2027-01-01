@@ -398,7 +398,6 @@ class BaseGUITestCase(unittest.TestCase):
             "LANG": "C.UTF-8",
             "LC_ALL": "C.UTF-8",
             "TZ": "UTC",
-            "GTK_THEME": "Adwaita",
             # A display matrix's scale (tests/gui/stress.py, the visual
             # matrix) arrives through the environment; fixing it at 1 here
             # made every scale-2 config render at scale 1.
@@ -441,12 +440,9 @@ class BaseGUITestCase(unittest.TestCase):
         app (tests/gui/stress.py, the visual matrix).
 
         run_gui_tests.sh's `gsettings set` lands in the session's default
-        backend, which a journey's isolated keyfile backend never reads,
-        and libadwaita ignores the colour scheme altogether while GTK_THEME
-        is set, so every dark config used to render light. libadwaita's
-        ADW_DEBUG_COLOR_SCHEME / ADW_DEBUG_HIGH_CONTRAST set the system
-        preference directly; GTK_THEME is dropped for those configs only
-        (libadwaita draws its own Adwaita stylesheet without it)."""
+        backend, which a journey's isolated keyfile backend never reads.
+        libadwaita's ADW_DEBUG_COLOR_SCHEME / ADW_DEBUG_HIGH_CONTRAST set
+        the system preference directly."""
         scheme = os.environ.get("GUI_TEST_COLOR_SCHEME", "default")
         contrast = os.environ.get("GUI_TEST_HIGH_CONTRAST") == "1"
         if scheme == "default" and not contrast:
@@ -455,7 +451,6 @@ class BaseGUITestCase(unittest.TestCase):
             self.launch_env["ADW_DEBUG_COLOR_SCHEME"] = scheme
         if contrast:
             self.launch_env["ADW_DEBUG_HIGH_CONTRAST"] = "1"
-        self.launch_env.pop("GTK_THEME", None)
 
     # ── Video evidence ─────────────────────────────────────────────────
     # A journey asserts what the app did; the recording shows it. CI keeps

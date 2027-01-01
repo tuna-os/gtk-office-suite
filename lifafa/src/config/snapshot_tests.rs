@@ -369,6 +369,7 @@ gallery_other = false
 gallery_folders = ["1	INBOX/Sub	1", "2	Work	0"]
 list_pane_width = 420
 contacts_pane_width = 380
+sidebar_extra_width = 120
 about_height = 500
 split_reply_height = 240
 wizard_completed = true
@@ -499,4 +500,19 @@ fn fetch_mode_names() {
         assert_eq!(fetch_mode_from_name(name), *mode);
     }
     assert_eq!(fetch_mode_from_name(Some("newer-mode")), (true, false));
+}
+
+/// A server's rejection of the preview items is believed for a week, then
+/// tried again; one saved before rejections had a time is tried at once.
+#[test]
+fn preview_rejection_runs_out() {
+    let now = 2_000_000_000;
+    assert!(rejection_current(Some(now - 60), now));
+    assert!(rejection_current(Some(now - PREVIEW_RECHECK_SECS + 1), now));
+    assert!(!rejection_current(Some(now - PREVIEW_RECHECK_SECS), now));
+    assert!(!rejection_current(None, now), "no time: from before, tried again");
+    assert!(
+        !rejection_current(Some(now + PREVIEW_RECHECK_SECS), now),
+        "a stamp far in the future does not hold forever"
+    );
 }

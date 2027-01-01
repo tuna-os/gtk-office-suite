@@ -124,6 +124,12 @@ class DesktopFileStandard(unittest.TestCase):
                 self.assertIn("Office", categories)
                 self.assertIn(category, categories)
 
+    def test_lifafa_opens_calendar_files(self):
+        # An .ics saved from a chat or a browser must offer Hylki (#3285);
+        # the open handler then asks before importing anything.
+        types = {m for m in entry("lifafa")["Desktop Entry"]["MimeType"].split(";") if m}
+        self.assertIn("text/calendar", types)
+
     def test_every_office_type_has_a_default_decision(self):
         # docs/MIME-DEFAULTS.md decides, per type, whether an app may become
         # its default handler (#2843). A type added to a desktop entry

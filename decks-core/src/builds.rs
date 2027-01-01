@@ -168,10 +168,10 @@ mod tests {
 
     fn slide(builds: Vec<Build>) -> Slide {
         // Builds name objects by these stable ids, not z-positions.
-        Slide { hidden: false,
+        Slide { hidden: false, fields: Default::default(),
             title: String::new(),
             background: "#ffffff".into(),
-            background_picture: None,
+            background_picture: None, background_gradient: None,
             objects: vec![sq(0.0), sq(100.0), sq(200.0)],
             notes: String::new(),
             master_id: None,

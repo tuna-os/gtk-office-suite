@@ -1,0 +1,1 @@
+- Mandelbrot: the room's file history has separate Open and Save buttons, and Open warns about risky files and uses a read-only copy, as in the chat (#3281).

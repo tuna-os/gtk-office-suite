@@ -38,6 +38,9 @@
 //!   comes back bit for bit.
 //! - **The page** (`Op::SetPage`) is `page` in the `doc` map, one
 //!   last-writer-wins value.
+//! - **The body font and heading looks** (`Op::SetLook`, a theme) are
+//!   `look` in the `doc` map, one last-writer-wins value, there only once
+//!   someone has set them; until then each side has its own copy's.
 //!
 //! # What is refused, and why
 //!
@@ -100,7 +103,7 @@ use serde::Serialize;
 
 use crate::edit::{self, History, MarkKey, Op};
 use crate::layout::{is_object, OBJECT};
-use crate::model::{Alignment, Document, PageGeometry, ParaStyle, Paragraph, Revision, Run, RunStyle, VertAlign};
+use crate::model::{Alignment, BaseFont, Document, PageGeometry, ParaStyle, Paragraph, Revision, Run, RunStyle, VertAlign};
 
 mod rebase;
 pub use rebase::Rebaser;
@@ -112,6 +115,9 @@ const BODY: &str = "body";
 const DOC: &str = "doc";
 const FIRST: &str = "first";
 const PAGE: &str = "page";
+/// The document's body font and heading looks, once someone has set them
+/// here (`Op::SetLook`); absent, each side's are its own copy's.
+const LOOK: &str = "look";
 const OBJ: &str = "obj";
 const PARA: &str = "p";
 /// How many updates may wait for ones they follow. Each is given to the dry
@@ -440,6 +446,7 @@ fn para_json(style: &ParaStyle) -> Result<String, CollabError> {
 struct View {
     paragraphs: Vec<Paragraph>,
     page: Option<PageGeometry>,
+    look: Option<(BaseFont, Vec<RunStyle>)>,
 }
 
 /// Read `text` and `meta` into paragraphs. Anything the encoding does not
@@ -460,6 +467,11 @@ fn read_view(text: &LoroText, meta: &LoroMap) -> Result<View, CollabError> {
         Some(ValueOrContainer::Value(LoroValue::String(s))) => parse::<Option<PageGeometry>>(&s, "the page")?,
         None => None,
         Some(_) => return Err(CollabError::Invalid("the page is not text".into())),
+    };
+    let look = match meta.get(LOOK) {
+        Some(ValueOrContainer::Value(LoroValue::String(s))) => Some(parse(&s, "the body font and headings")?),
+        None => None,
+        Some(_) => return Err(CollabError::Invalid("the body font and headings are not text".into())),
     };
     let mut paragraphs = vec![Paragraph { style: first, runs: Vec::new() }];
     for segment in text.to_delta() {
@@ -511,7 +523,7 @@ fn read_view(text: &LoroText, meta: &LoroMap) -> Result<View, CollabError> {
             }
         }
     }
-    Ok(View { paragraphs, page })
+    Ok(View { paragraphs, page, look })
 }
 
 /// The attribute whose mark key is `name`.
@@ -729,8 +741,8 @@ impl Replica {
 
     /// `base` with the paragraphs and the page this replica's document
     /// holds: the document the editor shows. `base` is the local file, whose
-    /// other parts (the base font, heading styles) the document does not
-    /// carry; it must hold nothing that is refused either. A picture a peer
+    /// other parts (the base font and heading styles, until someone sets
+    /// them) the document does not carry; it must hold nothing that is refused either. A picture a peer
     /// put in comes without its path (module docs, Pictures).
     pub fn rebuild(&self, base: &Document) -> Result<Document, CollabError> {
         check_document_level(base)?;
@@ -740,6 +752,10 @@ impl Replica {
         let mut document = base.clone();
         document.paragraphs = view.paragraphs;
         document.page = view.page;
+        if let Some((base_font, heading_styles)) = view.look {
+            document.base_font = base_font;
+            document.heading_styles = heading_styles;
+        }
         Ok(document)
     }
 
@@ -802,6 +818,9 @@ impl Replica {
             Op::SetPage { page } => {
                 json(page)?;
             }
+            Op::SetLook { base_font, heading_styles } => {
+                json(&(base_font, heading_styles))?;
+            }
             Op::SetParagraphs { .. } => return Err(CollabError::Unsupported(Unsupported::Tables)),
             Op::SetComment { .. } => return Err(CollabError::Unsupported(Unsupported::Comments)),
             Op::SetFootnotes { .. } => return Err(CollabError::Unsupported(Unsupported::Footnotes)),
@@ -840,6 +859,7 @@ impl Replica {
                 self.set_para_style(p, edit::paragraph_start(before, p), style)?;
             }
             Op::SetPage { page } => self.meta.insert(PAGE, json(page)?).map_err(loro_err)?,
+            Op::SetLook { base_font, heading_styles } => self.meta.insert(LOOK, json(&(base_font, heading_styles))?).map_err(loro_err)?,
             // `check_op` refused these.
             Op::SetParagraphs { .. } | Op::SetComment { .. } | Op::SetFootnotes { .. } | Op::SetHeaderFooter { .. } | Op::SetSections { .. } => {
                 return Err(CollabError::Unsupported(Unsupported::Tables));
@@ -981,7 +1001,7 @@ pub struct ImportReport {
     /// Marks changed on text that was already there: a character or
     /// paragraph style, a tracked change.
     pub formatting: bool,
-    /// The page was set.
+    /// The page, or the body font and heading looks, were set.
     pub page: bool,
 }
 
@@ -1024,7 +1044,7 @@ impl ImportReport {
                 }
             }
             (DOC, Diff::Map(map)) => {
-                self.page |= map.updated.contains_key(PAGE);
+                self.page |= map.updated.contains_key(PAGE) || map.updated.contains_key(LOOK);
                 self.formatting |= map.updated.contains_key(FIRST);
             }
             _ => {}

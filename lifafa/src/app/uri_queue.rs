@@ -200,6 +200,29 @@ pub(crate) fn is_message_file(path: &std::path::Path) -> bool {
     crate::mail::message_file::is_message(&name, &head)
 }
 
+/// Route a calendar file to the calendar's import (from main's
+/// `connect_open`, #767): what opening an `.ics` with Hylki as the desktop's
+/// calendar application does.
+pub(crate) fn queue_calendar_file(path: std::path::PathBuf) {
+    send_or_park(&CALENDAR_PENDING, path, AppMsg::ImportCalendarFile);
+}
+
+/// Calendar files that arrived before the component was up (see `MAILTO_PENDING`).
+static CALENDAR_PENDING: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether a file handed in is a calendar to import (#767), see
+/// `calendar::is_calendar_file`.
+pub(crate) fn is_calendar_file(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    let Ok(f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let len = f.metadata().map_or(u64::MAX, |m| m.len());
+    let mut head = Vec::new();
+    let _ = f.take(64).read_to_end(&mut head);
+    crate::calendar::is_calendar_file(&head, len)
+}
+
 /// The folder id a message read from a file carries (#398): no folder has
 /// it, so nothing moves, deletes or refetches the message.
 pub(super) const FILE_FOLDER: u32 = u32::MAX;
@@ -229,8 +252,30 @@ fn view_msg(view: StartView) -> AppMsg {
     }
 }
 
+/// The sidebar row of the view a fresh launch asked for, which the sidebar
+/// starts on (#767). Contacts is left out: its sidebar swaps to the address
+/// books on the way in, which the sidebar does only when it moves there.
+pub(super) fn opening_view() -> Option<crate::ui::sidebar::Sel> {
+    match parked(&VIEW_PENDING).last()? {
+        StartView::Calendar => Some(crate::ui::sidebar::Sel::Calendar),
+        StartView::Attachments => Some(crate::ui::sidebar::Sel::Attachments),
+        StartView::Contacts => None,
+    }
+}
+
 /// A view asked for before the component was up (see `MAILTO_PENDING`).
 static VIEW_PENDING: std::sync::Mutex<Vec<StartView>> = std::sync::Mutex::new(Vec::new());
+
+/// Route a new-event request (`lifafa:new-event?...` or `--new-event`) to the
+/// app (#3284).
+pub(crate) fn queue_new_event(req: crate::desktop::new_event::NewEventRequest) {
+    send_or_park(&NEW_EVENT_PENDING, req, AppMsg::NewEventWith);
+}
+
+/// New-event requests that arrived before the component was up (see
+/// `MAILTO_PENDING`).
+static NEW_EVENT_PENDING: std::sync::Mutex<Vec<crate::desktop::new_event::NewEventRequest>> =
+    std::sync::Mutex::new(Vec::new());
 
 impl AppModel {
     /// The launcher's Contacts and Attachments actions, for a second launch
@@ -247,6 +292,20 @@ impl AppModel {
             });
             app.add_action(&action);
         }
+        let new_event =
+            gtk::gio::SimpleAction::new("new-event", Some(gtk::glib::VariantTy::STRING));
+        let win = self.window.clone();
+        let s = sender.clone();
+        new_event.connect_activate(move |_, param| {
+            let raw = param.and_then(|v| v.str()).unwrap_or("");
+            if let Some(req) = crate::desktop::new_event::NewEventRequest::parse_action(raw) {
+                crate::desktop::session::present_window(&win);
+                s.input(AppMsg::NewEventWith(req));
+            } else {
+                tracing::warn!("new-event action argument not understood");
+            }
+        });
+        app.add_action(&new_event);
     }
 
     /// The messages the router sends here (see `AppModel::route`).
@@ -355,17 +414,87 @@ impl AppModel {
         for path in parked(&FILE_PENDING).drain(..) {
             sender.input(AppMsg::OpenMessageFile(path));
         }
+        for path in parked(&CALENDAR_PENDING).drain(..) {
+            sender.input(AppMsg::ImportCalendarFile(path));
+        }
         for paths in parked(&ATTACH_PENDING).drain(..) {
             sender.input(AppMsg::OpenWithFiles(paths));
         }
         for view in parked(&VIEW_PENDING).drain(..) {
             sender.input(view_msg(view));
         }
+        for req in parked(&NEW_EVENT_PENDING).drain(..) {
+            sender.input(AppMsg::NewEventWith(req));
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    /// A folder of its own under the temp folder, removed when dropped.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("hylki-uri-queue-{}-{name}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+
+        fn file(&self, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+            let path = self.0.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Opening a file with Hylki imports it only when it is a real, small
+    /// calendar; a broken, empty or huge `.ics` is an ordinary file (#3285).
+    #[test]
+    fn only_real_small_calendar_files_are_imported() {
+        let dir = Scratch::new("calendar-files");
+        let ics = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n";
+
+        assert!(super::is_calendar_file(&dir.file("invite.ics", ics)));
+        // Named for no calendar, but opens like one (a browser's download).
+        assert!(super::is_calendar_file(&dir.file("invite", ics)));
+
+        // Named like a calendar, but not one.
+        assert!(!super::is_calendar_file(
+            &dir.file("broken.ics", b"\x00\x01 junk")
+        ));
+        assert!(!super::is_calendar_file(&dir.file("empty.ics", b"")));
+        assert!(!super::is_calendar_file(
+            &dir.file("card.vcf", b"BEGIN:VCARD\r\n")
+        ));
+        assert!(!super::is_calendar_file(&dir.0.join("missing.ics")));
+
+        // Over the size limit: a sparse file whose first line is right.
+        let huge = dir.file("huge.ics", ics);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&huge)
+            .unwrap()
+            .set_len(8 * 1024 * 1024 + 1)
+            .unwrap();
+        assert!(!super::is_calendar_file(&huge));
+        // At the limit it is still claimed.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&huge)
+            .unwrap()
+            .set_len(8 * 1024 * 1024)
+            .unwrap();
+        assert!(super::is_calendar_file(&huge));
+    }
+
     #[test]
     fn mailto_uris_become_composer_prefills() {
         let p = super::parse_mailto("mailto:ann@example.com").unwrap();

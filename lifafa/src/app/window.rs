@@ -12,7 +12,7 @@ use super::msg::AppMsg;
 use super::{
     AboutAction, AccountsAction, AppModelWidgets, ConsoleAction, FindAction, FullscreenAction,
     OpenFileAction, PreferencesAction, PrintAction, PrintPreviewAction, RedoAction,
-    ShortcutsAction, StatusBarAction, UndoAction, WindowActionGroup,
+    ShortcutsAction, StatusBarAction, UndoAction, UpdatesAction, WindowActionGroup,
 };
 
 /// Saves the window's size and maximized state. Only the geometry: on
@@ -77,6 +77,16 @@ pub(super) fn exit_now(
 
 const MIN_HEIGHT: i32 = 360;
 
+/// The least the panes beside the docked sidebar take: the page on show's
+/// floor, or the mail's where that is wider (see `follow_content_floor`).
+pub(super) fn panes_floor(stack: &gtk::Stack) -> i32 {
+    let panes = stack.measure(gtk::Orientation::Horizontal, -1).0;
+    let mail = stack
+        .child_by_name("mail")
+        .map_or(0, |m| m.measure(gtk::Orientation::Horizontal, -1).0);
+    panes.max(mail)
+}
+
 /// Keep the phone layout's breakpoint at what is on show (#624, #728): the
 /// sidebar rail beside the panes at their floors. Narrower than that, the
 /// phone layout takes over, so the window itself goes down to a phone's
@@ -88,12 +98,14 @@ const MIN_HEIGHT: i32 = 360;
 ///
 /// The day panel is not part of the floor: where it does not fit beside
 /// the panes at theirs, it floats over them. Neither the room beside the
-/// sidebar nor the panes' floor depends on where the panel is, so the
-/// choice cannot go back and forth.
+/// sidebar nor the panes' floor depends on where the panel is, and the
+/// panel is measured as it is on screen, so the choice cannot go back and
+/// forth.
 fn follow_content_floor(
     root: &adw::ApplicationWindow,
     widgets: &AppModelWidgets,
     phone: std::rc::Rc<std::cell::Cell<bool>>,
+    laid_out: std::rc::Rc<std::cell::Cell<bool>>,
     breakpoint: adw::Breakpoint,
     rail_breakpoint: adw::Breakpoint,
     sender: &ComponentSender<AppModel>,
@@ -105,6 +117,7 @@ fn follow_content_floor(
     let floor = std::rc::Rc::new(std::cell::Cell::new(0));
     let rail_floor = std::rc::Rc::new(std::cell::Cell::new(0));
     let float = std::rc::Rc::new(std::cell::Cell::new(false));
+    let shown_panel = std::rc::Rc::new(std::cell::Cell::new(0));
     let sender = sender.input_sender().clone();
     let fit = move |win: &adw::ApplicationWindow| {
         let (Some(stack), Some(split), Some(peek)) = (stack.upgrade(), split.upgrade(), peek.upgrade())
@@ -115,7 +128,10 @@ fn follow_content_floor(
         // that comes out wider still holds the window to its own floor
         // rather than be cut off at the edge.
         let mut width = PHONE_WIDTH;
-        let height = if phone.get() {
+        // The breakpoint lets go a frame before the model lays the panes
+        // out for the desktop: measured then, the phone's one pane set both
+        // floors low, and the full sidebar docked for a frame.
+        let height = if phone.get() || laid_out.get() {
             if stack.visible_child_name().as_deref() != Some("mail") {
                 width = width.max(stack.measure(gtk::Orientation::Horizontal, -1).0);
             }
@@ -126,28 +142,40 @@ fn follow_content_floor(
             if floor.replace(wide) != wide {
                 breakpoint.set_condition(Some(&narrower_than(wide)));
             }
-            // The sidebar keeps one width (the floating one's), so without
-            // room for it beside the panes' floor it goes to its rail
-            // rather than squeeze them. The mail's floor counts whatever
-            // page is up: Calendar's and Contacts' are far narrower, and
-            // following them alone docked the full sidebar in a half-screen
-            // window the moment one opened, where the mail and the gallery
-            // keep the rail and float the sidebar over the page.
-            let mail = stack
-                .child_by_name("mail")
-                .map_or(0, |m| m.measure(gtk::Orientation::Horizontal, -1).0);
-            let expanded = peek.max_sidebar_width().ceil() as i32 + panes.max(mail);
+            // The sidebar keeps one width (the floating one's, which is the
+            // docked one's outside the phone layout, #769), so without room
+            // for it beside the panes' floor it goes to its rail rather
+            // than squeeze them. The mail's floor counts whatever page is
+            // up: Calendar's and Contacts' are far narrower, and following
+            // them alone docked the full sidebar in a half-screen window the
+            // moment one opened, where the mail and the gallery keep the
+            // rail and float the sidebar over the page.
+            let expanded = peek.max_sidebar_width().ceil() as i32 + panes_floor(&stack);
             if rail_floor.replace(expanded) != expanded {
                 rail_breakpoint.set_condition(Some(&narrower_than(expanded)));
             }
             // Not laid out yet: nothing to go by.
             if split.width() > 0 {
-                let panel = split
+                let measured = split
                     .sidebar()
                     .map_or(0, |p| p.measure(gtk::Orientation::Horizontal, -1).0);
-                let no_room = split.width() < panes + panel;
+                // On screen, the panel carries the window's controls; put
+                // away, it gives them back and measures narrower, which
+                // would dock it again at once. It is measured as it shows.
+                let panel = if split.shows_sidebar() || shown_panel.get() == 0 {
+                    if split.shows_sidebar() {
+                        shown_panel.set(measured);
+                    }
+                    measured
+                } else {
+                    shown_panel.get()
+                };
+                let no_room = crate::ui::side_panel::room_right_of(&split, win) < panes + panel;
                 if float.replace(no_room) != no_room {
-                    let _ = sender.send(AppMsg::DayPanelFloat(no_room));
+                    // At once as well as in the model: the frame drawn
+                    // meanwhile would have the panel cut off at the edge.
+                    split.set_collapsed(no_room);
+                    let _ = sender.send(AppMsg::SidePanelFloat(no_room));
                 }
             }
             MIN_HEIGHT
@@ -234,6 +262,7 @@ impl AppModel {
             root,
             widgets,
             self.phone.applied.clone(),
+            self.phone.laid_out.clone(),
             phone,
             narrow,
             sender,
@@ -332,6 +361,17 @@ impl AppModel {
             "app.day-panel",
             &["<Ctrl><Shift>d"],
         );
+        // Ctrl+Shift+O the task panel, in the same place (#783): O for
+        // to-do, the letters of "task" being taken.
+        let task_panel = gtk::gio::SimpleAction::new("task-panel", None);
+        let s = sender.clone();
+        task_panel.connect_activate(move |_, _| s.input(AppMsg::ToggleTaskPanel));
+        app.add_action(&task_panel);
+        gtk::prelude::GtkApplicationExt::set_accels_for_action(
+            &app,
+            "app.task-panel",
+            &["<Ctrl><Shift>o"],
+        );
         // F9 folds or opens the sidebar, as the sidebar button does: GNOME's
         // key for a sidebar (Files, Text Editor, Builder).
         let toggle_sidebar = gtk::gio::SimpleAction::new("toggle-sidebar", None);
@@ -420,6 +460,10 @@ pub(super) fn install_window_actions(
     let accounts_sender = sender.clone();
     group.add_action(RelmAction::<AccountsAction>::new_stateless(move |_| {
         accounts_sender.input(AppMsg::OpenSettings);
+    }));
+    let updates_sender = sender.clone();
+    group.add_action(RelmAction::<UpdatesAction>::new_stateless(move |_| {
+        updates_sender.input(AppMsg::Updates(super::updates::UpdateMsg::ShowAlert));
     }));
     let prefs_sender = sender.clone();
     group.add_action(RelmAction::<PreferencesAction>::new_stateless(move |_| {

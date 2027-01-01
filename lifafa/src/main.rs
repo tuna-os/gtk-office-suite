@@ -39,7 +39,9 @@ use crate::relm::RelmApp;
 
 use crate::app::AppModel;
 pub(crate) use crate::desktop::single_instance::primary_instance_running;
-use crate::desktop::single_instance::{relay_to_primary, HandOff, StartView, UriKind};
+use crate::desktop::single_instance::{
+    relay_to_primary, HandOff, NewEventRequest, StartView, UriKind,
+};
 
 const APP_ID: &str = if cfg!(feature = "beta") {
     "co.hyprlab.Hylki.Beta"
@@ -141,6 +143,7 @@ fn main() {
     let (args, hidden) = strip_hidden_flag(std::env::args().collect());
     // The launcher's Contacts and Attachments actions.
     let (args, view) = StartView::strip(args);
+    let (args, new_event) = NewEventRequest::strip_args(args);
     HIDDEN_START.store(hidden, std::sync::atomic::Ordering::Relaxed);
 
     apply_renderer();
@@ -160,11 +163,19 @@ fn main() {
     // must NOT be registered early either — relm4 builds the whole UI in a
     // `startup` handler it connects inside run(), and registration is what
     // emits `startup`. So remoteness is checked bus-side, touching nothing.
-    if primary_instance_running() && relay_to_primary(&args, view) != HandOff::NoPrimary {
+    if primary_instance_running()
+        && relay_to_primary(&args, view, new_event.as_ref()) != HandOff::NoPrimary
+    {
         return;
     }
+    // The running app's alone, so a second launch does not take it over, and
+    // before the first web view.
+    desktop::spawn_log::listen();
     if let Some(view) = view {
         app::queue_start_view(view);
+    }
+    if let Some(req) = new_event {
+        app::queue_new_event(req);
     }
 
     // Attachments the user opened in a previous session were decrypted to a temp
@@ -269,18 +280,29 @@ fn open_files(app: &adw::Application, files: &[gtk::gio::File], _hint: &str) {
         let kind = UriKind::of(&uri);
         tracing::info!(
             "open: {}",
-            if kind == UriKind::Mailto {
-                "mailto: URI"
-            } else {
-                uri.as_str()
+            match kind {
+                UriKind::Mailto => "mailto: URI",
+                UriKind::Lifafa => "lifafa: URI",
+                UriKind::Mid | UriKind::Other => uri.as_str(),
             }
         );
         match kind {
             UriKind::Mailto => app::queue_mailto(uri),
             // A Message-ID link (#130): open that message.
             UriKind::Mid => app::queue_mid(uri),
+            UriKind::Lifafa => {
+                if let Some(req) = NewEventRequest::parse_uri(&uri) {
+                    app::queue_new_event(req);
+                } else {
+                    tracing::warn!("lifafa: link not understood: {uri}");
+                }
+            }
             UriKind::Other => {
-                if let Some(path) = f.path().filter(|p| app::is_message_file(p)) {
+                if let Some(path) = f.path().filter(|p| app::is_calendar_file(p)) {
+                    // An .ics, with Hylki as the calendar application (#767):
+                    // the calendar offers to import it.
+                    app::queue_calendar_file(path);
+                } else if let Some(path) = f.path().filter(|p| app::is_message_file(p)) {
                     // A saved message (#398): read it, rather than attach it.
                     app::queue_message_file(path);
                 } else if let Some(path) = f.path() {

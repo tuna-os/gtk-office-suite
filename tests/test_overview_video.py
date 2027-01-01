@@ -39,7 +39,7 @@ class OverviewVideoTest(unittest.TestCase):
     def test_the_workflow_records_them(self):
         workflow = open(f"{REPO}/.github/workflows/overview-videos.yml").read()
         self.assertIn("tests/gui/overview_video.sh", workflow)
-        self.assertTrue(re.search(r"release:\s*\n\s*types: \[published\]", workflow))
+        self.assertTrue(re.search(r"repository_dispatch:\s*\n\s*types: \[overview-videos\]", workflow))
 
 
 if __name__ == "__main__":

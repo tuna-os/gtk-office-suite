@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use crate::cache::Cache;
 use crate::config::AccountConfig;
 use crate::models::{Folder, FolderKind, Message};
+use crate::worker::helper::goa::goa_transport;
 use crate::worker::helper::{session_transport, HelperClient, HelperError, Transport};
 use crate::worker::ids::hash_uid;
 use crate::worker::index_queue::{snapshot_plan, IndexJob, IndexQueue};
@@ -28,8 +29,10 @@ use crate::worker::WorkerEvent;
 /// well inside its 90-second limit.
 pub(super) const TUTA_FIRST_PAGE: usize = 100;
 
-/// Headers one background step asks for.
-pub(super) const TUTA_BACKFILL_CHUNK: usize = 200;
+/// Headers one background step asks for. The helper loads each with a
+/// request of its own, and a request the user is waiting on (a click on a
+/// message) waits for the step in progress, so a step is kept to seconds.
+pub(super) const TUTA_BACKFILL_CHUNK: usize = 25;
 
 /// How long a folder's index is trusted before opening it indexes it
 /// again, catching mail deleted elsewhere.
@@ -70,6 +73,11 @@ pub(super) struct TutaState {
 
 impl TutaState {
     pub(super) fn new(account: &AccountConfig) -> TutaState {
+        let transport = if account.is_goa_tuta() {
+            goa_transport(account.goa_id.as_deref().unwrap_or_default())
+        } else {
+            session_transport(SPEC)
+        };
         TutaState {
             folders: HashMap::new(),
             kinds: HashMap::new(),
@@ -77,7 +85,7 @@ impl TutaState {
             drafts: None,
             roles: account.folder_roles.clone(),
             hidden: account.hidden_folders.clone(),
-            transport: session_transport(SPEC),
+            transport,
             backfill: VecDeque::new(),
             listed: HashMap::new(),
             backfill_wait: None,
@@ -102,8 +110,16 @@ impl TutaState {
         self.totals.lock().ok()?.remove(&folder_id)
     }
 
-    /// A client for the account's stored session.
+    /// A client for the account's stored session (or a sessionless client
+    /// when `goa-daemon` holds the session).
     pub(super) fn client(&self, account: &AccountConfig) -> Result<HelperClient, HelperError> {
+        if account.is_goa_tuta() {
+            return Ok(HelperClient::without_session(
+                SPEC,
+                self.transport.clone(),
+                &account.email,
+            ));
+        }
         HelperClient::new(
             SPEC,
             self.transport.clone(),
@@ -459,9 +475,11 @@ pub(super) async fn tuta_backfill_with(
     };
     match job.runs.as_mut() {
         None => {
+            // The snapshot is all a one-header sync costs: the runs of
+            // missing mail are fetched a step each after it.
             let since = crate::datefmt::now();
             let t = tuta_id.clone();
-            let page = match run(move || sync(&client, Some(&t), TUTA_BACKFILL_CHUNK, 0)).await {
+            let page = match run(move || sync(&client, Some(&t), 1, 0)).await {
                 Ok(page) => page,
                 Err(e) => {
                     tracing::warn!("[account {account_id}] index of {}: {}", job.path, e.code);

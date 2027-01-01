@@ -2,6 +2,99 @@
 
 Hylki (formerly Vireo) is a clean, fast, GNOME-native email client built with Rust and libadwaita for Wayland desktops. Privacy-first: no telemetry, remote content blocked by default, and credentials kept in the system keyring.
 
+## What's new in 2.1.3
+
+### Fixes:
+
+- Outlook and Microsoft 365 accounts failing to sync after a suspend - (#790)
+
+## What's new in 2.1.2
+
+### Fixes:
+
+- v4 keys in Sequoia's stores not seen - (#759)
+- Microsoft accounts asked to sign in again when nothing had expired - (#790)
+- no passphrase prompt for encrypted mail in the Flatpak - (#792)
+- previews that open with dashes going blank at every start - (#799)
+- the keyboard staying in the sidebar after a folder click - (#797)
+- a click below the messages doing nothing - (#797)
+- a click on an empty day in a short month row opening its events - (#795)
+- Settings going back to an address book's page - (#801)
+- a click on the Settings category already shown doing nothing - (#801)
+- a smart folder's page staying open after a click on another category
+- a failed send's reason going before it could be read - (#802)
+- an Outbox message not saying why it was not sent - (#802)
+
+### Translations:
+
+- Japanese by @yukionr - (#798)
+
+## What's new in 2.1.1
+
+### New features:
+
+- Check for Updates in the Flatpak's main menu
+
+### Fixes:
+
+- calendar text growing faster than the app's text size - (#787)
+- the month view drawing events over the date at larger text sizes - (#787)
+- `{n}` in place of the minute count in the mail check interval - (#789)
+
+### Translations:
+
+- Japanese by @yukionr - (#789)
+
+## What's new in 2.1.0
+
+### New features:
+
+- OpenPGP v6 keys through Sequoia including your own - (#759)
+- Encrypt turning on once every recipient has a key - (#759)
+- The OpenPGP key chosen from Sign and Encrypt - (#759)
+- Fingerprints to compare in the Trust dialogs - (#759)
+- Update alerts with a button above Settings and installs from Hylki
+- Attached messages shown in full below their message - (#778)
+- Quote Selection to reply or forward with only the selected text - (#775)
+- Ctrl+I loads a message's remote content - (#785)
+- A sidebar edge to drag wider - (#769)
+- A setting to put Refresh at the bottom of the account rail - (#780)
+- Trash and Junk without unread counts in the sidebar
+- Empty Trash in Every Account lists the accounts in two columns
+- Hylki as GNOME's default calendar application - (#767)
+- An event's own color in the event editor - (#756)
+- Past events dimmed in the calendar - (#760)
+- Coming Up shows the rest of today and up to 90 days - (#773)
+- A switch to hide the day panel's hours - (#773)
+- A New Event button in the day panel - (#773)
+- Calendar views switch without a crossfade
+
+### Fixes:
+
+- a crash when opening a reply in the Flatpak - (#774)
+- answers to a repeating meeting covering the whole series - (#777)
+- notifications at startup without the sender's face - (#693)
+- no password prompt for a locked key in the Flatpak - (#759)
+- moving, deleting or tagging thousands of messages froze the window
+- blank list previews on iCloud
+- left window buttons pushed off the account rail - (#770)
+- the full sidebar flashing when a window left the phone layout
+- an account rail label staying up after a dialog closed
+- the main menu button missing from a folded sidebar
+- `hylki --calendar` going back to the mail
+- an event's popover selecting its title - (#761)
+- the week view's hours jumping between weeks
+- the month view's day popover squeezing its titles - (#762)
+- the calendar forgetting an open day panel after a view change
+
+### Translations:
+
+- German by @samuel-edlmeier - (#763, #776, #779, #781, #786)
+- French by @frenchy82 - (#782, #784)
+- Simplified Chinese by @lancelee25 and @lanbinleo - (#764, #772)
+- Spanish by @miguelangelnieto - (#766)
+- Brazilian Portuguese by @jepharaujo - (#758, #768)
+
 ## What's new in 2.0.0
 
 ### New features:

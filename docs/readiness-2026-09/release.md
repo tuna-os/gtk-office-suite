@@ -70,15 +70,17 @@ Depends on #436–#441, #354, #1217 (recovery), #1206 (interoperability), #313/#
 - [x] Publish machine-readable capability matrix, JUnit, independent-reader results, visual/a11y evidence and performance measurements with the release.
       `release-evidence.yml` builds the bundle and attaches it to the release. Until #2314 it ran only on a
       `release: published` event, which a release published by `publish-flatpak.yml` with `GITHUB_TOKEN` never
-      raises, so v2.1.62 and v2.1.63 went out without it. The release job now dispatches it on the tag.
+      raises, so v2.1.62 and v2.1.63 went out without it. The release job now asks for it with a
+      `repository_dispatch` that names the tag (#1690; until then it dispatched it on the tag).
       **Verified on v2.1.65**: the release job dispatched release-evidence run 44725623501, which attached
       `evidence-v2.1.65.tar.gz` to the release beside its six Flatpak bundles and six tarballs; the overview
       videos were dispatched the same way (run 44725626997).
-- [ ] Resolve concrete security/dependency blockers using #268/#269/#225/#347/#1549 and verify fixes; no duplicate strategic security project required.
+- [x] Resolve concrete security/dependency blockers using #268/#269/#225/#347/#1549 and verify fixes; no duplicate strategic security project required.
       #268, #269 and #347 are closed. #225 (quick-xml 0.38.4 through typst's CSL parser) is fixed in-repo by
-      patching citationberg onto quick-xml 0.41 (#2312, `docs/DEPENDENCIES.md`). #1549 (unsafe-libyaml,
-      unmaintained) is blocked on upstream: `typst-library` itself depends on serde_yaml, even on Typst's `main`, so
-      patching hayagriva alone does not remove it. It stays a time-bound `deny.toml` ignore with a threat note,
-      due for review on 2027-01-01.
+      patching citationberg onto quick-xml 0.41 (#2312). #1549 (unsafe-libyaml, unmaintained, through typst's
+      serde_yaml) is fixed in-repo by patching serde_yaml with a stand-in that re-exports the maintained
+      yaml_serde. Both are in `docs/DEPENDENCIES.md`. **Verified** (2026-12-31): `cargo tree -i unsafe-libyaml`
+      matches no package in the root, fuzz and `collab/headless` workspaces, and its `deny.toml` ignore is removed,
+      so the RustSec advisory gate fails if it returns.
 
 Publishing packages or submitting to Flathub is a separate rollout action after these checks. This issue is done only with downloadable evidence for an installed release candidate.

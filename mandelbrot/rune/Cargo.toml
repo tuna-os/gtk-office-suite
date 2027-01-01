@@ -1,0 +1,38 @@
+# Mandelbrot on the Rune UI framework (rune-adwaita): the port described in
+# ../docs/RUNE_PORT.md. Its own workspace, so the GTK app's build and lockfile
+# don't see Rune, and it can need a newer Rust than the GTK app does.
+[workspace]
+
+[package]
+name = "mandelbrot-rune"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+# Please keep dependencies sorted.
+[package.metadata.cargo-machete]
+# Named for its `bundled-sqlite` feature only.
+ignored = ["matrix-sdk"]
+
+[dependencies]
+jiff = "0.2"
+mandelbrot-core = { path = "../core" }
+# Only to build SQLite in: a Rune app has no Flatpak runtime to take it from yet.
+matrix-sdk = { version = "0.21", default-features = false, features = ["bundled-sqlite"] }
+qrcode = { version = "0.15", default-features = false }
+# Rune has no releases, and rune-adwaita none either: pinned by revision.
+# Neither Blueprint files nor GSettings are used, so no GLib is linked.
+rune-adwaita = { git = "https://github.com/hanthor/rune-adwaita", rev = "c02ca795d93d62edde648ed2638920c9ac126fc2", default-features = false }
+# Notifications, from the Rune revision rune-adwaita is on.
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

@@ -1,6 +1,7 @@
 //! Attachment chips and their thumbnails (#299).
 
 use super::messages::ComposeInput;
+use super::save_copy::{file_entries, save_a_copy, FileEntry};
 use super::types::ComposeStep;
 use super::Compose;
 use super::ComposeWidgets;
@@ -43,12 +44,14 @@ const THUMB_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// One attached file as a chip (#299): a thumbnail for a picture or a PDF,
 /// the type icon for anything else, the name and the size. Hovering shows a
 /// larger picture with the type; a double click opens the file, and a right
-/// click offers Open and Remove.
+/// click offers Open, Sign PDF… for a PDF, Save a Copy… and Remove. While the
+/// PDF is being `signing`, the chip says so in place of the size.
 fn attachment_chip(
     path: &std::path::Path,
     thumbs: &AttachThumbs,
     sender: &ComponentSender<Compose>,
     index: usize,
+    signing: bool,
 ) -> gtk::Box {
     use crate::ui::thumbnails::is_pdf_name;
     let name = path
@@ -105,6 +108,7 @@ fn attachment_chip(
     let lbl = FadeLabel::new(&name, CHIP_NAME_NATURAL);
     text.append(&lbl);
     let size_text = match size {
+        Some(_) if signing => i18n("Signing…"),
         Some(n) => crate::models::human_size(n),
         None => {
             // Moved or deleted since it was attached (#340): Send refuses it.
@@ -122,6 +126,11 @@ fn attachment_chip(
     text.append(&size_lbl);
     chip.append(&text);
     slide_on_hover(&chip, &lbl);
+    if signing {
+        let spin = gtk::Spinner::new();
+        spin.start();
+        chip.append(&spin);
+    }
     let rm = gtk::Button::from_icon_name("window-close-symbolic");
     rm.add_css_class("flat");
     rm.set_valign(gtk::Align::Center);
@@ -133,7 +142,7 @@ fn attachment_chip(
     chip.append(&rm);
 
     add_hover_card(&chip, thumbs, path, &name, kind, size);
-    add_open_and_menu(&chip, path, &name, index, sender);
+    add_open_and_menu(&chip, path, &name, index, signing, sender);
     chip
 }
 
@@ -180,7 +189,8 @@ fn attachment_thumbnail(path: &std::path::Path, pdf: bool) -> Option<AttachThumb
     use gtk::gdk_pixbuf::{InterpType, Pixbuf};
     let pixbuf = if pdf {
         let data = std::fs::read(path).ok()?;
-        let page = crate::ui::thumbnails::pdf_page_texture(&data, CARD_THUMB as f64)?;
+        let page =
+            crate::ui::thumbnails::pdf_page_texture(&data, 0, (CARD_THUMB as f64, f64::INFINITY))?;
         let png = page.save_to_png_bytes();
         Pixbuf::from_stream(
             &gtk::gio::MemoryInputStream::from_bytes(&png),
@@ -233,7 +243,8 @@ impl Compose {
             flow.remove(&child);
         }
         for (i, path) in self.attachments.iter().enumerate() {
-            let chip = attachment_chip(path, &self.attach_thumbs, sender, i);
+            let signing = self.signing.is_signing(path);
+            let chip = attachment_chip(path, &self.attach_thumbs, sender, i, signing);
             append_chip(flow, &chip);
         }
         // Cloud links (#144) sit with the attachments but read as links: a
@@ -471,12 +482,14 @@ fn add_hover_card(
     });
 }
 
-/// Double click opens the file; right click offers Open and Remove.
+/// Double click opens the file; right click offers the entries of
+/// [`file_entries`], and Remove.
 fn add_open_and_menu(
     chip: &gtk::Box,
     path: &std::path::Path,
     name: &str,
     index: usize,
+    signing: bool,
     sender: &ComponentSender<Compose>,
 ) {
     let open = {
@@ -558,21 +571,49 @@ fn add_open_and_menu(
     {
         let s = sender.input_sender().clone();
         let chip_weak = chip.downgrade();
+        let path = path.to_path_buf();
+        let name = name.to_string();
         right.connect_pressed(move |gesture, _, x, y| {
             gesture.set_state(gtk::EventSequenceState::Claimed);
             let Some(chip) = chip_weak.upgrade() else {
                 return;
             };
-            let open = open.clone();
             let s = s.clone();
-            let mut first = Vec::new();
-            if crate::desktop::previewer::available() {
-                let preview = preview.clone();
-                first.push(
-                    MenuEntry::new(i18n("Preview"), move || preview()).icon("view-reveal-symbolic"),
-                );
-            }
-            first.push(MenuEntry::new(i18n("Open"), move || open()).icon("document-open-symbolic"));
+            let previewer = crate::desktop::previewer::available();
+            let first = file_entries(&name, signing, previewer)
+                .into_iter()
+                .map(|entry| match entry {
+                    FileEntry::Preview => {
+                        let preview = preview.clone();
+                        MenuEntry::new(i18n("Preview"), move || preview())
+                            .icon("view-reveal-symbolic")
+                    }
+                    FileEntry::Open => {
+                        let open = open.clone();
+                        MenuEntry::new(i18n("Open"), move || open()).icon("document-open-symbolic")
+                    }
+                    // Always there for a PDF: who can sign is looked up when
+                    // it is picked, not while the menu is built (#2537).
+                    FileEntry::Sign => {
+                        let (s, path) = (s.clone(), path.clone());
+                        MenuEntry::new(i18n("Sign PDF…"), move || {
+                            let _ = s.send(ComposeInput::SignAttachment(path.clone()));
+                        })
+                        .icon("signature-symbolic")
+                    }
+                    FileEntry::SaveCopy => {
+                        let (path, name, chip) = (path.clone(), name.clone(), chip.downgrade());
+                        MenuEntry::new(i18n("Save a Copy…"), move || {
+                            let parent = chip
+                                .upgrade()
+                                .and_then(|c| c.root())
+                                .and_downcast::<gtk::Window>();
+                            save_a_copy(path.clone(), name.clone(), parent);
+                        })
+                        .icon("document-save-as-symbolic")
+                    }
+                })
+                .collect();
             show_context_menu(
                 &chip,
                 x,

@@ -5,7 +5,7 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     fmt, fs,
     io::{self, Write},
-    ops::Deref,
+    ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     sync::{Arc, LazyLock, Mutex},
@@ -20,6 +20,7 @@ use tempfile::NamedTempFile;
 use tokio::task::{AbortHandle, JoinHandle};
 use tracing::error;
 
+pub(crate) mod calendar_event;
 pub(crate) mod expression;
 mod expression_list_model;
 mod fixed_selection;
@@ -31,8 +32,11 @@ pub(crate) mod matrix;
 pub(crate) mod media;
 pub(crate) mod notifications;
 mod placeholder_object;
+pub(crate) mod poll;
+pub(crate) mod received_file;
 mod single_item_list_model;
 pub(crate) mod sourceview;
+pub(crate) mod spell;
 pub(crate) mod string;
 mod template_callbacks;
 pub(crate) mod toast;
@@ -41,7 +45,7 @@ pub(crate) use self::{
     expression_list_model::ExpressionListModel,
     fixed_selection::FixedSelection,
     grouping_list_model::*,
-    location::{Location, LocationError, LocationExt},
+    location::{Location, LocationError, LocationExt, LocationStream},
     placeholder_object::PlaceholderObject,
     single_item_list_model::SingleItemListModel,
     template_callbacks::TemplateCallbacks,
@@ -405,6 +409,14 @@ impl<T> Deref for TokioDrop<T> {
     fn deref(&self) -> &Self::Target {
         self.0
             .as_ref()
+            .expect("TokioDrop should always contain a value")
+    }
+}
+
+impl<T> DerefMut for TokioDrop<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0
+            .as_mut()
             .expect("TokioDrop should always contain a value")
     }
 }

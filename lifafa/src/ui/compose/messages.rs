@@ -243,6 +243,17 @@ pub(crate) enum ComposeInput {
     /// Save to Drafts only if edited, then close (used when superseded / on nav).
     SaveDraftIfDirty,
     AccountChanged,
+    /// The From identity's OpenPGP keys, for Sign and Encrypt to list
+    /// (#759), and the account's chosen one.
+    OwnKeys {
+        generation: u64,
+        keys: Vec<crate::mail::pgp::KeyInfo>,
+        account_key: Option<String>,
+    },
+    /// A key was picked from the list.
+    ChoosePgpKey(String),
+    /// List the keys under the Sign (or Encrypt) button.
+    PgpKeyMenu { encrypt: bool },
     AttachFiles,
     /// Show a recipient row, with the field rows if a compact reply has
     /// them folded away, and put the cursor in it (#491).
@@ -256,6 +267,14 @@ pub(crate) enum ComposeInput {
     ReplaceAttachment {
         from: std::path::PathBuf,
         to: std::path::PathBuf,
+    },
+    /// Sign PDF… on this attachment (sign_pdf.rs, #2537). By path: indices
+    /// move as attachments come and go.
+    SignAttachment(std::path::PathBuf),
+    /// Signing the attachment at `path`, asked for before, is over.
+    SigningDone {
+        path: std::path::PathBuf,
+        outcome: super::signing::SignOutcome,
     },
     OpenContacts,
     /// The given recipient field changed — refresh autocomplete.

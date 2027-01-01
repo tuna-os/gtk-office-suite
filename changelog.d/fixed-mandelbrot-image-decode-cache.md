@@ -1,0 +1,1 @@
+- Mandelbrot: images are no longer decoded again every time you scroll back to them or return to a room.

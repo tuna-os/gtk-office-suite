@@ -13,6 +13,7 @@
 //! optional `info.thumbnail_file` is invalid, and extracts a plain-text
 //! fallback body otherwise.
 
+use mandelbrot_bridges::floe::read_floe_content;
 use ruma::{
     events::{
         AnySyncTimelineEvent, MessageLikeEventType,
@@ -56,12 +57,16 @@ fn is_displayable_msgtype(msgtype: &MessageType) -> bool {
 
 /// Whether a failed-to-parse message-like event should be shown in the
 /// timeline instead of being hidden.
+///
+/// Media that only Mandelbrot can read (FLOE) is shown, stickers included. A
+/// reply in a thread is only shown in its thread.
 pub(crate) fn should_show_failed_message(
     event_type: &MessageLikeEventType,
     raw: Option<&Raw<AnySyncTimelineEvent>>,
     is_thread_timeline: bool,
 ) -> bool {
-    if *event_type != MessageLikeEventType::RoomMessage {
+    let is_floe = raw.and_then(read_floe_content).is_some();
+    if !is_floe && *event_type != MessageLikeEventType::RoomMessage {
         return false;
     }
 
@@ -279,6 +284,48 @@ mod tests {
             &MessageLikeEventType::RoomMessage,
             Some(&unsupported_msgtype),
             false,
+        ));
+    }
+
+    #[test]
+    fn media_only_mandelbrot_can_read_is_shown() {
+        let file = json!({
+            "v": "com.beeper.floe.v1",
+            "url": "mxc://signal.example.org/photo",
+        });
+        let mut content = json!({ "body": "sticker", "info": {}, "file": file });
+        let sticker = Raw::from_json_string(
+            json!({
+                "type": "m.sticker",
+                "event_id": "$sticker:example.org",
+                "sender": "@bridge_bot:example.org",
+                "origin_server_ts": 1_700_000_000_000_u64,
+                "content": content,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(should_show_failed_message(
+            &MessageLikeEventType::Sticker,
+            Some(&sticker),
+            false,
+        ));
+
+        content.as_object_mut().unwrap().insert(
+            "m.relates_to".to_owned(),
+            json!({ "rel_type": "m.thread", "event_id": "$root:example.org" }),
+        );
+        content["msgtype"] = json!("m.image");
+        let in_thread = raw_message_event(content);
+        assert!(!should_show_failed_message(
+            &MessageLikeEventType::RoomMessage,
+            Some(&in_thread),
+            false,
+        ));
+        assert!(should_show_failed_message(
+            &MessageLikeEventType::RoomMessage,
+            Some(&in_thread),
+            true,
         ));
     }
 

@@ -19,6 +19,7 @@ pub(in crate::ui::preferences) struct ConversationsPage {
     pub(in crate::ui::preferences) thread_senders_row: adw::SwitchRow,
     pub(in crate::ui::preferences) reply_position_row: adw::ComboRow,
     pub(in crate::ui::preferences) card_attachments_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) attached_messages_row: adw::SwitchRow,
     pub(in crate::ui::preferences) attachment_drawer_row: adw::SwitchRow,
     pub(in crate::ui::preferences) confirm_thread_delete_row: adw::SwitchRow,
 }
@@ -142,6 +143,16 @@ impl ConversationsPage {
             });
         }
         preferences_group_3.add(&card_attachments_row);
+        let attached_messages_row = adw::SwitchRow::default();
+        attached_messages_row.set_title(&i18n("Show attached messages in full"));
+        attached_messages_row.set_subtitle(&i18n("Below the message they came with."));
+        {
+            let sender = sender.clone();
+            attached_messages_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetAttachedMessages(row.is_active()));
+            });
+        }
+        preferences_group_3.add(&attached_messages_row);
         let attachment_drawer_row = adw::SwitchRow::default();
         attachment_drawer_row.set_title(&i18n("Attachment drawer"));
         {
@@ -163,6 +174,7 @@ impl ConversationsPage {
             thread_senders_row,
             reply_position_row,
             card_attachments_row,
+            attached_messages_row,
             attachment_drawer_row,
             confirm_thread_delete_row,
         }

@@ -35,9 +35,40 @@ pub fn scaled(budget: Duration) -> Duration {
     budget.mul_f64(scale(var("PERF_BUDGET_SCALE").as_deref(), var("NEXTEST_PROFILE").as_deref()))
 }
 
+/// The sample a budget is held to: the second slowest of `samples`, which
+/// it sorts. One stall of the host (a disk flush, a neighbour pod) delays
+/// one sample and no other; the slowest sample of five was therefore a
+/// measure of the node, and a 5-slide save failed on 38, 43, 49, 572 ms and
+/// 21 s (#3276). Code that is slow is slow every time, so its second
+/// slowest sample is over the budget too. With five samples this is the
+/// 80th percentile, with seven the 86th. A single sample is its own gate.
+pub fn gated_sample(samples: &mut [Duration]) -> Duration {
+    samples.sort_unstable();
+    match samples.len() {
+        0 => Duration::ZERO,
+        1 => samples[0],
+        n => samples[n - 2],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ms(v: &[u64]) -> Vec<Duration> {
+        v.iter().map(|&m| Duration::from_millis(m)).collect()
+    }
+
+    #[test]
+    fn one_stalled_sample_is_not_the_gate() {
+        assert_eq!(gated_sample(&mut ms(&[38, 43, 49, 572, 21_000])), Duration::from_millis(572));
+        assert_eq!(gated_sample(&mut ms(&[21_000, 38, 43, 49, 45])), Duration::from_millis(49));
+    }
+
+    #[test]
+    fn consistently_slow_code_is_the_gate() {
+        assert_eq!(gated_sample(&mut ms(&[900, 950, 1000, 980, 990])), Duration::from_millis(990));
+    }
 
     #[test]
     fn only_the_ci_profile_gets_headroom_by_itself() {

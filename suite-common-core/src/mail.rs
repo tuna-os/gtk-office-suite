@@ -129,12 +129,14 @@ pub fn staging_dir() -> std::io::Result<PathBuf> {
         reason = "only the base of a tempfile directory made with mode 0700, never a name under it"
     )]
     let base = std::env::temp_dir();
-    staging_dir_in(&base)
+    staging_dir_in(&base, "office-mail-")
 }
 
-fn staging_dir_in(base: &Path) -> std::io::Result<PathBuf> {
+/// A new directory under `base`, its name starting with `prefix`, that only
+/// this user can read.
+pub(crate) fn staging_dir_in(base: &Path, prefix: &str) -> std::io::Result<PathBuf> {
     let mut builder = tempfile::Builder::new();
-    builder.prefix("office-mail-");
+    builder.prefix(prefix);
     // tempfile creates directories with the process umask, not 0700.
     #[cfg(unix)]
     {
@@ -151,7 +153,7 @@ mod tests {
     #[test]
     fn an_attachment_is_staged_in_a_private_directory_of_its_own() {
         let base = tempfile::tempdir().unwrap();
-        let (a, b) = (staging_dir_in(base.path()).unwrap(), staging_dir_in(base.path()).unwrap());
+        let (a, b) = (staging_dir_in(base.path(), "office-mail-").unwrap(), staging_dir_in(base.path(), "office-mail-").unwrap());
         assert_ne!(a, b, "two sends share a directory");
         for dir in [&a, &b] {
             assert_eq!(dir.parent().unwrap(), base.path());

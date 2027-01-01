@@ -1,0 +1,1 @@
+- Mandelbrot: the dock icon asks for attention while a call rings, and shows the combined progress of the files being sent, on docks that read `com.canonical.Unity.LauncherEntry`. It also counts unread notifications where the homeserver reports the count (classic sync); with Synapse's sliding sync the count is currently not shown (#3291).

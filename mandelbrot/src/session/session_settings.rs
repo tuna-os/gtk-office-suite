@@ -23,6 +23,14 @@ pub(crate) struct StoredSessionSettings {
     #[serde(default, skip_serializing_if = "IndexSet::is_empty")]
     explore_custom_servers: IndexSet<OwnedServerName>,
 
+    /// The user's `UnifiedPush` distributor choice, even while push is off.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    unified_push_distributor: String,
+
+    /// The user's `UnifiedPush` gateway choice, even while push is off.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    unified_push_gateway: String,
+
     /// Whether notifications are enabled for this session.
     #[serde(
         default = "ruma::serde::default_true",
@@ -43,6 +51,18 @@ pub(crate) struct StoredSessionSettings {
         skip_serializing_if = "ruma::serde::is_true"
     )]
     typing_enabled: bool,
+
+    /// Whether the user's online status is shared for this session.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    share_presence_enabled: bool,
+
+    /// Whether to ask the homeserver for previews of the links in unencrypted
+    /// rooms.
+    #[serde(
+        default = "ruma::serde::default_true",
+        skip_serializing_if = "ruma::serde::is_true"
+    )]
+    url_previews_enabled: bool,
 
     /// The limit of the media cache, in MiB.
     #[serde(
@@ -94,9 +114,13 @@ impl Default for StoredSessionSettings {
         Self {
             version: CURRENT_VERSION,
             explore_custom_servers: Default::default(),
+            unified_push_distributor: Default::default(),
+            unified_push_gateway: Default::default(),
             notifications_enabled: true,
             public_read_receipts_enabled: true,
             typing_enabled: true,
+            share_presence_enabled: false,
+            url_previews_enabled: true,
             media_cache_limit_mib: DEFAULT_MEDIA_CACHE_LIMIT_MIB,
             sections_expanded: Default::default(),
             space_path: Default::default(),
@@ -132,6 +156,13 @@ mod imp {
         /// Whether typing notifications are enabled for this session.
         #[property(get = Self::typing_enabled, set = Self::set_typing_enabled, explicit_notify, default = true)]
         typing_enabled: PhantomData<bool>,
+        /// Whether the user's online status is shared for this session.
+        #[property(get = Self::share_presence_enabled, set = Self::set_share_presence_enabled, explicit_notify)]
+        share_presence_enabled: PhantomData<bool>,
+        /// Whether to ask the homeserver for previews of the links in
+        /// unencrypted rooms.
+        #[property(get = Self::url_previews_enabled, set = Self::set_url_previews_enabled, explicit_notify, default = true)]
+        url_previews_enabled: PhantomData<bool>,
         /// The limit of the media cache, in MiB.
         #[property(get = Self::media_cache_limit_mib, set = Self::set_media_cache_limit_mib, explicit_notify, default = DEFAULT_MEDIA_CACHE_LIMIT_MIB)]
         media_cache_limit_mib: PhantomData<u32>,
@@ -197,6 +228,40 @@ mod imp {
             self.obj().notify_typing_enabled();
         }
 
+        /// Whether the user's online status is shared for this session.
+        fn share_presence_enabled(&self) -> bool {
+            self.stored_settings.borrow().share_presence_enabled
+        }
+
+        /// Set whether the user's online status is shared for this session.
+        fn set_share_presence_enabled(&self, enabled: bool) {
+            if self.share_presence_enabled() == enabled {
+                return;
+            }
+
+            self.stored_settings.borrow_mut().share_presence_enabled = enabled;
+            session_list_settings().save();
+            self.obj().notify_share_presence_enabled();
+        }
+
+        /// Whether to ask the homeserver for previews of the links in
+        /// unencrypted rooms.
+        fn url_previews_enabled(&self) -> bool {
+            self.stored_settings.borrow().url_previews_enabled
+        }
+
+        /// Set whether to ask the homeserver for previews of the links in
+        /// unencrypted rooms.
+        fn set_url_previews_enabled(&self, enabled: bool) {
+            if self.url_previews_enabled() == enabled {
+                return;
+            }
+
+            self.stored_settings.borrow_mut().url_previews_enabled = enabled;
+            session_list_settings().save();
+            self.obj().notify_url_previews_enabled();
+        }
+
         /// The limit of the media cache, in MiB.
         fn media_cache_limit_mib(&self) -> u32 {
             self.stored_settings.borrow().media_cache_limit_mib
@@ -259,6 +324,25 @@ impl SessionSettings {
         obj
     }
 
+    /// Set whether to ask the homeserver for previews of links, without
+    /// saving it: the tests have no application.
+    #[cfg(test)]
+    pub(crate) fn set_url_previews_enabled_for_tests(&self, enabled: bool) {
+        self.imp().stored_settings.borrow_mut().url_previews_enabled = enabled;
+        self.notify_url_previews_enabled();
+    }
+
+    /// Set whether the user's online status is shared, without saving it: the
+    /// tests have no application.
+    #[cfg(test)]
+    pub(crate) fn set_share_presence_enabled_for_tests(&self, enabled: bool) {
+        self.imp()
+            .stored_settings
+            .borrow_mut()
+            .share_presence_enabled = enabled;
+        self.notify_share_presence_enabled();
+    }
+
     /// The stored settings.
     pub(crate) fn stored_settings(&self) -> StoredSessionSettings {
         self.imp().stored_settings.borrow().clone()
@@ -296,6 +380,30 @@ impl SessionSettings {
         session_list_settings().save();
     }
 
+    /// The saved `UnifiedPush` distributor and gateway choices.
+    pub(crate) fn unified_push_settings(&self) -> (String, String) {
+        let settings = self.imp().stored_settings.borrow();
+        (
+            settings.unified_push_distributor.clone(),
+            settings.unified_push_gateway.clone(),
+        )
+    }
+
+    /// Save the `UnifiedPush` distributor and gateway choices.
+    pub(crate) fn set_unified_push_settings(&self, distributor: String, gateway: String) {
+        let mut settings = self.imp().stored_settings.borrow_mut();
+        if settings.unified_push_distributor == distributor
+            && settings.unified_push_gateway == gateway
+        {
+            return;
+        }
+
+        settings.unified_push_distributor = distributor;
+        settings.unified_push_gateway = gateway;
+        drop(settings);
+        session_list_settings().save();
+    }
+
     /// Whether the section with the given name is expanded.
     pub(crate) fn is_section_expanded(&self, section_name: SidebarSectionName) -> bool {
         self.imp()
@@ -307,6 +415,10 @@ impl SessionSettings {
 
     /// Set whether the section with the given name is expanded.
     pub(crate) fn set_section_expanded(&self, section_name: SidebarSectionName, expanded: bool) {
+        if self.is_section_expanded(section_name) == expanded {
+            return;
+        }
+
         self.imp()
             .stored_settings
             .borrow_mut()
@@ -423,4 +535,53 @@ impl From<MediaPreviewsGlobalSetting> for MediaPreviews {
 /// The session list settings of the application.
 fn session_list_settings() -> SessionListSettings {
     Application::default().session_list().settings()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sharing one's presence is opt-in, for existing sessions too.
+    #[test]
+    fn presence_is_not_shared_unless_stored() {
+        let settings: StoredSessionSettings =
+            serde_json::from_str(r#"{"version":1}"#).expect("settings are valid");
+        assert!(!settings.share_presence_enabled);
+        assert!(!StoredSessionSettings::default().share_presence_enabled);
+    }
+
+    /// The choice to share one's presence survives a restart.
+    #[test]
+    fn sharing_presence_is_stored() {
+        let settings = StoredSessionSettings {
+            share_presence_enabled: true,
+            ..Default::default()
+        };
+        let stored = serde_json::to_string(&settings).expect("settings are serializable");
+        let restored: StoredSessionSettings =
+            serde_json::from_str(&stored).expect("settings are valid");
+        assert!(restored.share_presence_enabled);
+    }
+
+    #[test]
+    fn unified_push_choices_are_empty_by_default_and_survive_restore() {
+        let defaults: StoredSessionSettings =
+            serde_json::from_str(r#"{"version":1}"#).expect("settings are valid");
+        assert_eq!(defaults.unified_push_distributor, "");
+        assert_eq!(defaults.unified_push_gateway, "");
+
+        let settings = StoredSessionSettings {
+            unified_push_distributor: "org.unifiedpush.Distributor.test".to_owned(),
+            unified_push_gateway: "https://gateway.example.org".to_owned(),
+            ..Default::default()
+        };
+        let stored = serde_json::to_string(&settings).expect("settings are serializable");
+        let restored: StoredSessionSettings =
+            serde_json::from_str(&stored).expect("settings are valid");
+        assert_eq!(
+            restored.unified_push_distributor,
+            "org.unifiedpush.Distributor.test"
+        );
+        assert_eq!(restored.unified_push_gateway, "https://gateway.example.org");
+    }
 }

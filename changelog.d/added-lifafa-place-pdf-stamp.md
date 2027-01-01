@@ -1,0 +1,1 @@
+- Lifafa: “Sign PDF…” in a message you are writing now shows the PDF and lets you choose the page and the spot for the visible stamp, with the mouse or the arrow keys. Left alone, it goes in the bottom right corner of the last page as before (#2537).

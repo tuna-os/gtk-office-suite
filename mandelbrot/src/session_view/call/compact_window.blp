@@ -1,0 +1,88 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $CallCompactWindow: Adw.Window {
+  default-width: 320;
+  default-height: 280;
+  title: _("Call");
+
+  content: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      [start]
+      Gtk.Button return_button {
+        icon-name: "restore-symbolic";
+        tooltip-text: _("Back to Main Window");
+        clicked => $return_clicked() swapped;
+
+        accessibility {
+          label: _("Back to Main Window");
+        }
+      }
+
+      title-widget: Adw.WindowTitle window_title {};
+    }
+
+    content: Gtk.Stack speaker_stack {
+      Gtk.StackPage {
+        name: "empty";
+
+        child: Gtk.Label {
+          label: _("No one else is in the call");
+          wrap: true;
+          justify: center;
+
+          styles [
+            "dimmed",
+          ]
+        };
+      }
+
+      Gtk.StackPage {
+        name: "speaker";
+
+        child: $CallParticipantTile speaker_tile {
+          margin-start: 12;
+          margin-end: 12;
+        };
+      }
+    };
+
+    [bottom]
+    Gtk.Box {
+      halign: center;
+      spacing: 12;
+      margin-top: 6;
+      margin-bottom: 6;
+
+      Gtk.ToggleButton microphone_button {
+        icon-name: "microphone-symbolic";
+        tooltip-text: _("Microphone");
+        toggled => $microphone_toggled() swapped;
+
+        styles [
+          "circular",
+        ]
+
+        accessibility {
+          label: _("Enable or disable the microphone");
+        }
+      }
+
+      Gtk.Button hang_up_button {
+        icon-name: "call-stop-symbolic";
+        tooltip-text: _("Leave Call");
+        clicked => $hang_up_clicked() swapped;
+
+        styles [
+          "circular",
+          "destructive-action",
+        ]
+
+        accessibility {
+          label: _("Leave Call");
+        }
+      }
+    }
+  };
+}

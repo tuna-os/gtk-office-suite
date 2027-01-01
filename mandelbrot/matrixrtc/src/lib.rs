@@ -29,6 +29,7 @@ pub mod membership_data;
 pub mod membership_manager;
 pub mod outdated_key_filter;
 pub mod session;
+pub mod speakers;
 
 pub use call_membership::{CallMembership, MemberStateEvent};
 pub use call_session::{
@@ -40,7 +41,9 @@ pub use client::{
     ToDeviceTarget, UpdateDelayedEventAction,
 };
 pub use encryption_manager::{
-    EncryptionConfig, KeyRingEntry, RtcEncryptionManager, decode_base64, encode_unpadded_base64,
+    EncryptionConfig, KeyRingEntry, MAX_KEYS_PER_PARTICIPANT_DEVICE,
+    MAX_KEYS_WITHOUT_MATCHING_RTC_MEMBERSHIP, RtcEncryptionManager, decode_base64,
+    encode_unpadded_base64,
 };
 pub use focus_url::{FocusUrlError, check_service_url, check_sfu_url};
 pub use key_transport::{
@@ -55,7 +58,9 @@ pub use membership_data::{
 pub use membership_manager::{
     MembershipConfig, MembershipManager, MembershipManagerEvent, RtcRoom, Status,
 };
-pub use outdated_key_filter::{InboundEncryptionSession, OutdatedKeyFilter};
+pub use outdated_key_filter::{
+    InboundEncryptionSession, MAX_OUTDATED_KEY_FILTER_ENTRIES, OutdatedKeyFilter,
+};
 pub use session::{MatrixRtcSession, SlotDescription};
 // Re-exports for consumers of the `livekit` feature, so that they don't
 // need their own compatible versions of these dependencies.

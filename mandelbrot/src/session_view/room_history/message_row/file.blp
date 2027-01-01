@@ -6,26 +6,124 @@ template $ContentMessageFile: Adw.Bin {
   valign: center;
 
   Gtk.Box {
+    orientation: vertical;
     spacing: 6;
 
-    Gtk.Image {
-      visible: bind template.compact;
-      icon-name: "document-symbolic";
+    // The event of a calendar file, once it has been read.
+    Gtk.Box calendar_card {
+      visible: false;
+      spacing: 12;
+
+      Gtk.Image {
+        valign: start;
+        icon-name: "x-office-calendar-symbolic";
+        pixel-size: 32;
+        accessible-role: presentation;
+      }
+
+      Gtk.Box {
+        orientation: vertical;
+        spacing: 6;
+
+        Gtk.Box {
+          orientation: vertical;
+          spacing: 2;
+
+          Gtk.Label calendar_title {
+            halign: start;
+            xalign: 0;
+            wrap: true;
+            wrap-mode: word_char;
+            max-width-chars: 40;
+
+            styles [
+              "heading",
+            ]
+          }
+
+          Gtk.Label calendar_when {
+            halign: start;
+            xalign: 0;
+            wrap: true;
+            max-width-chars: 40;
+          }
+
+          Gtk.Label calendar_location {
+            visible: false;
+            halign: start;
+            xalign: 0;
+            wrap: true;
+            wrap-mode: word_char;
+            max-width-chars: 40;
+
+            styles [
+              "dim-label",
+            ]
+          }
+        }
+
+        Gtk.Box {
+          spacing: 6;
+
+          Gtk.Button {
+            label: _("Add to Calendar");
+            clicked => $add_to_calendar() swapped;
+          }
+
+          Gtk.Button {
+            icon-name: "save-symbolic";
+            tooltip-text: _("Save File");
+            action-name: "event.file-save";
+
+            accessibility {
+              label: _("Save File");
+            }
+          }
+        }
+      }
     }
 
-    Gtk.Label {
-      ellipsize: end;
-      label: bind template.filename;
-    }
+    Gtk.Box file_row {
+      spacing: 6;
 
-    Gtk.Button save {
-      visible: bind template.compact inverted;
-      icon-name: "save-symbolic";
-      tooltip-text: _("Save File");
-      action-name: "event.file-save";
+      Gtk.Image {
+        visible: bind template.compact;
+        icon-name: "document-symbolic";
+      }
 
-      accessibility {
-        label: _("Save File");
+      Gtk.Image thumbnail {
+        visible: false;
+        pixel-size: 96;
+        accessible-role: presentation;
+      }
+
+      Gtk.Label {
+        ellipsize: end;
+        label: bind template.filename;
+      }
+
+      Gtk.Button open {
+        visible: bind template.compact inverted;
+        valign: center;
+        icon-name: "document-open-symbolic";
+        tooltip-text: _("Open File");
+        action-name: "event.file-open";
+
+        accessibility {
+          label: _("Open File");
+        }
+      }
+
+      Gtk.Button save {
+        visible: bind template.compact inverted;
+        valign: center;
+        icon-name: "save-symbolic";
+        tooltip-text: _("Save File");
+        action-name: "event.file-save";
+
+        accessibility {
+          label: _("Save File");
+        }
       }
     }
   }

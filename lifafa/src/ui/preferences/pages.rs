@@ -18,6 +18,7 @@ mod datetime;
 mod focus;
 mod general;
 mod list;
+mod notification_policy;
 mod privacy;
 mod reading;
 mod sidebar;

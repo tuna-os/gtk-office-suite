@@ -405,7 +405,12 @@ fn parse_cell_styles_in_palette(styles_xml: &str) -> Vec<XfStyle> {
                 .map(String::as_str)
                 .or_else(|| builtin_code(id("numFmtId") as u32))
                 .unwrap_or("General");
-            let font = fonts.get(id("fontId")).cloned().unwrap_or_default();
+            let mut font = fonts.get(id("fontId")).cloned().unwrap_or_default();
+            // Calc draws a cell font with no `<name>` in Cambria. Font 0 is
+            // the default, and a cell on it has no font of its own.
+            if font.family.is_none() && (1..fonts.len()).contains(&id("fontId")) {
+                font.family = Some("Cambria".into());
+            }
             let differs = |a: &Option<String>, b: &Option<String>| if a != b { a.clone() } else { None };
             let mut style = CellStyle {
                 font_family: differs(&font.family, &default_font.family),
@@ -594,6 +599,29 @@ mod tests {
     fn font_zero_is_the_workbook_default_font() {
         assert_eq!(default_font(STYLES), Some(("Calibri".into(), 11.0)));
         assert_eq!(default_font("<styleSheet/>"), None);
+    }
+
+    /// Calc draws a cell font that has no `<name>` in Cambria (openpyxl's
+    /// `Font(color=..., underline=...)`, render-lab
+    /// `tables/hyperlink-overflow-unheaded`). Font 0, the workbook's default,
+    /// stays no font of the cell's own.
+    #[test]
+    fn a_cell_font_with_no_name_is_cambria() {
+        let styles = |font0: &str| {
+            format!(
+                r#"<styleSheet><fonts count="4">{font0}<font><color rgb="FF0563C1"/><u val="single"/></font><font><sz val="14"/><scheme val="minor"/></font><font><name val="Arial"/></font></fonts><cellXfs count="5"><xf fontId="0"/><xf fontId="1"/><xf fontId="2"/><xf fontId="3"/><xf fontId="9"/></cellXfs></styleSheet>"#
+            )
+        };
+        let families = |font0: &str| -> Vec<Option<String>> {
+            parse_cell_styles(&styles(font0)).into_iter().map(|x| x.style.font_family).collect()
+        };
+        let cambria = Some("Cambria".to_string());
+        assert_eq!(
+            families(r#"<font><name val="Calibri"/><sz val="11"/></font>"#),
+            [None, cambria.clone(), cambria.clone(), Some("Arial".into()), None]
+        );
+        // A nameless font 0 is left alone.
+        assert_eq!(families("<font/>"), [None, cambria.clone(), cambria, Some("Arial".into()), None]);
     }
 
     #[test]

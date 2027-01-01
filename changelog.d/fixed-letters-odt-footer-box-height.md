@@ -1,0 +1,1 @@
+- Letters: a label in a header or footer text box of an ODF file that is too tall for its box, such as the "OFFICIAL" at the foot of a GOV.UK explanatory note, starts at the box's top as in LibreOffice, where it sat about 6pt higher. Saving to .odt keeps the box's height. (#1616)

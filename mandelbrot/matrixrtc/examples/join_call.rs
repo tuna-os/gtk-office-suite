@@ -110,6 +110,10 @@ impl HttpClientApi {
             .map_err(|e| ClientError::Other(e.to_string()))?;
 
         let status = response.status().as_u16();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the homeserver is the one this example is started with"
+        )]
         let value: JsonValue = response.json().await.unwrap_or_default();
         if (200..300).contains(&status) {
             return Ok(value);
@@ -673,6 +677,11 @@ async fn main() {
                             }
                         });
                     }
+                }
+                // LiveKit also publishes our tracks again by itself, with frame
+                // cryptors at key index 0.
+                livekit::RoomEvent::LocalTrackPublished { .. } => {
+                    connection.apply_sender_key_index();
                 }
                 livekit::RoomEvent::E2eeStateChanged { participant, state } => {
                     let identity = participant.identity().to_string();

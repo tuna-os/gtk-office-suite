@@ -150,11 +150,13 @@ fn message_view_output_msg(out: MessageViewOutput) -> AppMsg {
             account_id,
             id,
             index,
+            inner,
             action,
         } => AppMsg::CardAttachment {
             account_id,
             id,
             index,
+            inner,
             action,
         },
         MessageViewOutput::CardMenu { message, x, y, hit } => AppMsg::CardMenu {
@@ -366,6 +368,7 @@ pub(super) fn sidebar_output_msg(out: SidebarOutput) -> AppMsg {
             name,
             path,
         },
+        SidebarOutput::PointerPicked => AppMsg::ReclaimListFocus,
         SidebarOutput::AccountFolded { id, folded } => AppMsg::AccountFolded { id, folded },
         SidebarOutput::ToggleCustomFolders(id) => AppMsg::ToggleCustomFolders(id),
         SidebarOutput::CollapsedChanged(collapsed) => AppMsg::SidebarCollapsed(collapsed),
@@ -464,6 +467,7 @@ pub(super) struct Children {
     pub(super) contacts_compose_revealer: gtk::Revealer,
     pub(super) contacts_page: Controller<ContactsPage>,
     pub(super) calendar_page: Controller<crate::ui::calendar_page::CalendarPage>,
+    pub(super) task_panel: Controller<crate::ui::task_panel::TaskPanel>,
     pub(super) notifications: Controller<NotificationCenter>,
 }
 
@@ -479,6 +483,7 @@ impl Children {
                 boot.rail_now,
                 false,
                 start,
+                super::uri_queue::opening_view(),
             ))
             .forward(sender.input_sender(), sidebar_output_msg);
         // The peek panel's rows: a second, always-expanded instance.
@@ -488,6 +493,7 @@ impl Children {
                 show_attachments,
                 false,
                 true,
+                None,
                 None,
             ))
             .forward(sender.input_sender(), sidebar_output_msg);
@@ -532,6 +538,9 @@ impl Children {
         let calendar_page = crate::ui::calendar_page::CalendarPage::builder()
             .launch(super::calendar::calendar_init(&boot.config))
             .forward(sender.input_sender(), AppMsg::Calendar);
+        let task_panel = crate::ui::task_panel::TaskPanel::builder()
+            .launch(())
+            .forward(sender.input_sender(), AppMsg::Tasks);
         // Each sidebar has its own copy of the Calendars list, for beside
         // the account rail.
         for sb in [&sidebar, &peek_sidebar] {
@@ -569,6 +578,7 @@ impl Children {
             contacts_compose_revealer,
             contacts_page,
             calendar_page,
+            task_panel,
             notifications,
         }
     }

@@ -28,8 +28,11 @@ impl From<&RunStyle> for neutral::RunStyle {
             no_underline: false,
             strikethrough: s.strikethrough,
             highlight: s.highlight,
+            // Letters' run model keeps no highlight colour.
+            highlight_color: None,
             code: s.code,
             link: s.link.clone(),
+            link_paint: None,
             font_family: s.font_family.clone(),
             font_size_hp: s.font_size_hp,
             // Letters keeps sizes in half points.
@@ -38,6 +41,8 @@ impl From<&RunStyle> for neutral::RunStyle {
             vert_align: s.vert_align,
             // Letters has no character spacing in its run model yet.
             letter_spacing_cpt: None,
+            // Letters' fields are not runs.
+            field: false,
         }
     }
 }

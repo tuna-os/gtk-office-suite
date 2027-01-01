@@ -22,9 +22,13 @@ rdocx = "0.17.0"
 # Style-chain property types (CT_PPr, ST_Jc) that rdocx returns but does
 # not re-export; the version rdocx itself depends on.
 rdocx-oxml = "0.17.0"
+# A header picture's format and MIME type, as rdocx itself decides them.
+oxml-media = "0.15.0"
 zip = { version = "9.0", default-features = false, features = ["deflate"] }
 quick-xml = "0.42"
 suite-common-core = { path = "../suite-common-core", version = "0.1.0" }
+# The read-only MCP context adapter's ContextSource (context.rs, #1786).
+suite-context-mcp = { path = "../suite-context-mcp", version = "0.1.0" }
 # Smart date chips (chips.rs); already in the lockfile via suite-common-core.
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # NamedTempFile for extracted images (gh-268): production code writes

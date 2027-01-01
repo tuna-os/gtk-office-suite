@@ -1,0 +1,1 @@
+- Mandelbrot: a received file can be opened in its default app as a read-only copy, with a warning first for programs, scripts, macro-enabled and unknown file types (#3281).

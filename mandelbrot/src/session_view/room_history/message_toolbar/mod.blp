@@ -21,6 +21,15 @@ menu message-menu-model {
       label: _("_Markdown");
       action: "message-toolbar.markdown";
     }
+
+    item {
+      label: _("Check _Spelling");
+      action: "message-toolbar.spell-checking";
+    }
+
+    submenu spell_language_menu {
+      label: _("Spelling _Language");
+    }
   }
 }
 
@@ -101,6 +110,17 @@ template $MessageToolbar: Adw.Bin {
             icon-name: "emoji-symbolic";
             tooltip-text: _("Insert an Emoji");
             clicked => $open_emoji() swapped;
+          }
+
+          Gtk.MenuButton sticker_button {
+            valign: end;
+            direction: up;
+            icon-name: "sticker-symbolic";
+            tooltip-text: _("Stickers and Custom Emoji");
+
+            accessibility {
+              label: _("Stickers and Custom Emoji");
+            }
           }
 
           $CustomEntry {

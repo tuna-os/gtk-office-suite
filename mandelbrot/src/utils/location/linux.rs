@@ -10,7 +10,7 @@ use futures_util::{FutureExt, Stream, StreamExt, future, stream};
 use geo_uri::GeoUri;
 use tracing::error;
 
-use super::{LocationError, LocationExt};
+use super::{LocationError, LocationExt, LocationStream};
 use crate::{RUNTIME, spawn_tokio};
 
 /// Location API under Linux, using the Location XDG Desktop Portal.
@@ -41,15 +41,18 @@ impl LocationExt for LinuxLocation {
         }
     }
 
-    async fn updates_stream(&self) -> Result<impl Stream<Item = GeoUri> + '_, LocationError> {
+    async fn into_updates_stream(self) -> Result<LocationStream, LocationError> {
         match self.updates_stream().await {
-            Ok(stream) => Ok(stream.map(|l| {
+            Ok(stream) => Ok(Box::pin(stream.map(move |l| {
+                // The session of the portal is closed when `self` is dropped, so
+                // the stream must own it.
+                let _location = &self;
                 GeoUri::builder()
                     .latitude(l.latitude())
                     .longitude(l.longitude())
                     .build()
                     .expect("Got invalid coordinates from location API")
-            })),
+            }))),
             Err(error) => {
                 error!("Could not access update stream of location API: {error}");
                 Err(error.into())
@@ -91,7 +94,7 @@ impl LinuxLocation {
     /// Listen to updates from the proxy.
     async fn updates_stream(
         &self,
-    ) -> Result<impl Stream<Item = PortalLocation> + '_, ashpd::Error> {
+    ) -> Result<impl Stream<Item = PortalLocation> + use<>, ashpd::Error> {
         let inner = self
             .inner
             .get()

@@ -7,26 +7,22 @@ use gtk::{
     prelude::*,
     subclass::prelude::*,
 };
-use mandelbrot_bridges::message::{TRANSCRIPTION_EVENT_TYPE, VIEW_LIMITED_EVENT_TYPE};
 use matrix_sdk_ui::{
     eyeball_im::VectorDiff,
     timeline::{
         RoomExt, Timeline as SdkTimeline, TimelineEventFocusThreadMode, TimelineEventItemId,
-        TimelineFocus, TimelineItem as SdkTimelineItem, default_event_filter,
+        TimelineFocus, TimelineItem as SdkTimelineItem,
     },
 };
 use ruma::{
-    EventId, OwnedEventId, OwnedUserId, UserId,
-    events::{
-        AnySyncMessageLikeEvent, AnySyncStateEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
-        SyncStateEvent, room::message::MessageType,
-    },
+    EventId, OwnedEventId, OwnedUserId, UserId, events::AnySyncTimelineEvent,
     room_version_rules::RoomVersionRules,
 };
 use tokio::task::AbortHandle;
 use tracing::error;
 
 mod event;
+mod filter;
 mod timeline_diff_minimizer;
 mod timeline_item;
 mod virtual_item;
@@ -34,6 +30,7 @@ mod virtual_item;
 use self::timeline_diff_minimizer::{TimelineDiff, TimelineDiffItemStore};
 pub(crate) use self::{
     event::*,
+    filter::show_in_timeline,
     timeline_item::{TimelineItem, TimelineItemExt, TimelineItemImpl},
     virtual_item::{VirtualItem, VirtualItemKind},
 };
@@ -69,7 +66,6 @@ const FOCUSED_CONTEXT_EVENTS: u16 = 20;
 mod imp {
     use std::{
         cell::{Cell, OnceCell, RefCell},
-        iter,
         marker::PhantomData,
         sync::LazyLock,
     };
@@ -92,6 +88,9 @@ mod imp {
         /// around one event instead of the live end of the room, as a string.
         #[property(get = Self::focus_event_id_string, set = Self::set_focus_event_id_string, construct_only, nullable, type = Option<String>)]
         focus_event_id_string: OnceCell<Option<OwnedEventId>>,
+        /// Whether this timeline only shows the pinned events of the room.
+        #[property(get, set, construct_only)]
+        is_pinned_events: Cell<bool>,
         /// The underlying SDK timeline.
         matrix_timeline: OnceCell<Arc<SdkTimeline>>,
         /// Items added at the start of the timeline.
@@ -154,7 +153,10 @@ mod imp {
         fn constructed(&self) {
             self.parent_constructed();
 
-            if self.thread_root_id().is_none() && self.focus_event_id().is_none() {
+            if self.thread_root_id().is_none()
+                && self.focus_event_id().is_none()
+                && !self.is_pinned_events.get()
+            {
                 self.room().typing_list().connect_is_empty_notify(clone!(
                     #[weak(rename_to = imp)]
                     self,
@@ -269,6 +271,7 @@ mod imp {
             let matrix_room = room.matrix_room().clone();
             let utd_hook = crate::utils::matrix::utd::hook_manager(matrix_room.client());
             let focus = match (self.thread_root_id(), self.focus_event_id()) {
+                _ if self.is_pinned_events.get() => TimelineFocus::PinnedEvents,
                 (Some(root_event_id), _) => TimelineFocus::Thread {
                     thread_id: root_event_id.to_owned(),
                 },
@@ -295,6 +298,9 @@ mod imp {
                     .with_focus(focus)
                     .event_filter(filter)
                     .with_unable_to_decrypt_hook(utd_hook)
+                    // Kept so that media the SDK can't read, but Mandelbrot can,
+                    // is shown. The others are hidden
+                    // (`Event::is_hidden_in_timeline`).
                     .add_failed_to_parse(true)
                     .build()
                     .await
@@ -304,6 +310,12 @@ mod imp {
                 Ok(timeline) => timeline,
                 Err(error) => {
                     error!("Could not create timeline: {error}");
+
+                    if self.focus_event_id().is_some() {
+                        // The event might not exist or we might not have access to it.
+                        self.set_state(LoadingState::Error);
+                    }
+
                     return;
                 }
             };
@@ -678,13 +690,6 @@ mod imp {
             // Update the header visibility of all the new additions, and the first item
             // after this batch.
             self.update_items_headers(pos, additions.len() as u32);
-
-            // Try to update the latest unread message.
-            if !additions.is_empty() {
-                self.room().update_latest_activity(
-                    additions.iter().filter_map(|i| i.downcast_ref::<Event>()),
-                );
-            }
         }
 
         /// Update the headers of the item at the given position and the given
@@ -789,6 +794,7 @@ mod imp {
             // load more history before the timeline is ready or if we have
             // reached the start of the timeline.
             self.state.get() != LoadingState::Initial
+                && self.matrix_timeline.get().is_some()
                 && !self.is_loading_start.get()
                 && !self.has_reached_start.get()
         }
@@ -950,9 +956,6 @@ mod imp {
                 self.event_map
                     .borrow_mut()
                     .insert(event.identifier(), event.clone());
-
-                // Try to update the latest unread message.
-                self.room().update_latest_activity(iter::once(event));
             }
         }
 
@@ -1116,10 +1119,46 @@ impl Timeline {
         obj
     }
 
+    /// Construct a `Timeline` showing only the pinned events of `room`.
+    ///
+    /// It follows the changes of the pinned events, and it cannot be
+    /// paginated.
+    pub(crate) fn pinned_events(room: &Room) -> Self {
+        let obj = glib::Object::builder::<Self>()
+            .property("room", room)
+            .property("is-pinned-events", true)
+            .build();
+
+        let imp = obj.imp();
+        spawn!(clone!(
+            #[weak]
+            imp,
+            async move {
+                imp.init_matrix_timeline().await;
+            }
+        ));
+
+        obj
+    }
+
     /// Whether this timeline shows the history around one event instead of
     /// the live end of the room.
     pub(crate) fn is_focused(&self) -> bool {
         self.imp().focus_event_id().is_some()
+    }
+
+    /// The timeline used to send the messages that are composed while this one
+    /// is displayed.
+    ///
+    /// The history around one event never shows new messages, can't send
+    /// anything until the homeserver answered, and would send everything in a
+    /// thread if the event is in one. So it uses the live timeline instead.
+    pub(crate) fn composer_timeline(&self) -> Self {
+        if self.is_focused() {
+            self.room().live_timeline()
+        } else {
+            self.clone()
+        }
     }
 
     /// The ID of the oldest event loaded in this timeline, if any.
@@ -1249,6 +1288,35 @@ impl Timeline {
         None
     }
 
+    /// The events of this timeline that our own user has read: the one of our
+    /// read receipt and all the older ones.
+    pub(crate) async fn read_event_ids(&self) -> std::collections::HashSet<OwnedEventId> {
+        let Some(session) = self.room().session() else {
+            return Default::default();
+        };
+        let own_user_id = session.user_id().clone();
+        let matrix_timeline = self.matrix_timeline();
+
+        let receipt = spawn_tokio!(async move {
+            matrix_timeline
+                .latest_user_read_receipt_timeline_event_id(&own_user_id)
+                .await
+        })
+        .await
+        .expect("task was not aborted");
+        let Some(receipt) = receipt else {
+            return Default::default();
+        };
+
+        let sdk_items = self.imp().sdk_items();
+        let newest_first = (0..sdk_items.n_items())
+            .rev()
+            .filter_map(|pos| sdk_items.item(pos).and_downcast::<Event>())
+            .filter_map(|event| event.event_id());
+
+        crate::session::read_up_to(newest_first, &receipt)
+    }
+
     /// The ID of the most recent remote event in this timeline, if any.
     pub(crate) fn last_event_id(&self) -> Option<OwnedEventId> {
         let sdk_items = self.imp().sdk_items();
@@ -1303,78 +1371,6 @@ impl Timeline {
                 f(&obj);
             }),
         )
-    }
-}
-
-/// Whether the given event should be shown in the timeline.
-fn show_in_timeline(
-    any: &AnySyncTimelineEvent,
-    rules: &RoomVersionRules,
-    own_user_id: &UserId,
-) -> bool {
-    // Bridges' annotations of other events. They are hidden, but go through
-    // the timeline so the ones in loaded history are seen too. The SDK's
-    // default filter drops every custom event type, so check them first.
-    if let AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::_Custom(_)) = any {
-        let event_type = any.event_type().to_string();
-        return event_type == TRANSCRIPTION_EVENT_TYPE || event_type == VIEW_LIMITED_EVENT_TYPE;
-    }
-
-    // Make sure we do not show events that cannot be shown.
-    if !default_event_filter(any, rules) {
-        return false;
-    }
-
-    // Only show events we want.
-    match any {
-        AnySyncTimelineEvent::MessageLike(msg) => match msg {
-            AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(ev)) => {
-                matches!(
-                    ev.content.msgtype,
-                    MessageType::Audio(_)
-                        | MessageType::Emote(_)
-                        | MessageType::File(_)
-                        | MessageType::Image(_)
-                        | MessageType::Location(_)
-                        | MessageType::Notice(_)
-                        | MessageType::ServerNotice(_)
-                        | MessageType::Text(_)
-                        | MessageType::Video(_)
-                )
-            }
-            AnySyncMessageLikeEvent::Sticker(SyncMessageLikeEvent::Original(_))
-            | AnySyncMessageLikeEvent::RoomEncrypted(SyncMessageLikeEvent::Original(_)) => true,
-            AnySyncMessageLikeEvent::RtcNotification(SyncMessageLikeEvent::Original(ev)) => {
-                ev.sender == own_user_id
-                    || ev.content.mentions.as_ref().is_some_and(|mentions| {
-                        mentions.room || mentions.user_ids.contains(own_user_id)
-                    })
-            }
-            _ => false,
-        },
-        AnySyncTimelineEvent::State(AnySyncStateEvent::RoomMember(SyncStateEvent::Original(
-            member_event,
-        ))) => {
-            // Do not show member events if the content that we support has not
-            // changed. This avoids duplicate "user has joined" events in the
-            // timeline which are confusing and wrong.
-            !member_event
-                .unsigned
-                .prev_content
-                .as_ref()
-                .is_some_and(|prev_content| {
-                    prev_content.membership == member_event.content.membership
-                        && prev_content.displayname == member_event.content.displayname
-                        && prev_content.avatar_url == member_event.content.avatar_url
-                })
-        }
-        AnySyncTimelineEvent::State(state) => matches!(
-            state,
-            AnySyncStateEvent::RoomMember(_)
-                | AnySyncStateEvent::RoomCreate(_)
-                | AnySyncStateEvent::RoomEncryption(_)
-                | AnySyncStateEvent::RoomThirdPartyInvite(_)
-        ),
     }
 }
 

@@ -31,6 +31,12 @@ fn reader_body(raw: &[u8], prefer_plain: bool) -> String {
     extract_body(raw)
 }
 
+/// The body of a message attached to another (#778), which is shown without
+/// being opened: GnuPG is never asked.
+pub(crate) fn render_attached(raw: &[u8]) -> String {
+    reader_body(raw, PREFER_PLAIN.load(Ordering::Relaxed))
+}
+
 /// What a raw message renders to: body HTML, the sender check (carrying the
 /// OpenPGP verdict, #133, when the message had any), and whether it has
 /// attachments. An encrypted message is decrypted through the user's GnuPG
@@ -83,6 +89,11 @@ fn pgp_notice(status: &crate::models::PgpStatus) -> String {
     for n in &status.notes {
         text.push('\n');
         text.push_str(n);
+    }
+    // On a line of its own, so it selects and copies cleanly (#792).
+    if let Some(command) = &status.fix_command {
+        text.push_str("\n\n");
+        text.push_str(command);
     }
     text
 }

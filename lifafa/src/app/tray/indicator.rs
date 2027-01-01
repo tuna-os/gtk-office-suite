@@ -319,14 +319,14 @@ impl Tray for HylkiTray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         let _ = self.sender.send(AppMsg::PresentWindow);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let mut items: Vec<MenuItem<Self>> = vec![StandardItem {
             label: i18n("Open Hylki"),
-            activate: Box::new(|t: &mut Self| {
+            activate: Box::new(|t: &mut Self, _xdg_token| {
                 let _ = t.sender.send(AppMsg::PresentWindow);
             }),
             ..Default::default()
@@ -354,7 +354,7 @@ impl Tray for HylkiTray {
                             mail.unread,
                             &[("n", &mail.unread.to_string())],
                         ),
-                        activate: Box::new(|t: &mut Self| {
+                        activate: Box::new(|t: &mut Self, _xdg_token| {
                             let _ = t.sender.send(AppMsg::PresentWindow);
                             let _ = t.sender.send(AppMsg::TrayViewUnread);
                         }),
@@ -370,7 +370,7 @@ impl Tray for HylkiTray {
             // back first when it was hidden.
             StandardItem {
                 label: i18n("Mail Accounts"),
-                activate: Box::new(|t: &mut Self| {
+                activate: Box::new(|t: &mut Self, _xdg_token| {
                     let _ = t.sender.send(AppMsg::PresentWindow);
                     let _ = t.sender.send(AppMsg::OpenAccounts);
                 }),
@@ -379,7 +379,7 @@ impl Tray for HylkiTray {
             .into(),
             StandardItem {
                 label: i18n("Settings"),
-                activate: Box::new(|t: &mut Self| {
+                activate: Box::new(|t: &mut Self, _xdg_token| {
                     let _ = t.sender.send(AppMsg::PresentWindow);
                     let _ = t.sender.send(AppMsg::OpenPreferences);
                 }),
@@ -389,7 +389,7 @@ impl Tray for HylkiTray {
             MenuItem::Separator,
             StandardItem {
                 label: i18n("Quit"),
-                activate: Box::new(|t: &mut Self| {
+                activate: Box::new(|t: &mut Self, _xdg_token| {
                     let _ = t.sender.send(AppMsg::QuitFromTray);
                 }),
                 ..Default::default()
@@ -430,7 +430,7 @@ fn mail_item(m: &TrayMail) -> MenuItem<HylkiTray> {
     StandardItem {
         label: menu_text(&label),
         icon_data: m.icon.clone(),
-        activate: Box::new(move |t: &mut HylkiTray| {
+        activate: Box::new(move |t: &mut HylkiTray, _xdg_token| {
             let _ = t.sender.send(AppMsg::PresentWindow);
             let _ = t.sender.send(AppMsg::OpenMessageFromNotification {
                 account_id,

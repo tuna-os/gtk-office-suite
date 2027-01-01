@@ -10,7 +10,11 @@ impl Preferences {
     pub(super) fn init_general_page(&mut self, p: &GeneralPage, init: &PrefInit) {
         no_truncate(&p.fetch_row);
         // Mail-check interval combo.
-        let labels_owned: Vec<String> = FETCH_INTERVALS.iter().map(|(l, _)| i18n(l)).collect();
+        // "Every minute" also names a recurrence. Its translation can include {n} even for one minute.
+        let labels_owned: Vec<String> = FETCH_INTERVALS
+            .iter()
+            .map(|(label, seconds)| i18n_f(label, &[("n", &(seconds / 60).to_string())]))
+            .collect();
         let labels: Vec<&str> = labels_owned.iter().map(String::as_str).collect();
         p.fetch_row.set_model(Some(&gtk::StringList::new(&labels)));
         let selected = FETCH_INTERVALS
@@ -75,7 +79,12 @@ impl Preferences {
     /// Settings → Sidebar: the unified section, placements, start view, folder
     /// order and the icon rail.
     pub(super) fn init_sidebar_page(&mut self, p: &SidebarPage, init: &PrefInit) {
-        for row in [&p.chevron_side_row, &p.start_view_row, &p.folder_sort_row] {
+        for row in [
+            &p.chevron_side_row,
+            &p.start_view_row,
+            &p.folder_sort_row,
+            &p.refresh_place_row,
+        ] {
             no_truncate(row);
         }
         p.show_attachments_row.set_active(init.show_attachments);
@@ -107,6 +116,12 @@ impl Preferences {
         ] {
             row.set_active(on);
         }
+        p.refresh_place_row.set_model(Some(&gtk::StringList::new(&[
+            i18n("Top of the sidebar").as_str(),
+            i18n("Bottom of the sidebar").as_str(),
+        ])));
+        p.refresh_place_row
+            .set_selected(u32::from(init.refresh_bottom));
         p.start_view_row.set_model(Some(&gtk::StringList::new(&[
             i18n("All Inboxes").as_str(),
             i18n("The last account’s inbox").as_str(),
@@ -136,6 +151,8 @@ impl Preferences {
         p.rail_dots_row.set_active(init.rail_dots);
         p.seen_counts_row.set_active(init.seen_counts);
         p.message_totals_row.set_active(init.message_totals);
+        p.trash_junk_unread_row.set_active(init.trash_junk_unread);
+        p.rail_hold_lists_row.set_active(init.rail_hold_lists);
         p.rail_fold_row.set_enable_expansion(init.rail_fold.enabled);
         // Unread counts and Fold up expanded items start folded each
         // launch and stay as they are left for the rest of the session,

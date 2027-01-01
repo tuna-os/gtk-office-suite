@@ -1,0 +1,1 @@
+Mandelbrot: a document you send that has no preview image of its own, such as most DOCX, XLSX and PPTX files, now gets one from its first page. It is rendered on your device in a sandbox without network access, you see it before sending, and received documents are never rendered (#3288).

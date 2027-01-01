@@ -44,7 +44,7 @@ Issue #114 requires scoping advanced spreadsheet capabilities for Tables:
   - `col_fields`: Vector of column indices for column grouping.
   - `data_fields`: Vector of `(col_index, AggregationFunc)` (Sum, Count, Average, Min, Max).
   - `filter_fields`: Vector of column indices for filtering.
-- **Fixtures & Interoperability:** `tables-core/tests/pivot_and_protection_tests.rs` verifies row aggregation, column-field cross-tab output, and placement. This does not establish GUI availability or XLSX pivot-definition round-tripping.
+- **Fixtures & Interoperability:** `tables-core/tests/it/pivot_and_protection_tests.rs` verifies row aggregation, column-field cross-tab output, and placement. This does not establish GUI availability or XLSX pivot-definition round-tripping.
 
 ### 4. Sheet and Cell Protection Model
 

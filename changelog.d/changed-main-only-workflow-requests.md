@@ -1,0 +1,1 @@
+- CI: the release cutter, the GUI test image build and the Lifafa upstream sync are now started by hand with a `repository_dispatch` request, which always runs `main`'s copy, instead of "Run workflow" (#1690).

@@ -63,7 +63,7 @@ def test_a_bundle_without_the_lock_fails(tmp_path):
 def test_the_workflow_passes_the_tags_lock():
     with open(os.path.join(REPO, ".github", "workflows", "release-evidence.yml")) as f:
         workflow = f.read()
-    assert 'git show "$rev:Cargo.lock"' in workflow
+    assert 'git show "$SHA:Cargo.lock"' in workflow
     assert "locks/*" in workflow
 
 
@@ -89,19 +89,29 @@ def test_the_workflow_does_not_swallow_a_missing_kind():
 def test_a_published_release_gathers_its_evidence():
     """publish-flatpak.yml publishes the release with GITHUB_TOKEN, which
     raises no `release: published` event, so release-evidence.yml never ran
-    for v2.1.62 or v2.1.63 (#1209). The release job has to dispatch it on the
-    tag, with attach on, and needs `actions: write` to."""
+    for v2.1.62 or v2.1.63 (#1209). The release job has to ask for it. It
+    asks by `repository_dispatch`, which runs main's copy: the evidence and
+    video workflows write to the release, and a tag can be moved (#1690)."""
     import yaml
 
-    path = os.path.join(REPO, ".github", "workflows", "publish-flatpak.yml")
-    with open(path) as f:
-        release = yaml.safe_load(f)["jobs"]["release"]
-    assert release["permissions"].get("actions") == "write"
+    def load(name):
+        with open(os.path.join(REPO, ".github", "workflows", name)) as f:
+            return yaml.safe_load(f)
+
+    release = load("publish-flatpak.yml")["jobs"]["release"]
     script = "\n".join(step.get("run", "") for step in release["steps"])
-    dispatch = script[script.index("gh workflow run release-evidence.yml"):]
-    dispatch = dispatch[: dispatch.index("\n", dispatch.index("attach"))]
-    assert '--ref "$GITHUB_REF_NAME"' in dispatch
-    assert '-f tag="$GITHUB_REF_NAME"' in dispatch
-    assert "-f attach=true" in dispatch
-    # Only after the release is public: release-evidence attaches to it.
-    assert script.index("--draft=false") < script.index("gh workflow run release-evidence.yml")
+    for name in ("release-evidence.yml", "overview-videos.yml"):
+        (kind,) = load(name)[True]["repository_dispatch"]["types"]
+        assert kind in script
+        # Only after the release is public: both attach to it.
+        assert script.index("--draft=false") < script.index(kind)
+    assert '"client_payload[tag]=$TAG"' in script
+    assert '"client_payload[sha]=$SHA"' in script
+
+
+def test_the_bundle_is_of_the_checked_commit():
+    with open(os.path.join(REPO, ".github", "workflows", "release-evidence.yml")) as f:
+        workflow = f.read()
+    assert "SHA: ${{ needs.tag.outputs.sha }}" in workflow
+    assert "git rev-list" not in workflow
+    assert 'git show "$SHA:Cargo.lock"' in workflow

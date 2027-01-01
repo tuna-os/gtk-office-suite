@@ -3,8 +3,8 @@ use std::ops::Deref;
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, gio, glib, glib::clone};
-use mandelbrot_bridges::gate::FeatureGate;
-use matrix_sdk_ui::timeline::MembershipChange;
+use mandelbrot_bridges::{floe::FloeContent, gate::FeatureGate};
+use matrix_sdk_ui::timeline::{MembershipChange, Message};
 use ruma::events::{
     AnyMessageLikeEventContent,
     poll::unstable_end::UnstablePollEndEventContent,
@@ -15,6 +15,7 @@ use tracing::error;
 use super::EventPropertiesDialog;
 use crate::{
     components::{RoomMemberDestructiveAction, confirm_room_member_destructive_action_dialog},
+    hand_off, lifafa,
     prelude::*,
     session::{Event, Membership, MessageState, Room},
     spawn, spawn_tokio, toast,
@@ -140,6 +141,31 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                     ))
                     .build()]);
             }
+        }
+
+        // Pin or unpin the event.
+        if let Some(event_id) = event.event_id()
+            && let Some(pin) = pin_action(
+                room.can_pin(),
+                room.is_pinned(&event_id),
+                event.is_message_like(),
+            )
+        {
+            action_group.add_action_entries([gio::ActionEntry::builder(if pin {
+                "pin"
+            } else {
+                "unpin"
+            })
+            .activate(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_, _, _| {
+                    spawn!(async move {
+                        imp.set_pinned(pin).await;
+                    });
+                }
+            ))
+            .build()]);
         }
 
         self.add_message_like_actions(&action_group, &room, &event);
@@ -340,7 +366,14 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         <<<Self::Weak as glib::clone::Upgrade>::Strong as Deref>::Target as ObjectSubclass>::Type:
             IsA<gtk::Widget>,
     {
-        let Some(message) = event.message() else {
+        let message = event.message();
+        // Media that only Mandelbrot can read has no SDK message.
+        let Some(msgtype) = message.as_ref().map(|m| m.msgtype().clone()).or_else(|| {
+            match event.floe_content()? {
+                FloeContent::Message(content) => Some(content.msgtype),
+                FloeContent::Sticker(_) => None,
+            }
+        }) else {
             return;
         };
 
@@ -353,7 +386,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         // its network.
         let is_view_once = !is_from_own_user && event.bridge_extras().view_limited.is_some();
 
-        match message.msgtype() {
+        match &msgtype {
             MessageType::Image(_)
             | MessageType::Video(_)
             | MessageType::Audio(_)
@@ -375,7 +408,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                 // too old, and not edited too many times already.
                 let features = room.bridge_features();
                 let features = features.as_ref();
-                let is_edited = message.is_edited();
+                let is_edited = message.as_ref().is_some_and(Message::is_edited);
                 if has_event_id
                     && is_from_own_user
                     && permissions.can_send_message()
@@ -409,6 +442,19 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                 }
             }
             MessageType::File(_) => {
+                // Open message's file in another app.
+                action_group.add_action_entries([gio::ActionEntry::builder("file-open")
+                    .activate(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_, _, _| {
+                            spawn!(async move {
+                                imp.open_file().await;
+                            });
+                        }
+                    ))
+                    .build()]);
+
                 // Save message's file.
                 action_group.add_action_entries([gio::ActionEntry::builder("file-save")
                     .activate(clone!(
@@ -496,6 +542,40 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                     .build()]);
             }
             _ => {}
+        }
+
+        // Send by Mail, only while the mail app is installed.
+        if matches!(
+            msgtype,
+            MessageType::Text(_) | MessageType::Emote(_) | MessageType::Notice(_)
+        ) {
+            let entry = gio::ActionEntry::builder("send-by-mail")
+                .activate(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, _, _| {
+                        imp.send_by_mail();
+                    }
+                ))
+                .build();
+            // Whether Lifafa is installed is looked up once, at startup. Once
+            // known, the action is added at once, so the item does not depend
+            // on a bus reply.
+            match lifafa::installed_if_known() {
+                Some(true) => action_group.add_action_entries([entry]),
+                Some(false) => {}
+                None => {
+                    spawn!(clone!(
+                        #[weak]
+                        action_group,
+                        async move {
+                            if lifafa::installed().await {
+                                action_group.add_action_entries([entry]);
+                            }
+                        }
+                    ));
+                }
+            }
         }
 
         if event
@@ -606,43 +686,84 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         emoji_chooser.popup();
     }
 
+    /// The text of the message of this row: its body, or the caption of a
+    /// media message.
+    fn message_text(&self) -> Option<String> {
+        let Some(event) = self.event() else {
+            error!("Could not get text of timeline item that is not an event");
+            return None;
+        };
+        let Some(message) = event.message() else {
+            let caption = event
+                .media_message()
+                .and_then(|m| m.caption().map(|(caption, _)| caption));
+            if caption.is_none() {
+                error!("Could not get text of event that is not a message");
+            }
+            return caption;
+        };
+
+        match message.msgtype() {
+            MessageType::Text(text_message) => Some(text_message.body.clone()),
+            MessageType::Emote(emote_message) => {
+                let display_name = event.sender().display_name();
+                Some(format!("{display_name} {}", emote_message.body))
+            }
+            MessageType::Notice(notice_message) => Some(notice_message.body.clone()),
+            _ => {
+                let caption = event
+                    .media_message()
+                    .and_then(|m| m.caption().map(|(caption, _)| caption));
+                if caption.is_none() {
+                    error!("Could not get text of event that is not a textual message");
+                }
+                caption
+            }
+        }
+    }
+
     /// Copy the text of this row.
     fn copy_text(&self)
     where
         Self::Type: IsA<gtk::Widget>,
     {
-        let Some(event) = self.event() else {
-            error!("Could not copy text of timeline item that is not an event");
+        let Some(text) = self.message_text() else {
             return;
-        };
-        let Some(message) = event.message() else {
-            error!("Could not copy text of event that is not a message");
-            return;
-        };
-
-        let text = match message.msgtype() {
-            MessageType::Text(text_message) => text_message.body.clone(),
-            MessageType::Emote(emote_message) => {
-                let display_name = event.sender().display_name();
-                format!("{display_name} {}", emote_message.body)
-            }
-            MessageType::Notice(notice_message) => notice_message.body.clone(),
-            _ => {
-                if let Some(caption) = event
-                    .media_message()
-                    .and_then(|m| m.caption().map(|(caption, _)| caption))
-                {
-                    caption
-                } else {
-                    error!("Could not copy text of event that is not a textual message");
-                    return;
-                }
-            }
         };
 
         let obj = self.obj();
         obj.clipboard().set_text(&text);
         toast!(obj, gettext("Text copied to clipboard"));
+    }
+
+    /// Open a mail draft with the text of this row in the mail app. Nothing is
+    /// sent: the person finishes the draft there.
+    fn send_by_mail(&self)
+    where
+        Self::Type: IsA<gtk::Widget>,
+    {
+        let Some(text) = self.message_text() else {
+            return;
+        };
+
+        let obj = self.obj();
+        let Some(window) = obj.root().and_downcast::<gtk::Window>() else {
+            error!("Could not find the window to open a mail draft from");
+            return;
+        };
+        let toaster = obj.downgrade();
+        suite_common::mail::compose(
+            &window,
+            hand_off::draft_from_message(&text),
+            move |result| {
+                if let Err(error) = result {
+                    error!("Could not open a mail draft: {error}");
+                    if let Some(obj) = toaster.upgrade() {
+                        toast!(obj, gettext("Could not open a mail draft"));
+                    }
+                }
+            },
+        );
     }
 
     /// Edit the message of this row.
@@ -692,6 +813,30 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
             .await;
     }
 
+    /// Open the file of this row in another app.
+    async fn open_file(&self)
+    where
+        Self::Type: IsA<gtk::Widget>,
+    {
+        let Some(event) = self.event() else {
+            error!("Could not open file of timeline item that is not an event");
+            return;
+        };
+        let Some(session) = event.room().session() else {
+            // Should only happen if the process is being closed.
+            return;
+        };
+        let Some(media_message) = event.media_message() else {
+            error!("Could not open file for non-media event");
+            return;
+        };
+
+        let client = session.client();
+        media_message
+            .open(&event.timestamp(), &client, &*self.obj())
+            .await;
+    }
+
     /// Redact the event of this row.
     async fn redact_message(&self)
     where
@@ -726,6 +871,30 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
 
         if event.room().redact(&[event_id], None).await.is_err() {
             toast!(obj, gettext("Could not remove message"));
+        }
+    }
+
+    /// Pin or unpin the event of this row.
+    async fn set_pinned(&self, pinned: bool)
+    where
+        Self::Type: IsA<gtk::Widget>,
+    {
+        let Some(event) = self.event() else {
+            error!("Could not pin timeline item that is not an event");
+            return;
+        };
+        let Some(event_id) = event.event_id() else {
+            error!("Event to pin does not have an event ID");
+            return;
+        };
+        let obj = self.obj();
+
+        if event.room().set_pinned(event_id, pinned).await.is_err() {
+            if pinned {
+                toast!(obj, gettext("Could not pin message"));
+            } else {
+                toast!(obj, gettext("Could not unpin message"));
+            }
         }
     }
 
@@ -986,6 +1155,20 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
     }
 }
 
+/// Whether to offer to pin (`true`) or to unpin (`false`) an event, if any.
+///
+/// Anything that is pinned can be unpinned, also a message that was removed
+/// since.
+fn pin_action(can_pin: bool, is_pinned: bool, is_message_like: bool) -> Option<bool> {
+    if !can_pin {
+        None
+    } else if is_pinned {
+        Some(false)
+    } else {
+        is_message_like.then_some(true)
+    }
+}
+
 /// A popover offering only the reactions in `allowed`, for a bridged network
 /// that accepts no others.
 fn allowed_reactions_popover(allowed: &[String]) -> gtk::Popover {
@@ -1033,4 +1216,22 @@ fn allowed_reactions_popover(allowed: &[String]) -> gtk::Popover {
     }
 
     popover
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pin_action_follows_permission_and_state() {
+        // Not allowed to change the pinned messages.
+        assert_eq!(pin_action(false, false, true), None);
+        assert_eq!(pin_action(false, true, true), None);
+        // A message.
+        assert_eq!(pin_action(true, false, true), Some(true));
+        assert_eq!(pin_action(true, true, true), Some(false));
+        // Anything else, like a removed message.
+        assert_eq!(pin_action(true, false, false), None);
+        assert_eq!(pin_action(true, true, false), Some(false));
+    }
 }

@@ -54,6 +54,10 @@ In every app, **Ctrl+Shift+Z** redoes as well as Ctrl+Y.
 | Underline | Ctrl+U |
 | Bullet List | Shift+Ctrl+8 |
 | Numbered List | Shift+Ctrl+7 |
+| Align Left | Ctrl+L |
+| Align Center | Ctrl+E |
+| Align Right | Ctrl+R |
+| Justify | Ctrl+J |
 | Insert Link… | Shift+Ctrl+K |
 | Indent List | Ctrl+] |
 | Outdent List | Ctrl+[ |
@@ -105,6 +109,7 @@ In the grid:
 | Action | Shortcut |
 |---|---|
 | Duplicate Slide | Shift+Ctrl+D |
+| Go to Speaker Notes | Shift+Ctrl+Alt+S |
 | Move Slide Up | Shift+Ctrl+Page_Up |
 | Move Slide Down | Shift+Ctrl+Page_Down |
 | Present | F5 |

@@ -7,6 +7,7 @@
 
 use crate::export::{print_scale, printed_range};
 use crate::sheet::{SheetModel, ROW_HEADER_WIDTH};
+use std::collections::BTreeSet;
 
 /// Grid pixels (1/96 in) per millimetre.
 const PX_PER_MM: f64 = 96.0 / 25.4;
@@ -26,6 +27,9 @@ pub struct PageTile {
     pub col_end: usize,
 }
 
+/// Rounding slack, in pixels: a sheet scaled to fit fills its area exactly.
+const FIT_SLACK: f64 = 1e-6;
+
 /// Cut a run of lines (index `first + i`, length `lens[i]`, a hidden line
 /// has length 0) into spans that each fit `limit(start)`, the room a span
 /// starting at line `start` has, also splitting before any index in
@@ -33,7 +37,7 @@ pub struct PageTile {
 fn runs(
     first: usize,
     lens: &[f64],
-    breaks: &std::collections::BTreeSet<usize>,
+    breaks: &BTreeSet<usize>,
     limit: impl Fn(usize) -> f64,
 ) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
@@ -41,7 +45,7 @@ fn runs(
     let mut used = 0.0;
     for (i, &len) in lens.iter().enumerate() {
         let at = first + i;
-        if at > start && (breaks.contains(&at) || used + len > limit(start)) {
+        if at > start && (breaks.contains(&at) || used + len > limit(start) + FIT_SLACK) {
             out.push((start, at - 1));
             start = at;
             used = 0.0;
@@ -52,6 +56,30 @@ fn runs(
         out.push((start, first + lens.len() - 1));
     }
     out
+}
+
+/// The manual breaks that split a direction: none when the sheet is fitted
+/// to `fitted` pages that way (`0` means no limit), as Calc prints it.
+fn manual(breaks: &BTreeSet<usize>, fitted: Option<u32>) -> &BTreeSet<usize> {
+    static NONE: BTreeSet<usize> = BTreeSet::new();
+    if fitted.is_some_and(|pages| pages > 0) { &NONE } else { breaks }
+}
+
+/// The narrowest page, in grid pixels, that holds columns `widths` on at
+/// most `pages` pages, each column whole.
+pub(crate) fn narrowest_page(widths: &[f64], pages: u32) -> f64 {
+    let (mut low, mut high) = (0.0, widths.iter().sum::<f64>());
+    for _ in 0..64 {
+        let mid = (low + high) / 2.0;
+        // Search without the allowance `runs` adds, so that it is still
+        // there for the rounding of this width to a scale and back.
+        if runs(0, widths, &BTreeSet::new(), |_| mid - FIT_SLACK).len() > pages as usize {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    high
 }
 
 /// The pages `sheet` prints on: its printed range cut by the page's
@@ -92,9 +120,10 @@ pub fn pages(sheet: &SheetModel) -> Vec<PageTile> {
         .print_title_rows
         .map_or(0.0, |(t0, t1)| (t0..=t1).filter(|&r| !sheet.is_row_hidden(r)).map(|r| sheet.row_height(r)).sum());
     let row_limit = |start: usize| if title_rows(sheet, start).is_some() { area_h - titles_h } else { area_h };
+    let (wide, tall) = sheet.page_setup.fit_to_pages.unzip();
     let (row_runs, col_runs) = (
-        runs(top, &heights, &sheet.row_breaks, row_limit),
-        runs(left, &widths, &sheet.col_breaks, |_| area_w),
+        runs(top, &heights, manual(&sheet.row_breaks, tall), row_limit),
+        runs(left, &widths, manual(&sheet.col_breaks, wide), |_| area_w),
     );
     let mut out = Vec::with_capacity(row_runs.len() * col_runs.len());
     for &(col_start, col_end) in &col_runs {
@@ -105,6 +134,34 @@ pub fn pages(sheet: &SheetModel) -> Vec<PageTile> {
     out
 }
 
+/// The column spans the PDF export puts on pages of their own: as [`pages`]
+/// cuts them, but with no room taken for printed headings, which the export
+/// does not draw. Rows are left to Typst, which breaks its tables itself.
+pub(crate) fn column_runs(sheet: &SheetModel, left: usize, right: usize) -> Vec<(usize, usize)> {
+    let area_w = sheet.page_setup.content_area_mm().0 * PX_PER_MM / print_scale(sheet);
+    let widths: Vec<f64> = (left..=right.max(left))
+        .map(|c| if sheet.is_col_hidden(c) { 0.0 } else { sheet.col_width(c) })
+        .collect();
+    let area_w = if area_w > 0.0 { area_w } else { f64::INFINITY };
+    let wide = sheet.page_setup.fit_to_pages.map(|(wide, _)| wide);
+    runs(left, &widths, manual(&sheet.col_breaks, wide), |_| area_w)
+}
+
+/// The pages a workbook prints, in order: each visible sheet's [`pages`],
+/// sheet by sheet in workbook order, as `(sheet index, page)`. A sheet
+/// `hidden` marks (by index) prints nothing, and neither does an empty one.
+pub fn workbook_pages<'a>(
+    sheets: impl IntoIterator<Item = &'a SheetModel>,
+    hidden: &[bool],
+) -> Vec<(usize, PageTile)> {
+    sheets
+        .into_iter()
+        .enumerate()
+        .filter(|&(i, _)| hidden.get(i) != Some(&true))
+        .flat_map(|(i, sheet)| pages(sheet).into_iter().map(move |tile| (i, tile)))
+        .collect()
+}
+
 /// The print title rows (`SheetModel::print_title_rows`) a page whose
 /// own rows start at `row_start` repeats above them: the titles, when
 /// they end above that row, as Calc prints them (#2922). A page that
@@ -112,6 +169,15 @@ pub fn pages(sheet: &SheetModel) -> Vec<PageTile> {
 /// nothing.
 pub fn title_rows(sheet: &SheetModel, row_start: usize) -> Option<(usize, usize)> {
     sheet.print_title_rows.filter(|&(_, last)| last < row_start)
+}
+
+/// Set `sheet` to print at 100%, dropping its print scale and fit to
+/// page and nothing else. For the render lab's paged dump only, whose
+/// LibreOffice reference is printed that way (lo_render.py's
+/// `unscaled_copy`, #2922); the app's print and export keep both.
+pub fn print_unscaled(sheet: &mut SheetModel) {
+    sheet.page_setup.scale = 1.0;
+    sheet.page_setup.fit_to_pages = None;
 }
 
 #[cfg(test)]
@@ -128,6 +194,68 @@ mod tests {
         }
         s.page_setup = setup;
         s
+    }
+
+    #[test]
+    fn a_workbook_prints_its_sheets_in_order() {
+        let setup = PageSetup::default;
+        let sheets = [sheet(3, 2, setup()), sheet(200, 3, setup()), sheet(4, 2, setup())];
+        let got = workbook_pages(&sheets, &[false; 3]);
+        let order: Vec<usize> = got.iter().map(|&(s, _)| s).collect();
+        let tall = pages(&sheets[1]).len();
+        assert!(tall > 1);
+        let mut want = vec![0];
+        want.extend(std::iter::repeat_n(1, tall));
+        want.push(2);
+        assert_eq!(order, want);
+        let tiles: Vec<_> = got.iter().map(|&(_, t)| t).collect();
+        assert_eq!(tiles, sheets.iter().flat_map(pages).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_hidden_sheet_prints_no_page() {
+        let sheets = [sheet(3, 2, PageSetup::default()), sheet(3, 2, PageSetup::default()), sheet(3, 2, PageSetup::default())];
+        let order: Vec<usize> = workbook_pages(&sheets, &[false, true, false]).iter().map(|&(s, _)| s).collect();
+        assert_eq!(order, [0, 2]);
+        // A file whose visibility could not be read hides nothing.
+        assert_eq!(workbook_pages(&sheets, &[]).len(), 3);
+    }
+
+    #[test]
+    fn an_empty_sheet_prints_no_page() {
+        let sheets = [SheetModel::new("Empty", 5, 4, 0), sheet(3, 2, PageSetup::default())];
+        let order: Vec<usize> = workbook_pages(&sheets, &[false; 2]).iter().map(|&(s, _)| s).collect();
+        assert_eq!(order, [1]);
+    }
+
+    #[test]
+    fn print_unscaled_drops_only_the_scale_and_fit_to_page() {
+        // #2922: the lab's LibreOffice reference prints at 100%
+        // (lo_render.py's unscaled_copy), so the paged dump must too.
+        let plain = PageSetup {
+            size: suite_common_core::print::PageSize::Letter,
+            orientation: suite_common_core::print::Orientation::Landscape,
+            margin_top_mm: 19.0,
+            margin_bottom_mm: 18.0,
+            margin_left_mm: 7.0,
+            margin_right_mm: 6.0,
+            ..PageSetup::default()
+        };
+        let mut unscaled = sheet(130, 20, plain.clone());
+        unscaled.row_breaks.insert(5);
+        unscaled.col_breaks.insert(3);
+        unscaled.print_title_rows = Some((3, 3));
+        let want = pages(&unscaled);
+        for (scale, fit_to_pages) in [(0.67, None), (1.0, Some((1, 0)))] {
+            let mut s = unscaled.clone();
+            s.page_setup = PageSetup { scale, fit_to_pages, ..plain.clone() };
+            assert_ne!(pages(&s), want, "the file's setting changes the pages");
+            print_unscaled(&mut s);
+            assert_eq!(pages(&s), want);
+            assert_eq!(s.page_setup, plain);
+            assert_eq!((&s.row_breaks, &s.col_breaks), (&unscaled.row_breaks, &unscaled.col_breaks));
+            assert_eq!(s.print_title_rows, Some((3, 3)));
+        }
     }
 
     #[test]
@@ -271,6 +399,83 @@ mod tests {
                 PageTile { row_start: 4, row_end: 9, col_start: 2, col_end: 3 },
             ]
         );
+    }
+
+    /// As Calc prints: a manual break does not split a direction the sheet
+    /// is fitted in, and still splits one it is not.
+    #[test]
+    fn a_fitted_direction_ignores_its_manual_breaks() {
+        let tiles = |fit| {
+            let mut s = sheet(10, 4, PageSetup { fit_to_pages: Some(fit), ..PageSetup::default() });
+            s.row_breaks.insert(4);
+            s.col_breaks.insert(2);
+            let p = pages(&s);
+            let cols = p.iter().filter(|t| t.row_start == 0).count();
+            (p.len() / cols, cols, column_runs(&s, 0, 3).len())
+        };
+        // (pages down, pages across, the export's column runs)
+        assert_eq!(tiles((1, 1)), (1, 1, 1));
+        assert_eq!(tiles((1, 0)), (2, 1, 1));
+        assert_eq!(tiles((0, 1)), (1, 2, 2));
+        assert_eq!(tiles((2, 0)), (2, 1, 1));
+        assert_eq!(tiles((0, 0)), (2, 2, 2));
+    }
+
+    /// The fitted scale fills the page exactly, and rounding can leave the
+    /// room a hair narrower than the columns, which must not split them.
+    #[test]
+    fn columns_fitted_to_one_page_wide_never_spill_by_rounding() {
+        // Past 500 px a column the 10% minimum scale stops the fit.
+        for width in 60..500 {
+            // 0.75 in side margins, openpyxl's default.
+            let setup = PageSetup { margin_left_mm: 19.05, margin_right_mm: 19.05, fit_to_pages: Some((1, 0)), ..PageSetup::default() };
+            let mut s = sheet(1, 12, setup);
+            for (c, w) in s.col_widths[..12].iter_mut().enumerate() {
+                *w = f64::from(width) + c as f64 / 7.0;
+            }
+            assert_eq!(column_runs(&s, 0, 11), [(0, 11)], "width {width}");
+        }
+    }
+
+    /// Whole columns go on a page, so fitting to N pages wide can need a
+    /// smaller scale than the total width alone does. Calc 26.2 prints
+    /// these five on two pages.
+    #[test]
+    fn fit_to_two_pages_wide_keeps_to_two() {
+        let mut s = sheet(5, 5, PageSetup { fit_to_pages: Some((2, 0)), ..PageSetup::default() });
+        s.col_widths[..5].fill(355.0);
+        assert_eq!(column_runs(&s, 0, 4), [(0, 2), (3, 4)]);
+        assert_eq!(pages(&s).len(), 2);
+    }
+
+    /// The scale found for several pages wide must leave [`FIT_SLACK`] for
+    /// the rounding on the way back to a page width, or the widest run
+    /// splits and the sheet takes a page too many.
+    #[test]
+    fn columns_fitted_to_several_pages_wide_never_spill_by_rounding() {
+        // 0.75 in side margins, openpyxl's default.
+        let runs_and_pages = |sevenths: &[u32], wide: u32| {
+            let setup = PageSetup { margin_left_mm: 19.05, margin_right_mm: 19.05, fit_to_pages: Some((wide, 0)), ..PageSetup::default() };
+            let mut s = sheet(1, sevenths.len(), setup);
+            for (c, &w) in sevenths.iter().enumerate() {
+                s.col_widths[c] = f64::from(w) / 7.0;
+            }
+            (column_runs(&s, 0, sevenths.len() - 1).len(), pages(&s).len())
+        };
+        assert_eq!(runs_and_pages(&[2670, 955, 1028, 345, 1178, 2397, 2643, 1923], 2), (2, 2));
+        // Sheets of 4 to 12 columns, 30 to 430 px wide, from a fixed seed.
+        let mut seed = 1_u32;
+        let mut next = |below: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) % below
+        };
+        for _ in 0..3000 {
+            let sevenths: Vec<u32> = (0..4 + next(9)).map(|_| 210 + next(2800)).collect();
+            for wide in [2, 3] {
+                let (runs, pages) = runs_and_pages(&sevenths, wide);
+                assert!(runs <= wide as usize && pages <= wide as usize, "{wide} wide, {sevenths:?}: {runs} runs, {pages} pages");
+            }
+        }
     }
 
     #[test]

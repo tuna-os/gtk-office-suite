@@ -60,16 +60,13 @@ impl DirectChatUser {
         display_name: Option<&str>,
         avatar_url: Option<OwnedMxcUri>,
     ) -> Self {
-        let display_name = display_name.unwrap_or_else(|| user_id.localpart());
-
-        let obj: Self = glib::Object::builder()
-            .property("session", session)
-            .property("display-name", display_name)
-            .build();
+        let obj: Self = glib::Object::builder().property("session", session).build();
 
         let user = obj.upcast_ref::<User>();
         user.set_avatar_url(avatar_url);
         user.imp().set_user_id(user_id);
+        // After the user ID, which resets the name to its localpart.
+        user.set_name(display_name.map(ToOwned::to_owned));
         obj.set_direct_chat(user.direct_chat());
 
         obj

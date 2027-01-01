@@ -1,0 +1,1 @@
+- Lifafa and Mandelbrot: updated the D-Bus library to fix a deadlock that could stop it answering calls (RUSTSEC-2026-0752).

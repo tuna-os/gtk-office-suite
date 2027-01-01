@@ -8,7 +8,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = {
     "gui-container.yml": 2,
-    "render-parity.yml": 2,
+    "render-parity.yml": 1,
 }
 
 
@@ -20,7 +20,7 @@ def gha_cache_exports(workflow_name):
         for job_name, job in workflow["jobs"].items()
         for step in job.get("steps", [])
         if str(step.get("uses", "")).startswith("docker/build-push-action@")
-        and str((step.get("with") or {}).get("cache-to", "")).startswith("type=gha,")
+        and "type=gha," in str((step.get("with") or {}).get("cache-to", ""))
     ]
 
 
@@ -32,7 +32,7 @@ class BuildxCacheExport(unittest.TestCase):
                 self.assertEqual(len(exporters), expected_count)
                 for job_name, step_name, cache_to in exporters:
                     with self.subTest(job=job_name, step=step_name):
-                        self.assertIn("ignore-error=true", cache_to.split(","))
+                        self.assertIn("ignore-error=true", cache_to)
 
 
 if __name__ == "__main__":

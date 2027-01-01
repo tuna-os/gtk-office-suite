@@ -32,6 +32,12 @@ fn map_event(account_id: u32, event: WorkerEvent) -> AppMsg {
             remaining,
         },
         WorkerEvent::BulkComplete => AppMsg::BulkComplete,
+        WorkerEvent::BulkSettled { path, uids, ok } => AppMsg::BulkSettled {
+            account_id,
+            path,
+            uids,
+            ok,
+        },
         WorkerEvent::Related {
             message_id,
             messages,
@@ -179,6 +185,18 @@ fn map_event(account_id: u32, event: WorkerEvent) -> AppMsg {
             uid,
             forwarded,
         },
+        WorkerEvent::TagsSettled {
+            path,
+            uids,
+            keyword,
+            ok,
+        } => AppMsg::TagsSettled {
+            account_id,
+            path,
+            uids,
+            keyword,
+            ok,
+        },
         WorkerEvent::TagSettled { path, uid, keyword } => AppMsg::TagSettled {
             account_id,
             path,
@@ -310,10 +328,15 @@ fn map_event(account_id: u32, event: WorkerEvent) -> AppMsg {
         WorkerEvent::SentFiledHere => AppMsg::SentFiledHere,
         WorkerEvent::Keyring(read) => AppMsg::KeyringRead { account_id, read },
         WorkerEvent::HelperSession { email } => AppMsg::HelperSessionRotated { email },
-        WorkerEvent::Error { text, connectivity } => AppMsg::Error {
+        WorkerEvent::Error {
+            text,
+            connectivity,
+            stays,
+        } => AppMsg::Error {
             account_id,
             text,
             connectivity,
+            stays,
         },
     }
 }
@@ -848,11 +871,11 @@ impl AppModel {
                 &self.sidebar_refresh,
                 &self.sidebar_rail_head,
                 self.rail_active,
-                self.account_rail_now(),
+                self.rail_column(),
             );
         }
         // The floating sidebar is the expanded one, the account rail and all.
-        let width = self.sidebar_width();
+        let width = self.peek_sidebar_width();
         widgets.peek_split.set_min_sidebar_width(width);
         widgets.peek_split.set_max_sidebar_width(width);
     }

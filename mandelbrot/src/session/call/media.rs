@@ -59,6 +59,12 @@ pub(super) enum MediaEvent {
         /// The `LiveKit` identity of the participant.
         identity: String,
     },
+    /// The participants who speak changed.
+    SpeakersChanged {
+        /// The `LiveKit` identities of the participants who speak, loudest
+        /// first.
+        identities: Vec<String>,
+    },
     /// The media connection failed or ended.
     Ended {
         /// A human-readable reason, if the connection failed.
@@ -297,7 +303,10 @@ async fn run(
                         // The LiveKit room event stream ended.
                         break;
                     };
-                    if handle_room_event(event, tx, &mut video_tasks).await.is_break() {
+                    if handle_room_event(&connection, event, tx, &mut video_tasks)
+                        .await
+                        .is_break()
+                    {
                         // Disconnected from the SFU.
                         break;
                     }
@@ -496,6 +505,7 @@ impl CameraTrack {
 /// Apply an event of the `LiveKit` room, and tell whether the connection is
 /// over.
 async fn handle_room_event(
+    connection: &LivekitCallConnection,
     event: livekit::RoomEvent,
     tx: &mpsc::Sender<MediaEvent>,
     video_tasks: &mut Vec<JoinHandle<()>>,
@@ -523,8 +533,32 @@ async fn handle_room_event(
                 })
                 .await;
         }
+        // The event only lists the speakers that changed, so read who speaks
+        // from the room. Someone who leaves is not always reported as stopped.
+        livekit::RoomEvent::ActiveSpeakersChanged { .. }
+        | livekit::RoomEvent::ParticipantDisconnected(_) => {
+            let identities = connection.speakers();
+            let _ = tx.send(MediaEvent::SpeakersChanged { identities }).await;
+        }
+        // LiveKit also publishes our tracks again by itself, after it restarted
+        // its connection, with frame cryptors at key index 0.
+        livekit::RoomEvent::LocalTrackPublished { .. } => connection.apply_sender_key_index(),
+        // Whether a participant's media can be decrypted. The call journey
+        // with two apps (tests/e2e/run-gui-call-e2ee.sh) reads this line.
+        livekit::RoomEvent::E2eeStateChanged { participant, state } => {
+            debug!(
+                "Media encryption state of {}: {state:?}",
+                participant.identity()
+            );
+        }
         livekit::RoomEvent::Disconnected { reason } => {
             debug!("Disconnected from LiveKit: {reason:?}");
+            // Nobody is heard until the connection is back.
+            let _ = tx
+                .send(MediaEvent::SpeakersChanged {
+                    identities: Vec::new(),
+                })
+                .await;
             return ControlFlow::Break(());
         }
         _ => {}

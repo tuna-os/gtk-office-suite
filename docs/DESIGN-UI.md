@@ -23,7 +23,7 @@ Three surfacing mechanisms, shared across all three apps:
    arrange/style controls; selecting cells raises format/sum affordances.
    Nothing shown until relevant, everything shown when it is.
 2. **The command palette is the power ceiling.** Ctrl+K opens a
-   GtkSearchEntry-driven palette listing *every* action with its shortcut
+   GtkSearchEntry-driven palette listing *every* enabled action with its shortcut
    (GioAction registry already exists — the palette enumerates it).
    Searchable verbs beat buried menus; this is how "powerful" coexists
    with "sleek". Also the cheapest feature-discoverability instrument we
@@ -109,13 +109,17 @@ only with its render-lab fixture green or improving.
   - Here: an `AdwNavigationView` start page with a `GtkGridView` of real
     rendered thumbnails. The thumbnails come from the same renderer as the
     canvas (Phase 1), cached on disk, never hand-drawn.
-  - ✅ Decks (2026-09-25): New From Template opens an `AdwDialog` of five
+  - ✅ Decks (2026-09-25): New From Template opens an `AdwDialog` of
     built-in themes (`decks_core::templates`: real decks, each a master
     with background, font and decorations plus a title and a bulleted
     slide), each tile the theme's title slide drawn by the canvas's
     renderer. Tiles are a toggle-button group with Cancel / Create in the
-    header bar. Five small previews render on open, so there is no disk
-    cache yet; it becomes worth it with user templates.
+    header bar. The few small previews render on open, so there is no
+    disk cache yet; it becomes worth it with user templates.
+  - ✅ One theme family for the suite (2026-12-31): eight themes in
+    GNOME's accent colours (`suite_common_core::themes`), chosen in one
+    dialog (`suite_common::theme_chooser`) by Decks, by Letters for the
+    open document (`letters_core::theme`) and by Tables for a table.
 - **Smart guides and snapping**
   - Pattern: iWork's yellow alignment guides for centre and edges, equal
     spacing, and size matching.
@@ -165,8 +169,8 @@ only with its render-lab fixture green or improving.
   interchange format.
 - **Header rows and columns that are structural.** They are frozen,
   styled, and used as chart labels and formula names (`=Price × Qty`).
-- **Table styles** (banded rows, header emphasis) as named presets, built
-  on the cell-style model.
+- ✅ **Table styles** (banded rows, header emphasis) as named presets, built
+  on the cell-style model (2026-12-31, `tables_core::table_style`).
 - **Formula editor with range tokens.** References show as coloured chips
   that highlight their range on the grid. The formula-reference colouring
   already exists and is extended into the editor.

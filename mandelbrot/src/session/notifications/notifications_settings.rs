@@ -426,6 +426,13 @@ impl NotificationsSettings {
         glib::Object::new()
     }
 
+    /// Set that notifications are enabled for the account, without asking the
+    /// homeserver.
+    #[cfg(test)]
+    pub(super) fn enable_account_for_tests(&self) {
+        self.imp().set_account_enabled(true);
+    }
+
     /// Set whether notifications are enabled for this session.
     pub(crate) async fn set_account_enabled(
         &self,

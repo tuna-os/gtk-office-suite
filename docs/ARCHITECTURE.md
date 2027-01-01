@@ -52,10 +52,11 @@ Ten crates, and the `collab/` workspace beside them. Line counts are indicative 
 
 | Crate | GTK? | Published | Holds |
 |---|---|---|---|
-| `suite-common-core` | no | yes | Undo, number formats, styles, property pool, search, print, units, atomic saves, autosave, ZIP bounds, interop reports, shared document primitives (ADR 0012) |
+| `suite-common-core` | no | yes | Undo, number formats, styles, property pool, search, print, units, atomic saves, autosave, the record of open documents (`session.rs`), ZIP bounds, interop reports, shared document primitives (ADR 0012) |
 | `suite-common` | yes | no | Command palette, shortcuts dialog, file dialogs, toasts, GTK test helpers |
 | `suite-export` | no | yes | PDF export |
 | `suite-collab` | no | no | The shell-to-sidecar protocol of collaboration (`Command`, `Event`, a JSON-lines codec, `SessionClient`, and `DocSession`, one shared document's GTK-free session state machine); `serde` and `serde_json` only. The sidecar that speaks to Matrix and Durable Streams is `collab/collabd`, a separate cargo workspace (RFC-0005 option B), so the apps' lockfile and default build are unchanged |
+| `suite-context-mcp` | no | no | Opt-in, stdio, read-only MCP context of one document the user chose (RFC-0006); `serde_json` only. Letters' source for it is `letters-core`'s `context` module |
 | `letters-core` | no | no | Document model, DOCX/ODT/Markdown I/O, structured editing, sessions |
 | `letters` | yes | no | Window, tabs, page view, live model, its GtkTextBuffer projection, ruler, styles |
 | `tables-core` | no | yes | Sheet model, IronCalc engine wrapper, XLSX/ODS/CSV I/O, workbook controller |
@@ -116,7 +117,7 @@ Other files over their soft limit (measured 2026-09-25):
 | File | Lines |
 |---|---|
 | `tables-core/src/sheet.rs` | 1,874 |
-| `suite-common/src/lib.rs` | 1,238 |
+| `suite-common/src/lib.rs` | 1,235 |
 | `letters/src/bridge.rs` | 2,059 |
 
 These are real debt, not a style preference: the reentrancy crashes fixed

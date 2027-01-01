@@ -45,6 +45,8 @@ on:
       # letters-core's headless collaboration test (tests/two_instances.rs, feature
       # `collab`) speaks this crate's protocol, so it is a dev-dependency.
       - 'suite-collab/**'
+      # letters-core's ContextSource for the MCP adapter (context.rs).
+      - 'suite-context-mcp/**'
       - 'suite-export/**'
       - 'interop/**'
       - 'Cargo.lock'
@@ -67,21 +69,39 @@ jobs:
   # Core crates only — no GTK needed. REQUIRE_SOFFICE turns a missing
   # oracle into a failure so this check can never silently skip.
   oracle:
+    permissions:
+      contents: read
+      actions: read   # schedule-gate lists this workflow's runs
     runs-on: ubuntu-24.04
+    # Kept: 1.5x the earlier p95 41.0 min over 30 runs; p95 19.9 min, 11 measured jobs, 2026-12-01..30, run 52734082845 (#3199).
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      # A scheduled run of a commit this workflow already passed on a
+      # schedule does nothing more (#3198).
+      - id: gate
+        uses: $/.github/actions/schedule-gate
+        with:
+          workflow: nightly.yml
       - uses: dtolnay/rust-toolchain@master
+        if: steps.gate.outputs.skip != 'true'
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2.9.3
+        if: steps.gate.outputs.skip != 'true'
+        with:
+          shared-key: rust-stable-oracle
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install LibreOffice (headless Writer, Calc, Impress)
+        if: steps.gate.outputs.skip != 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             libreoffice-writer libreoffice-calc libreoffice-impress
-      - uses: taiki-e/install-action@v2.90.11
+      - uses: taiki-e/install-action@v2.90.16
+        if: steps.gate.outputs.skip != 'true'
         with:
           tool: nextest
       # One nextest run over both targets, so the lane leaves one JUnit
@@ -91,6 +111,7 @@ jobs:
       # log and runs the tests one at a time: concurrent soffice instances
       # contend over the shared user profile and silently produce nothing.
       - name: Run the oracle and the LibreOffice-authored parity corpus
+        if: steps.gate.outputs.skip != 'true'
         env:
           REQUIRE_SOFFICE: "1"
         run: >-
@@ -104,7 +125,7 @@ jobs:
       # against the oracle's own namespaces only (lanes.json), so the
       # crate-level report cannot speak for the core crates' model tests.
       - name: Capability ledger vs. the oracle run
-        if: always()
+        if: always() && steps.gate.outputs.skip != 'true'
         run: |
           python3 conformance/collect_test_inventory.py \
             --junit "=target/nextest/ci/junit.xml" --revision "$GITHUB_SHA" \
@@ -115,7 +136,7 @@ jobs:
             --candidate "$GITHUB_SHA"
 
       - name: Keep the oracle's outcomes
-        if: always()
+        if: always() && steps.gate.outputs.skip != 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: oracle-evidence
@@ -123,31 +144,44 @@ jobs:
             target/nextest/ci/junit.xml
             oracle-inventory.json
             oracle-results.json
-          retention-days: 90
+          retention-days: 30
           if-no-files-found: warn
 
       - name: Conformance scorecard (job summary)
+        if: steps.gate.outputs.skip != 'true'
         env:
           REQUIRE_SOFFICE: "1"
         run: python3 conformance/scorecard.py
 
       - name: Upload capability-matrix artifact
-        if: always()
+        if: always() && steps.gate.outputs.skip != 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: conformance-scorecard
           path: conformance/scorecard-latest.md
-          retention-days: 90
+          retention-days: 30
 
   coverage:
     # Nightly cost, not pull-request cost: the oracle is what the path
     # filter above is for.
     if: github.event_name != 'pull_request' && !inputs.oracle-only
+    permissions:
+      contents: read
+      actions: read   # schedule-gate lists this workflow's runs
     runs-on: ubuntu-24.04
+    # no completed run in 30 days: provisional (#3199).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      # A scheduled run of a commit this workflow already passed on a
+      # schedule does nothing more (#3198).
+      - id: gate
+        uses: $/.github/actions/schedule-gate
+        with:
+          workflow: nightly.yml
+
       # Coverage runs the same workspace as the PR job, GTK widget tests
       # included, so it needs the same display. Measuring coverage of tests
       # that skipped reports a number for code nothing executed (#241).
@@ -156,13 +190,17 @@ jobs:
       # job failed every night while the PR job passed (#1191).
       # tests/test_workspace_test_lanes.py keeps the two lists in step.
       - name: Install GTK4 deps, Xvfb and poppler
+        if: steps.gate.outputs.skip != 'true'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libgtk-4-dev libadwaita-1-dev xvfb poppler-utils
       - uses: dtolnay/rust-toolchain@master
+        if: steps.gate.outputs.skip != 'true'
         with:
           toolchain: stable
       - name: Install llvm-cov
+        if: steps.gate.outputs.skip != 'true'
         run: cargo install cargo-llvm-cov --version 0.9.2 --locked --quiet
       - name: Install llvm-tools
+        if: steps.gate.outputs.skip != 'true'
         run: rustup component add llvm-tools-preview
       # One instrumented test run, then three reports from the same profile
       # data: LCOV and JSON kept as an artifact so a run can be compared with
@@ -171,6 +209,7 @@ jobs:
       # the oracle is not in it, and the GUI journeys are in the *-merged
       # files only (see the steps after this one, #2271).
       - name: Run coverage
+        if: steps.gate.outputs.skip != 'true'
         run: |
           set -o pipefail
           scripts/with-display.sh cargo llvm-cov --workspace --no-report
@@ -185,17 +224,20 @@ jobs:
       # unit + journeys at line granularity (#2271). Their profile data lands
       # beside the unit data in target/llvm-cov-target.
       - name: Install GUI test dependencies
+        if: steps.gate.outputs.skip != 'true'
         run: |
           sudo apt-get install -y -qq dbus at-spi2-core matchbox-window-manager xdotool \
             x11-utils ffmpeg python3-dogtail python3-pytest python3-pil python3-requests
           python3 -m pip install --break-system-packages --require-hashes -r tests/gui/requirements-capture.txt
       - name: Run GUI smoke journeys under coverage
+        if: steps.gate.outputs.skip != 'true'
         run: |
           set -o pipefail
           source <(cargo llvm-cov show-env --export-prefix)
           cargo build --bin letters --bin tables --bin decks
           tests/gui/run_gui_tests.sh test_smoke.py
       - name: Report merged coverage
+        if: steps.gate.outputs.skip != 'true'
         run: |
           set -o pipefail
           cargo llvm-cov report --lcov --output-path coverage/llvm-cov-merged.lcov
@@ -205,13 +247,13 @@ jobs:
             cat coverage/summary-merged.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage report
-        if: always()
+        if: always() && steps.gate.outputs.skip != 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: llvm-cov
           path: coverage/
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 30
 
   fuzz-smoke:
     name: Fuzz importer smoke tests

@@ -97,6 +97,11 @@ pub struct Slide {
     /// draws over whatever its layout or master would have given it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_picture: Option<BackgroundPicture>,
+    /// A gradient the slide's own background is filled with (ODF's
+    /// `draw:fill="gradient"`), under any picture; `background` then holds
+    /// its average colour, for what can only paint one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_gradient: Option<super::shape::LinearGradient>,
     pub objects: Vec<SlideObject>,
     pub notes: String,
     /// The master this slide uses, by [`MasterSlide::id`]; `None` for none.
@@ -125,6 +130,11 @@ pub struct Slide {
     /// edited. Older recovery payloads without it read as shown.
     #[serde(default)]
     pub hidden: bool,
+    /// Which of its master's slide number, footer and date it shows, and
+    /// what they read ([`crate::page_fields`]). Read from and saved to ODP;
+    /// a pptx slide holds its own as text boxes.
+    #[serde(default)]
+    pub fields: crate::page_fields::PageFields,
 }
 
 impl Slide {
@@ -134,7 +144,37 @@ impl Slide {
     }
 }
 
-/// A picture a background is filled with, stretched (`a:stretch`).
+/// What a background is filled with besides a colour: a gradient, and a
+/// picture over it.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct BackgroundPaint {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<super::shape::LinearGradient>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<BackgroundPicture>,
+}
+
+impl BackgroundPaint {
+    pub fn is_none(&self) -> bool {
+        *self == BackgroundPaint::default()
+    }
+}
+
+/// One tile of a picture repeated over a background, in model units: where
+/// it lies and how big it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct PictureTile {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// A picture a background is filled with, stretched (`a:stretch`) unless
+/// it is tiled.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct BackgroundPicture {
@@ -143,6 +183,12 @@ pub struct BackgroundPicture {
     /// Where the stretched picture lies: pptx's `a:fillRect`.
     #[serde(default, skip_serializing_if = "FillRect::is_none")]
     pub fill: FillRect,
+    /// Set when the picture repeats across the slide instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<PictureTile>,
+    /// Its opacity, 0..1; `None` is opaque.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha: Option<f64>,
 }
 
 /// How far a stretched picture's edges lie inside the box it fills, as
@@ -273,6 +319,11 @@ pub struct MasterSlide {
     /// time, and the writers omit an empty background rather than
     /// freezing the fallback into the package.
     pub background: String,
+    /// The gradient or picture the master's own background is filled with,
+    /// drawn over `background` on a slide (and layout) that states none.
+    /// Read from and saved to ODP; a pptx save keeps the colour.
+    #[serde(default, skip_serializing_if = "BackgroundPaint::is_none")]
+    pub background_paint: BackgroundPaint,
     /// The font the master's theme answers with for body text, or empty
     /// when its theme names none: [`MasterSlide::font_family`] falls
     /// back to [`MasterSlide::DEFAULT_FONT`] at draw time, but import
@@ -442,14 +493,14 @@ impl Deck {
             default_font: MasterSlide::DEFAULT_FONT.into(),
             shapes: vec![],
             theme_id: None,
-            color_map: Default::default(),
+            color_map: Default::default(), background_paint: Default::default(),
             layouts: Vec::new(),
         };
         Self {
-            slides: vec![Slide { hidden: false,
+            slides: vec![Slide { hidden: false, fields: Default::default(),
                 title: "Slide 1".into(),
                 background: "#ffffff".into(),
-                background_picture: None,
+                background_picture: None, background_gradient: None,
                 objects: vec![],
                 notes: String::new(),
                 master_id: Some(default_master.id),

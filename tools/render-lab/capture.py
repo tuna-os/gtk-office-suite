@@ -24,6 +24,10 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from timing import timed  # noqa: E402
+
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BIN = os.environ.get("RENDER_LAB_BIN", os.path.join(REPO, "target", "debug"))
 APP_IDS = {"letters": "org.tunaos.letters", "tables": "org.tunaos.tables", "decks": "org.tunaos.decks"}
@@ -35,7 +39,7 @@ WINDOW = (1100, 1700)
 # ~6 px tall and OCR could not read it (decks/table B words 0.33-0.67 on
 # text drawn correctly). A landscape window shows the slide at about the
 # size Tier A renders it.
-# Tables is taller: Tier A dumps the used range only as far as the window
+# Tables is taller: Tier A dumps the printed range only as far as the window
 # shows it, and a sheet of 87 rows (bics-sectoral-consumption-estimates,
 # #2724: 1621 px of grid against ~1520 in the 1700 px window) lost its last
 # rows and their words, where Calc prints them all.
@@ -343,11 +347,55 @@ def app_argv(app, doc):
 
 
 # Fixtures whose Tier A dump is split into one image per printed page
-# (GTK_OFFICE_RENDER_PAGES). Multi-sheet and scaled workbooks still keep the
-# single-image dump while Tables dumps only the first printed sheet.
-# Real documents join only once a render-real run shows the paged score is no
-# worse than the single image (#2765); hampshire, hmt, insolvency and norfolk
-# are not yet proven and stay on the single image.
+# (GTK_OFFICE_RENDER_PAGES). Tables pages every visible sheet, in workbook
+# order, as LibreOffice prints them (tables/paginated-sheets).
+# An ODS row marked use-optimal-row-height stores the height Calc last fitted
+# (hampshire: 15.76 pt, 21 px), not the one it prints with. The loader fits
+# its one-line rows to Calc's rule (SheetModel::fit_unwrapped_rows, called
+# from load_ods_workbook), so paginate::pages sees 18.4 px rows for 11 pt
+# text and breaks after 50 rows as Calc does, not after 44; the grid fits
+# wrapped rows on open (fit_rows_to_content). Fixture:
+# tables/paginated-ods-optimal-height.
+# The paged dump prints at 100%, without the file's print scale or fit to
+# page (paginate::print_unscaled), as lo_render.py prints the reference
+# (unscaled_copy). The app's own print and export keep both. Fixtures:
+# tables/paginated-print-scale and tables/paginated-fit-width.
+# Real documents paged: ukhsa and insolvency. render-real decides whether
+# each stays: one whose verdict is worse than in baseline-real.json comes
+# out. Neither file sets a scale or fit, so the 100% reset does not change
+# their pages.
+# hampshire stays on the single image: paged, its Tier A verdict fell from
+# green to amber in render-real run 52430465733. The print scale is not the
+# cause (the file is already at scale-to 100%), and the cause is not found.
+# It goes back once it is, and a render-real run shows it green paged.
+# Documents tried paged at 100% and left on the single image (#2922). Pages
+# are ours/LibreOffice's; then paged Tier A verdict, SSIM and scale. Each is
+# green on the single image locally unless noted. Local run without the
+# render-lab container, LibreOffice 26.2.7, no render-real run id, and no
+# tesseract: the words and lost-line checks were skipped for paged and single
+# image alike, so these verdicts do not compare with baseline-real.json.
+# Page count matches, verdict worse:
+# - schedule-of-musts: 28/28, amber .117 1.043
+# - menb: 19/19, amber .728 1.049
+# - july-2026: 10/10, amber .216 1.369; single red
+# - otsi: 13/13, amber .413 .973
+# - record-of-non-lethal-actions: 11/11, red .283 1.391
+# - safeguarding: 10/10, amber .243 1.193
+# - air-safety: 20/20, amber .348 1.892
+# - norfolk: 4/4, amber .176 1.202
+# - hmt: 2/2, amber .330 1.050
+# - all-reservoir: 5/5, amber .639 1.052
+# - bics: 6/6, amber .842 1.276
+# - service-reservoir: 6/6, amber .580 1.245
+# Page count matches, paged verdict not re-scored: 2020-deep-sea (37/37),
+# avian-influenza (78/78; single amber), ewco (87/87), supervising (42/42;
+# single amber).
+# Page count differs, paged verdict not re-scored: draft-schedule-4 (7/8),
+# planning-inspectorate (5/8), exceptional-learning-support (14/13),
+# sfi26 (13/14), available-data (14/7), mining (38/36), nbs-chis (17/19),
+# dpas (37/39; single amber), june-2026 (6/5; single amber),
+# fruit-and-vegetable (16/12; single amber), competition (29/15; single
+# amber).
 PAGED_DUMP = {
     "tables/paginated",
     "tables/paginated-columns",
@@ -355,8 +403,14 @@ PAGED_DUMP = {
     "tables/paginated-letter",
     "tables/paginated-default-col-width",
     "tables/paginated-manual-breaks",
+    "tables/paginated-sheets",
+    "tables/paginated-print-scale",
+    "tables/paginated-fit-width",
     "tables/paginated-ods-header-margin",
+    "tables/paginated-ods-optimal-height",
+    "tables/paginated-ods-optimal-height-long",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
+    "tables/real-insolvency-service-transactions-april-2026",
 }
 
 
@@ -537,10 +591,11 @@ def main():
         res = []
         key = fx["app"] + "/" + fx["feature"]
         paged = key in PAGED_DUMP
-        if "A" in tiers:
-            res.append(f"A={retry_gtk_icon_race(lambda: tier_a(fx['app'], doc, dest, env, paged), os.path.join(dest, 'A.log'))}")
-        if "B" in tiers:
-            res.append(f"B={retry_gtk_icon_race(lambda: tier_b(fx['app'], doc, dest, env, browser), os.path.join(dest, 'B.log'))}")
+        with timed(args.out, key, "capture"):
+            if "A" in tiers:
+                res.append(f"A={retry_gtk_icon_race(lambda: tier_a(fx['app'], doc, dest, env, paged), os.path.join(dest, 'A.log'))}")
+            if "B" in tiers:
+                res.append(f"B={retry_gtk_icon_race(lambda: tier_b(fx['app'], doc, dest, env, browser), os.path.join(dest, 'B.log'))}")
         print(f"cap {fx['app']}/{fx['feature']}: {' '.join(res)} page(s)", flush=True)
 
     retried, lost = EMPTY_CAPTURES

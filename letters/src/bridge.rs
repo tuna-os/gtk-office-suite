@@ -745,7 +745,7 @@ fn page_sidecar(buf: &gtk::TextBuffer) -> Option<letters_core::model::PageGeomet
     unsafe { buf.data::<Option<letters_core::model::PageGeometry>>(PAGE_KEY).and_then(|p| *p.as_ref()) }
 }
 
-/// Keep `doc`'s header, footer, footnotes and page setup beside `buf`'s
+/// Keep `doc`'s header, footer, footnotes, page setup and look beside `buf`'s
 /// text (the live model's ops change them without a buffer edit).
 pub fn set_page_furniture(buf: &gtk::TextBuffer, doc: &Document) {
     unsafe {
@@ -753,6 +753,8 @@ pub fn set_page_furniture(buf: &gtk::TextBuffer, doc: &Document) {
         buf.set_data(FOOTER_KEY, doc.footer.clone());
         buf.set_data(FOOTNOTES_KEY, doc.footnotes.clone());
         buf.set_data(PAGE_KEY, doc.page);
+        buf.set_data(BASE_FONT_KEY, doc.base_font.clone());
+        buf.set_data(HEADING_STYLES_KEY, doc.heading_styles.clone());
     }
 }
 
@@ -892,7 +894,9 @@ fn apply_para_tag_name(name: &str, style: &mut letters_core::ParaStyle) {
 fn para_tag(buf: &gtk::TextBuffer, style: &letters_core::ParaStyle) -> Option<String> {
     let name = para_tag_name(style)?;
     if buf.tag_table().lookup(&name).is_none() {
-        let px = |pt: f64| (pt * 96.0 / 72.0).round() as i32;
+        // Bounded: a file may state a length of any size, and a margin out
+        // of GTK's range ends the app.
+        let px = letters_core::ParaStyle::draft_px;
         let tag = gtk::TextTag::builder().name(&name).build();
         if style.space_before_pt > 0.0 {
             tag.set_pixels_above_lines(px(style.space_before_pt));
@@ -1745,6 +1749,33 @@ mod tests {
             assert_eq!(styles[0], &d.paragraphs[0].style);
             assert_eq!(styles[1], &d.paragraphs[1].style);
             assert_eq!(styles[2], &letters_core::ParaStyle::default());
+        });
+    }
+
+    /// Lengths no page has (an `.odt` may state any) are drawn at the
+    /// editor's bound: the right margin used to overflow when the editor's
+    /// own margin was added, GTK refused the result, and the app ended as
+    /// the file opened. The document keeps the lengths it stated.
+    #[test]
+    fn lengths_no_page_has_are_drawn_at_the_editors_bound() {
+        gtk_test(|| {
+            let buf = gtk::TextBuffer::new(None);
+            crate::actions::register_formatting_tags(&buf);
+            let mut d = Document::from_plain_text("far");
+            let style = &mut d.paragraphs[0].style;
+            style.left_indent_pt = 1_700_000_000.0;
+            style.right_indent_pt = 1_700_000_000.0;
+            style.first_line_indent_pt = -1_700_000_000.0;
+            style.space_before_pt = 1_700_000_000.0;
+            style.space_after_pt = 1_700_000_000.0;
+            let rt = round_trip(&buf, &d);
+            assert_eq!(rt.paragraphs[0].style, d.paragraphs[0].style);
+            let name = para_tag_name(&d.paragraphs[0].style).unwrap();
+            let tag = buf.tag_table().lookup(&name).unwrap();
+            let max = letters_core::ParaStyle::draft_px(letters_core::ParaStyle::DRAFT_MAX_PT);
+            assert_eq!((tag.left_margin(), tag.right_margin()), (EDITOR_LEFT_MARGIN_PX + max, EDITOR_LEFT_MARGIN_PX + max));
+            assert_eq!(tag.indent(), -max);
+            assert_eq!((tag.pixels_above_lines(), tag.pixels_below_lines()), (max, max));
         });
     }
 

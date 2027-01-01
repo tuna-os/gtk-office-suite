@@ -45,6 +45,27 @@ delete `third_party/citationberg`, and regenerate those lockfiles. Then check
 that `cargo tree -i quick-xml@0.38.4` finds nothing and that `cargo deny check
 advisories` passes without the two ignores.
 
+## typst's YAML loader on a maintained parser (#1549)
+
+`typst-library` 0.15.1 and hayagriva 0.10.1, both the latest releases, depend on
+**serde_yaml** 0.9. It is deprecated, and its parser, `unsafe-libyaml`, is
+unmaintained (RUSTSEC-2024-0449). Hayagriva's `main` has moved to `yaml_serde`,
+but Typst's `main` has not, so patching hayagriva alone leaves the direct path,
+and vendoring `typst-library` would have to be redone on every Typst upgrade.
+
+We patch `serde_yaml` itself instead. `third_party/serde_yaml` holds no parser:
+it is one line that re-exports **yaml_serde**, the YAML organization's
+maintained continuation of serde_yaml with the same API. `unsafe-libyaml` is
+gone from the root, fuzz and `collab/headless` lockfiles, and so is the
+advisory ignore. The apps never generate Typst that loads YAML;
+`typst_reads_and_writes_yaml` in `suite-export` proves the loader still works.
+
+How to remove: once the typst and hayagriva releases we use no longer depend on
+serde_yaml, remove the `serde_yaml` patch from the root, fuzz and
+`collab/headless` manifests, delete `third_party/serde_yaml`, and regenerate
+those lockfiles. Then check that `cargo tree -i unsafe-libyaml` finds nothing
+and that `cargo deny check advisories` passes.
+
 ## Patch policy
 
 A patch must be mirrored in `fuzz/Cargo.toml` and `collab/headless/Cargo.toml`

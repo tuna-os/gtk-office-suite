@@ -1,4 +1,5 @@
 use gtk::{glib, prelude::*, subclass::prelude::*};
+use mandelbrot_bridges::floe::with_floe_hashes;
 use matrix_sdk::deserialized_responses::TimelineEvent;
 use ruma::{
     OwnedEventId,
@@ -94,7 +95,10 @@ impl HistoryViewerEvent {
     pub fn try_new(room: &Room, event: &TimelineEvent) -> Option<Self> {
         let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
             SyncMessageLikeEvent::Original(mut message_event),
-        ))) = event.raw().deserialize()
+        ))) = event.raw().deserialize().or_else(|error| {
+            // A bridge's FLOE file without its hash.
+            with_floe_hashes(event.raw()).map_or(Err(error), |raw| raw.deserialize())
+        })
         else {
             return None;
         };
@@ -155,22 +159,5 @@ impl HistoryViewerEvent {
     /// The visual media message of this event, if any.
     pub(crate) fn visual_media_message(&self) -> Option<VisualMediaMessage> {
         VisualMediaMessage::from_message(&self.matrix_event().content.msgtype)
-    }
-
-    /// Get the binary content of this event.
-    pub(crate) async fn get_file_content(&self) -> Result<Vec<u8>, matrix_sdk::Error> {
-        let Some(room) = self.room() else {
-            return Err(matrix_sdk::Error::UnknownError(
-                "Could not upgrade Room".into(),
-            ));
-        };
-        let Some(session) = room.session() else {
-            return Err(matrix_sdk::Error::UnknownError(
-                "Could not upgrade Session".into(),
-            ));
-        };
-
-        let client = session.client();
-        self.media_message().into_content(&client).await
     }
 }

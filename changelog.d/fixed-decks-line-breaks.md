@@ -1,0 +1,1 @@
+- Decks breaks lines inside words where Impress does. A year range such as 2018-2019 or a name such as COVID-19 now wraps after its hyphen, a web address or "and/or" in a sentence moves to the next line whole instead of splitting at a slash, and a number stays with the full stop, comma or colon in front of it.

@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
@@ -20,13 +20,17 @@ mod event_timestamp;
 mod member_timestamp;
 mod message_row;
 mod message_toolbar;
+mod pinned_panel;
 mod read_receipts_list;
+mod search_panel;
 mod state;
 mod thread_panel;
 mod title;
 mod typing_row;
 mod verification_info_bar;
 
+#[cfg(test)]
+pub(crate) use self::message_toolbar::{ComposerState, RelationInfo};
 use self::{
     call_row::CallRow,
     divider_row::DividerRow,
@@ -35,7 +39,9 @@ use self::{
     event_timestamp::EventTimestamp,
     message_row::MessageRow,
     message_toolbar::MessageToolbar,
+    pinned_panel::PinnedPanel,
     read_receipts_list::ReadReceiptsList,
+    search_panel::SearchPanel,
     state::{StateGroupRow, StateRow},
     thread_panel::ThreadPanel,
     title::RoomHistoryTitle,
@@ -50,11 +56,12 @@ use super::{
 use crate::{
     Window,
     components::{DragOverlay, confirm_leave_room_dialog},
-    gettext_f, ngettext_f,
+    gettext_f, hand_off, lifafa, ngettext_f,
     prelude::*,
     session::{
-        CallManager, Event, MemberList, Membership, MembershipListKind, ReceiptPosition, Room,
-        TargetRoomCategory, Timeline, VirtualItem, VirtualItemKind,
+        CallManager, Event, LiveLocationManager, Member, MemberList, Membership,
+        MembershipListKind, ReceiptPosition, Room, SearchHit, TargetRoomCategory, Timeline,
+        VirtualItem, VirtualItemKind, format_local_time,
     },
     session_view::CallState,
     spawn, toast,
@@ -65,6 +72,36 @@ use crate::{
 const SCROLL_TIMEOUT: Duration = Duration::from_millis(500);
 /// The time to wait before considering that messages on a screen where read.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Show in `banner` until when we share our live location, if we do.
+///
+/// `is_stopping` is whether our location is no longer sent, but the room was
+/// not told yet.
+fn update_live_location_banner(
+    banner: &adw::Banner,
+    end_time: Option<SystemTime>,
+    is_stopping: bool,
+) {
+    if let Some(end_time) = end_time {
+        let title = if is_stopping {
+            // Translators: Do NOT translate the content between '{' and '}', this is a
+            // variable name.
+            gettext_f(
+                "Location not sent, but may still be shown as live until {time}",
+                &[("time", &format_local_time(end_time))],
+            )
+        } else {
+            // Translators: Do NOT translate the content between '{' and '}', this is a
+            // variable name.
+            gettext_f(
+                "Sharing live location until {time}",
+                &[("time", &format_local_time(end_time))],
+            )
+        };
+        banner.set_title(&title);
+    }
+    banner.set_revealed(end_time.is_some());
+}
 
 mod imp {
     use std::{
@@ -91,9 +128,11 @@ mod imp {
         #[template_child]
         room_menu: TemplateChild<gtk::MenuButton>,
         #[template_child]
+        live_location_banner: TemplateChild<adw::Banner>,
+        #[template_child]
         pending_knocks_banner: TemplateChild<adw::Banner>,
         #[template_child]
-        network_history_banner: TemplateChild<adw::Banner>,
+        pub(super) network_history_banner: TemplateChild<adw::Banner>,
         /// Whether older messages are being fetched from the bridged network.
         network_history_loading: Cell<bool>,
         #[template_child]
@@ -117,9 +156,18 @@ mod imp {
         #[template_child]
         drag_overlay: TemplateChild<DragOverlay>,
         #[template_child]
-        thread_split_view: TemplateChild<adw::OverlaySplitView>,
+        pub(super) thread_split_view: TemplateChild<adw::OverlaySplitView>,
         #[template_child]
-        thread_panel: TemplateChild<ThreadPanel>,
+        pub(super) side_stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        pub(super) thread_panel: TemplateChild<ThreadPanel>,
+        #[template_child]
+        pub(super) pinned_panel: TemplateChild<PinnedPanel>,
+        #[template_child]
+        pub(super) search_panel: TemplateChild<SearchPanel>,
+        /// The event to scroll to when the timeline that contains it is
+        /// loaded.
+        pub(super) event_to_show: RefCell<Option<(Timeline, OwnedEventId)>>,
         /// The context menu for rows presenting an [`Event`].
         event_context_menu: OnceCell<EventActionsContextMenu>,
         /// The timeline currently displayed.
@@ -146,7 +194,9 @@ mod imp {
         grouping_model: OnceCell<GroupingListModel>,
         scroll_timeout: RefCell<Option<glib::SourceId>>,
         read_timeout: RefCell<Option<glib::SourceId>>,
-        room_handler: RefCell<Option<glib::SignalHandlerId>>,
+        room_handlers: RefCell<Vec<glib::SignalHandlerId>>,
+        /// The signal of the live locations that we share.
+        live_location_handlers: RefCell<Option<(LiveLocationManager, [glib::SignalHandlerId; 2])>>,
         permissions_handlers: RefCell<Vec<glib::SignalHandlerId>>,
         membership_handler: RefCell<Option<glib::SignalHandlerId>>,
         join_rule_handler: RefCell<Option<glib::SignalHandlerId>>,
@@ -179,6 +229,14 @@ mod imp {
             klass.install_action_async("room-history.forget", None, |obj, _, _| async move {
                 obj.imp().forget().await;
             });
+
+            klass.install_action_async(
+                "room-history.schedule-meeting",
+                None,
+                |obj, _, _| async move {
+                    obj.imp().schedule_meeting().await;
+                },
+            );
 
             klass.install_action("room-history.call", None, |obj, _, _| {
                 obj.imp().open_call();
@@ -226,7 +284,7 @@ mod imp {
                         return;
                     };
 
-                    obj.imp().message_toolbar.set_reply_to(event);
+                    obj.imp().reply_to(event);
                 },
             );
 
@@ -254,7 +312,8 @@ mod imp {
             );
 
             klass.install_action("room-history.edit-latest-message", None, |obj, _, _| {
-                let Some(timeline) = obj.timeline() else {
+                // The history around one event doesn't have the latest message.
+                let Some(timeline) = obj.imp().message_toolbar.timeline() else {
                     return;
                 };
 
@@ -314,13 +373,55 @@ mod imp {
                         return;
                     };
 
-                    obj.imp().reply_in_thread(event_id);
+                    let Some(event) = obj.timeline().and_then(|timeline| {
+                        timeline.event_by_identifier(&TimelineEventItemId::EventId(event_id))
+                    }) else {
+                        warn!("Could not find event to reply to in thread");
+                        return;
+                    };
+
+                    obj.imp().reply_in_thread(&event);
                 },
             );
 
             klass.install_action("room-history.close-thread", None, |obj, _, _| {
                 obj.imp().close_thread();
             });
+
+            klass.install_action("room-history.toggle-pinned", None, |obj, _, _| {
+                obj.imp().toggle_pinned();
+            });
+            klass.install_action("room-history.close-pinned", None, |obj, _, _| {
+                obj.imp().close_pinned();
+            });
+
+            klass.install_action("room-history.toggle-search", None, |obj, _, _| {
+                obj.imp().toggle_search();
+            });
+            klass.install_action("room-history.close-search", None, |obj, _, _| {
+                obj.imp().close_search();
+            });
+            klass.add_binding_action(
+                gdk::Key::f,
+                gdk::ModifierType::CONTROL_MASK,
+                "room-history.toggle-search",
+            );
+
+            klass.install_action(
+                "room-history.show-event",
+                Some(&String::static_variant_type()),
+                |obj, _, v| {
+                    let Some(event_id) = v
+                        .and_then(String::from_variant)
+                        .and_then(|s| EventId::parse(s).ok())
+                    else {
+                        error!("Could not parse event ID to show");
+                        return;
+                    };
+
+                    obj.imp().show_event(event_id);
+                },
+            );
         }
 
         fn instance_init(obj: &InitializingObject<Self>) {
@@ -337,6 +438,21 @@ mod imp {
             self.init_drop_target();
 
             self.thread_panel.set_room_history(Some(&*self.obj()));
+            self.pinned_panel.set_room_history(Some(&*self.obj()));
+            self.search_panel.set_room_history(Some(&*self.obj()));
+
+            self.message_toolbar.connect_message_sent(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_, sent_to, has_new_message| {
+                    if has_new_message
+                        && let Some(timeline) = imp.timeline.obj()
+                        && must_show_sent_message(&timeline, sent_to)
+                    {
+                        imp.obj().set_timeline(Some(sent_to.clone()));
+                    }
+                }
+            ));
 
             self.call_bar.connect_return_requested(clone!(
                 #[weak(rename_to = imp)]
@@ -508,8 +624,14 @@ mod imp {
                 call_manager.disconnect(handler);
             }
 
+            if let Some((live_location, handlers)) = self.live_location_handlers.take() {
+                for handler in handlers {
+                    live_location.disconnect(handler);
+                }
+            }
+
             if let Some(room) = self.room() {
-                if let Some(handler) = self.room_handler.take() {
+                for handler in self.room_handlers.take() {
                     room.disconnect(handler);
                 }
 
@@ -544,8 +666,27 @@ mod imp {
                 return;
             }
 
+            // The event to show is not in the new timeline.
+            self.event_to_show
+                .borrow_mut()
+                .take_if(|(event_timeline, _)| timeline.as_ref() != Some(event_timeline));
+
             // The thread panel content is only valid for the current room.
             self.close_thread();
+            if self
+                .pinned_panel
+                .timeline()
+                .is_some_and(|pinned| timeline.as_ref().map(Timeline::room) != Some(pinned.room()))
+            {
+                self.close_pinned();
+            }
+            if self
+                .search_panel
+                .room()
+                .is_some_and(|searched| timeline.as_ref().map(Timeline::room) != Some(searched))
+            {
+                self.close_search();
+            }
 
             self.disconnect_all();
             if let Some(source_id) = self.scroll_timeout.take() {
@@ -617,10 +758,30 @@ mod imp {
                     self,
                     move |_| {
                         imp.update_invite_action();
+                        imp.update_call_ui();
+                    }
+                ));
+                // Whether a call would reach anyone follows the room's bridge.
+                let is_bridged_handler = room.connect_is_bridged_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_call_ui();
+                    }
+                ));
+                let direct_member_handler = room.connect_direct_member_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_call_ui();
                     }
                 ));
 
-                self.room_handler.replace(Some(is_direct_handler));
+                self.room_handlers.replace(vec![
+                    is_direct_handler,
+                    is_bridged_handler,
+                    direct_member_handler,
+                ]);
 
                 if let Some(session) = room.session() {
                     let call_manager = session.call_manager();
@@ -635,6 +796,27 @@ mod imp {
                     ));
                     self.call_activity_handler
                         .replace(Some((call_manager, handler)));
+
+                    let live_location = session.live_location();
+                    let changed_handler = live_location.connect_changed(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_| {
+                            imp.update_live_location();
+                        }
+                    ));
+                    let failed_handler = live_location.connect_failed(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move || {
+                            toast!(
+                                imp.obj(),
+                                gettext("Your live location can no longer be shared")
+                            );
+                        }
+                    ));
+                    self.live_location_handlers
+                        .replace(Some((live_location, [changed_handler, failed_handler])));
                 }
 
                 let empty_handler = timeline.connect_is_empty_notify(clone!(
@@ -650,6 +832,7 @@ mod imp {
                     self,
                     move |timeline| {
                         imp.update_view();
+                        imp.show_pending_event();
 
                         // Always test if we need to load more when the timeline is ready.
                         // This is mostly to make sure that we load events if the timeline was not
@@ -666,7 +849,10 @@ mod imp {
                     move |timeline| {
                         // While showing network history, keep fetching as the
                         // user scrolls back.
-                        if timeline.is_focused() && timeline.has_reached_start() {
+                        if timeline.is_focused()
+                            && timeline.has_reached_start()
+                            && can_have_network_history(&timeline.room())
+                        {
                             imp.load_network_history();
                         }
                         imp.update_network_history_banner();
@@ -682,7 +868,14 @@ mod imp {
                 self.grouping_model().set_model(Some(timeline.items()));
 
                 self.trigger_read_receipts_update();
-                self.scroll_down();
+                if self.event_to_show.borrow().is_some() {
+                    // Stay where the event is.
+                    self.set_is_auto_scrolling(false);
+                    self.set_sticky(false);
+                    self.show_pending_event();
+                } else {
+                    self.scroll_down();
+                }
             } else {
                 self.grouping_model().set_model(None::<gio::ListModel>);
             }
@@ -694,6 +887,13 @@ mod imp {
             self.update_invite_action();
             self.update_pending_knocks();
             self.update_call_ui();
+            self.update_live_location();
+
+            self.message_toolbar.set_timeline(
+                self.timeline
+                    .obj()
+                    .map(|timeline| timeline.composer_timeline()),
+            );
 
             self.obj().notify_timeline();
         }
@@ -710,6 +910,44 @@ mod imp {
             present_call_dialog(&*self.obj(), &session, &room);
         }
 
+        /// Update the banner about the live location that we share in the
+        /// current room.
+        fn update_live_location(&self) {
+            let share = self.room().and_then(|room| {
+                let live_location = room.session()?.live_location();
+                let end_time = live_location.end_time(room.room_id())?;
+                Some((end_time, live_location.is_stopping(room.room_id())))
+            });
+            update_live_location_banner(
+                &self.live_location_banner,
+                share.map(|(end_time, _)| end_time),
+                share.is_some_and(|(_, is_stopping)| is_stopping),
+            );
+        }
+
+        /// Stop sharing our live location in the current room.
+        #[template_callback]
+        fn stop_live_location(&self) {
+            let Some(room) = self.room() else {
+                return;
+            };
+            let Some(session) = room.session() else {
+                return;
+            };
+
+            let obj = self.obj().clone();
+            spawn!(async move {
+                if session.live_location().stop(room.room_id()).await.is_err() {
+                    toast!(
+                        obj,
+                        gettext(
+                            "Your location is no longer sent, but the room could not be told that sharing ended"
+                        )
+                    );
+                }
+            });
+        }
+
         /// Update the call button and the call bar for the current room.
         pub(super) fn update_call_ui(&self) {
             let room_and_session = self
@@ -723,10 +961,13 @@ mod imp {
 
             let call_manager = session.call_manager();
             // Show the call button whenever there is a call to join, or the user
-            // is allowed to start one — otherwise there is no way to begin a call.
+            // is allowed to start one that someone would hear — otherwise there
+            // is no way to begin a call.
             let can_call = room.is_call()
                 || call_manager.is_call_active(room.room_id())
-                || (room.is_joined() && room.permissions().can_start_call());
+                || (room.is_joined()
+                    && room.permissions().can_start_call()
+                    && room.call_reaches_anyone());
             self.call_button.set_visible(can_call);
             self.call_bar
                 .set_state(call_manager.get_or_create_call_state(room.room_id()));
@@ -738,7 +979,7 @@ mod imp {
         }
 
         /// The `GroupingListModel` used in the list view.
-        fn grouping_model(&self) -> &GroupingListModel {
+        pub(super) fn grouping_model(&self) -> &GroupingListModel {
             self.grouping_model.get_or_init(|| {
                 GroupingListModel::new(|lhs, rhs| {
                     lhs.downcast_ref::<Event>()
@@ -896,7 +1137,87 @@ mod imp {
                 matches!(membership, Membership::Leave | Membership::Ban),
             );
 
+            let lifafa_installed = lifafa::installed_if_known();
+            obj.action_set_enabled(
+                "room-history.schedule-meeting",
+                membership == Membership::Join && lifafa_installed == Some(true),
+            );
+            if lifafa_installed.is_none() {
+                spawn!(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    async move {
+                        lifafa::installed().await;
+                        imp.update_room_menu();
+                    }
+                ));
+            }
+
             self.room_menu.set_visible(true);
+        }
+
+        /// Ask whether to include the names of the members, then open
+        /// Lifafa's event editor filled in for a meeting of this room.
+        async fn schedule_meeting(&self) {
+            let Some(room) = self.room() else {
+                return;
+            };
+            let obj = self.obj();
+            let members = room.get_or_create_members();
+
+            // Off unless the person turns it on, and offered only once all the
+            // members are known, so that no name is silently left out.
+            let include_names = gtk::CheckButton::builder()
+                .label(gettext("_Include member names"))
+                .use_underline(true)
+                .sensitive(members.state() == LoadingState::Ready)
+                .build();
+            let state_handler = members.connect_state_notify(clone!(
+                #[weak]
+                include_names,
+                move |members| {
+                    include_names.set_sensitive(members.state() == LoadingState::Ready);
+                }
+            ));
+
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Schedule Meeting"))
+                .body(gettext(
+                    "The event opens in the mail app with the name and link of the room. Nothing is saved or sent until you do it there.",
+                ))
+                .extra_child(&include_names)
+                .default_response("schedule")
+                .close_response("cancel")
+                .build();
+            dialog.add_responses(&[
+                ("cancel", &gettext("Cancel")),
+                ("schedule", &gettext("Schedule")),
+            ]);
+            dialog.set_response_appearance("schedule", adw::ResponseAppearance::Suggested);
+
+            let response = dialog.choose_future(Some(&*obj)).await;
+            members.disconnect(state_handler);
+            if response != "schedule" {
+                return;
+            }
+
+            let member_names = if include_names.is_active() {
+                members
+                    .membership_list(MembershipListKind::Join)
+                    .iter::<Member>()
+                    .filter_map(Result::ok)
+                    .map(|member| member.display_name())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let link = room.matrix_to_uri().await.to_string();
+            let uri = hand_off::new_event_uri(&room.display_name(), &link, &member_names);
+
+            if let Err(error) = lifafa::new_event(&uri, &*obj).await {
+                error!("Could not open the event editor of the mail app: {error}");
+                toast!(obj, gettext("Could not open the mail app"));
+            }
         }
 
         /// Update the view for the current state.
@@ -986,7 +1307,13 @@ mod imp {
             };
             let room = timeline.room();
             let Some(bridge) = room.bridge() else {
-                banner.set_revealed(false);
+                // The history around one message, e.g. a pinned one.
+                let is_focused = timeline.is_focused();
+                if is_focused {
+                    banner.set_title(&gettext("Showing older messages"));
+                    banner.set_button_label(Some(&gettext("Back to Latest")));
+                }
+                banner.set_revealed(is_focused);
                 return;
             };
             let network = bridge.network_name();
@@ -1010,17 +1337,9 @@ mod imp {
                 banner.set_button_label(Some(&gettext("Back to Latest")));
                 banner.set_revealed(true);
             } else {
-                // Only homeservers that can insert history support this, which
-                // in practice is Beeper's.
-                let is_beeper = room.session().is_some_and(|session| {
-                    session
-                        .client()
-                        .homeserver()
-                        .host_str()
-                        .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host)
-                });
-                let offer =
-                    is_beeper && timeline.has_reached_start() && !room.network_history_done();
+                let offer = can_have_network_history(&room)
+                    && timeline.has_reached_start()
+                    && !room.network_history_done();
                 if offer {
                     banner.set_title(&gettext_f(
                         // Translators: Do NOT translate the content between '{' and '}',
@@ -1144,6 +1463,87 @@ mod imp {
             }
         }
 
+        /// Show the event with the given ID in the history of the room.
+        ///
+        /// If the event is not in the history that is already loaded, this
+        /// shows the history around it.
+        fn show_event(&self, event_id: OwnedEventId) {
+            let Some(timeline) = self.timeline.obj() else {
+                return;
+            };
+
+            if self.thread_split_view.is_collapsed() {
+                // The side panel is above the history.
+                self.thread_split_view.set_show_sidebar(false);
+            }
+
+            let room = timeline.room();
+            let live_timeline = room.live_timeline();
+            let key = TimelineEventItemId::EventId(event_id.clone());
+
+            let target = if timeline.find_event_position(&key).is_some() {
+                timeline.clone()
+            } else if live_timeline.find_event_position(&key).is_some() {
+                live_timeline
+            } else {
+                Timeline::focused_on(&room, &event_id)
+            };
+
+            self.event_to_show.replace(Some((target.clone(), event_id)));
+
+            if target == timeline {
+                self.show_pending_event();
+            } else {
+                self.obj().set_timeline(Some(target));
+            }
+        }
+
+        /// Scroll to the event that must be shown, if the current timeline is
+        /// loaded.
+        fn show_pending_event(&self) {
+            let Some((timeline, event_id)) = self.event_to_show.borrow().clone() else {
+                return;
+            };
+            if self.timeline.obj().as_ref() != Some(&timeline) {
+                return;
+            }
+
+            let key = TimelineEventItemId::EventId(event_id);
+            if row_position(self.grouping_model(), &key).is_some() {
+                self.event_to_show.take();
+                self.set_is_auto_scrolling(false);
+                self.set_sticky(false);
+
+                // Wait until the next tick, to make sure that the GtkListView has created the
+                // item before focusing it.
+                glib::idle_add_local_once(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    #[weak]
+                    timeline,
+                    move || {
+                        if imp.timeline.obj().as_ref() != Some(&timeline) {
+                            return;
+                        }
+                        // Items might have been added in the meantime.
+                        if let Some(pos) = row_position(imp.grouping_model(), &key) {
+                            imp.listview
+                                .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+                        }
+                    }
+                ));
+            } else if matches!(timeline.state(), LoadingState::Ready | LoadingState::Error) {
+                // The event is not available.
+                self.event_to_show.take();
+
+                if timeline.is_focused() {
+                    self.obj()
+                        .set_timeline(Some(timeline.room().live_timeline()));
+                }
+                toast!(self.obj(), gettext("Could not find message"));
+            }
+        }
+
         /// The ancestor window of the room history.
         fn parent_window(&self) -> Option<Window> {
             self.obj().root().and_downcast()
@@ -1164,6 +1564,12 @@ mod imp {
             let Some(timeline) = self.timeline.obj() else {
                 return;
             };
+
+            if timeline.is_focused() {
+                // Older history says nothing about what was read in the room, and
+                // its end is not the latest message.
+                return;
+            }
 
             if !timeline.is_empty() {
                 if let Some(source_id) = self.scroll_timeout.take() {
@@ -1426,7 +1832,7 @@ mod imp {
         ///
         /// If `focus_composer` is `true`, the composer of the thread panel
         /// grabs the focus.
-        fn show_thread(&self, root_event_id: &EventId, focus_composer: bool) {
+        pub(super) fn show_thread(&self, root_event_id: &EventId, focus_composer: bool) {
             let Some(room) = self.room() else {
                 return;
             };
@@ -1434,6 +1840,8 @@ mod imp {
             let needs_new_timeline = self.thread_panel.timeline().is_none_or(|timeline| {
                 timeline.room() != room
                     || timeline.thread_root_id().as_deref() != Some(root_event_id)
+                    // A failed loading is only tried again when asked for.
+                    || timeline.state() == LoadingState::Error
             });
 
             if needs_new_timeline {
@@ -1441,10 +1849,25 @@ mod imp {
                 self.thread_panel.set_timeline(Some(timeline));
             }
 
+            self.close_pinned();
+            self.side_stack.set_visible_child_name("thread");
             self.thread_split_view.set_show_sidebar(true);
 
             if focus_composer {
-                self.thread_panel.grab_focus();
+                self.thread_panel.focus_composer();
+            }
+        }
+
+        /// Reply to the given event.
+        ///
+        /// A reply to an event in a thread is sent in that thread, which the
+        /// live history doesn't show, so this opens the thread.
+        pub(super) fn reply_to(&self, event: Event) {
+            if let Some(root_event_id) = event.thread_root_id() {
+                self.show_thread(&root_event_id, false);
+                self.thread_panel.message_toolbar().set_reply_to(event);
+            } else {
+                self.message_toolbar.set_reply_to(event);
             }
         }
 
@@ -1452,23 +1875,108 @@ mod imp {
         ///
         /// If the event is already in a thread, this opens that thread,
         /// otherwise this starts a new thread with the event as its root.
-        fn reply_in_thread(&self, event_id: OwnedEventId) {
-            let root_event_id = self
-                .timeline
-                .obj()
-                .and_then(|timeline| {
-                    timeline.event_by_identifier(&TimelineEventItemId::EventId(event_id.clone()))
-                })
-                .and_then(|event| event.thread_root_id())
-                .unwrap_or(event_id);
+        pub(super) fn reply_in_thread(&self, event: &Event) {
+            let Some(root_event_id) = event.reply_thread_root_id() else {
+                warn!("Cannot reply in thread to event that is not sent yet");
+                return;
+            };
 
             self.show_thread(&root_event_id, true);
         }
 
         /// Close the thread panel.
-        fn close_thread(&self) {
+        pub(super) fn close_thread(&self) {
+            if self.thread_panel.timeline().is_none() {
+                return;
+            }
+
             self.thread_split_view.set_show_sidebar(false);
             self.thread_panel.set_timeline(None::<Timeline>);
+        }
+
+        /// Show the pinned messages of the current room, or hide them if they
+        /// are visible.
+        fn toggle_pinned(&self) {
+            let Some(room) = self.room() else {
+                return;
+            };
+
+            if self.pinned_panel.timeline().is_some() && self.thread_split_view.shows_sidebar() {
+                self.close_pinned();
+                return;
+            }
+
+            self.close_thread();
+            self.pinned_panel
+                .set_timeline(Some(Timeline::pinned_events(&room)));
+            self.side_stack.set_visible_child_name("pinned");
+            self.thread_split_view.set_show_sidebar(true);
+        }
+
+        /// Close the panel with the pinned messages.
+        pub(super) fn close_pinned(&self) {
+            if self.pinned_panel.timeline().is_none() {
+                return;
+            }
+
+            self.thread_split_view.set_show_sidebar(false);
+            self.pinned_panel.set_timeline(None::<Timeline>);
+        }
+
+        /// Show the search in the messages of the current room, or hide it if
+        /// it is visible.
+        fn toggle_search(&self) {
+            let Some(room) = self.room() else {
+                return;
+            };
+
+            if self.is_search_visible() {
+                self.close_search();
+                return;
+            }
+
+            self.close_thread();
+            self.close_pinned();
+            // A search that was only hidden is kept.
+            self.search_panel.set_room(Some(room));
+            self.side_stack.set_visible_child_name("search");
+            self.thread_split_view.set_show_sidebar(true);
+            self.search_panel.focus_entry();
+        }
+
+        /// Whether the search panel is visible.
+        fn is_search_visible(&self) -> bool {
+            self.thread_split_view.shows_sidebar()
+                && self.side_stack.visible_child_name().as_deref() == Some("search")
+        }
+
+        /// Hide the search panel if it is visible, but keep the search.
+        pub(super) fn hide_search(&self) {
+            if self.is_search_visible() {
+                self.thread_split_view.set_show_sidebar(false);
+            }
+        }
+
+        /// Close the search panel, and forget the search.
+        pub(super) fn close_search(&self) {
+            if self.search_panel.room().is_none() {
+                return;
+            }
+
+            // Another panel might have taken its place.
+            self.hide_search();
+            self.search_panel.set_room(None);
+        }
+
+        /// Show the message that was found, in its thread if the history of the
+        /// room does not show it.
+        pub(super) fn show_search_result(&self, hit: &SearchHit) {
+            if let Some(root_event_id) = &hit.thread_root_id {
+                self.show_thread(root_event_id, false);
+                self.thread_panel.show_event(hit.event_id.clone());
+            } else {
+                self.show_event(hit.event_id.clone());
+            }
         }
 
         /// Opens the room details with the given initial view.
@@ -1533,14 +2041,76 @@ impl RoomHistory {
 
     /// Send the given file in this room, after the person confirms it in the
     /// composer's preview.
-    pub(crate) async fn send_file(&self, file: gio::File) {
-        self.imp().message_toolbar.send_file(file).await;
+    ///
+    /// Returns `false` if the composer cannot take the file.
+    pub(crate) async fn send_file(&self, file: gio::File) -> bool {
+        self.imp().message_toolbar.send_file(file).await
+    }
+
+    /// Focus the composer of the room, or of the thread with the given root.
+    pub(crate) fn focus_composer(&self, thread_root_id: Option<&EventId>) {
+        let imp = self.imp();
+
+        if let Some(thread_root_id) = thread_root_id {
+            imp.show_thread(thread_root_id, true);
+        } else {
+            // On a narrow window, the side panel would cover the composer.
+            imp.close_thread();
+            imp.close_pinned();
+            imp.hide_search();
+            imp.message_toolbar.focus_composer();
+        }
     }
 
     /// The context menu for rows presenting an [`Event`].
     fn event_context_menu(&self) -> &EventActionsContextMenu {
         self.imp().event_context_menu()
     }
+}
+
+/// Whether to go from the displayed timeline to the one where a new message was
+/// just sent, because the displayed one will not show it.
+///
+/// The user might have opened another room while the message was being sent.
+fn must_show_sent_message(displayed: &Timeline, sent_to: &Timeline) -> bool {
+    displayed != sent_to && displayed.composer_timeline() == *sent_to
+}
+
+/// Whether older messages of the given room might be on a bridged network, and
+/// can be fetched from it.
+///
+/// Only homeservers that can insert history support this, which in practice is
+/// Beeper's.
+fn can_have_network_history(room: &Room) -> bool {
+    room.bridge().is_some()
+        && room.session().is_some_and(|session| {
+            session
+                .client()
+                .homeserver()
+                .host_str()
+                .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host)
+        })
+}
+
+/// The position in the given model of the row presenting the event with the
+/// given identifier.
+///
+/// It can be different from the position in the timeline, because a group of
+/// state events is a single row.
+fn row_position(model: &GroupingListModel, key: &TimelineEventItemId) -> Option<u32> {
+    let is_event = |item: &glib::Object| {
+        item.downcast_ref::<Event>()
+            .is_some_and(|event| event.matches_identifier(key))
+    };
+
+    (0..model.n_items()).find(|pos| {
+        model.item(*pos).is_some_and(|item| {
+            item.downcast_ref::<GroupingListGroup>().map_or_else(
+                || is_event(&item),
+                |group| group.iter::<glib::Object>().flatten().any(|i| is_event(&i)),
+            )
+        })
+    })
 }
 
 /// Set the proper child of the given `GtkListItem` for the given
@@ -1578,5 +2148,88 @@ fn set_virtual_item_child(list_item: &gtk::ListItem, virtual_item: &VirtualItem)
             let divider = list_item.child_or_default::<DividerRow>();
             divider.set_virtual_item(Some(virtual_item));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gtk::gio;
+    use ruma::event_id;
+
+    use super::*;
+    use crate::{
+        config::tests::BUILD_DIR,
+        session::pinned_events_tests::{Server, event_ids, session_and_room, wait_until},
+    };
+
+    #[gtk::test]
+    async fn history_around_a_pinned_message() {
+        let server = Server::default();
+        server.set_pinned(&["$rules", "$gone"]);
+        let (_session, room) = session_and_room(&server).await;
+
+        // The messages are not loaded in the live timeline.
+        let rules = event_id!("$rules");
+        let key = TimelineEventItemId::EventId(rules.to_owned());
+        assert_eq!(room.live_timeline().find_event_position(&key), None);
+
+        let timeline = Timeline::focused_on(&room, rules);
+        wait_until("the history is loaded", || {
+            timeline.state() == LoadingState::Ready
+        })
+        .await;
+        assert_eq!(event_ids(&timeline), ["$before", "$rules", "$after"]);
+
+        // Group everything before the message in a single row, like state events.
+        let model = GroupingListModel::new(|lhs, rhs| {
+            let is_after = |item: &glib::Object| {
+                item.downcast_ref::<Event>()
+                    .is_some_and(|event| event.event_id().is_some_and(|id| id != "$before"))
+            };
+            !is_after(lhs) && !is_after(rhs)
+        });
+        model.set_model(Some(timeline.items()));
+        let timeline_position = timeline.find_event_position(&key).unwrap();
+        let position = row_position(&model, &key).unwrap();
+        assert!((position as usize) < timeline_position);
+        let event = model.item(position).and_downcast::<Event>().unwrap();
+        assert_eq!(event.event_id().as_deref(), Some(rules));
+
+        // A message that is not available anymore is an error, rather than
+        // loading forever.
+        let timeline = Timeline::focused_on(&room, event_id!("$gone"));
+        wait_until("the history failed to load", || {
+            timeline.state() == LoadingState::Error
+        })
+        .await;
+    }
+
+    /// The history is in the content of the window even while another page is
+    /// shown, so its minimum width is part of the minimum width of the window.
+    /// With more than that, the window controls end up outside of the window.
+    #[gtk::test]
+    fn the_history_fits_a_narrow_window_with_all_window_controls() {
+        adw::init().expect("libadwaita should initialize");
+        for file in [
+            "data/resources/resources.gresource",
+            "src/ui-resources.gresource",
+        ] {
+            let resource = gio::Resource::load(format!("{BUILD_DIR}/{file}"))
+                .expect("gresource file should load");
+            gio::resources_register(&resource);
+        }
+
+        let settings = gtk::Settings::default().expect("there should be a display");
+        let layout = settings.gtk_decoration_layout();
+        settings.set_gtk_decoration_layout(Some(":minimize,maximize,close"));
+        let history = super::RoomHistory::new();
+        let window = adw::Window::builder().content(&history).build();
+
+        let (min_width, ..) = history.measure(gtk::Orientation::Horizontal, -1);
+        window.destroy();
+        settings.set_gtk_decoration_layout(layout.as_deref());
+
+        // The `width-request` of the main window.
+        assert!(min_width <= 360, "minimum width is {min_width}px");
     }
 }

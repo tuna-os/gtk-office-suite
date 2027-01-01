@@ -23,10 +23,11 @@ type Ctl = Rc<RefCell<WorkbookController>>;
 /// The toolbar entries for the actions installed by [`install`].
 /// The toolbar's text styling, always shown.
 pub(crate) fn primary_toolbar() -> Vec<suite_common::ToolbarItem> {
+    use suite_common::ToolbarItem::Toggle;
     vec![
-        ("format-text-bold-symbolic", "Bold (Ctrl+B)", "app.bold"),
-        ("format-text-italic-symbolic", "Italic (Ctrl+I)", "app.italic"),
-        ("format-text-underline-symbolic", "Underline (Ctrl+U)", "app.underline"),
+        Toggle("format-text-bold-symbolic", "Bold (Ctrl+B)", "app.bold"),
+        Toggle("format-text-italic-symbolic", "Italic (Ctrl+I)", "app.italic"),
+        Toggle("format-text-underline-symbolic", "Underline (Ctrl+U)", "app.underline"),
     ]
 }
 
@@ -50,6 +51,7 @@ pub(crate) fn context_menu() -> gio::Menu {
     menu.append_section(None, &section(&[
         (&i18n("Edit Note…"), "app.edit-note"),
         (&i18n("Define Name…"), "app.define-name"),
+        (&i18n("Table Style…"), "app.table-style"),
         (&i18n("Conditional Formatting…"), "app.conditional-format"),
         (&i18n("Insert Pivot Table…"), "app.insert-pivot-table"),
         (&i18n("Refresh Pivot Tables"), "app.refresh-pivot-tables"),
@@ -62,14 +64,17 @@ pub(crate) fn context_menu() -> gio::Menu {
 /// export, the print area, and the sheet's frozen rows and protection.
 pub(crate) fn main_menu_section() -> gio::Menu {
     use suite_common::{i18n, menus::section};
-    section(&[
+    let menu = section(&[
         (&i18n("Export as _PDF…"), "app.export-pdf"),
         (&i18n("Send by _Email…"), "app.send-by-email"),
         (&i18n("Set Print _Area"), "app.set-print-area"),
         (&i18n("_Freeze Rows"), "app.toggle-freeze-rows"),
         (&i18n("Pro_tect Sheet"), "app.toggle-sheet-protection"),
         (&i18n("Sheet Protection _Settings…"), "app.protection-settings"),
-    ])
+    ]);
+    // Beside Send by Email.
+    menu.insert_item(2, &suite_common::chat_share::menu_item());
+    menu
 }
 
 fn toast(toasts: &adw::ToastOverlay, text: &str) {
@@ -109,6 +114,18 @@ pub(crate) fn apply(
     accepted
 }
 
+/// Set Bold, Italic and Underline's states from the active cell, for the
+/// toolbar's toggles. Mid-edit it does nothing: the next refresh catches up.
+pub(crate) fn sync_toggles(app: &impl IsA<gio::ActionMap>, ctl: &Ctl) {
+    let Ok(ctl) = ctl.try_borrow() else { return };
+    let (style, _) = ctl.active_style();
+    for (name, on) in [("bold", style.bold), ("italic", style.italic), ("underline", style.underline)] {
+        if let Some(action) = app.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            action.set_state(&on.to_variant());
+        }
+    }
+}
+
 pub(crate) fn install(app: &impl IsA<gio::ActionMap>, ctl: &Ctl, grid: &gtk::DrawingArea, toasts: &adw::ToastOverlay, refresh: Rc<dyn Fn()>) {
     // Bold, Italic and Underline toggle on the selection, from the active
     // cell's style, as in every other spreadsheet. Tables had no such
@@ -121,7 +138,8 @@ pub(crate) fn install(app: &impl IsA<gio::ActionMap>, ctl: &Ctl, grid: &gtk::Dra
     ];
     for (name, description, field) in flags {
         let (ctl, grid, refresh) = (ctl.clone(), grid.clone(), refresh.clone());
-        let act = gio::SimpleAction::new(name, None);
+        // Its state is the active cell's (`sync_toggles`).
+        let act = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
         act.connect_activate(move |_, _| {
             let (mut style, _) = ctl.borrow().active_style();
             let on = !*field(&mut style);
@@ -134,6 +152,13 @@ pub(crate) fn install(app: &impl IsA<gio::ActionMap>, ctl: &Ctl, grid: &gtk::Dra
         app.add_action(&act);
         suite_common::actions::register_labels(&[(&format!("app.{name}"), &suite_common::i18n(description))]);
     }
+    suite_common::actions::register_labels(&[
+        ("app.insert-rows", &suite_common::i18n("Insert Rows")),
+        ("app.insert-cols", &suite_common::i18n("Insert Columns")),
+        ("app.delete-rows", &suite_common::i18n("Delete Rows")),
+        ("app.delete-cols", &suite_common::i18n("Delete Columns")),
+        ("app.toggle-freeze-rows", &suite_common::i18n("Freeze Rows")),
+    ]);
     // (name, axis, insert?) — inserts go before the selection's first line,
     // as many lines as the selection spans; deletes remove the spanned lines.
     for (name, axis, insert) in [
@@ -189,4 +214,20 @@ pub(crate) fn install(app: &impl IsA<gio::ActionMap>, ctl: &Ctl, grid: &gtk::Dra
     }
 
     crate::protection_ui::install(app, ctl, grid, &refresh);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn share_to_chat_follows_send_by_email_in_the_menu() {
+        let menu = main_menu_section();
+        let text = |i: i32, name: &str| {
+            menu.item_attribute_value(i, name, Some(gtk4::glib::VariantTy::STRING)).and_then(|v| v.get::<String>())
+        };
+        assert_eq!(text(1, "action").as_deref(), Some("app.send-by-email"));
+        assert_eq!(text(2, "action").as_deref(), Some("app.share-to-chat"));
+        assert_eq!(text(2, "hidden-when").as_deref(), Some("action-disabled"));
+    }
 }

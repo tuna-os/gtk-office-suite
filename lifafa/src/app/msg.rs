@@ -143,6 +143,8 @@ pub(crate) enum AppMsg {
         account_id: u32,
         text: String,
         connectivity: bool,
+        /// The bar stays down until closed (#802).
+        stays: bool,
     },
     /// An LDAP directory could not be asked (#307), said once per failure.
     DirectoryError(String),
@@ -160,15 +162,29 @@ pub(crate) enum AppMsg {
     // ---- on_calendar (calendar.rs) ----
     /// Show the calendar (sidebar "Calendar" row, #715).
     ShowCalendar,
+    /// A calendar file handed to the app (#767): show the calendar and
+    /// offer to import it.
+    ImportCalendarFile(std::path::PathBuf),
+    /// A pre-filled new-event request handed to the app (#3284): show the
+    /// calendar and open the event editor without saving or sending.
+    NewEventWith(crate::desktop::new_event::NewEventRequest),
     /// What the calendar asks of the rest of the app.
     Calendar(crate::ui::calendar_page::CalendarOutput),
+
+    // ---- on_side_panel (side_panel.rs) ----
     /// Show or hide the calendar's day panel (Ctrl+Shift+D).
     ToggleDayPanel,
-    /// Whether the day panel floats over the panes, there being no room
+    /// Show or hide the task panel (Ctrl+Shift+O, #783).
+    ToggleTaskPanel,
+    /// Whether the side panel floats over the panes, there being no room
     /// to dock it beside them.
-    DayPanelFloat(bool),
-    /// The floating day panel was put away from the panel itself.
-    DayPanelDismissed,
+    SidePanelFloat(bool),
+    /// The floating side panel was put away from the panel itself.
+    SidePanelDismissed,
+    /// What the task panel asks of the rest of the app.
+    Tasks(crate::ui::task_panel::TaskOutput),
+
+    // ---- on_gallery (gallery.rs) ----
     /// Download an attachment the gallery knows of but has never fetched.
     GalleryFetch {
         account_id: u32,
@@ -209,6 +225,9 @@ pub(crate) enum AppMsg {
         name: String,
         path: String,
     },
+    /// A sidebar pick by click or touch: the keyboard goes back to the
+    /// message list.
+    ReclaimListFocus,
 
     // ---- on_sidebar (sidebar.rs) ----
     /// An account section opened or folded in the sidebar.
@@ -491,6 +510,9 @@ pub(crate) enum AppMsg {
     /// Ctrl+Shift+T: the open message's plain text, or its formatted text
     /// (#747).
     TogglePlainText,
+    /// Ctrl+I: load the reader's blocked remote content, as the banner's
+    /// Load does (#785).
+    LoadRemoteContent,
 
     // ---- on_attachments (attachments.rs) ----
     /// Download a specific message's attachments (from a popout window).
@@ -514,6 +536,7 @@ pub(crate) enum AppMsg {
         account_id: u32,
         id: u32,
         index: usize,
+        inner: Option<usize>,
         action: crate::ui::message_view::ChipAction,
     },
     /// An attachment opened from the reader was saved in another app, at this
@@ -651,6 +674,14 @@ pub(crate) enum AppMsg {
     /// A worker finished one bulk MoveMessages request; stops the busy
     /// indicator once all outstanding bulk moves are done.
     BulkComplete,
+    /// A worker ran a chunk of a big move or erase, or failed to
+    /// (`sweep.rs`).
+    BulkSettled {
+        account_id: u32,
+        path: String,
+        uids: Vec<u32>,
+        ok: bool,
+    },
     /// Mark the open message, or the selection, as spam; in Junk the same
     /// action says it is not spam (#168).
     MarkSpam,
@@ -963,6 +994,10 @@ pub(crate) enum AppMsg {
     RestartNow,
     /// Quit was chosen from the tray icon's menu.
     QuitFromTray,
+
+    // ---- on_updates (updates.rs) ----
+    /// Updates of Hylki itself.
+    Updates(super::updates::UpdateMsg),
     /// "View all unread" was chosen from the tray icon's menu: go to All
     /// Inboxes, or without it to the first inbox holding unread mail.
     TrayViewUnread,
@@ -1129,6 +1164,8 @@ pub(crate) enum AppMsg {
     ShowSettingsPage(String),
     /// Settings → Calendars' add page for a CalDAV account (#715).
     AddCalendarAccount,
+    /// Its page of the calendars on this computer (#800).
+    ShowLocalCalendars,
     /// Open the settings window on the user's preferred view (the menu entry).
     OpenSettings,
     /// The Settings window showed a category; remembered for reopening.
@@ -1503,6 +1540,16 @@ pub(crate) enum AppMsg {
         popout: Option<(u32, u32)>,
     },
 
+    // ---- on_quote_selection (quote_selection.rs) ----
+    /// Quote Selection in a message's menu (#775): an answer to `message`
+    /// that quotes only `html`, the text selected in it.
+    QuoteSelection {
+        quote_in: super::quote_selection::QuoteIn,
+        message: Box<Message>,
+        html: String,
+        window: bool,
+    },
+
     // ---- on_prefs_data (prefs_data.rs) ----
     /// Second stage of ImportSettings: the chosen file, applied on a clean
     /// main-loop turn (working inside the chooser's completion callback froze
@@ -1563,6 +1610,14 @@ pub(crate) enum AppMsg {
         path: String,
         uid: u32,
         keyword: String,
+    },
+    /// A chunk of a tag sweep was stored, or failed.
+    TagsSettled {
+        account_id: u32,
+        path: String,
+        uids: Vec<u32>,
+        keyword: String,
+        ok: bool,
     },
     /// The worker has run (or failed) the move that took these messages
     /// out of `path`: its lists can be believed about them again.

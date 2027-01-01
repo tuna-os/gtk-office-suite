@@ -52,12 +52,13 @@ pub fn to_pdf_with_setup(
 }
 
 /// The cells a sheet prints, `(top, left, bottom, right)` inclusive: its
-/// print area, or else its used range, as Calc prints it. `None` for an
+/// print area, or else its used range and the empty cells painted past it,
+/// as Calc prints it. `None` for an
 /// empty sheet with no print area.
 pub fn printed_range(sheet: &SheetModel) -> Option<(usize, usize, usize, usize)> {
     sheet
         .print_area
-        .or_else(|| sheet.used_extent().map(|(r, c)| (0, 0, r, c)))
+        .or_else(|| sheet.painted_extent().map(|(r, c)| (0, 0, r, c)))
 }
 
 /// Pixels on the grid (1/96 in) to millimetres on paper.
@@ -85,14 +86,33 @@ pub fn printed_size_mm(sheet: &SheetModel, range: (usize, usize, usize, usize)) 
 /// The scale the sheet prints at: its page setup's scale, or the scale
 /// that fits its printed range to the pages its fit-to-page asks for.
 pub fn print_scale(sheet: &SheetModel) -> f64 {
-    let (w, h) = printed_range(sheet).map_or((0.0, 0.0), |range| printed_size_mm(sheet, range));
-    sheet.page_setup.print_scale_for(w, h)
+    printed_range(sheet).map_or_else(|| sheet.page_setup.print_scale_for(0.0, 0.0), |range| print_scale_of(sheet, range))
+}
+
+/// [`print_scale`] for a `range` other than the sheet's printed one.
+pub fn print_scale_of(sheet: &SheetModel, range: (usize, usize, usize, usize)) -> f64 {
+    let (w, h) = printed_size_mm(sheet, range);
+    let scale = sheet.page_setup.print_scale_for(w, h);
+    // Whole columns go on a page (#2839), so fitting to several pages wide
+    // can need them smaller than their total width alone does.
+    let Some((wide @ 2.., _)) = sheet.page_setup.fit_to_pages else {
+        return scale;
+    };
+    let widths: Vec<f64> = printed_rows_cols(sheet, range).1.iter().map(|&c| sheet.col_width(c)).collect();
+    let page = crate::paginate::narrowest_page(&widths, wide) * MM_PER_PX;
+    let (area_w, _) = sheet.page_setup.content_area_mm();
+    if page > 0.0 && area_w > 0.0 {
+        scale.min(area_w / page).max(suite_common_core::print::MIN_PRINT_SCALE)
+    } else {
+        scale
+    }
 }
 
 /// Typst source for printing `sheet`, the engine's active sheet: the
 /// printed range with its column widths, text and padding all at the
 /// sheet's print scale, under its page setup. Hidden rows and columns are
-/// left out, as a print leaves them out.
+/// left out, as a print leaves them out. Columns that do not fit across one
+/// page follow on later pages (#2839), down and then across as Calc prints.
 pub fn to_typst_for_sheet(ss: &TablesEngine, sheet: &SheetModel) -> String {
     to_typst_for_sheet_in(ss, sheet, &crate::header_footer::PrintContext::now(&sheet.name))
 }
@@ -116,10 +136,6 @@ pub fn to_typst_for_sheet_in(ss: &TablesEngine, sheet: &SheetModel, ctx: &crate:
     };
     let scale = print_scale(sheet);
     let (rows, cols) = printed_rows_cols(sheet, range);
-    let widths: Vec<String> = cols
-        .iter()
-        .map(|&c| typst_pt(sheet.col_width(c) * PT_PER_PX * scale))
-        .collect();
     // Print title rows (#2922) repeat at the top of every page, as a
     // repeating table header: in their place when the printed rows hold
     // them (Typst repeats a header from where it stands onwards), or
@@ -152,30 +168,44 @@ pub fn to_typst_for_sheet_in(ss: &TablesEngine, sheet: &SheetModel, ctx: &crate:
         ));
         "#context table("
     };
-    out.push_str(&format!("{table}\n  columns: ({},),\n", widths.join(", ")));
-    let row_cells = |r: usize| {
-        let cells: Vec<String> = cols.iter().map(|&c| escape_typst_cell(&ss.cell(r, c))).collect();
-        format!("[{}],", cells.join("], ["))
-    };
-    let header = |rows: &[usize]| {
-        format!("  ..print-titles(({},),\n{}  ),\n", widths.join(", "), rows.iter().map(|&r| format!("    {}\n", row_cells(r))).collect::<String>())
-    };
-    let in_place = !titles.is_empty() && titles.iter().all(|t| rows.contains(t));
-    if !in_place && !titles.is_empty() && titles.iter().all(|&t| t < range.0) {
-        out.push_str(&header(&titles));
-    }
-    for &r in &rows {
-        if in_place && titles.contains(&r) {
-            if r == titles[0] {
-                out.push_str(&header(&titles));
-            }
-            continue;
+    let groups = crate::paginate::column_runs(sheet, range.1, range.3)
+        .into_iter()
+        .map(|(first, last)| cols.iter().copied().filter(|c| (first..=last).contains(c)).collect::<Vec<_>>())
+        // Calc prints no page for a run with nothing in it.
+        .filter(|group| group.iter().any(|&c| rows.iter().any(|&r| !ss.cell(r, c).is_empty())));
+    for (page, cols) in groups.enumerate() {
+        if page > 0 {
+            out.push_str("#pagebreak()\n");
         }
-        out.push_str("  ");
-        out.push_str(&row_cells(r));
-        out.push('\n');
+        let widths: Vec<String> = cols
+            .iter()
+            .map(|&c| typst_pt(sheet.col_width(c) * PT_PER_PX * scale))
+            .collect();
+        out.push_str(&format!("{table}\n  columns: ({},),\n", widths.join(", ")));
+        let row_cells = |r: usize| {
+            let cells: Vec<String> = cols.iter().map(|&c| escape_typst_cell(&ss.cell(r, c))).collect();
+            format!("[{}],", cells.join("], ["))
+        };
+        let header = |rows: &[usize]| {
+            format!("  ..print-titles(({},),\n{}  ),\n", widths.join(", "), rows.iter().map(|&r| format!("    {}\n", row_cells(r))).collect::<String>())
+        };
+        let in_place = !titles.is_empty() && titles.iter().all(|t| rows.contains(t));
+        if !in_place && !titles.is_empty() && titles.iter().all(|&t| t < range.0) {
+            out.push_str(&header(&titles));
+        }
+        for &r in &rows {
+            if in_place && titles.contains(&r) {
+                if r == titles[0] {
+                    out.push_str(&header(&titles));
+                }
+                continue;
+            }
+            out.push_str("  ");
+            out.push_str(&row_cells(r));
+            out.push('\n');
+        }
+        out.push_str(")\n");
     }
-    out.push_str(")\n");
     out
 }
 
@@ -190,18 +220,17 @@ fn typst_pt(pt: f64) -> String {
     format!("{}pt", (pt * 100.0).round() / 100.0)
 }
 
-/// Escape Typst special characters (`\`, `[`, `]`, `#`) in a table cell
-/// so that the cell content is treated as literal text.
+/// Escape a table cell so that its content is literal text, never Typst
+/// markup (#2839): `@`, `<`, `*`, `//`, a leading `-` or `1.` and the rest
+/// all start with ASCII punctuation, and a backslash before any of it
+/// prints the character itself. Spaces and line breaks are left as they are.
 pub fn escape_typst_cell(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '[' => out.push_str("\\["),
-            ']' => out.push_str("\\]"),
-            '#' => out.push_str("\\#"),
-            _ => out.push(c),
+        if c.is_ascii_punctuation() {
+            out.push('\\');
         }
+        out.push(c);
     }
     out
 }
@@ -387,9 +416,10 @@ mod tests {
         assert_eq!(escape_typst_cell("[brackets]"), r"\[brackets\]");
         assert_eq!(
             escape_typst_cell("#nonexistent_function()"),
-            r"\#nonexistent_function()"
+            r"\#nonexistent\_function\(\)"
         );
         assert_eq!(escape_typst_cell(r"\\#test"), r"\\\\\#test");
+        assert_eq!(escape_typst_cell("a@b.c < 1. é\n- 2"), "a\\@b\\.c \\< 1\\. é\n\\- 2");
     }
 
     #[test]
@@ -401,7 +431,7 @@ mod tests {
 
         let out = to_typst(&e);
         assert!(
-            out.contains(r"[\#nonexistent_function()]"),
+            out.contains(r"[\#nonexistent\_function\(\)]"),
             "function call syntax not escaped: {out}"
         );
         assert!(
@@ -523,6 +553,57 @@ mod tests {
         assert!(out.contains(&format!("columns: ({},", typst_pt(400.0 * 0.75 * scale))), "{out}");
     }
 
+    /// A sheet wider than the page prints every column, each run of columns
+    /// on pages of its own; fitted to one page wide it stays on one (#2839).
+    /// poppler, an independent reader, does the reading.
+    #[test]
+    fn a_wide_sheet_prints_every_column_across_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.pdf");
+        let pages = |setup: PageSetup, headings: bool| {
+            let mut ss = TablesEngine::new(2, 12).unwrap();
+            for c in 0..12 {
+                ss.set_cell_text(0, c, &format!("col{c:02}")).unwrap();
+            }
+            let mut sheet = SheetModel::new("S", 2, 12, 0);
+            sheet.sync_from_engine(&ss);
+            sheet.col_widths[..12].fill(200.0);
+            sheet.page_setup = setup;
+            sheet.print_headings = headings;
+            to_pdf_for_sheet(&ss, &sheet, path.to_str().unwrap()).unwrap();
+            let out = std::process::Command::new("pdftotext").arg(&path).arg("-").output().ok()?;
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            // pdftotext ends every page with a form feed.
+            Some(text.split_terminator('\u{c}').map(str::to_string).collect::<Vec<_>>())
+        };
+        // A4 portrait holds three 200 px columns across.
+        let Some(got) = pages(PageSetup::default(), false) else { return };
+        assert_eq!(got.len(), 4, "{got:?}");
+        for c in 0..12 {
+            assert!(got[c / 3].contains(&format!("col{c:02}")), "col{c:02}: {got:?}");
+        }
+        // Printed headings are not drawn here, so they take no width.
+        for headings in [false, true] {
+            let fitted = PageSetup { fit_to_pages: Some((1, 0)), ..PageSetup::default() };
+            let got = pages(fitted, headings).unwrap();
+            assert_eq!(got.len(), 1, "headings {headings}: {got:?}");
+            assert!(got[0].contains("col00") && got[0].contains("col11"), "{got:?}");
+        }
+    }
+
+    /// A run of columns with nothing in it takes no page, as Calc prints.
+    #[test]
+    fn a_blank_run_of_columns_takes_no_page() {
+        let mut ss = TablesEngine::new(1, 2).unwrap();
+        ss.set_cell_text(0, 1, "far").unwrap();
+        let mut sheet = SheetModel::new("S", 1, 2, 0);
+        sheet.sync_from_engine(&ss);
+        sheet.col_widths[..2].fill(500.0);
+        let src = to_typst_for_sheet(&ss, &sheet);
+        assert!(src.contains("[far]") && !src.contains("#pagebreak"), "{src}");
+        assert_eq!(src.matches("#table(").count(), 1, "{src}");
+    }
+
     #[test]
     fn hidden_rows_and_columns_are_left_out_of_the_export() {
         let (e, mut sheet) = values_sheet(PageSetup::default());
@@ -542,5 +623,43 @@ mod tests {
         let pdf = suite_export::compile_pdf(&to_typst_for_sheet(&TablesEngine::new(1, 1).unwrap(), &empty))
             .expect("empty sheet compiles");
         assert!(pdf.starts_with(b"%PDF-"));
+    }
+
+    /// Cell text is text, never Typst markup (#2839): each of these either
+    /// failed to compile or printed as something else. Both export paths,
+    /// and a repeated title row, print it verbatim. poppler does the reading.
+    #[test]
+    fn cell_text_prints_verbatim_and_never_as_markup() {
+        let cells = [
+            "a@example.org", "<tag>", "a < b", "*", "**bold**", "snake_case", "_x_", "$5", "`", "/* x",
+            "x // y", "http://x.test", "-5", "--- ...", "~", "= total", "+ plus", "- minus", "/ term: x",
+            "1. item", "\"quoted\" 'single'", "#f() [b] a\\b", "<label> @ref", "first\n- second", "",
+        ];
+        let mut ss = TablesEngine::new(cells.len(), 1).unwrap();
+        for (r, text) in cells.iter().enumerate() {
+            // The apostrophe enters it as text, not as a number or formula.
+            let input = if text.is_empty() { String::new() } else { format!("'{text}") };
+            ss.set_cell_text(r, 0, &input).unwrap();
+        }
+        let mut sheet = SheetModel::new("S", cells.len(), 1, 0);
+        sheet.sync_from_engine(&ss);
+        sheet.col_widths[0] = 400.0;
+        sheet.print_title_rows = Some((0, 0));
+
+        let dir = tempfile::tempdir().unwrap();
+        let whole = dir.path().join("whole.pdf");
+        let by_sheet = dir.path().join("sheet.pdf");
+        to_pdf(&ss, whole.to_str().unwrap()).expect("to_pdf compiles cell text");
+        to_pdf_for_sheet(&ss, &sheet, by_sheet.to_str().unwrap()).expect("the sheet export compiles cell text");
+
+        for path in [whole, by_sheet] {
+            // Skipped where poppler is not installed.
+            let Ok(out) = std::process::Command::new("pdftotext").arg("-raw").arg(&path).arg("-").output() else { return };
+            let text = String::from_utf8_lossy(&out.stdout).replace('\u{c}', "");
+            let got: Vec<&str> = text.lines().collect();
+            // A single line break in a cell prints as a space.
+            let want: Vec<String> = cells.iter().filter(|c| !c.is_empty()).map(|c| c.replace('\n', " ")).collect();
+            assert_eq!(got, want, "{}", path.display());
+        }
     }
 }

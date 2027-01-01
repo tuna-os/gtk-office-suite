@@ -7,7 +7,7 @@ use super::{CompletionMemberList, CompletionRoomList};
 use crate::{
     components::{AvatarImageSafetySetting, Pill, PillSource, PillSourceRow},
     session::Room,
-    session_view::room_history::message_toolbar::MessageToolbar,
+    session_view::room_history::message_toolbar::ComposerState,
     utils::BoundObject,
 };
 
@@ -42,6 +42,8 @@ mod imp {
         /// The current room.
         #[property(get, set = Self::set_room, explicit_notify, nullable)]
         room: glib::WeakRef<Room>,
+        /// The state of the `GtkTextView`, where the mentions are added.
+        pub(super) composer_state: glib::WeakRef<ComposerState>,
         /// The sorted and filtered room members.
         #[property(get)]
         member_list: CompletionMemberList,
@@ -152,14 +154,6 @@ mod imp {
         /// The parent `GtkTextView` to autocomplete.
         fn view(&self) -> gtk::TextView {
             self.obj().parent().and_downcast::<gtk::TextView>().unwrap()
-        }
-
-        /// The ancestor `MessageToolbar`.
-        fn message_toolbar(&self) -> MessageToolbar {
-            self.obj()
-                .ancestor(MessageToolbar::static_type())
-                .and_downcast::<MessageToolbar>()
-                .unwrap()
         }
 
         /// Handle a change of buffer.
@@ -644,6 +638,9 @@ mod imp {
                 return;
             };
 
+            let Some(composer_state) = self.composer_state.upgrade() else {
+                return;
+            };
             let view = self.view();
             let buffer = view.buffer();
 
@@ -652,9 +649,7 @@ mod imp {
             // We do not need to watch safety settings for mentions, rooms will be watched
             // automatically.
             let pill = Pill::new(&source, AvatarImageSafetySetting::None, None);
-            self.message_toolbar()
-                .current_composer_state()
-                .add_widget(pill, &mut start);
+            composer_state.add_widget(pill, &mut start);
 
             self.obj().popdown();
             self.select_row_at_index(None);
@@ -702,6 +697,11 @@ glib::wrapper! {
 impl CompletionPopover {
     pub fn new() -> Self {
         glib::Object::new()
+    }
+
+    /// Set the state of the parent view, where the mentions are added.
+    pub(crate) fn set_composer_state(&self, composer_state: Option<&ComposerState>) {
+        self.imp().composer_state.set(composer_state);
     }
 }
 

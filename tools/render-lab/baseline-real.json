@@ -1,6 +1,6 @@
 {
   "decks/real-2022-2023-annual-report-on-delegated-authorities": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -20,12 +20,12 @@
     "C": "amber"
   },
   "decks/real-2024-07-update-backlog-reduction-leveraging-arti": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
   "decks/real-2024-09-05-update-backlog-reduction-leveraging-a": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -45,7 +45,7 @@
     "C": "amber"
   },
   "decks/real-2024-2025-annual-report-on-delegated-authorities": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -60,17 +60,17 @@
     "C": "amber"
   },
   "decks/real-2025-01-24-presentation-overview-of-ethical-revi": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
   "decks/real-2025-02-03-dashboard-overpayment-project-2018": {
-    "A": "amber",
+    "A": "green",
     "B": "amber",
     "C": "amber"
   },
   "decks/real-2025-02-03-dashboard-overpayment-project-2019": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -80,7 +80,7 @@
     "C": "amber"
   },
   "decks/real-2025-07-02-monthly-status-report-hr-pay-project": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -105,7 +105,7 @@
     "C": "amber"
   },
   "decks/real-2026-01-15-presentation-pmc-vanguard-organizatio": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -115,7 +115,7 @@
     "C": "green"
   },
   "decks/real-dashboard-public-opinion-survey-pulse-check-janu": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -125,17 +125,17 @@
     "C": "amber"
   },
   "decks/real-infographic-for-the-adults-people-and-nature-sur": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
   "decks/real-results-of-the-inclusion-and-integration-committ": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
   "decks/real-staffing-support-division-annual-questionnaire-r": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -302,16 +302,17 @@
   "tables/real-2020-deep-sea-stock": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-air-safety-course-application-form-dhasc-fsc-fla": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-all-reservoir-panel-engineers-contact-list": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/real-available-data-and-their-modes-of-access": {
     "A": "green",
@@ -319,73 +320,74 @@
     "C": "green"
   },
   "tables/real-avian-influenza-in-wild-birds-2026": {
-    "A": "amber",
-    "B": "amber"
+    "A": "green",
+    "B": "green",
+    "C": "green"
   },
   "tables/real-bics-sectoral-consumption-estimates": {
-    "A": "amber",
-    "B": "amber",
-    "C": "amber"
+    "A": "green",
+    "B": "green",
+    "C": "green"
   },
   "tables/real-competition-in-uk-electricity-markets-2025-data": {
-    "A": "amber",
-    "B": "amber",
-    "C": "amber"
+    "A": "green",
+    "B": "green",
+    "C": "green"
   },
   "tables/real-dpas-return-2025-to-2026-data-template-for-refer": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-draft-schedule-4-complaint-log": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-ewco-claim-form": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-exceptional-learning-support-final-cost-form-for": {
-    "A": "amber",
-    "B": "amber",
-    "C": "amber"
+    "A": "green",
+    "B": "green",
+    "C": "green"
   },
   "tables/real-fruit-and-vegetable-aid-scheme-annual-stats-2025": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-hampshire-public-review-additional-postcodes": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-hmt-annual-report-and-accounts-core-tables-2025": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-insolvency-service-transactions-april-2026": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-july-2026-fiscal-risks-and-sustainability-charts": {
-    "A": "amber",
-    "B": "amber",
-    "C": "amber"
+    "A": "green",
+    "B": "green",
+    "C": "green"
   },
   "tables/real-june-2026-forecast-evaluation-report-economic-mo": {
-    "A": "amber",
-    "B": "amber",
-    "C": "amber"
+    "A": "green",
+    "B": "green",
+    "C": "green"
   },
   "tables/real-menb-young-adults-coverage-data-by-icb-commissio": {
-    "A": "amber",
-    "B": "amber",
-    "C": "amber"
+    "A": "green",
+    "B": "green",
+    "C": "green"
   },
   "tables/real-mining-remediation-authority-annual-report-and-a": {
     "A": "green",
@@ -393,8 +395,9 @@
     "C": "green"
   },
   "tables/real-nbs-chis-kpi-submission-template": {
-    "A": "amber",
-    "B": "amber"
+    "A": "green",
+    "B": "green",
+    "C": "green"
   },
   "tables/real-norfolk-public-review-annex-c-additional-postcod": {
     "A": "green",
@@ -407,14 +410,14 @@
     "C": "green"
   },
   "tables/real-planning-inspectorate-management-information-app": {
-    "A": "amber",
-    "B": "amber",
-    "C": "amber"
+    "A": "green",
+    "B": "green",
+    "C": "green"
   },
   "tables/real-record-of-non-lethal-actions-template": {
-    "A": "amber",
-    "B": "amber",
-    "C": "amber"
+    "A": "green",
+    "B": "green",
+    "C": "green"
   },
   "tables/real-safeguarding-children-affected-by-a-parent-s-alc": {
     "A": "green",
@@ -422,13 +425,14 @@
     "C": "green"
   },
   "tables/real-schedule-of-musts-2026": {
-    "A": "amber",
-    "B": "amber",
-    "C": "amber"
+    "A": "green",
+    "B": "green",
+    "C": "green"
   },
   "tables/real-service-reservoir-panel-engineers-contact-list": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/real-sfi26-window-two-applications": {
     "A": "green",
@@ -436,12 +440,13 @@
     "C": "green"
   },
   "tables/real-supervising-panel-engineers-contact-list": {
-    "A": "amber",
-    "B": "amber"
+    "A": "green",
+    "B": "green",
+    "C": "green"
   },
   "tables/real-ukhsa-government-procurement-card-gpc-transactio": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   }
 }

@@ -77,6 +77,25 @@ pub(crate) fn calendar_file(item: &Item, uid: &str, now: i64) -> String {
     out
 }
 
+/// The largest calendar file read for an import (#3285). An invitation or an
+/// exported calendar is a few kilobytes to a few megabytes; a bigger file is
+/// handed on as an ordinary file rather than read whole into memory.
+pub(crate) const CALENDAR_FILE_MAX: u64 = 8 * 1024 * 1024;
+
+/// Whether a file of `len` bytes that starts with `head` is a calendar to
+/// import rather than a file to attach (#767, #3285). Its first line must
+/// open a VCALENDAR, whatever the name (a browser saves an invitation as
+/// `invite` alone), and it must not be huge. A `.ics` that is broken or
+/// oversized stays an ordinary file.
+pub(crate) fn is_calendar_file(head: &[u8], len: u64) -> bool {
+    let text = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
+    let start = text.iter().position(|b| !b.is_ascii_whitespace()).unwrap_or(text.len());
+    len <= CALENDAR_FILE_MAX
+        && text[start..]
+            .get(..15)
+            .is_some_and(|t| t.eq_ignore_ascii_case(b"BEGIN:VCALENDAR"))
+}
+
 /// A unix time as iCalendar UTC: `20261102T080000Z`.
 fn stamp_utc(ts: i64) -> String {
     glib::DateTime::from_unix_utc(ts)
@@ -114,6 +133,22 @@ mod tests {
 
     /// 2026-11-02 08:00 UTC.
     const MONDAY_8: i64 = 1_793_606_400;
+
+    #[test]
+    fn calendar_files_are_told_by_their_first_line_and_size() {
+        let ok = b"BEGIN:VCALENDAR\r\nVERSION:2.0";
+        assert!(is_calendar_file(ok, 2_000));
+        assert!(is_calendar_file(ok, CALENDAR_FILE_MAX));
+        assert!(is_calendar_file(b"\xEF\xBB\xBF\r\n begin:vcalendar\n", 30));
+        // Huge: an ordinary file, not a read into memory.
+        assert!(!is_calendar_file(ok, CALENDAR_FILE_MAX + 1));
+        // Named like a calendar but not one (a broken file) is not claimed.
+        assert!(!is_calendar_file(b"\x00\x01 not a calendar", 20));
+        assert!(!is_calendar_file(b"", 0));
+        assert!(!is_calendar_file(b"From: a@example.org\r\n", 20));
+        assert!(!is_calendar_file(b"BEGIN:VCARD\r\n", 14));
+        assert!(!is_calendar_file(b"BEGIN:VCAL", 10));
+    }
 
     #[test]
     fn an_event_is_a_vevent_in_utc() {

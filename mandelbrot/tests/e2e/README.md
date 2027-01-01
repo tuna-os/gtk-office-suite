@@ -27,8 +27,15 @@ sessions (MSC4143 memberships, MSC4140 delayed leave, MSC4195 SFU auth,
 | `run-huddle.sh`         | TEST 5: EC's `widget/huddle-call.test.ts` — a five-participant call  |
 | `run-federation.sh`     | TEST 6: EC's `widget/federation-oldest-membership-bug.spec.ts` and `widget/federated-call.test.ts`, across two homeservers |
 | `run-gui-call.sh`       | Real Flatpak app in a call, driven through AT-SPI and checked by a native bot |
+| `run-gui-call-e2ee.sh`  | Two instances of the real Flatpak app in one encrypted call: each must decrypt the other's media, with keys sent over Olm |
 | `run-gui-handoff.sh`    | Real Flatpak app, `open-room` and `share-file` called with `gapplication` the way the other suite apps do |
+| `run-gui-url-preview.sh` | Real Flatpak app: a message with a link in an unencrypted room shows the preview made by synapse |
 | `run-gui-background-notification.sh` | Real Flatpak app with its window closed (run in background): one notification per message sent to a DM and a group mention, and the target opens the room |
+| `run-gui-unifiedpush.sh` | Real Flatpak app and KUnifiedPush's distributor: a message sent while the app is not running makes the distributor start it, with exactly one notification (needs the `kunifiedpush` package) |
+| `run-gui-launcher-entry.sh` | Real Flatpak app and a listener on the session bus in the place of a dock: `urgent` while a call rings (declined, timed out) and `progress` while a file is sent (completed, failed) |
+| `run-gui-open-file.sh`  | Real Flatpak app and a stub default app on the host: received office files and a script, from an unencrypted and an encrypted room, opened through the portal; the script warns first, and the decrypted copies are removed on quit |
+| `upload_proxy.py`       | Proxy between the app and the homeserver for `run-gui-launcher-entry.sh`: slows uploads down, or cuts them |
+| `request_counter.py`    | Proxy between the app and the homeserver that counts its requests by kind and status, and can add latency (see below) |
 
 The configs are adapted from element-call's `docker-compose-dev.yml` +
 `backend/` dev fixtures, minimized to a single site.
@@ -50,6 +57,14 @@ The configs are adapted from element-call's `docker-compose-dev.yml` +
   unreachable candidates.
 
 * Rootless podman works; no ports below 1024 are published.
+
+* **Images are pinned by digest** in the two compose files, because CI runs
+  them; Renovate proposes the updates, and a person merges them. Minor, patch
+  and digest updates of these images have a group of their own, so that waiting
+  for a person holds back no other update. For Renovate to read them,
+  `ignorePaths` in the root `renovate.json` replaces the preset's
+  `**/tests/**` with `tests/**`. `bridges/stack.sh` uses the synapse pin from
+  `compose.yml` (set `SYNAPSE_IMAGE` to try another).
 
 ## Running
 
@@ -73,6 +88,22 @@ GNOME Keyring with the Secret portal, and PulseAudio on the host:
 
 ```sh
 JOIN_CALL_BIN=... ./run-gui-call.sh /path/to/Mandelbrot.flatpak
+JOIN_CALL_BIN=... ./run-gui-call-e2ee.sh /path/to/Mandelbrot.flatpak
+```
+
+The dock icon test needs the same, with PyGObject and without PulseAudio and
+`join_call`. The suite's `mandelbrot.yml` workflow runs it on the bundle it
+builds:
+
+```sh
+./run-gui-launcher-entry.sh /path/to/Mandelbrot.flatpak
+```
+
+The open-file test needs the same as the dock icon test, with `gio`
+(`libglib2.0-bin`) and `shared-mime-info`. The same workflow runs it:
+
+```sh
+./run-gui-open-file.sh /path/to/Mandelbrot.flatpak
 ```
 
 ### What TEST 1 asserts
@@ -114,18 +145,28 @@ evidence bundle before tearing the stack down.
 * it pulls ~1.5 GB of container images and builds libwebrtc (~10 min cold),
 * it needs UDP 50100-50200 (and 50300-50400 for the federated stack) plus
   host networking for LiveKit,
-* being path-filtered, it cannot be a required check; Renovate merges the
-  updates it covers only once it is green (see the repository root's `renovate.json`).
+* being path-filtered, it cannot be a required check, so the updates it covers
+  never automerge: a person merges them once it is green (see the repository
+  root's `renovate.json`).
 
 A GitHub-hosted `ubuntu-latest` runner is sufficient: the job owns the VM's
 network namespace, so host networking and arbitrary UDP ranges work, and
 Docker is preinstalled so `docker compose` satisfies the compose-provider
 probe. The evidence bundles in `logs/` are uploaded as an artifact.
-The main CI workflow also runs `run-gui-call.sh` against the same local stack
-after building the app bundle. It registers isolated test accounts and checks
-that the app joins, publishes a media track, and leaves through the UI. This
-does not assert Olm key exchange: the native-client TEST 1 is the harness
-scenario that proves key exchange and decrypted frames.
+
+The `Mandelbrot GUI call journey` job (`gui-call`) in the repository's
+`.github/workflows/mandelbrot.yml` runs `run-gui-call.sh` and then
+`run-gui-call-e2ee.sh` against the same local stack, on the app bundle that
+workflow builds. It runs on pull requests that touch the call code,
+`matrixrtc/`, `tests/e2e/`, `tests/gui/`, `Cargo.toml`, `Cargo.lock`, the
+Flatpak manifest or the workflow, on pushes to `main` that touch Mandelbrot,
+and on manual dispatch. It is not part of the `Mandelbrot gate` yet. Both
+scripts register isolated test accounts. The first checks that the app joins,
+publishes a media track, moves the call to its small window and back without
+rejoining, and leaves through the UI; its bot has no Olm stack. The second
+joins two instances of the app to a call in an encrypted room, and checks that
+each one's frame cryptor reports `Ok` for the other's media, which takes the
+Olm-encrypted key exchange and decrypted frames, and that both leave.
 
 The one part that stays manual is `run-interop-ec.sh` (Element Call in a
 headless Chromium): a further ~1 GB image plus Playwright browsers, and its
@@ -167,3 +208,16 @@ the reference client, modeled on element-call's Playwright setup:
   must verify which key-transport mode EC uses there (it may still refuse
   unencrypted transport — in that case the harness needs an Olm stack via
   matrix-sdk-crypto).
+
+## Counting the app's requests
+
+`request_counter.py` measures what the app sends after login and restart
+([#3505](https://github.com/tuna-os/gtk-office-suite/issues/3505)). With the stack up:
+
+```sh
+./request_counter.py --delay-ms 50   # listens on 127.0.0.1:8009, forwards to :8008
+```
+
+Log in to a test account with `http://127.0.0.1:8009` as the homeserver URL (Auto-Discovery off).
+When the app is quiet, press Ctrl-C to print the counts. For a restart, start the proxy again
+before the app. It does not create rooms: the account must already have them.

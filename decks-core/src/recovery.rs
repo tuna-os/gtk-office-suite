@@ -124,6 +124,8 @@ enum AssetOwner {
     /// Snapshots written before it existed never name it, so they decode
     /// unchanged.
     SlideBackground(u64),
+    /// A master's background picture, by master id (`object` is 0).
+    MasterBackground(u64),
 }
 
 /// One picture's bytes, captured at snapshot time so recovery does not
@@ -402,6 +404,9 @@ fn capture_assets(deck: &Deck, unresolved: &mut Vec<String>) -> Vec<RecoveryAsse
         }
     }
     for master in &deck.masters {
+        if let Some(picture) = &master.background_paint.picture {
+            capture(AssetOwner::MasterBackground(master.id), 0, &picture.path);
+        }
         for (index, object) in master.shapes.iter().enumerate() {
             if let crate::engine::SlideObject::Image { path, .. } = object {
                 capture(AssetOwner::Master(master.id), index as u64, path);
@@ -445,6 +450,12 @@ fn restage_assets(deck: &mut Deck, assets: &[RecoveryAsset], unresolved: &mut Ve
                 .find(|s| s.ids.slide == slide_id)
                 .and_then(|s| s.background_picture.as_mut())
                 .map(|p| &mut p.path),
+            AssetOwner::MasterBackground(master_id) => deck
+                .masters
+                .iter_mut()
+                .find(|m| m.id == master_id)
+                .and_then(|m| m.background_paint.picture.as_mut())
+                .map(|p| &mut p.path),
             AssetOwner::Master(master_id) => deck
                 .masters
                 .iter_mut()
@@ -479,10 +490,10 @@ mod tests {
 
     fn text_deck(text: &str) -> Deck {
         let mut deck = Deck {
-            slides: vec![crate::engine::Slide { hidden: false,
+            slides: vec![crate::engine::Slide { hidden: false, fields: Default::default(),
                 title: String::new(),
                 background: String::new(),
-                background_picture: None,
+                background_picture: None, background_gradient: None,
                 objects: vec![crate::engine::SlideObject::TextBox {
                     text: text.into(),
                     x: 10.0, y: 10.0, w: 200.0, h: 50.0,
@@ -557,7 +568,7 @@ mod tests {
         std::fs::write(&src, &bytes).unwrap();
         let mut deck = text_deck("over a picture");
         let fill = crate::engine::FillRect { left: -0.01, right: -0.01, ..Default::default() };
-        deck.slides[0].background_picture = Some(crate::engine::BackgroundPicture { path: src.to_string_lossy().into_owned(), fill });
+        deck.slides[0].background_picture = Some(crate::engine::BackgroundPicture { path: src.to_string_lossy().into_owned(), fill, tile: None, alpha: None });
         let controller = DecksController::new(vec![], vec![]);
         controller.install_opened_deck(deck, DeckSourceContext::capture(std::path::Path::new("/nonexistent/deck.pptx")));
         let encoded = encode_snapshot(&controller, "pptx").expect("encode");

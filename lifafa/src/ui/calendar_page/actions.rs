@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use adw::prelude::*;
-use chrono::{Duration, Timelike};
+use chrono::{Duration, NaiveDate, Timelike};
 use relm4::prelude::*;
 
 use super::ctx::{Act, Anchor};
@@ -16,6 +16,7 @@ use super::inspect::{self, Ask};
 use super::quick::{self, NewEvent};
 use super::side::SideAct;
 use super::{find_occ, CalendarInput, CalendarOutput, CalendarPage};
+use crate::calendar::answer;
 use crate::calendar::edit::{self, Change, Draft, Scope, Span};
 use crate::calendar::model::{Comp, Occ, OccKey};
 use crate::calendar::prefs::View;
@@ -25,6 +26,9 @@ use crate::i18n::{i18n, i18n_f};
 
 impl CalendarPage {
     pub(super) fn on_act(&mut self, act: Act, sender: &ComponentSender<Self>) {
+        if self.task_act(&act, sender) {
+            return;
+        }
         match act {
             Act::Select(key, anchor) => {
                 self.close_popover();
@@ -64,6 +68,8 @@ impl CalendarPage {
                 all_day,
                 anchor,
             } => self.menu(key, at, all_day, &anchor, sender),
+            // Only a task has a check.
+            Act::Tick(_) => {}
         }
     }
 
@@ -136,6 +142,9 @@ impl CalendarPage {
     }
 
     pub(super) fn on_ask(&mut self, ask: Ask, sender: &ComponentSender<Self>) {
+        if self.task_ask(&ask, sender) {
+            return;
+        }
         let Some(key) = self.ctx.borrow().selected.clone() else {
             return;
         };
@@ -278,16 +287,23 @@ impl CalendarPage {
     /// A new event from the header's button: the next hour, today or on
     /// the day in view.
     pub(super) fn new_event_now(&mut self, sender: &ComponentSender<Self>) {
+        let today = local_wall(crate::datefmt::now()).date();
+        let day = if self.view == View::Day || self.view == View::Week && self.anchor != today {
+            self.anchor
+        } else {
+            today
+        };
+        self.new_event_on(day, sender);
+    }
+
+    /// A new event in the editor on `day`: the next hour today, the start
+    /// of the working day on another.
+    pub(super) fn new_event_on(&mut self, day: NaiveDate, sender: &ComponentSender<Self>) {
         let Some(calendar) = self.default_calendar() else {
             self.toast(&i18n("No calendar here takes new events."));
             return;
         };
         let now = local_wall(crate::datefmt::now());
-        let day = if self.view == View::Day || self.view == View::Week && self.anchor != now.date() {
-            self.anchor
-        } else {
-            now.date()
-        };
         let hour = if day == now.date() { (now.hour() + 1).min(23) } else { self.prefs.work_start.clamp(9, 23) };
         let start = day.and_hms_opt(hour, 0, 0).unwrap_or(now);
         let end = start + Duration::minutes(i64::from(self.prefs.default_minutes));
@@ -296,6 +312,31 @@ impl CalendarPage {
             end,
             tzid: None,
         });
+        self.open_editor(draft, &calendar, None, sender);
+    }
+
+    /// A pre-filled new event handed in from outside (#3284): open the editor
+    /// without saving or sending until the user confirms.
+    pub(super) fn open_new_event(
+        &mut self,
+        req: crate::desktop::new_event::NewEventRequest,
+        sender: &ComponentSender<Self>,
+    ) {
+        let Some(calendar) = self.default_calendar() else {
+            self.toast(&i18n("No calendar here takes new events."));
+            return;
+        };
+        let draft = req.to_draft(
+            chrono::Local::now(),
+            self.prefs.default_minutes,
+            self.prefs.default_alarm,
+        );
+        let day = match &draft.span {
+            Span::Timed { start, .. } => start.date(),
+            Span::AllDay { first, .. } => *first,
+        };
+        self.anchor = day;
+        self.refresh();
         self.open_editor(draft, &calendar, None, sender);
     }
 
@@ -382,7 +423,7 @@ impl CalendarPage {
                 let series = master.as_ref().is_some_and(|m| m.repeats());
                 let s = sender.input_sender().clone();
                 if series {
-                    self.ask_scope(true, move |scope| {
+                    self.ask_scope(Asking::Change, move |scope| {
                         let _ = s.send(CalendarInput::ScopeDone(Scoped::Edit(
                             occ.clone(),
                             master.clone(),
@@ -404,6 +445,7 @@ impl CalendarPage {
         match s {
             Scoped::Edit(occ, master, draft, scope) => self.apply_edit(&occ, master, &draft, scope, sender),
             Scoped::Remove(occ, master, scope) => self.apply_remove(&occ, master, scope, sender),
+            Scoped::Answer(occ, status, scope) => self.apply_answer(&occ, &status, scope, sender),
         }
     }
 
@@ -495,7 +537,7 @@ impl CalendarPage {
         if master.as_ref().is_some_and(|m| m.repeats()) {
             let s = sender.input_sender().clone();
             let o = occ.clone();
-            self.ask_scope(true, move |scope| {
+            self.ask_scope(Asking::Change, move |scope| {
                 let _ = s.send(CalendarInput::ScopeDone(Scoped::Edit(
                     o.clone(),
                     master.clone(),
@@ -522,7 +564,7 @@ impl CalendarPage {
         let master = self.master(key);
         if master.as_ref().is_some_and(|m| m.repeats()) {
             let s = sender.input_sender().clone();
-            self.ask_scope(false, move |scope| {
+            self.ask_scope(Asking::Delete, move |scope| {
                 let _ = s.send(CalendarInput::ScopeDone(Scoped::Remove(
                     occ.clone(),
                     master.clone(),
@@ -580,49 +622,43 @@ impl CalendarPage {
         self.open_editor(d, &cal, None, sender);
     }
 
-    /// The user's answer to an invitation: kept in their copy, and mailed
-    /// to the organizer.
+    /// The user's answer to an invitation: for a repeating one, which
+    /// occurrences it covers is asked first (#777).
     fn answer(&mut self, key: &OccKey, status: &str, sender: &ComponentSender<Self>) {
         let Some(occ) = self.occ(key) else {
             return;
         };
-        let master = self.master(key);
+        if self.master(key).is_some_and(|m| m.repeats()) {
+            let s = sender.input_sender().clone();
+            let status = status.to_string();
+            self.ask_scope(Asking::Answer, move |scope| {
+                let _ = s.send(CalendarInput::ScopeDone(Scoped::Answer(occ.clone(), status.clone(), scope)));
+            });
+        } else {
+            self.apply_answer(&occ, status, Scope::All, sender);
+        }
+    }
+
+    /// An answer kept in the user's copy, and mailed to the organizer.
+    fn apply_answer(&mut self, occ: &Occ, status: &str, scope: Scope, sender: &ComponentSender<Self>) {
         let me = self.ctx.borrow().me.clone();
-        let base = master.as_deref().unwrap_or(&occ.comp);
-        let mut node = base.node.clone();
-        let mut address = String::new();
-        let lines: Vec<String> = node
-            .lines
-            .iter()
-            .map(|l| {
-                let Some(p) = crate::mail::invite::ics::split_line(l) else {
-                    return l.clone();
-                };
-                if !p.name.eq_ignore_ascii_case("ATTENDEE") {
-                    return l.clone();
-                }
-                let email = p.raw.trim().trim_start_matches("mailto:").trim_start_matches("MAILTO:");
-                if !me.iter().any(|m| m.eq_ignore_ascii_case(email)) {
-                    return l.clone();
-                }
-                address = email.to_string();
-                edit::set_partstat(l, status)
-            })
-            .collect();
-        node.lines = lines;
-        node.replace(format!("DTSTAMP:{}", crate::calendar::time::utc_now_value()));
-        let cal = key.calendar.clone();
-        let uid = key.uid.clone();
-        let before = self.loaded.get(&cal).map(|l| store::whole(&l.book, &uid)).unwrap_or_default();
+        let cal = occ.key.calendar.clone();
+        let uid = occ.key.uid.clone();
+        let Some(l) = self.loaded.get_mut(&cal) else {
+            return;
+        };
+        let Some(series) = l.book.series.get(&uid) else {
+            return;
+        };
+        let given = answer::answer(occ, series, &me, status, scope, crate::datefmt::now(), &mut l.zones);
+        let before = store::whole(&l.book, &uid);
         let mut undo = vec![Change::Remove { uid }];
         undo.extend(before.into_iter().map(Change::Create));
-        self.write(&cal, vec![Change::Replace(node)], Some(Undo { calendar: cal.clone(), changes: undo }), sender);
+        self.write(&cal, given.changes, Some(Undo { calendar: cal.clone(), changes: undo }), sender);
         let c = &occ.comp;
         if let Some(org) = &c.organizer {
             let invite = crate::models::Invite {
-                method: "REQUEST".into(),
                 uid: c.uid.clone(),
-                sequence: c.sequence,
                 summary: c.summary.clone(),
                 organizer: Some(org.clone()),
                 ..Default::default()
@@ -630,16 +666,16 @@ impl CalendarPage {
             let name = c
                 .attendees
                 .iter()
-                .find(|a| a.email.eq_ignore_ascii_case(&address))
+                .find(|a| a.email.eq_ignore_ascii_case(&given.address))
                 .map(|a| a.name.clone())
                 .unwrap_or_default();
-            let ics = crate::mail::invite::reply_ics(&invite, &name, &address, status);
+            let ics = crate::mail::invite::reply_to(&invite, &given.reply, &name, &given.address);
             let _ = sender.output(CalendarOutput::Answer {
                 ics,
                 organizer: org.email.clone(),
                 summary: c.summary.clone(),
                 status: status.to_string(),
-                from: address,
+                from: given.address,
             });
         }
     }
@@ -699,11 +735,11 @@ impl CalendarPage {
     }
 
     /// Ask which occurrences of a repeating event a change covers.
-    fn ask_scope(&self, editing: bool, done: impl Fn(Scope) + 'static) {
-        let (heading, body) = if editing {
-            (i18n("Change a Repeating Event?"), i18n("Change only this event, this and the ones after it, or every event in the series."))
-        } else {
-            (i18n("Delete a Repeating Event?"), i18n("Delete only this event, this and the ones after it, or every event in the series."))
+    fn ask_scope(&self, asking: Asking, done: impl Fn(Scope) + 'static) {
+        let (heading, body) = match asking {
+            Asking::Change => (i18n("Change a Repeating Event?"), i18n("Change only this event, this and the ones after it, or every event in the series.")),
+            Asking::Delete => (i18n("Delete a Repeating Event?"), i18n("Delete only this event, this and the ones after it, or every event in the series.")),
+            Asking::Answer => (i18n("Answer a Repeating Event?"), i18n("Answer for only this event, this and the ones after it, or every event in the series.")),
         };
         let dialog = adw::AlertDialog::new(Some(&heading), Some(&body));
         dialog.add_response("cancel", &i18n("Cancel"));
@@ -712,10 +748,10 @@ impl CalendarPage {
         dialog.add_response("all", &i18n("All Events"));
         dialog.set_response_appearance(
             "all",
-            if editing {
-                adw::ResponseAppearance::Suggested
-            } else {
+            if asking == Asking::Delete {
                 adw::ResponseAppearance::Destructive
+            } else {
+                adw::ResponseAppearance::Suggested
             },
         );
         dialog.set_prefer_wide_layout(true);
@@ -777,6 +813,11 @@ impl CalendarPage {
                 }));
             })
             .icon("list-add-symbolic")]);
+            if let Some(entry) = self.new_task_entry(at, sender) {
+                if let Some(g) = groups.last_mut() {
+                    g.push(entry);
+                }
+            }
             let s3 = s.clone();
             groups.push(vec![MenuEntry::new(i18n("Go to Today"), move || {
                 let _ = s3.send(CalendarInput::Today);
@@ -862,6 +903,16 @@ impl CalendarPage {
 pub(crate) enum Scoped {
     Edit(Occ, Option<Arc<Comp>>, Box<Draft>, Scope),
     Remove(Occ, Option<Arc<Comp>>, Scope),
+    /// With the answer, a PARTSTAT.
+    Answer(Occ, String, Scope),
+}
+
+/// What the question about a repeating event is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asking {
+    Change,
+    Delete,
+    Answer,
 }
 
 #[cfg(test)]

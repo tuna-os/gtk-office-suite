@@ -7,12 +7,64 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Fixed: Tuta messages took a minute or more to open.** Opening a
+  message the account had not loaded since Lifafa started listed its whole
+  folder page first, a request per header, and the background index held
+  the account for a minute at a time listing 200 headers per folder just to
+  learn its mail ids. Both now ask for one header, which brings the
+  folder's ids in seconds, and the index fetches missing mail 25 headers a
+  step, so a click waits seconds rather than minutes.
+
+- **Security: Proton mail that should be encrypted is no longer sent in
+  cleartext** (#3027). This happened when a contact card pinned the
+  recipient's key and said not to encrypt to untrusted keys, and Proton
+  offered that same key. The mail is now encrypted and signed. If the card
+  asks for encryption and Proton offers only other keys, the send is refused.
+  The Proton helper also builds with Go 1.27.5, now the oldest it accepts,
+  which fixes three `net/http` advisories.
+
+- **Changed: update alerts are for the Flatpak only** (#3387). Upstream's new
+  updater also looks for AppImage, RPM and DEB builds on Hylki's own servers.
+  Lifafa has no such builds, so there it offers nothing; an update from them
+  would replace Lifafa with Hylki. The Flatpak asks the Flatpak portal, which
+  watches the remote Lifafa was installed from.
+
+- **Added: use a Tuta account from GNOME Online Accounts** (#3428). When GNOME
+  Online Accounts exports `org.gnome.OnlineAccounts.TunaTuta`, Lifafa offers
+  the account for import and forwards its mail operations through `goa-daemon`
+  over D-Bus without reading credentials or a keyring session. Streaming
+  `watch` is not exposed on that interface, so GOA-backed Tuta accounts fall
+  back to the existing polling cadence. One D-Bus connection serves the
+  account's requests, and a call `goa-daemon` never answers fails with
+  `timeout` after the helper's 100 s limit. Tuta accounts added directly in
+  Lifafa and environments without the interface behave unchanged.
+
+- **Fix: a message clicked while many are being tagged** opens ahead of the
+  queued chunks, and a Tuta account takes each chunk's labels in batches of
+  50, with one notice if the helper refuses.
+
+- **Changed: how a PDF signature is made** (#3397). A signed PDF now has an
+  `ETSI.CAdES.detached` signature that names its certificate in a signed
+  attribute. gpgsm still picks and checks the certificate, and gpg-agent
+  still holds the key. Each PDF is signed twice, so a smartcard that asks
+  for its PIN every time asks twice.
+
+- **Added: join a Matrix call from the calendar** (#3283). An event with a
+  link to a Matrix room (`matrix:` or matrix.to) has **Join Meeting**. It
+  opens the room's call screen in Mandelbrot, where you choose the camera
+  and microphone before joining. If you are only invited to the room, it
+  opens the invitation instead. Without Mandelbrot the link opens as any
+  other. An event that also links to Zoom, Meet or a similar service still
+  joins there.
+
 - **Added: dictate a quick reply** (#3040). With **Dictate quick replies**
   on in Settings → Privacy (it is off by default), the Quick Reply window
   has a microphone button. The recording goes to an OpenAI-compatible
   transcription server, on this computer unless you allow a remote one,
   and the text lands in the reply for you to edit. It is never sent for
-  you. Building Lifafa now needs the GStreamer headers
+  you. On Tuna, with the Dictation input source enabled, the button is not
+  shown, because the text field already takes dictation. Building Lifafa now
+  needs the GStreamer headers
   ([BUILDING.md](../docs/BUILDING.md)).
 
 - **Fixed: a Tuta or Proton account could look added when it was not.**

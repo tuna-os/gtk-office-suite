@@ -52,3 +52,5 @@ loro-internal = { path = "third_party/loro-internal" }
 serde_columnar = { path = "third_party/serde_columnar" }
 # quick-xml 0.41 for typst's CSL parser (#225); see docs/DEPENDENCIES.md.
 citationberg = { path = "third_party/citationberg" }
+# typst's YAML loader on the maintained yaml_serde (#1549).
+serde_yaml = { path = "third_party/serde_yaml" }

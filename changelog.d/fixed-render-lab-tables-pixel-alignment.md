@@ -1,0 +1,1 @@
+- Render lab: the pixel scoreboard compares Tables with LibreOffice on aligned cells, as the tier verdicts do, instead of stretching the on-screen grid over the whole printed page (#1620).

@@ -25,6 +25,7 @@
     <file preprocess="xml-stripblanks">icons/scalable/actions/microphone-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/more-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/pause-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/pin-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/play-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/refresh-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/remove-symbolic.svg</file>
@@ -32,6 +33,7 @@
     <file preprocess="xml-stripblanks">icons/scalable/actions/save-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/send-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/settings-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/sticker-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/system-search-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/user-add-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/apps/org.tunaos.mandelbrot.svg</file>
