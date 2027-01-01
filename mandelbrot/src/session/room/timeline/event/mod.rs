@@ -41,7 +41,8 @@ use crate::{
     utils::matrix::{
         MediaMessage,
         failed_message::{
-            failed_message_counts_as_unread, recover_failed_message, should_show_failed_message,
+            failed_message_counts_as_unread, recover_failed_message, redacted_failed_event_shape,
+            redacted_failed_event_type, should_show_failed_message,
         },
         raw_eq, timestamp_to_date,
     },
@@ -632,6 +633,17 @@ impl Event {
             .build();
 
         obj.imp().set_item(item);
+
+        let item = obj.item();
+        if let TimelineItemContent::FailedToParseMessageLike { .. } = item.content()
+            && let Some(raw) = item.original_json()
+            && read_floe_content(raw).is_none()
+            && let Ok(raw_json) = raw.deserialize_as_unchecked::<serde_json::Value>()
+        {
+            let event_type = redacted_failed_event_type(&raw_json);
+            let shape = redacted_failed_event_shape(&raw_json);
+            warn!("Failed to deserialize timeline event ({event_type}): {shape}");
+        }
 
         obj
     }

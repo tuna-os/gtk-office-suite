@@ -24,7 +24,7 @@ use ruma::{
     },
     serde::Raw,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// Message types (`msgtype`) that Mandelbrot renders in timelines, matching
 /// `show_in_timeline`.
@@ -39,6 +39,194 @@ const DISPLAYABLE_MSGTYPES: &[&str] = &[
     "m.text",
     "m.video",
 ];
+
+const KNOWN_EVENT_TYPES: &[&str] = &[
+    "m.call.invite",
+    "m.poll.end",
+    "m.poll.response",
+    "m.poll.start",
+    "m.reaction",
+    "m.room.encrypted",
+    "m.room.message",
+    "m.sticker",
+];
+const ENCRYPTED_FILE_VERSIONS: &[&str] = &["com.beeper.floe.v1", "v1", "v2"];
+const KNOWN_FIELD_NAMES: &[&str] = &[
+    "alg",
+    "body",
+    "content",
+    "event_id",
+    "ext",
+    "file",
+    "format",
+    "formatted_body",
+    "h",
+    "hashes",
+    "info",
+    "is_falling_back",
+    "iv",
+    "k",
+    "key",
+    "key_ops",
+    "kty",
+    "m.in_reply_to",
+    "m.mentions",
+    "m.new_content",
+    "m.relates_to",
+    "m.thread",
+    "mimetype",
+    "msgtype",
+    "origin_server_ts",
+    "rel_type",
+    "room_id",
+    "sender",
+    "size",
+    "thumbnail_file",
+    "thumbnail_info",
+    "thumbnail_url",
+    "type",
+    "url",
+    "v",
+    "w",
+];
+
+const MAX_SHAPE_DEPTH: usize = 8;
+const MAX_SHAPE_NODES: usize = 128;
+const MAX_SHAPE_OBJECT_FIELDS: usize = 64;
+const MAX_SHAPE_ARRAY_ITEMS: usize = 32;
+const MAX_SHAPE_BYTES: usize = 8 * 1024;
+
+/// Return a bounded JSON shape with sensitive values and unrecognized keys
+/// redacted. Only a small allow-list of protocol literals is retained.
+pub(crate) fn redacted_failed_event_shape(value: &Value) -> Value {
+    let mut nodes = 0;
+    let mut path = Vec::new();
+    let shape = redact_shape_value(value, &mut path, 0, &mut nodes);
+    if shape.to_string().len() <= MAX_SHAPE_BYTES {
+        shape
+    } else {
+        Value::String("<truncated>".to_owned())
+    }
+}
+
+/// The event type for a log line, restricted to known Matrix event types.
+pub(crate) fn redacted_failed_event_type(value: &Value) -> &str {
+    value
+        .get("type")
+        .and_then(Value::as_str)
+        .filter(|event_type| KNOWN_EVENT_TYPES.contains(event_type))
+        .unwrap_or("<other>")
+}
+
+fn redact_shape_value(
+    value: &Value,
+    path: &mut Vec<String>,
+    depth: usize,
+    nodes: &mut usize,
+) -> Value {
+    if *nodes >= MAX_SHAPE_NODES {
+        return Value::String("<truncated>".to_owned());
+    }
+    *nodes += 1;
+
+    match value {
+        Value::Object(_) if depth >= MAX_SHAPE_DEPTH => Value::String("<depth-limit>".to_owned()),
+        Value::Object(object) => redact_shape_object(object, path, depth, nodes),
+        Value::Array(_) if depth >= MAX_SHAPE_DEPTH => Value::String("<depth-limit>".to_owned()),
+        Value::Array(array) => {
+            let mut shape = array
+                .iter()
+                .take(MAX_SHAPE_ARRAY_ITEMS)
+                .map(|value| redact_shape_value(value, path, depth + 1, nodes))
+                .collect::<Vec<_>>();
+            if array.len() > MAX_SHAPE_ARRAY_ITEMS {
+                shape.push(Value::String("<truncated>".to_owned()));
+            }
+            Value::Array(shape)
+        }
+        _ => {
+            let value = if let Some(allowlist) = literal_allowlist(path) {
+                value
+                    .as_str()
+                    .filter(|literal| allowlist.contains(literal))
+                    .unwrap_or("<other>")
+            } else {
+                json_type_name(value)
+            };
+            Value::String(value.to_owned())
+        }
+    }
+}
+
+fn redact_shape_object(
+    object: &Map<String, Value>,
+    path: &mut Vec<String>,
+    depth: usize,
+    nodes: &mut usize,
+) -> Value {
+    let mut entries = object.iter().collect::<Vec<_>>();
+    entries.sort_by_key(|(key, _)| !KNOWN_FIELD_NAMES.contains(&key.as_str()));
+
+    let mut shape = Map::new();
+    let mut unknown_fields = Vec::new();
+    for &(key, value) in entries.iter().take(MAX_SHAPE_OBJECT_FIELDS) {
+        path.push(key.clone());
+        let value_shape = redact_shape_value(value, path, depth + 1, nodes);
+        path.pop();
+
+        if KNOWN_FIELD_NAMES.contains(&key.as_str()) {
+            shape.insert(key.clone(), value_shape);
+        } else {
+            unknown_fields.push(value_shape);
+        }
+    }
+
+    if unknown_fields.len() == 1 {
+        shape.insert("<other>".to_owned(), unknown_fields.remove(0));
+    } else if !unknown_fields.is_empty() {
+        shape.insert("<other>".to_owned(), Value::Array(unknown_fields));
+    }
+    if entries.len() > MAX_SHAPE_OBJECT_FIELDS {
+        shape.insert(
+            "<truncated>".to_owned(),
+            Value::String("<truncated>".to_owned()),
+        );
+    }
+    Value::Object(shape)
+}
+
+fn literal_allowlist(path: &[String]) -> Option<&'static [&'static str]> {
+    if path_is(path, &["type"]) {
+        Some(KNOWN_EVENT_TYPES)
+    } else if path_is(path, &["content", "msgtype"]) {
+        Some(DISPLAYABLE_MSGTYPES)
+    } else if path_is(path, &["content", "file", "v"])
+        || path_is(path, &["content", "info", "thumbnail_file", "v"])
+    {
+        Some(ENCRYPTED_FILE_VERSIONS)
+    } else {
+        None
+    }
+}
+
+fn path_is(path: &[String], expected: &[&str]) -> bool {
+    path.len() == expected.len()
+        && path
+            .iter()
+            .zip(expected)
+            .all(|(part, expected)| part == expected)
+}
+
+fn json_type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
 
 fn is_displayable_msgtype(msgtype: &MessageType) -> bool {
     matches!(
@@ -366,5 +554,141 @@ mod tests {
             "file": encrypted_file_without_hashes(),
         }));
         assert_eq!(fallback_body(&trimmed).as_deref(), Some("vacation.png"));
+    }
+
+    #[test]
+    fn failed_event_shape_redacts_values_and_unknown_keys() {
+        let event = json!({
+            "type": "m.room.message",
+            "event_id": "$event-id-secret",
+            "sender": "@user-secret:example.org",
+            "content": {
+                "msgtype": "m.image",
+                "body": "message-text-secret",
+                "file": {
+                    "url": "mxc://media-url-secret",
+                    "key": "media-key-secret",
+                    "iv": "media-iv-secret",
+                    "v": "v2",
+                },
+                "info": {
+                    "thumbnail_file": {
+                        "url": "mxc://thumbnail-url-secret",
+                        "key": "thumbnail-key-secret",
+                        "iv": "thumbnail-iv-secret",
+                        "v": "v2",
+                    }
+                },
+                "private-key-name-secret": "private-value-secret",
+            }
+        });
+
+        let shape = redacted_failed_event_shape(&event).to_string();
+
+        assert!(shape.contains("\"file\""), "{shape}");
+        assert!(shape.contains("\"thumbnail_file\""), "{shape}");
+        assert!(!shape.contains("\"hashes\""), "{shape}");
+        for secret in [
+            "event-id-secret",
+            "user-secret",
+            "message-text-secret",
+            "media-url-secret",
+            "media-key-secret",
+            "media-iv-secret",
+            "thumbnail-url-secret",
+            "thumbnail-key-secret",
+            "thumbnail-iv-secret",
+            "private-key-name-secret",
+            "private-value-secret",
+        ] {
+            assert!(!shape.contains(secret), "{secret} leaked in {shape}");
+        }
+        assert!(shape.contains("\"type\":\"m.room.message\""), "{shape}");
+        assert!(shape.contains("\"msgtype\":\"m.image\""), "{shape}");
+        assert!(shape.contains("\"v\":\"v2\""), "{shape}");
+        assert_eq!(redacted_failed_event_type(&event), "m.room.message");
+    }
+
+    #[test]
+    fn failed_event_shape_redacts_unrecognized_literal_values() {
+        let event = json!({
+            "type": "m.secret.event-type",
+            "content": {
+                "msgtype": "m.secret.msgtype",
+                "file": { "v": "private-version-secret" },
+            }
+        });
+
+        let shape = redacted_failed_event_shape(&event).to_string();
+
+        assert!(shape.contains("\"type\":\"<other>\""), "{shape}");
+        assert!(shape.contains("\"msgtype\":\"<other>\""), "{shape}");
+        assert!(shape.contains("\"v\":\"<other>\""), "{shape}");
+        assert!(!shape.contains("secret"), "{shape}");
+        assert_eq!(redacted_failed_event_type(&event), "<other>");
+    }
+
+    #[test]
+    fn hashes_key_is_visible_for_file_and_thumbnail_paths() {
+        let file_hashes = json!({
+            "type": "m.room.message",
+            "content": {
+                "file": { "hashes": { "sha256": "file-hash-secret" } }
+            }
+        });
+        let thumbnail_hashes = json!({
+            "type": "m.room.message",
+            "content": {
+                "info": {
+                    "thumbnail_file": {
+                        "hashes": { "sha256": "thumbnail-hash-secret" }
+                    }
+                }
+            }
+        });
+
+        assert!(
+            redacted_failed_event_shape(&file_hashes)
+                .to_string()
+                .contains("\"hashes\"")
+        );
+        assert!(
+            redacted_failed_event_shape(&thumbnail_hashes)
+                .to_string()
+                .contains("\"hashes\"")
+        );
+    }
+
+    #[test]
+    fn failed_event_shape_is_bounded() {
+        let mut content = serde_json::Map::new();
+        for index in 0..1000 {
+            content.insert(
+                format!("private-key-{index}"),
+                json!("private-value-secret"),
+            );
+        }
+        let event = json!({ "type": "m.room.message", "content": content });
+
+        let shape = redacted_failed_event_shape(&event).to_string();
+
+        assert!(
+            shape.len() <= MAX_SHAPE_BYTES,
+            "shape was {} bytes",
+            shape.len()
+        );
+        assert!(!shape.contains("private-key-"), "{shape}");
+        assert!(!shape.contains("private-value-secret"), "{shape}");
+
+        let mut nested = json!("deep-value-secret");
+        for _ in 0..=MAX_SHAPE_DEPTH {
+            nested = json!({ "content": nested });
+        }
+        let nested_shape = redacted_failed_event_shape(&nested).to_string();
+        assert!(nested_shape.contains("<depth-limit>"), "{nested_shape}");
+        assert!(
+            !nested_shape.contains("deep-value-secret"),
+            "{nested_shape}"
+        );
     }
 }
