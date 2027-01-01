@@ -208,8 +208,9 @@ Mandelbrot is packaged as Flatpak application `org.tunaos.mandelbrot`.
 
 ### Release Rollback Procedure
 
-Mandelbrot is not on Flathub or FlatPark yet, and no Flatpak index is updated: the TunaOS Flatpak
-remote is retired. A release is downloads on its GitHub Release, so no publish moves users back.
+Mandelbrot is not on Flathub, and the TunaOS Flatpak remote is retired. A release is downloads on
+its GitHub Release, which FlatPark repackages, so no publish moves users back. FlatPark skips
+pre-releases.
 If a release fails post-publish validation or causes critical regressions:
 
 1. Mark the broken GitHub Release as a pre-release (or delete it). Do not re-run the publish

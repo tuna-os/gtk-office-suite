@@ -298,6 +298,11 @@ class MandelbrotReleaseNotes(unittest.TestCase):
         self.assertIn("## Install", notes)
         self.assertIn("flatpak install --user", notes)
 
+    def test_installs_from_flatpark(self):
+        notes = self.notes()
+        self.assertIn("flatpak install flatpark org.tunaos.mandelbrot", notes)
+        self.assertNotIn("not on FlatPark", notes)
+
     def test_digests_are_listed_when_given(self):
         notes = self.notes("x86_64=sha256:0", "aarch64=sha256:1")
         self.assertIn("## OCI images", notes)
@@ -386,6 +391,18 @@ class MandelbrotReleaseDocs(unittest.TestCase):
         self.assertNotIn("Mandelbrot has no remote to install from yet. Build", text)
         self.assertIn("./org.tunaos.mandelbrot-$(uname -m).flatpak", text)
         self.assertIn("lack security fixes", text)
+
+    def test_users_are_pointed_to_flatpark(self):
+        for path in ("README.md", "mandelbrot/README.md"):
+            with self.subTest(path=path):
+                self.assertIn("org.tunaos.mandelbrot", self.read(path))
+                self.assertRegex(self.read(path),
+                                 r"flatpak install (--user )?flatpark [^`]*org\.tunaos\.mandelbrot")
+        for path in ("README.md", "mandelbrot/README.md", "mandelbrot/RELEASING.md",
+                     "mandelbrot/runbooks/matrixrtc-operations.md"):
+            with self.subTest(path=path):
+                self.assertNotRegex(self.read(path),
+                                    r"Mandelbrot (is|are) not on [^.]{0,40}FlatPark")
 
     def test_nothing_says_a_release_still_reaches_the_old_remote(self):
         stale = {

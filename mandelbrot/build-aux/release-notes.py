@@ -30,9 +30,15 @@ NOTES = textwrap.dedent(
 
     ## Install
 
-    Mandelbrot is not on FlatPark yet; its listing there is planned. Until then, download the
-    `.flatpak` file for your architecture from this release and install it. It needs the GNOME
-    runtime from [Flathub](https://flathub.org/setup).
+    Install Mandelbrot from [FlatPark](https://flatpark.org), which `flatpak update` follows. It
+    needs the GNOME runtime from [Flathub](https://flathub.org/setup).
+
+    ```sh
+    flatpak remote-add --if-not-exists flatpark https://dl.flatpark.org/flatpark.flatpakrepo
+    flatpak install flatpark org.tunaos.mandelbrot
+    ```
+
+    Or download the `.flatpak` file for your architecture from this release and install it.
 
     ```sh
     flatpak install --user ./org.tunaos.mandelbrot-$(uname -m).flatpak
@@ -41,7 +47,7 @@ NOTES = textwrap.dedent(
     **Installed from the old `tuna-os` Flatpak remote?** That remote no longer gets updates, so
     `flatpak update` does not bring this release. Remove that install first with
     `flatpak uninstall org.tunaos.mandelbrot` (your data in `~/.var/app/org.tunaos.mandelbrot`
-    stays), then install the file above.
+    stays), then install it as above.
 
     An install from the file does not update itself.
     """

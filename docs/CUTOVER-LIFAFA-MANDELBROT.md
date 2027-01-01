@@ -127,6 +127,9 @@ The questions those answer:
   is not a pre-release, whose tag starts with `lifafa-v` (or
   `mandelbrot-v`) and that carries `lifafa-x86_64.tar.gz` (or
   `mandelbrot-x86_64.tar.gz`).
+- [ ] FlatPark registry entries. `org.tunaos.mandelbrot` is served from
+  FlatPark for both architectures (checked 2027-01-01); `org.tunaos.lifafa`
+  is not there yet.
 - [ ] One dry run of each from a branch, publishing nothing, then one real
   release of each from here, installed and updated on a clean machine with
   `flatpak update` (Mandelbrot: from the release's `.flatpak`, as no remote
@@ -299,8 +302,9 @@ The questions those answer:
 
 - [ ] tuna-os/mandelbrot archived, once its next release has gone out from
   here and installs update from it.
-- [ ] tuna-os/lifafa archived, once its next release has gone out from here
-  and existing installs update. If its GitHub Pages site still serves the
+- [x] tuna-os/lifafa archived (reported 2026-12-27). The plan was to do it
+  once its next release had gone out from here and existing installs
+  updated. If its GitHub Pages site still serves the
   update repository, archiving keeps the site up but nothing can publish to
   it: move the channel (step 0) first, or keep the repository unarchived
   and read-only by branch protection until the transition ends.

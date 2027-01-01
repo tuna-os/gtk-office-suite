@@ -29,8 +29,8 @@ It pushes nothing to GHCR, because `ghcr.io/tuna-os/mandelbrot` does not yet gra
 write access (`docs/CUTOVER-LIFAFA-MANDELBROT.md`, step 3). The images' only consumer was the
 `tuna-os` remote (`oci+https://tunaos.org/flatpak`), which is retired (#2819).
 
-Mandelbrot is not on FlatPark yet (#2820), so no remote delivers a release through
-`flatpak update`; users install the `.flatpak` file from the release, as `README.md` says.
+FlatPark's `org.tunaos.mandelbrot` entry delivers a release through `flatpak update`; users can
+also install the `.flatpak` file from the release, as `README.md` says.
 
 The `github-release` job writes the GitHub Release for the tag:
 
