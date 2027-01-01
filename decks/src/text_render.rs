@@ -10,7 +10,7 @@
 use crate::canvas::set_styled_text;
 use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs};
 use decks_core::engine::text_body::FileTextFactor;
-use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, ParaStyle, Run, TabAlign, TabStop, TextBody};
+use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, ParaGeometry, ParaStyle, Run, TabAlign, TextBody};
 use gtk4::{cairo, pango};
 
 /// A layout for slide text on `cr`, its glyphs at their fractional
@@ -26,15 +26,17 @@ fn text_layout(cr: &cairo::Context) -> pango::Layout {
     layout
 }
 
-/// The paragraph's tab stops, `k` pixels a model unit: its explicit ones
-/// (`a:tabLst`), then one every `defTabSz`, as Impress sets them
-/// (`ParaStyle::tab_stops_to_set`). Pango's own are eight spaces apart.
-fn set_tab_stops(layout: &pango::Layout, st: &ParaStyle, file: FileTextFactor, k: f64) {
-    let mut stops = st.tab_stops_to_set(file);
-    if stops.is_empty() {
-        // One stop: Pango repeats its distance from the line's start.
-        stops.push(TabStop { pos: st.tab_interval_in(file), align: TabAlign::Left });
-    }
+/// The one place a Decks layout gets its indent and tab stops (#2999):
+/// Pango steps from stop to stop through the indent to place a tab, so the
+/// stops are set no closer than `ParaGeometry::tab_interval` allows for it.
+/// `indent` is the layout's, and `g` its geometry, `k` pixels a model unit.
+/// The stops are the paragraph's explicit ones (`a:tabLst`), then one every
+/// `defTabSz`, as Impress sets them (`ParaStyle::layout_tab_stops`).
+/// Pango's own are eight spaces apart.
+#[expect(clippy::disallowed_methods, reason = "the one place a layout gets its indent and tab stops, both bounded (#2999)")]
+fn set_indent_and_tabs(layout: &pango::Layout, st: &ParaStyle, file: FileTextFactor, k: f64, g: &ParaGeometry, indent: f64) {
+    layout.set_indent((indent * pango::SCALE as f64) as i32);
+    let stops = st.layout_tab_stops(file, k, g, indent);
     let mut tabs = pango::TabArray::new(stops.len() as i32, false);
     for (i, stop) in stops.iter().enumerate() {
         let align = match stop.align {
@@ -816,8 +818,7 @@ fn place_inner(
         let ratio = if matches!(st.align, ParaAlign::Justify) { 1.0 } else { measure_ratio(para, font_k, body.text_factor.get()) };
         layout.set_width((g.text_width / ratio * pango::SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
-        layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
-        set_tab_stops(&layout, st, body.text_factor, scale.x);
+        set_indent_and_tabs(&layout, st, body.text_factor, scale.x, &g, g.first_indent);
         // The paragraph's own line spacing is set below, once the line's
         // own height is known.
         let fraction = match st.line_spacing {
@@ -950,7 +951,7 @@ fn place_inner(
             // margin to hang in (marL 0) otherwise sits on the text.
             let overlap = mx + ml.pixel_extents().1.width() as f64 - g.text_x;
             if overlap > 0.0 {
-                layout.set_indent(((g.first_indent + overlap) * pango::SCALE as f64) as i32);
+                set_indent_and_tabs(&layout, st, body.text_factor, scale.x, &g, g.first_indent + overlap);
             }
             let dy = (layout.baseline() - ml.baseline()) as f64 / pango::SCALE as f64;
             Marker { layout: ml, x: mx, dy }
@@ -1242,7 +1243,7 @@ pub fn offset_at(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use decks_core::engine::{Anchor, Bullet, ParaStyle, RunStyle};
+    use decks_core::engine::{Anchor, Bullet, ParaStyle, RunStyle, TabStop};
 
     fn ctx() -> cairo::Context {
         let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 400, 400).unwrap();

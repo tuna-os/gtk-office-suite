@@ -3,6 +3,8 @@
 too-many-lines-threshold = 150
 
 disallowed-methods = [
+    { path = "pango::Layout::set_tabs", reason = "Pango steps from stop to stop through the indent to place a tab, so a file's numbers set how long a line takes; use set_indent_and_tabs in decks/src/text_render.rs or letters-core/src/layout/pango.rs, which take bounded values (#2999)" },
+    { path = "pango::Layout::set_indent", reason = "Pango steps from stop to stop through the indent to place a tab, so a file's numbers set how long a line takes; use set_indent_and_tabs in decks/src/text_render.rs or letters-core/src/layout/pango.rs, which take bounded values (#2999)" },
     { path = "libadwaita::Toast::new", reason = "reads its text as Pango markup, so a `&` or a tag in a file name or an error empties the toast or puts a link in it; use suite_common::toast_manager (Mandelbrot: utils::toast), which turns markup off (#2805, tuna-os/dualcut#314)" },
     { path = "libadwaita::Banner::new", reason = "reads its title as Pango markup; use Banner::builder() with .use_markup(false) (#2805, tuna-os/dualcut#314)" },
     { path = "std::env::temp_dir", reason = "a name under the shared temp directory can be created first by another user; use tempfile, suite_common_core::mail::staging_dir or MediaCache (tuna-os/quickcast#82)" },

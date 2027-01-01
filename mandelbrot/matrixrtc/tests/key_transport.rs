@@ -374,6 +374,48 @@ async fn should_ignore_events_before_start_and_after_stop() {
     assert_eq!(drain(&mut received), 0);
 }
 
+/// `sent_ts` is chosen by the sender, so extreme values must not overflow the
+/// age statistic.
+#[tokio::test]
+async fn should_not_overflow_total_age_on_extreme_sent_ts() {
+    let fixture = make_transport();
+    let mut received = fixture.transport.subscribe();
+    fixture.transport.start();
+
+    let event = |sent_ts: u64| {
+        key_event(
+            "@bob:example.org",
+            json!({
+                "keys": { "index": 2, "key": "ABCDEDF" },
+                "member": { "claimed_device_id": "BOBDEVICE" },
+                "room_id": ROOM_ID,
+                "session": { "application": "m.call", "call_id": "", "scope": "m.room" },
+                "sent_ts": sent_ts,
+            }),
+        )
+    };
+
+    for _ in 0..2 {
+        fixture
+            .transport
+            .on_to_device_event(&event(u64::MAX))
+            .unwrap();
+    }
+    assert_eq!(drain(&mut received), 2);
+    {
+        let statistics = fixture.statistics.lock().unwrap();
+        assert_eq!(statistics.encryption_keys_received, 2);
+        assert_eq!(statistics.encryption_keys_received_total_age, i64::MIN);
+    }
+
+    // The other extreme is still accepted afterwards.
+    fixture.transport.on_to_device_event(&event(0)).unwrap();
+    assert_eq!(drain(&mut received), 1);
+    let statistics = fixture.statistics.lock().unwrap();
+    assert_eq!(statistics.encryption_keys_received, 3);
+    assert!(statistics.encryption_keys_received_total_age > i64::MIN);
+}
+
 // OutdatedKeyFilter
 
 fn fake_inbound_session_with_timestamp(ts: u64) -> InboundEncryptionSession {

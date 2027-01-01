@@ -425,33 +425,42 @@ impl PangoShaper {
         let scale = super::text_scale(req.runs);
         layout.set_width(to_units((req.width_pt.max(1.0) + hang) / scale));
         layout.set_wrap(pango::WrapMode::WordChar);
-        layout.set_indent(to_units(req.first_line_indent_pt / scale));
         layout.set_alignment(match req.alignment {
             Alignment::Center => pango::Alignment::Center,
             Alignment::Right => pango::Alignment::Right,
             _ => pango::Alignment::Left,
         });
         layout.set_justify(req.alignment == Alignment::Justify);
-        if req.right_tab {
-            let mut tabs = pango::TabArray::new(1, false);
-            tabs.set_tab(0, pango::TabAlign::Right, to_units(req.width_pt / scale));
-            layout.set_tabs(Some(&tabs));
-        } else if !req.tab_stops.is_empty() {
-            let mut tabs = pango::TabArray::new(req.tab_stops.len() as i32, false);
-            for (i, t) in req.tab_stops.iter().enumerate() {
-                let align = match t.align {
-                    crate::model::TabAlign::Center => pango::TabAlign::Center,
-                    crate::model::TabAlign::Right => pango::TabAlign::Right,
-                    crate::model::TabAlign::Decimal => pango::TabAlign::Decimal,
-                    crate::model::TabAlign::Left => pango::TabAlign::Left,
-                };
-                tabs.set_tab(i as i32, align, to_units(t.pos_pt / scale));
-            }
-            layout.set_tabs(Some(&tabs));
-        }
+        set_indent_and_tabs(&layout, req, scale);
         let attrs = if shrunk.is_empty() { attrs } else { shrink_spaces(&layout, &attrs, &shrunk) };
         carry_line_end_tabs(&layout, &attrs);
         layout
+    }
+}
+
+/// The one place a Letters layout gets its indent and tab stops (#2999):
+/// Pango steps from stop to stop through the indent to place a tab, so both
+/// come from a request `paragraph_request_at` or `header_footer_tabs` has
+/// bounded. `scale` is how much the text is drawn stretched across.
+#[expect(clippy::disallowed_methods, reason = "the one place a layout gets its indent and tab stops, both bounded (#2999)")]
+fn set_indent_and_tabs(layout: &pango::Layout, req: &ShapeRequest<'_>, scale: f64) {
+    layout.set_indent(to_units(req.first_line_indent_pt / scale));
+    if req.right_tab {
+        let mut tabs = pango::TabArray::new(1, false);
+        tabs.set_tab(0, pango::TabAlign::Right, to_units(req.width_pt / scale));
+        layout.set_tabs(Some(&tabs));
+    } else if !req.tab_stops.is_empty() {
+        let mut tabs = pango::TabArray::new(req.tab_stops.len() as i32, false);
+        for (i, t) in req.tab_stops.iter().enumerate() {
+            let align = match t.align {
+                crate::model::TabAlign::Center => pango::TabAlign::Center,
+                crate::model::TabAlign::Right => pango::TabAlign::Right,
+                crate::model::TabAlign::Decimal => pango::TabAlign::Decimal,
+                crate::model::TabAlign::Left => pango::TabAlign::Left,
+            };
+            tabs.set_tab(i as i32, align, to_units(t.pos_pt / scale));
+        }
+        layout.set_tabs(Some(&tabs));
     }
 }
 

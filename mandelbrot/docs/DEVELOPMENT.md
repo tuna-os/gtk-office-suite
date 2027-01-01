@@ -185,6 +185,20 @@ when the hook runs.
 | Open-file e2e of the built bundle (Synapse, a stub default app) | `tests/e2e/run-gui-open-file.sh Mandelbrot.flatpak` | `Mandelbrot open-file e2e` |
 | MatrixRTC live-stack harness (Synapse + LiveKit + `lk-jwt-service`) | see [tests/e2e/README.md](../tests/e2e/README.md) | `MatrixRTC e2e harness` |
 
+### Fuzzing the membership parser
+
+`matrixrtc/fuzz` is a [cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html) crate. Its
+`membership_parse` target feeds arbitrary bytes, as untrusted remote `m.call.member` content,
+through `parse_session_membership_data`, `CallMembership::parse_from_event` and the expiry and
+transport helpers. It is seeded from `matrixrtc/fuzz/corpus/membership_parse`. CI does not run it.
+
+```sh
+cargo install cargo-fuzz   # once; needs a nightly toolchain
+cd matrixrtc && cargo +nightly fuzz run membership_parse -- -max_total_time=60
+```
+
+A crash is a bug: fix it and add a regression test to `matrixrtc/tests/`.
+
 ## How we know an update works
 
 A dependency or runtime update (a Renovate PR or a manual bump) has to get past these checks:
