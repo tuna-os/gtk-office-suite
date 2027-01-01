@@ -711,10 +711,11 @@ second line 21 px below the first instead of Decks' 24–25 px, then starts the
 next paragraph 66 px below that line instead of 42 px. This appears on slide
 18 of `decks/real-supporting-every-young-person-to-achieve-and-thr`; three
 wrapped references push the text down about 60 px, and the final reference
-falls off LibreOffice's render. The Tier A difference is MAD 22.4 / SSIM 0.58.
-Decks follows PowerPoint, where a wrapped hyperlink lays out like other text,
-so this is not a Decks bug. The amber baseline stays unchanged so a real
-regression on this slide still shows.
+falls off LibreOffice's render. Slide 18's Tier A page metrics are MAD 22.4 /
+SSIM 0.58; these are not the document's baseline verdict. Decks follows
+PowerPoint, where a wrapped hyperlink lays out like other text, so this is not
+a Decks bug. The document baseline remains A green, B green, C amber, with its
+verdicts and budgets unchanged; this slide-18 difference is expected.
 
 ### Phase 3: Real documents
 
