@@ -201,7 +201,15 @@ impl LevelProps {
             indent: num("indent"),
             bullet,
             spc_bef: spacing("a:spcBef"),
-            ln_spc: spacing("a:lnSpc"),
+            // A line spacing of 0% is no spacing Impress applies: its
+            // editeng scales a line only by a proportion other than 0 and
+            // 100, so the empty 24 pt paragraph at 0% over the 2022-2023
+            // delegated-authorities deck's occupational groups stands a
+            // whole line tall there, and the slide's last line runs off it.
+            ln_spc: spacing("a:lnSpc").map(|s| match s {
+                RawSpacing::Percent(0.0) => RawSpacing::Percent(100_000.0),
+                other => other,
+            }),
             spc_aft: spacing("a:spcAft"),
             bu_font,
             bu_size,
@@ -798,6 +806,8 @@ mod tests {
             cell_para_style(p, &Theme::default(), SlideScale::default()).line_spacing
         };
         assert_eq!(cell(r#"<a:spcPct val="90000"/>"#), Some(Spacing::Lines(0.9)));
+        // 0% is single spacing, as Impress draws it.
+        assert_eq!(cell(r#"<a:spcPct val="0"/>"#), Some(Spacing::Lines(1.0)));
         assert!(matches!(cell(r#"<a:spcPts val="1500"/>"#), Some(Spacing::Units(u)) if (u - 20.0).abs() < 1e-9), "15 pt is 20 px");
     }
 
