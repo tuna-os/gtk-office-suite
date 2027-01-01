@@ -674,6 +674,8 @@ async fn set_cookie(manager: &CookieManager, cookie: &Cookie) {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use serde_json::json;
 
     use super::*;
@@ -697,8 +699,38 @@ mod tests {
         }).catch(() => {});
     </script>"#;
 
-    #[gtk::test]
+    /// What the child test prints once all its assertions have passed.
+    const LOGIN_COMPLETED: &str = "request_body login completed";
+
+    /// Runs [`request_body_login_in_web_view`] in a process of its own.
+    ///
+    /// The test starts a WebKit web view, and in CI the test binary aborted at
+    /// exit after all its tests had passed, most likely because of that web
+    /// view. So only the marker decides: an abort after it is tolerated.
+    #[test]
     fn request_body_fields_complete_a_login() {
+        // The test harness names tests without the crate.
+        let (_, module) = module_path!()
+            .split_once("::")
+            .expect("a module inside the crate");
+        let output = Command::new(std::env::current_exe().expect("path of the test binary"))
+            .arg(format!("{module}::request_body_login_in_web_view"))
+            .args(["--exact", "--ignored", "--nocapture", "--test-threads=1"])
+            .output()
+            .expect("the child process starts");
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains(LOGIN_COMPLETED),
+            "the child test did not pass: {}\nstdout:\n{stdout}\nstderr:\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+
+    #[gtk::test]
+    #[ignore = "run in a child process by request_body_fields_complete_a_login"]
+    fn request_body_login_in_web_view() {
         let field = |id: &str, required: bool| {
             json!({"id": id, "required": required, "sources": [{
                 "type": "request_body",
@@ -742,5 +774,6 @@ mod tests {
                 .map(|(id, value)| (id.to_owned(), value.to_owned()))
                 .into()
         );
+        println!("{LOGIN_COMPLETED}");
     }
 }
