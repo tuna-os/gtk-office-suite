@@ -359,7 +359,7 @@ async fn inbox_actions_against_dummybridge() {
             .await;
             assert!(tags["tags"].get("m.lowpriority").is_some(), "{tags}");
 
-            let done = serde_json::json!({"updated_ts": 1_000, "at_ts": 1_000});
+            let done = serde_json::json!({"updated_ts": 1_700_000_000_000_i64, "at_ts": 1_700_000_000_000_i64});
             put_json(&http, &token, &account_data(INBOX_DONE_TYPE), &done).await;
             let read = get_json(&http, &token, &account_data(INBOX_DONE_TYPE)).await;
             assert_eq!(read, done);

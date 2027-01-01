@@ -982,11 +982,15 @@ mod imp {
                 RoomState::Joined => {
                     if matrix_room.is_space() {
                         RoomCategory::Space
+                    } else if self.is_inbox_done() {
+                        // Beeper's archive works like low priority: out of
+                        // the way until a new message arrives. It leaves
+                        // `m.favourite`, so the chat is a favorite again
+                        // then.
+                        RoomCategory::LowPriority
                     } else if matrix_room.is_favourite() {
                         RoomCategory::Favorite
-                    } else if matrix_room.is_low_priority() || self.is_inbox_done() {
-                        // Beeper's archive works like low priority: out of
-                        // the way until a new message arrives.
+                    } else if matrix_room.is_low_priority() {
                         RoomCategory::LowPriority
                     } else if self.is_bridge_bot_chat() {
                         RoomCategory::Bridges
@@ -2135,6 +2139,23 @@ impl Room {
     /// The room API of the SDK.
     pub(crate) fn matrix_room(&self) -> &MatrixRoom {
         self.imp().matrix_room()
+    }
+
+    /// Whether a call started here would reach anyone: nobody on a bridged
+    /// network hears one.
+    pub(crate) fn call_reaches_anyone(&self) -> bool {
+        let beeper_account = self.session().is_some_and(|session| {
+            session
+                .client()
+                .homeserver()
+                .host_str()
+                .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host)
+        });
+        mandelbrot_bridges::gate::call_reaches_anyone(
+            self.is_bridged(),
+            self.is_direct() || self.direct_member().is_some(),
+            beeper_account,
+        )
     }
 
     /// The ID of this room.

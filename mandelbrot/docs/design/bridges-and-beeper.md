@@ -360,7 +360,7 @@ assuming they still reproduce unchanged.
 | Notifications | Not exercised, so no live verdict. | Still to check on a live account: foreground sync notifications and a room that is open or muted. Background notifications are a separate open issue (#1966). |
 | Threads, edits and reactions on bridged rooms | Not exercised, so no live verdict. Room-features gating and the thread UI exist, but they were not checked on Beeper's bridges. | Still to check on a live account, including whether each network accepts the action. |
 | Beeper bridge list and state | Works: `/whoami` lists the account's bridges, and each one's live logins and state come through the Beeper provisioning route for WhatsApp, Signal, Telegram, Messenger, LinkedIn, Google Voice and Muse. | None. |
-| Network badges | Works on bridged chats, read from `m.bridge`. | None. |
+| Network badges | Works on bridged chats, read from `m.bridge`. Since then they can be turned off (Account Settings, Bridges), and are hidden when the bridge gives no icon (`components::NetworkBadge`). | None. |
 | Stopped self-hosted bridges | A stopped `sh-*` bridge answers 410 `COM.BEEPER.BRIDGE_UNAVAILABLE` or times out, which used to hold up the Bridges page. | Fixed in #2618: parallel queries with a timeout and "The bridge is not running". |
 | Bridge list with classic sync | The list arrived too late on classic sync. | Fixed in #2618. |
 | Startup rate limiting | The first pass found 18 × 429 and 9 failed timeline loads from background timeline preloads. | Fixed in 0267562d: one background preload at a time. Measured on the same account: 0 rate-limit errors and 0 failed loads over the first two minutes. |

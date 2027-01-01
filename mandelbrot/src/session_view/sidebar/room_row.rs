@@ -5,10 +5,10 @@ use gtk::{gdk, glib, glib::clone};
 use super::SidebarRow;
 use crate::{
     Application,
-    components::Avatar,
+    components::{Avatar, NetworkBadge},
     i18n::{gettext_f, ngettext_f},
     prelude::*,
-    session::{HighlightFlags, Room, RoomBridge, RoomCategory},
+    session::{HighlightFlags, Room, RoomCategory},
     system_settings::ClockFormat,
     utils::{BoundObject, TemplateCallbacks},
 };
@@ -52,7 +52,7 @@ mod imp {
         type ParentType = adw::Bin;
 
         fn class_init(klass: &mut Self::Class) {
-            RoomBridge::ensure_type();
+            NetworkBadge::ensure_type();
 
             Self::bind_template(klass);
             TemplateCallbacks::bind_template_callbacks(klass);

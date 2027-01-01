@@ -722,7 +722,14 @@ mod imp {
                 (StartCallView::Room, Some(room)) => self.select_room(room),
                 (StartCallView::Call, Some(room)) => {
                     self.select_room(room.clone());
-                    present_call_dialog(&*self.obj(), &session, &room);
+                    // As the room's call button: only a call that is there to
+                    // join, or that someone would hear.
+                    if room.is_call()
+                        || session.call_manager().is_call_active(room.room_id())
+                        || room.call_reaches_anyone()
+                    {
+                        present_call_dialog(&*self.obj(), &session, &room);
+                    }
                 }
             }
         }
