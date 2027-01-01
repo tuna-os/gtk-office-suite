@@ -8,7 +8,7 @@ use std::{
 };
 
 use futures_util::future::{BoxFuture, LocalBoxFuture};
-use gtk::glib;
+use gtk::{gdk, glib, prelude::*};
 use matrix_sdk::{
     Client,
     media::{MediaRequestParameters, UniqueKey},
@@ -16,7 +16,7 @@ use matrix_sdk::{
 use tokio::sync::broadcast;
 use tracing::{debug, warn};
 
-use super::{Image, ImageDecoderSource, ImageError};
+use super::{Image, ImageDecoderSource, ImageError, texture_cache::ByteLru};
 use crate::{
     spawn, spawn_tokio,
     utils::{
@@ -33,6 +33,9 @@ pub(crate) static IMAGE_QUEUE: LazyLock<ImageRequestQueue> = LazyLock::new(Image
 const DEFAULT_QUEUE_LIMIT: usize = 20;
 /// The maximum number of retries for a single request.
 const MAX_REQUEST_RETRY_COUNT: u8 = 2;
+/// The maximum memory used by the decoded images that are kept after their
+/// request completed, 64 MiB.
+const TEXTURE_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
 /// The time after which a request is considered to be stalled, 10
 /// seconds.
 const STALLED_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -43,6 +46,7 @@ const STALLED_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// - Limit the number of concurrent requests,
 /// - Prioritize requests according to their importance,
 /// - Avoid duplicate requests,
+/// - Keep the last downloaded still images, to not decode them again,
 /// - Watch requests that fail with I/O errors to:
 ///   - Reinsert them at the end of the queue to retry them later,
 ///   - Reduce the pool capacity temporarily to avoid more similar errors and
@@ -69,6 +73,53 @@ struct ImageRequestQueueInner {
     queue_default: VecDeque<ImageRequestId>,
     /// The queue of requests with low priority.
     queue_low: VecDeque<ImageRequestId>,
+    /// The decoded still images of completed downloads.
+    textures: TextureCache,
+}
+
+/// The decoded still images of completed downloads, per requested dimensions.
+struct TextureCache(ByteLru<(ImageRequestId, Option<FrameDimensions>), gdk::Texture>);
+
+impl TextureCache {
+    /// Construct an empty cache holding at most `max_bytes`.
+    fn new(max_bytes: usize) -> Self {
+        Self(ByteLru::new(max_bytes))
+    }
+
+    /// The image that was decoded for the given request, if it was kept.
+    fn get(
+        &mut self,
+        request_id: &ImageRequestId,
+        dimensions: Option<FrameDimensions>,
+    ) -> Option<Image> {
+        self.0
+            .get(&(request_id.clone(), dimensions))
+            .map(Image::Still)
+    }
+
+    /// Keep the result of the given request, if it can be reused.
+    ///
+    /// Failures are not kept, so they are tried again. Neither are animated
+    /// images, which hold a decoder, nor local files, which can change.
+    fn keep(
+        &mut self,
+        request_id: &ImageRequestId,
+        dimensions: Option<FrameDimensions>,
+        result: &Result<Image, ImageError>,
+    ) {
+        let (ImageRequestId::Download(_), Ok(Image::Still(texture))) = (request_id, result) else {
+            return;
+        };
+
+        // An estimate, most textures use 4 bytes per pixel.
+        let size = usize::try_from(texture.width())
+            .unwrap_or_default()
+            .saturating_mul(usize::try_from(texture.height()).unwrap_or_default())
+            .saturating_mul(4);
+
+        self.0
+            .insert((request_id.clone(), dimensions), texture.clone(), size);
+    }
 }
 
 impl ImageRequestQueue {
@@ -82,6 +133,7 @@ impl ImageRequestQueue {
                 stalled: Default::default(),
                 queue_default: Default::default(),
                 queue_low: Default::default(),
+                textures: TextureCache::new(TEXTURE_CACHE_MAX_BYTES),
             })
             .into(),
         }
@@ -117,6 +169,11 @@ impl ImageRequestQueue {
         dimensions: Option<FrameDimensions>,
     ) -> ImageRequestHandle {
         self.inner().add_file_request(file, dimensions)
+    }
+
+    /// Forget the decoded images of completed requests.
+    pub(crate) fn clear_cache(&self) {
+        self.inner().textures.0.clear();
     }
 
     /// Mark the request with the given ID as stalled.
@@ -173,6 +230,11 @@ impl ImageRequestQueueInner {
         priority: ImageRequestPriority,
     ) -> ImageRequestHandle {
         let request_id = inner.source.request_id();
+
+        // If the image was decoded already, use it.
+        if let Some(image) = self.textures.get(&request_id, inner.dimensions) {
+            return ImageRequestHandle::ready(Ok(image));
+        }
 
         // If the request already exists, use the existing one.
         if let Some(request) = self.requests.get(&request_id) {
@@ -384,6 +446,7 @@ impl ImageRequest {
 
             let abort_handle = spawn!(async move{
                 let request_id = inner.source.request_id();
+                let dimensions = inner.dimensions;
 
                 let stalled_timeout_source_clone = stalled_timeout_source.clone();
                 let request_id_clone = request_id.clone();
@@ -422,6 +485,12 @@ impl ImageRequest {
                     IMAGE_QUEUE.retry_request(&request_id, true);
                     return;
                 }
+
+                // Keep it before the request is removed, so it is not decoded again.
+                IMAGE_QUEUE
+                    .inner()
+                    .textures
+                    .keep(&request_id, dimensions, &result);
 
                 // Send the result.
                 spawn_tokio!(async move {
@@ -606,6 +675,15 @@ impl ImageRequestHandle {
     fn new(receiver: broadcast::Receiver<Result<Image, ImageError>>) -> Self {
         Self { receiver }
     }
+
+    /// Construct a handle for a result that is already known.
+    fn ready(result: Result<Image, ImageError>) -> Self {
+        let (sender, receiver) = broadcast::channel(1);
+        // Cannot fail, we hold the receiver.
+        let _ = sender.send(result);
+
+        Self::new(receiver)
+    }
 }
 
 impl IntoFuture for ImageRequestHandle {
@@ -625,5 +703,60 @@ impl IntoFuture for ImageRequestHandle {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DIMENSIONS: Option<FrameDimensions> = Some(FrameDimensions {
+        width: 600,
+        height: 400,
+    });
+
+    fn image() -> Image {
+        Image::Still(
+            gdk::MemoryTexture::new(
+                2,
+                2,
+                gdk::MemoryFormat::R8g8b8a8,
+                &glib::Bytes::from_owned(vec![0; 16]),
+                8,
+            )
+            .upcast(),
+        )
+    }
+
+    fn download(uri: &str) -> ImageRequestId {
+        ImageRequestId::Download(uri.to_owned())
+    }
+
+    #[test]
+    fn a_download_is_kept_per_dimensions() {
+        let mut cache = TextureCache::new(1024);
+        let id = download("mxc://example.org/invented");
+        cache.keep(&id, DIMENSIONS, &Ok(image()));
+
+        assert!(cache.get(&id, DIMENSIONS).is_some());
+        assert!(cache.get(&id, None).is_none());
+        assert!(
+            cache
+                .get(&download("mxc://example.org/other"), DIMENSIONS)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn failures_and_local_files_are_not_kept() {
+        let mut cache = TextureCache::new(1024);
+
+        let failed = download("mxc://example.org/failed");
+        cache.keep(&failed, DIMENSIONS, &Err(ImageError::Download));
+        assert!(cache.get(&failed, DIMENSIONS).is_none());
+
+        let file = ImageRequestId::File(PathBuf::from("/invented/picture.png"));
+        cache.keep(&file, DIMENSIONS, &Ok(image()));
+        assert!(cache.get(&file, DIMENSIONS).is_none());
     }
 }
