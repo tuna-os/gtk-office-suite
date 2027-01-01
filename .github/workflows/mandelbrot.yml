@@ -42,6 +42,13 @@ on:
   schedule:
     - cron: '37 5 * * *'
   workflow_dispatch:
+    inputs:
+      request_count_rooms:
+        description: >-
+          Rooms to seed for the request-count measurement (#3505), for example
+          2400. Empty skips it.
+        type: string
+        default: ''
 
 # A newer push to the same pull request supersedes the queued or running one. Main,
 # the schedule and a dispatch always finish.
@@ -61,6 +68,8 @@ jobs:
       mandelbrot: ${{ steps.diff.outputs.mandelbrot }}
       # What a call depends on, for the gui-call job.
       calls: ${{ steps.diff.outputs.calls }}
+      # Also the request-count switches and their call sites.
+      requests: ${{ steps.diff.outputs.requests }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -77,11 +86,13 @@ jobs:
           set -euo pipefail
           changed=true
           calls=true
+          requests=true
           # A draft runs nothing here without the `full-ci` label, as in
           # ci.yml and gui-tests.yml (#3521).
           if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ] && [ "$FULL_CI" != true ]; then
             changed=false
             calls=false
+            requests=false
             echo "A draft pull request skips Mandelbrot's jobs here; mark it ready for review, or add the \`full-ci\` label and push, to run them." >> "$GITHUB_STEP_SUMMARY"
           elif [ "$EVENT" = pull_request ]; then
             files=$(git diff --name-only "$BASE...$HEAD")
@@ -91,9 +102,14 @@ jobs:
             if ! grep -Eq '^(mandelbrot/(src/session/call/|src/session_view/call/|matrixrtc/|tests/e2e/|tests/gui/|Cargo\.toml$|Cargo\.lock$|org\.tunaos\.mandelbrot\.json$)|\.github/workflows/mandelbrot\.yml$)' <<<"$files"; then
               calls=false
             fi
+            if [ "$calls" = false ] &&
+              ! grep -Eq '^mandelbrot/src/(utils/matrix/measure\.rs$|session/room/mod\.rs$|session/room/timeline/)' <<<"$files"; then
+              requests=false
+            fi
           fi
           echo "mandelbrot=$changed" >> "$GITHUB_OUTPUT"
           echo "calls=$calls" >> "$GITHUB_OUTPUT"
+          echo "requests=$requests" >> "$GITHUB_OUTPUT"
 
   matrixrtc:
     needs: changes
@@ -648,6 +664,121 @@ jobs:
           path: mandelbrot/tests/e2e/logs
           if-no-files-found: warn
           retention-days: 7
+
+  # What the app requests after login and restart (#3505), on an account
+  # seeded with many rooms (tests/e2e/run-gui-request-count.sh). The smoke run
+  # proves the script, with the switches off and then all on, and fails if the
+  # counts contradict a switch; how many requests there are does not gate. Not
+  # one of the gate's `needs`.
+  request-count-smoke:
+    needs: [changes, flatpak]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.requests == 'true'
+    name: Mandelbrot request count smoke
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: Mandelbrot-CI
+      - name: Install flatpak, a headless compositor and the UI driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak mutter dbus jq \
+            gnome-keyring libsecret-tools xdg-desktop-portal xdg-desktop-portal-gnome \
+            xdg-desktop-portal-gtk at-spi2-core python3-gi gir1.2-atspi-2.0 curl
+          # As in the smoke job.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Count requests, switches off
+        env:
+          COMPOSE: docker compose
+          ROOMS: '30'
+          WATCH_SECONDS: '60'
+        run: mandelbrot/tests/e2e/run-gui-request-count.sh Mandelbrot-CI.flatpak
+      - name: Count requests, all switches on
+        env:
+          COMPOSE: docker compose
+          ROOMS: '30'
+          WATCH_SECONDS: '60'
+          MANDELBROT_MEASURE_NO_PRELOAD: '1'
+          MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST: '1'
+          MANDELBROT_MEASURE_NO_MEMBERS_REQUEST: '1'
+        run: mandelbrot/tests/e2e/run-gui-request-count.sh Mandelbrot-CI.flatpak
+      - name: Upload the counts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mandelbrot-request-count-smoke
+          path: mandelbrot/tests/e2e/logs
+          if-no-files-found: warn
+          retention-days: 7
+
+  # The measurement itself, only when a person starts the workflow with
+  # `request_count_rooms` set: one leg per switch, to compare.
+  request-count:
+    needs: flatpak
+    if: github.event_name == 'workflow_dispatch' && inputs.request_count_rooms != ''
+    name: Mandelbrot request count (${{ matrix.leg }})
+    runs-on: ubuntu-26.04
+    # Setup and seeding 2400 rooms (under 30 min), then two watches of 30 min
+    # each; not yet measured on a runner.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {leg: baseline, preload: '0', encryption: '0', members: '0', delay: '0'}
+          - {leg: no-preload, preload: '1', encryption: '0', members: '0', delay: '0'}
+          - {leg: no-encryption-request, preload: '0', encryption: '1', members: '0', delay: '0'}
+          - {leg: no-members-request, preload: '0', encryption: '0', members: '1', delay: '0'}
+          - {leg: all-off, preload: '1', encryption: '1', members: '1', delay: '0'}
+          - {leg: baseline-100ms, preload: '0', encryption: '0', members: '0', delay: '100'}
+          - {leg: all-off-100ms, preload: '1', encryption: '1', members: '1', delay: '100'}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: Mandelbrot-CI
+      - name: Install flatpak, a headless compositor and the UI driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak mutter dbus jq \
+            gnome-keyring libsecret-tools xdg-desktop-portal xdg-desktop-portal-gnome \
+            xdg-desktop-portal-gtk at-spi2-core python3-gi gir1.2-atspi-2.0 curl
+          # As in the smoke job.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Count requests
+        env:
+          COMPOSE: docker compose
+          ROOMS: ${{ inputs.request_count_rooms }}
+          # Preloads go one at a time: 2400 rooms at 400 ms apart and 100 ms
+          # added latency take over 20 min before any server time.
+          WATCH_SECONDS: '1800'
+          DELAY_MS: ${{ matrix.delay }}
+          MANDELBROT_MEASURE_NO_PRELOAD: ${{ matrix.preload }}
+          MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST: ${{ matrix.encryption }}
+          MANDELBROT_MEASURE_NO_MEMBERS_REQUEST: ${{ matrix.members }}
+        run: mandelbrot/tests/e2e/run-gui-request-count.sh Mandelbrot-CI.flatpak
+      - name: Upload the counts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mandelbrot-request-count-${{ matrix.leg }}
+          path: mandelbrot/tests/e2e/logs
+          if-no-files-found: warn
+          retention-days: 30
 
   gate:
     name: Mandelbrot gate

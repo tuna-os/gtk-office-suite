@@ -94,7 +94,7 @@ use crate::{
     launcher_entry::RoomUploads,
     prelude::*,
     spawn, spawn_tokio,
-    utils::{BoundObjectWeakRef, string::linkify},
+    utils::{BoundObjectWeakRef, matrix::measure::REQUESTS, string::linkify},
 };
 
 /// The default duration in seconds that we wait for before retrying failed
@@ -1456,10 +1456,15 @@ mod imp {
             // Check the members themselves. The count might not be correct if
             // the room was just joined, or if it is in an invited state.
             let matrix_room_clone = matrix_room.clone();
-            let handle =
-                spawn_tokio!(
-                    async move { matrix_room_clone.members(RoomMemberships::ACTIVE).await }
-                );
+            let handle = spawn_tokio!(async move {
+                if REQUESTS.members {
+                    matrix_room_clone.members(RoomMemberships::ACTIVE).await
+                } else {
+                    matrix_room_clone
+                        .members_no_sync(RoomMemberships::ACTIVE)
+                        .await
+                }
+            });
 
             let members = match handle.await.expect("task was not aborted") {
                 Ok(m) => m,
@@ -1781,8 +1786,15 @@ mod imp {
         async fn update_is_encrypted(&self) {
             let matrix_room = self.matrix_room();
             let matrix_room_clone = matrix_room.clone();
-            let handle =
-                spawn_tokio!(async move { matrix_room_clone.latest_encryption_state().await });
+            let handle = spawn_tokio!(async move {
+                if REQUESTS.encryption_state {
+                    matrix_room_clone.latest_encryption_state().await
+                } else {
+                    // Only this caller: the SDK's timeline builder and
+                    // sending still request an unknown state themselves.
+                    Ok(matrix_room_clone.encryption_state())
+                }
+            });
 
             match handle.await.expect("task was not aborted") {
                 Ok(state) => {

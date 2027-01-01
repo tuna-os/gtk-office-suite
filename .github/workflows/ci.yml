@@ -109,6 +109,7 @@ jobs:
             tests/test_journey_selection.py \
             tests/test_oracle_triggers.py \
             tests/test_mandelbrot_request_counter.py \
+            tests/test_mandelbrot_seed_rooms.py \
             tests/test_gtk_diagnostics.py \
             tests/test_adr_numbers.py \
             tests/test_readme_status.py \
@@ -262,6 +263,7 @@ jobs:
             tests/test_journey_selection.py \
             tests/test_oracle_triggers.py \
             tests/test_mandelbrot_request_counter.py \
+            tests/test_mandelbrot_seed_rooms.py \
             tests/test_gtk_diagnostics.py \
             tests/test_adr_numbers.py \
             tests/test_readme_status.py \

@@ -254,12 +254,14 @@ class MandelbrotSkipsADraft(unittest.TestCase):
     """mandelbrot.yml scopes with its own `changes` job, not ci_scope.py, and
     follows the same draft rule (#3521). The step's script is run as is."""
 
-    def scope(self, event="pull_request", draft="false", full_ci="false"):
+    def scope(self, event="pull_request", draft="false", full_ci="false",
+              changed="session/call/mod.rs"):
         root = repo_with({"README.md": "base\n"})
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
         subprocess.run([*git, "commit", "-qm", "base"], cwd=root, check=True)
-        (root / "mandelbrot" / "src" / "session" / "call").mkdir(parents=True)
-        (root / "mandelbrot" / "src" / "session" / "call" / "mod.rs").write_text("//\n")
+        path = root / "mandelbrot" / "src" / changed
+        path.parent.mkdir(parents=True)
+        path.write_text("//\n")
         subprocess.run([*git, "add", "-A"], cwd=root, check=True)
         subprocess.run([*git, "commit", "-qm", "head"], cwd=root, check=True)
         step = next(step for step in steps("mandelbrot.yml", "changes") if step.get("id") == "diff")
@@ -272,19 +274,45 @@ class MandelbrotSkipsADraft(unittest.TestCase):
 
     def test_a_draft_runs_nothing_and_says_how_to_opt_in(self):
         output, summary = self.scope(draft="true")
-        self.assertEqual(output, ["mandelbrot=false", "calls=false"])
+        self.assertEqual(output, ["mandelbrot=false", "calls=false", "requests=false"])
         self.assertIn("full-ci", summary)
 
     def test_a_labelled_draft_a_ready_pull_request_and_other_events_run(self):
         for case in ({"draft": "true", "full_ci": "true"}, {}, {"event": "push", "draft": ""},
                      {"event": "schedule", "draft": ""}, {"event": "workflow_dispatch", "draft": ""}):
             with self.subTest(**case):
-                self.assertEqual(self.scope(**case)[0], ["mandelbrot=true", "calls=true"])
+                self.assertEqual(self.scope(**case)[0], ["mandelbrot=true", "calls=true", "requests=true"])
+
+    def test_a_change_to_a_request_switch_runs_its_smoke_job_only(self):
+        for changed, requests in (("utils/matrix/measure.rs", "true"),
+                                  ("session/room/mod.rs", "true"),
+                                  ("session/room/timeline/mod.rs", "true"),
+                                  ("session/room/member.rs", "false")):
+            with self.subTest(changed=changed):
+                self.assertEqual(self.scope(changed=changed)[0],
+                                 ["mandelbrot=true", "calls=false", f"requests={requests}"])
 
     def test_the_step_reads_the_draft_state_and_the_label(self):
         step = next(step for step in steps("mandelbrot.yml", "changes") if step.get("id") == "diff")
         self.assertEqual(step["env"]["DRAFT"], "${{ github.event.pull_request.draft }}")
         self.assertIn("'full-ci'", step["env"]["FULL_CI"])
+
+
+class MandelbrotRequestCountWatch(unittest.TestCase):
+    """The dispatch's watch has to outlast the preloads of the 2400-room
+    account it is for, or a leg is cut off and its counts are wrong (#3505)."""
+
+    def test_every_leg_can_preload_every_room_within_its_watch(self):
+        with open(REPO_ROOT / ".github" / "workflows" / "mandelbrot.yml", encoding="utf-8") as handle:
+            job = yaml.safe_load(handle)["jobs"]["request-count"]
+        step = next(step for step in job["steps"] if step.get("name") == "Count requests")
+        watch = int(step["env"]["WATCH_SECONDS"])
+        delay = max(int(leg["delay"]) for leg in job["strategy"]["matrix"]["include"]) / 1000
+        # One at a time: the app's 400 ms gap, the added latency and an
+        # allowance for the request itself; then the login.
+        self.assertGreater(watch, 2400 * (0.4 + delay + 0.1) + 120)
+        # Both watches leave the setup and seeding their 30 minutes.
+        self.assertLessEqual(2 * watch / 60 + 30, job["timeout-minutes"])
 
 
 class ANewerPushToMainSupersedesTheOlderOne(unittest.TestCase):
