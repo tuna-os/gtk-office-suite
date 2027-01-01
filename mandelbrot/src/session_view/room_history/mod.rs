@@ -2130,10 +2130,14 @@ fn set_virtual_item_child(list_item: &gtk::ListItem, virtual_item: &VirtualItem)
 
 #[cfg(test)]
 mod tests {
+    use gtk::gio;
     use ruma::event_id;
 
     use super::*;
-    use crate::session::pinned_events_tests::{Server, event_ids, session_and_room, wait_until};
+    use crate::{
+        config::tests::BUILD_DIR,
+        session::pinned_events_tests::{Server, event_ids, session_and_room, wait_until},
+    };
 
     #[gtk::test]
     async fn history_around_a_pinned_message() {
@@ -2175,5 +2179,34 @@ mod tests {
             timeline.state() == LoadingState::Error
         })
         .await;
+    }
+
+    /// The history is in the content of the window even while another page is
+    /// shown, so its minimum width is part of the minimum width of the window.
+    /// With more than that, the window controls end up outside of the window.
+    #[gtk::test]
+    fn the_history_fits_a_narrow_window_with_all_window_controls() {
+        adw::init().expect("libadwaita should initialize");
+        for file in [
+            "data/resources/resources.gresource",
+            "src/ui-resources.gresource",
+        ] {
+            let resource = gio::Resource::load(format!("{BUILD_DIR}/{file}"))
+                .expect("gresource file should load");
+            gio::resources_register(&resource);
+        }
+
+        let settings = gtk::Settings::default().expect("there should be a display");
+        let layout = settings.gtk_decoration_layout();
+        settings.set_gtk_decoration_layout(Some(":minimize,maximize,close"));
+        let history = super::RoomHistory::new();
+        let window = adw::Window::builder().content(&history).build();
+
+        let (min_width, ..) = history.measure(gtk::Orientation::Horizontal, -1);
+        window.destroy();
+        settings.set_gtk_decoration_layout(layout.as_deref());
+
+        // The `width-request` of the main window.
+        assert!(min_width <= 360, "minimum width is {min_width}px");
     }
 }
