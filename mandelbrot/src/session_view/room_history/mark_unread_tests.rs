@@ -1,7 +1,7 @@
 //! Tests of the widgets of "mark unread from here".
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::gio;
 use ruma::{event_id, room_id};
 use serde_json::json;
 
@@ -22,8 +22,8 @@ async fn room_and_history(server: &Server) -> (Session, Room, RoomHistory) {
         "data/resources/resources.gresource",
         "src/ui-resources.gresource",
     ] {
-        let resource = gio::Resource::load(format!("{BUILD_DIR}/{file}"))
-            .expect("gresource file should load");
+        let resource =
+            gio::Resource::load(format!("{BUILD_DIR}/{file}")).expect("gresource file should load");
         gio::resources_register(&resource);
     }
 
