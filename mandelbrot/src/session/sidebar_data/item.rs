@@ -1,6 +1,6 @@
 use gtk::{gio, glib, glib::clone, prelude::*, subclass::prelude::*};
 
-use super::{SidebarIconItem, SidebarSection};
+use super::{SidebarIconItem, SidebarPins, SidebarSection};
 use crate::{
     session::RoomCategory,
     utils::{BoundConstructOnlyObject, SingleItemListModel},
@@ -188,7 +188,9 @@ impl SidebarItem {
         source_category: Option<RoomCategory>,
     ) {
         let inner_item = self.inner_item();
-        let visible = if let Some(section) = inner_item.downcast_ref::<SidebarSection>() {
+        let visible = if let Some(pins) = inner_item.downcast_ref::<SidebarPins>() {
+            pins.is_shown()
+        } else if let Some(section) = inner_item.downcast_ref::<SidebarSection>() {
             section.visible_for_room_category(source_category)
         } else if let Some(icon_item) = inner_item.downcast_ref::<SidebarIconItem>() {
             icon_item.visible_for_room_category(source_category)

@@ -72,31 +72,9 @@ mod imp {
             self.parent_constructed();
 
             // Allow to drag rooms
-            let drag = gtk::DragSource::builder()
-                .actions(gdk::DragAction::MOVE)
-                .build();
-            drag.connect_prepare(clone!(
-                #[weak(rename_to = imp)]
-                self,
-                #[upgrade_or]
-                None,
-                move |drag, x, y| imp.prepare_drag(drag, x, y)
-            ));
-            drag.connect_drag_begin(clone!(
-                #[weak(rename_to = imp)]
-                self,
-                move |_, _| {
-                    imp.begin_drag();
-                }
-            ));
-            drag.connect_drag_end(clone!(
-                #[weak(rename_to = imp)]
-                self,
-                move |_, _, _| {
-                    imp.end_drag();
-                }
-            ));
-            self.obj().add_controller(drag);
+            setup_room_drag(self.obj().upcast_ref(), |widget| {
+                widget.downcast_ref::<super::SidebarRoomRow>()?.room()
+            });
 
             let settings = Application::default().system_settings();
             let clock_format_handler = settings.connect_clock_format_notify(clone!(
@@ -291,58 +269,6 @@ mod imp {
             }
         }
 
-        /// The parent `SidebarRow` of this row.
-        fn parent_row(&self) -> Option<SidebarRow> {
-            self.obj().parent().and_downcast()
-        }
-
-        /// Prepare a drag action.
-        fn prepare_drag(
-            &self,
-            drag: &gtk::DragSource,
-            x: f64,
-            y: f64,
-        ) -> Option<gdk::ContentProvider> {
-            let room = self.room.obj()?;
-
-            if let Some(parent) = self.parent_row() {
-                let paintable = gtk::WidgetPaintable::new(Some(&parent));
-                // FIXME: The hotspot coordinates don't work.
-                // See https://gitlab.gnome.org/GNOME/gtk/-/issues/2341
-                drag.set_icon(Some(&paintable), x as i32, y as i32);
-            }
-
-            Some(gdk::ContentProvider::for_value(&room.to_value()))
-        }
-
-        /// Begin a drag action.
-        fn begin_drag(&self) {
-            let Some(room) = self.room.obj() else {
-                return;
-            };
-            let Some(row) = self.parent_row() else {
-                return;
-            };
-            let Some(sidebar) = row.sidebar() else {
-                return;
-            };
-            row.add_css_class("drag");
-
-            sidebar.set_drop_source_category(Some(room.category()));
-        }
-
-        /// End a drag action.
-        fn end_drag(&self) {
-            let Some(row) = self.parent_row() else {
-                return;
-            };
-            let Some(sidebar) = row.sidebar() else {
-                return;
-            };
-            sidebar.set_drop_source_category(None);
-            row.remove_css_class("drag");
-        }
-
         /// Update the room icon depending on what type of room it is.
         fn update_room_icon(&self) {
             let is_direct = self.room.obj().is_some_and(|room| room.is_direct());
@@ -430,6 +356,65 @@ mod imp {
             )
         }
     }
+}
+
+/// Allow to drag the room shown by the given widget, whose parent is a
+/// `SidebarRow`.
+pub(super) fn setup_room_drag(widget: &gtk::Widget, room: fn(&gtk::Widget) -> Option<Room>) {
+    let drag = gtk::DragSource::builder()
+        .actions(gdk::DragAction::MOVE)
+        .build();
+    drag.connect_prepare(clone!(
+        #[weak]
+        widget,
+        #[upgrade_or]
+        None,
+        move |drag, x, y| {
+            let room = room(&widget)?;
+
+            if let Some(parent) = widget.parent().and_downcast::<SidebarRow>() {
+                let paintable = gtk::WidgetPaintable::new(Some(&parent));
+                // FIXME: The hotspot coordinates don't work.
+                // See https://gitlab.gnome.org/GNOME/gtk/-/issues/2341
+                drag.set_icon(Some(&paintable), x as i32, y as i32);
+            }
+
+            Some(gdk::ContentProvider::for_value(&room.to_value()))
+        }
+    ));
+    drag.connect_drag_begin(clone!(
+        #[weak]
+        widget,
+        move |_, _| {
+            let Some(room) = room(&widget) else {
+                return;
+            };
+            let Some(row) = widget.parent().and_downcast::<SidebarRow>() else {
+                return;
+            };
+            let Some(sidebar) = row.sidebar() else {
+                return;
+            };
+            row.add_css_class("drag");
+
+            sidebar.set_drop_source_category(Some(room.category()));
+        }
+    ));
+    drag.connect_drag_end(clone!(
+        #[weak]
+        widget,
+        move |_, _, _| {
+            let Some(row) = widget.parent().and_downcast::<SidebarRow>() else {
+                return;
+            };
+            let Some(sidebar) = row.sidebar() else {
+                return;
+            };
+            sidebar.set_drop_source_category(None);
+            row.remove_css_class("drag");
+        }
+    ));
+    widget.add_controller(drag);
 }
 
 /// The short time of a message: the time of day for today, otherwise the date,
