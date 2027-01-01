@@ -309,6 +309,14 @@ impl<T: Clone + 'static> Latest<T> {
         latest.as_ref()?.1.peek().cloned()
     }
 
+    /// Whether `choice` is the latest and its load is done.
+    pub(crate) fn is_loaded(&self, choice: &str) -> bool {
+        let latest = self.0.borrow();
+        latest
+            .as_ref()
+            .is_some_and(|(latest, load)| latest == choice && load.peek().is_some())
+    }
+
     /// Wait for the load of the latest choice, even one requested meanwhile.
     pub(crate) async fn settle(&self) {
         loop {

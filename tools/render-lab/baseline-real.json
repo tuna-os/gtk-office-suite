@@ -1,6 +1,6 @@
 {
   "decks/real-2022-2023-annual-report-on-delegated-authorities": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -135,7 +135,7 @@
     "C": "amber"
   },
   "decks/real-staffing-support-division-annual-questionnaire-r": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -355,8 +355,8 @@
     "C": "green"
   },
   "tables/real-fruit-and-vegetable-aid-scheme-annual-stats-2025": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-hampshire-public-review-additional-postcodes": {

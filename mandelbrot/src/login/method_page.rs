@@ -162,6 +162,13 @@ mod imp {
             login.unfreeze();
         }
 
+        /// Fill in the username, unless one was already entered.
+        pub(super) fn prefill_username(&self, username: &str) {
+            if self.username().is_empty() {
+                self.username_entry.set_text(username);
+            }
+        }
+
         /// Reset this page.
         pub(super) fn clean(&self) {
             self.username_entry.set_text("");
@@ -198,6 +205,11 @@ impl LoginMethodPage {
         imp.update_title(homeserver_url, domain_name);
         imp.update_sso(supports_sso);
         imp.update_next_state();
+    }
+
+    /// Fill in the username, unless one was already entered.
+    pub(super) fn prefill_username(&self, username: &str) {
+        self.imp().prefill_username(username);
     }
 
     /// Reset this page.

@@ -103,7 +103,7 @@ fn signing_pair(cert: &Cert) -> KeyPair {
 }
 
 /// An armoured detached signature over `data`.
-fn detached(cert: &Cert, data: &[u8]) -> Vec<u8> {
+pub(super) fn detached(cert: &Cert, data: &[u8]) -> Vec<u8> {
     let mut sink = Vec::new();
     let m = Message::new(&mut sink);
     let m = Armorer::new(m)
@@ -761,4 +761,39 @@ fn a_clear_signed_body_two_v6_keys_signed_is_checked_with_either() {
             );
         }
     }
+}
+
+/// A clear-signed body, not only a detached signature or encrypted mail, is
+/// checked when its v4 key is in Sequoia's stores alone, as `sq cert import`
+/// leaves it.
+#[test]
+fn a_clear_signed_body_is_checked_by_a_v4_key_only_sequoia_has() {
+    if !crate::mail::pgp::available() {
+        eprintln!("gpg not installed; skipping");
+        return;
+    }
+    let root = Root::new("sq-clear");
+    let me = root.keyring("me");
+    let pal = v4_cert("Pal Four <pal4@hylki.invalid>");
+    super::Store::of(&me)
+        .unwrap()
+        .insert(pal.clone())
+        .expect("in the certificate store");
+
+    let mut mail =
+        b"From: Pal Four <pal4@hylki.invalid>\r\nContent-Type: text/plain\r\n\r\n".to_vec();
+    mail.extend(clear_signed(&pal, b"clear-signed by a key sq imported\n"));
+    let u = unwrap_message(&mail, &me).expect("signed");
+    assert!(
+        matches!(
+            u.status.signature,
+            PgpSignature::Good {
+                trust: crate::models::PgpTrust::Unknown,
+                from_mismatch: false,
+                ..
+            }
+        ),
+        "{:?}",
+        u.status
+    );
 }

@@ -324,6 +324,20 @@ class SameGlyphsTest(unittest.TestCase):
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
+class CropReadKernelTest(unittest.TestCase):
+    def test_a_crop_is_read_with_the_same_maths_kernel_on_every_cpu(self):
+        """As observation.run_tesseract's page reads do (#3570)."""
+        import compare_ocr
+
+        done = mock.Mock(stdout="")
+        with mock.patch.object(compare_ocr.subprocess, "run", return_value=done) as run:
+            compare_ocr.ocr_crop_text(Image.new("L", (20, 10), 255))
+        self.assertTrue(run.call_args_list)
+        for call in run.call_args_list:
+            self.assertIn("dotproduct=generic", call.args[0])
+
+
+@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
 class LettersTableOcrRegressionTest(unittest.TestCase):
     """letters/table is the tracked amber fixture
     (docs/RENDER-PARITY-ROADMAP.md, "Known metric artifacts"): its pixels and

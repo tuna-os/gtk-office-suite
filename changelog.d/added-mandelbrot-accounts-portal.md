@@ -1,0 +1,1 @@
+- Mandelbrot: signing in can take your Matrix ID and homeserver from your Tuna online account with "Use My Online Account". It still signs in as its own device (#2775).

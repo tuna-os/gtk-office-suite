@@ -222,7 +222,8 @@
     "B": "green"
   },
   "decks/table-height-sweep-tall-slide": {
-    "A": "green"
+    "A": "green",
+    "B": "green"
   },
   "decks/table-height-sweep-two-line": {
     "A": "green",
@@ -829,8 +830,8 @@
     "C": "green"
   },
   "tables/wrap-wide-default-font": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/wrapped-row-without-custom-height": {

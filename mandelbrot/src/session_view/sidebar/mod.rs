@@ -7,6 +7,8 @@ use gtk::{
 use tracing::error;
 
 mod icon_item_row;
+mod pin_grid;
+mod pin_tile;
 mod room_row;
 mod row;
 mod section_row;
@@ -14,9 +16,9 @@ mod space_row;
 mod verification_row;
 
 use self::{
-    icon_item_row::SidebarIconItemRow, room_row::SidebarRoomRow, row::SidebarRow,
-    section_row::SidebarSectionRow, space_row::SidebarSpaceRow,
-    verification_row::SidebarVerificationRow,
+    icon_item_row::SidebarIconItemRow, pin_grid::SidebarPinGrid, pin_tile::SidebarPinTile,
+    room_row::SidebarRoomRow, row::SidebarRow, section_row::SidebarSectionRow,
+    space_row::SidebarSpaceRow, verification_row::SidebarVerificationRow,
 };
 use crate::{
     account_settings::{AccountSettings, AccountSettingsSubpage},
@@ -25,7 +27,7 @@ use crate::{
     prelude::*,
     session::{
         CryptoIdentityState, RecoveryBannerAction, RecoveryState, Room, RoomCategory, Session,
-        SessionVerificationState, SidebarListModel, SidebarSection, SidebarSpaceList,
+        SessionVerificationState, SidebarListModel, SidebarPins, SidebarSection, SidebarSpaceList,
         TargetRoomCategory, User, banner_action,
     },
     utils::{BoundObjectWeakRef, FixedSelection},
@@ -158,6 +160,14 @@ mod imp {
                     let row = SidebarRow::new(&obj);
                     item.set_child(Some(&row));
                     item.bind_property("item", &row, "item").build();
+                    // The grid of pins is not a row to select or activate, its
+                    // tiles are.
+                    item.connect_item_notify(|item| {
+                        let is_row = !item.item().is_some_and(|item| item.is::<SidebarPins>());
+                        item.set_activatable(is_row);
+                        item.set_selectable(is_row);
+                        item.set_focusable(is_row);
+                    });
                 }
             ));
             self.listview.set_factory(Some(&factory));
@@ -335,6 +345,14 @@ mod imp {
                 ));
 
                 self.set_space_list(Some(&list_model.item_list().space_list()));
+
+                list_model.selection_model().connect_items_changed(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |list, _, _, _| {
+                        imp.keep_pins_in_view(list);
+                    }
+                ));
             } else {
                 self.set_space_list(None);
             }
@@ -600,6 +618,31 @@ mod imp {
             list_model.string_filter().set_search(Some(&normalized));
         }
 
+        /// Stay at the top of the list when its items change, if that is where
+        /// it was.
+        ///
+        /// The list view otherwise keeps another row in place, which leaves
+        /// part of the grid of pins above the visible part.
+        fn keep_pins_in_view(&self, list: &FixedSelection) {
+            let is_pins = list.item(0).is_some_and(|item| item.is::<SidebarPins>());
+
+            // The adjustment still has the value from before the change.
+            if is_pins && self.scrolled_window.vadjustment().value() < 1. {
+                // Scrolling while the list view is being told about the change
+                // crashes it, so wait until it is done.
+                let listview = self.listview.get();
+                glib::idle_add_local_once(move || {
+                    let is_pins = listview
+                        .model()
+                        .and_then(|model| model.item(0))
+                        .is_some_and(|item| item.is::<SidebarPins>());
+                    if is_pins {
+                        listview.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+                    }
+                });
+            }
+        }
+
         /// The current session, if any.
         fn session(&self) -> Option<Session> {
             self.user.borrow().as_ref().map(User::session)
@@ -718,11 +761,22 @@ mod imp {
                 return;
             };
 
-            let selected = list_model.selection_model().selected();
+            let selection = list_model.selection_model();
+            let selected = selection.selected();
 
             if selected != gtk::INVALID_LIST_POSITION {
                 self.listview
                     .scroll_to(selected, gtk::ListScrollFlags::FOCUS, None);
+            } else if selection
+                .selected_item()
+                .and_downcast::<Room>()
+                .is_some_and(|room| room.category() == RoomCategory::Favorite)
+                && selection
+                    .item(0)
+                    .is_some_and(|item| item.is::<SidebarPins>())
+            {
+                // The room is in the grid of pins, at the top.
+                self.listview.scroll_to(0, gtk::ListScrollFlags::NONE, None);
             }
         }
 

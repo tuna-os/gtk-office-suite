@@ -178,11 +178,4 @@ impl Room {
             self.send_receipt(receipt_type, position).await;
         }
     }
-
-    /// Mark the room as read, because the user asked to.
-    pub(crate) async fn mark_as_read(&self) {
-        self.release_read_markers();
-        self.send_receipt(ReceiptType::Read, ReceiptPosition::End)
-            .await;
-    }
 }

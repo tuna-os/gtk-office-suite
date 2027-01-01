@@ -129,6 +129,7 @@ src/session/room/permissions.rs
 src/session/room/timeline/event/mod.rs
 src/session/room_list/mod.rs
 src/session/sidebar_data/icon_item.rs
+src/session/sidebar_data/pins.rs
 src/session/sidebar_data/section/name.rs
 src/session/sidebar_data/space_item.rs
 src/session/user_sessions_list/user_session.rs
@@ -252,6 +253,8 @@ src/session_view/room_history/verification_info_bar.rs
 src/session_view/share_room_dialog.blp
 src/session_view/sidebar/mod.blp
 src/session_view/sidebar/mod.rs
+src/session_view/sidebar/pin_grid.rs
+src/session_view/sidebar/pin_tile.rs
 src/session_view/sidebar/room_row.rs
 src/session_view/sidebar/row.rs
 src/session_view/sidebar/section_row.rs

@@ -1,0 +1,1 @@
+- Mandelbrot (bridges): a reply from a bridge or from Beeper is read up to 32 MiB and no further. A bridge that keeps sending can no longer make Mandelbrot use memory for as long as the request is allowed to run (#3037).

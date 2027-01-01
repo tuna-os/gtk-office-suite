@@ -201,7 +201,15 @@ impl LevelProps {
             indent: num("indent"),
             bullet,
             spc_bef: spacing("a:spcBef"),
-            ln_spc: spacing("a:lnSpc"),
+            // A line spacing of 0% is no spacing Impress applies: its
+            // editeng scales a line only by a proportion other than 0 and
+            // 100, so the empty 24 pt paragraph at 0% over the 2022-2023
+            // delegated-authorities deck's occupational groups stands a
+            // whole line tall there, and the slide's last line runs off it.
+            ln_spc: spacing("a:lnSpc").map(|s| match s {
+                RawSpacing::Percent(0.0) => RawSpacing::Percent(100_000.0),
+                other => other,
+            }),
             spc_aft: spacing("a:spcAft"),
             bu_font,
             bu_size,
@@ -606,14 +614,34 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
                 color: props.bu_clr.clone().flatten(),
             },
             // A paragraph with no text is as tall as its end mark: the
-            // level's run properties under its own `a:endParaRPr`.
-            end_run: (!p.children.iter().any(|c| c.name == "a:r" || c.name == "a:fld")).then(|| {
-                let mut run = props.run.clone();
-                if let Some(end) = p.child("a:endParaRPr") {
-                    run.over(&RunProps::of(end, theme));
+            // level's run properties under its own `a:endParaRPr`. So is
+            // the empty line a closing `a:br` opens, in PowerPoint and
+            // Impress alike: the staffing questionnaire deck's "micro/small
+            // organizations" breaks to a 10 pt end mark, a line 10 pt tall
+            // where the break's own 20 pt stood the next bullet 16 px low.
+            // That line's end mark is over the break's own run, not the
+            // level's: the public opinion dashboard's title breaks at 24 pt
+            // to an end mark of no size, and Impress sets its last line at
+            // 24 pt, not the title's 44.
+            end_run: {
+                let last = p.children.iter().rev().find(|c| matches!(c.name.as_str(), "a:r" | "a:fld" | "a:br"));
+                let end = p.child("a:endParaRPr");
+                match last {
+                    None => Some(None),
+                    // A break with no look of its own is the run before it.
+                    Some(br) if br.name == "a:br" && end.is_some() => Some(br.child("a:rPr").or_else(|| {
+                        p.children.iter().rev().find(|c| c.name == "a:r" || c.name == "a:fld").and_then(|r| r.child("a:rPr"))
+                    })),
+                    Some(_) => None,
                 }
-                run.style()
-            }),
+                .map(|own| {
+                    let mut run = props.run.clone();
+                    for rpr in own.into_iter().chain(end) {
+                        run.over(&RunProps::of(rpr, theme));
+                    }
+                    run.style()
+                })
+            },
             tab_size: props.def_tab.map(emu),
             ..ParaStyle::default()
         });
@@ -798,6 +826,8 @@ mod tests {
             cell_para_style(p, &Theme::default(), SlideScale::default()).line_spacing
         };
         assert_eq!(cell(r#"<a:spcPct val="90000"/>"#), Some(Spacing::Lines(0.9)));
+        // 0% is single spacing, as Impress draws it.
+        assert_eq!(cell(r#"<a:spcPct val="0"/>"#), Some(Spacing::Lines(1.0)));
         assert!(matches!(cell(r#"<a:spcPts val="1500"/>"#), Some(Spacing::Units(u)) if (u - 20.0).abs() < 1e-9), "15 pt is 20 px");
     }
 
@@ -1029,6 +1059,25 @@ mod tests {
         assert!(ends[2].is_some(), "an empty paragraph with no endParaRPr still follows its level");
         assert_ne!(ends[2], Some(Some(40)), "not the run before it");
         assert_eq!(ends[3], None);
+    }
+
+    /// The empty line a closing break opens is set in the end mark, as
+    /// PowerPoint and Impress draw it; a closing break with no end mark
+    /// keeps its own run's size.
+    #[test]
+    fn a_closing_breaks_line_takes_the_end_mark() {
+        let got = resolve(&sp(
+            "",
+            r#"<a:p><a:r><a:rPr sz="2000"/><a:t>a</a:t></a:r><a:br><a:rPr sz="2000"/></a:br><a:endParaRPr sz="1000"/></a:p><a:p><a:r><a:rPr sz="2000"/><a:t>b</a:t></a:r><a:br><a:rPr sz="2000"/></a:br></a:p><a:p><a:r><a:rPr sz="2000"/><a:t>c</a:t></a:r><a:br/><a:r><a:t>d</a:t></a:r><a:endParaRPr sz="1000"/></a:p>"#,
+        ));
+        let ends: Vec<_> = got[0].paras.iter().map(|p| p.end_run.as_ref().map(|r| r.font_size_hp)).collect();
+        assert_eq!(ends, [Some(Some(20)), None, None], "closing break with an end mark, without one, and a break inside");
+        // An end mark that states no size keeps the break's.
+        let got = resolve(&sp("", r#"<a:p><a:r><a:rPr sz="2400"/><a:t>a</a:t></a:r><a:br><a:rPr sz="2400"/></a:br><a:endParaRPr lang="en-CA"/></a:p>"#));
+        assert_eq!(got[0].paras[0].end_run.as_ref().map(|r| r.font_size_hp), Some(Some(48)));
+        // A break with no look of its own takes the run's before it.
+        let got = resolve(&sp("", r#"<a:p><a:r><a:rPr sz="4400"/><a:t>a</a:t></a:r><a:br/><a:endParaRPr lang="en-CA"/></a:p>"#));
+        assert_eq!(got[0].paras[0].end_run.as_ref().map(|r| r.font_size_hp), Some(Some(88)));
     }
 
     #[test]

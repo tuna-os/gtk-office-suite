@@ -64,6 +64,21 @@ class EngineFailures(unittest.TestCase):
         self.assertEqual(attempt["status"], ob.PASS)
         self.assertIn("Save", out)
 
+    def test_the_maths_kernel_does_not_depend_on_the_cpu(self):
+        """tesseract picks its dot product by CPU (AVX2, FMA, AVX-512), and
+        the same pixels then read differently: a real workbook's words score
+        fell either side of the green budget (#3570)."""
+        seen = []
+
+        def record(argv, **_):
+            seen.append(argv)
+            return Proc(out=tsv(("Save", 5, 5, 90)))
+
+        run(record)
+        self.assertIn("dotproduct=generic", seen[0])
+        self.assertEqual(seen[0][seen[0].index("dotproduct=generic") - 1], "-c")
+        self.assertEqual(seen[0][-1], "tsv")
+
     def test_frame_problems(self):
         self.assertEqual(ob.frame_problem(None), "missing_frame")
         self.assertEqual(ob.frame_problem(b""), "missing_frame")

@@ -18,6 +18,7 @@ use crate::{
     Error, LocalizedText, Result, endpoint,
     error::decode,
     message::{UnresolvedMedia, ViewLimited},
+    request_body,
     state::BridgeState,
 };
 
@@ -682,6 +683,39 @@ impl CookieCollector {
             })
             .map(|(field, (source, _))| (field.id.clone(), source.clone()))
             .collect()
+    }
+
+    /// Store the acceptable values that the `request_body` sources for `url`
+    /// find in a request body of this content type. Returns whether any was.
+    ///
+    /// A source's `name` is a field of the parsed body: JSON, URL-encoded or
+    /// multipart. A body that is malformed, too large or of another type has
+    /// none. The app does not call this yet, and `request_body` stays
+    /// unsupported until it does.
+    pub fn accept_request_body(&mut self, url: &str, content_type: &str, body: &[u8]) -> bool {
+        let wanted: Vec<(String, String)> = self
+            .fields
+            .iter()
+            .flat_map(|field| field.sources.iter().map(move |source| (field, source)))
+            .filter(|(_, (source, urls))| {
+                source.kind == CookieSourceType::RequestBody && urls.matches(url)
+            })
+            .map(|(field, (source, _))| (field.id.clone(), source.name.clone()))
+            .collect();
+        // Don't parse the body of a request that no source asks about.
+        if wanted.is_empty() {
+            return false;
+        }
+        let Some(body) = request_body::fields(content_type, body) else {
+            return false;
+        };
+        let mut accepted = false;
+        for (id, name) in wanted {
+            if let Some(value) = body.get(&name) {
+                accepted |= self.accept(&id, value);
+            }
+        }
+        accepted
     }
 
     /// Whether every required field was found.
@@ -1462,6 +1496,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::request_body::MAX_REQUEST_BODY;
 
     #[test]
     fn parses_v3_user_input_step() {
@@ -1705,6 +1740,141 @@ mod tests {
         );
         assert_eq!(ids(&collector, "https://example.org/other"), ["absent"]);
         assert_eq!(collector.invalid_patterns(), ["invalid"]);
+    }
+
+    /// A collector with `request_body` sources for the body tests.
+    fn body_collector() -> CookieCollector {
+        collector(json!({
+            "url": "https://example.org/",
+            "fields": [
+                {"id": "token", "required": true, "pattern": "^xox", "sources": [
+                    {"type": "request_body", "name": "tok",
+                     "request_url_regex": "^https://example\\.org/api/"}
+                ]},
+                {"id": "num", "sources": [{"type": "request_body", "name": "n"}]},
+                {"id": "header", "sources": [{"type": "request_header", "name": "h"}]}
+            ]
+        }))
+    }
+
+    const API: &str = "https://example.org/api/boot";
+    const MULTIPART: &str = "multipart/form-data; boundary=XyZ";
+
+    /// A `multipart/form-data` body with the boundary `XyZ`.
+    fn multipart(parts: &[(&str, &str)]) -> Vec<u8> {
+        use std::fmt::Write;
+
+        let mut body = String::new();
+        for (disposition, value) in parts {
+            let _ = write!(
+                body,
+                "--XyZ\r\nContent-Disposition: {disposition}\r\n\r\n{value}\r\n"
+            );
+        }
+        body += "--XyZ--\r\n";
+        body.into_bytes()
+    }
+
+    #[test]
+    fn cookie_request_body_reads_json() {
+        let mut fields = body_collector();
+        assert!(fields.accept_request_body(
+            API,
+            "Application/JSON; charset=utf-8",
+            br#"{"tok": "xoxc-1", "n": 12, "h": "no"}"#,
+        ));
+        assert_eq!(fields.found()["token"], "xoxc-1");
+        assert_eq!(fields.found()["num"], "12");
+        // Only `request_body` sources read the body.
+        assert!(!fields.found().contains_key("header"));
+        assert!(fields.has_required());
+
+        // Objects, lists and null are no values.
+        let mut fields = body_collector();
+        for body in [r#"{"n": {"a": 1}}"#, r#"{"n": [1]}"#, r#"{"n": null}"#] {
+            assert!(!fields.accept_request_body(API, "application/json", body.as_bytes()));
+        }
+        assert!(fields.found().is_empty());
+    }
+
+    #[test]
+    fn cookie_request_body_reads_forms() {
+        let mut fields = body_collector();
+        assert!(fields.accept_request_body(
+            API,
+            "application/x-www-form-urlencoded;charset=UTF-8",
+            b"x=1&tok=xoxc%2D2+a&n=3",
+        ));
+        assert_eq!(fields.found()["token"], "xoxc-2 a");
+        assert_eq!(fields.found()["num"], "3");
+    }
+
+    #[test]
+    fn cookie_request_body_reads_multipart() {
+        let mut fields = body_collector();
+        let body = multipart(&[
+            (r#"form-data; name="n"; filename="n.txt""#, "file"),
+            (r#"form-data; name="n;x""#, "other"),
+            (r#"form-data; name="tok""#, "xoxc-3"),
+        ]);
+        assert!(fields.accept_request_body(API, MULTIPART, &body));
+        assert_eq!(fields.found()["token"], "xoxc-3");
+        assert!(!fields.found().contains_key("num"));
+
+        let mut fields = body_collector();
+        assert!(fields.accept_request_body(
+            API,
+            r#"multipart/form-data; boundary="XyZ""#,
+            &multipart(&[("form-data; name=n", "4")]),
+        ));
+        assert_eq!(fields.found()["num"], "4");
+    }
+
+    #[test]
+    fn cookie_request_body_matches_url_and_pattern() {
+        let mut fields = body_collector();
+        let body = br#"{"tok": "xoxc-1"}"#;
+        assert!(!fields.accept_request_body("https://evil.example/api/", "application/json", body));
+        assert!(!fields.accept_request_body(API, "application/json", br#"{"tok": "bad"}"#));
+        assert!(fields.found().is_empty());
+    }
+
+    #[test]
+    fn cookie_request_body_is_capped() {
+        let body = |len: usize| {
+            let mut body = b"n=1&pad=".to_vec();
+            body.resize(len, b'a');
+            body
+        };
+        let form = "application/x-www-form-urlencoded";
+        let mut fields = body_collector();
+        assert!(!fields.accept_request_body(API, form, &body(MAX_REQUEST_BODY + 1)));
+        assert!(fields.found().is_empty());
+        assert!(fields.accept_request_body(API, form, &body(MAX_REQUEST_BODY)));
+    }
+
+    #[test]
+    fn cookie_request_body_ignores_malformed_bodies() {
+        let mut fields = body_collector();
+        let whole = multipart(&[("form-data; name=n", "1")]);
+        let truncated = &whole[..whole.len() - 6];
+        for (content_type, body) in [
+            ("application/json", br#"{"n": 1"#.as_slice()),
+            ("application/json", b"[1]"),
+            ("application/x-www-form-urlencoded", b"n=\xff"),
+            ("text/plain", b"n=1"),
+            ("", b"n=1"),
+            ("multipart/form-data", &whole),
+            ("multipart/form-data; boundary=", &whole),
+            ("multipart/form-data; boundary=other", &whole),
+            (MULTIPART, truncated),
+        ] {
+            assert!(
+                !fields.accept_request_body(API, content_type, body),
+                "{content_type}"
+            );
+        }
+        assert!(fields.found().is_empty());
     }
 
     #[test]

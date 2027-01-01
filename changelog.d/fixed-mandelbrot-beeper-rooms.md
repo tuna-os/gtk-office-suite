@@ -1,0 +1,2 @@
+- Mandelbrot with Beeper: a favorite chat archived in Beeper's apps is archived here too, and a leftover archive marker no longer archives a chat. A bridge that doesn't answer stays listed as unavailable, and chats with one person on the account's bridges stay one-to-one while offline.
+- Mandelbrot: the call button is no longer offered in bridged chats where nobody on the other network would hear the call. An active call can still be joined.

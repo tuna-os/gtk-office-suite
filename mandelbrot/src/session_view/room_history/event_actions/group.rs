@@ -3,8 +3,8 @@ use std::ops::Deref;
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, gio, glib, glib::clone};
-use mandelbrot_bridges::gate::FeatureGate;
-use matrix_sdk_ui::timeline::MembershipChange;
+use mandelbrot_bridges::{floe::FloeContent, gate::FeatureGate};
+use matrix_sdk_ui::timeline::{MembershipChange, Message};
 use ruma::events::{
     AnyMessageLikeEventContent,
     poll::unstable_end::UnstablePollEndEventContent,
@@ -434,7 +434,14 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         <<<Self::Weak as glib::clone::Upgrade>::Strong as Deref>::Target as ObjectSubclass>::Type:
             IsA<gtk::Widget>,
     {
-        let Some(message) = event.message() else {
+        let message = event.message();
+        // Media that only Mandelbrot can read has no SDK message.
+        let Some(msgtype) = message.as_ref().map(|m| m.msgtype().clone()).or_else(|| {
+            match event.floe_content()? {
+                FloeContent::Message(content) => Some(content.msgtype),
+                FloeContent::Sticker(_) => None,
+            }
+        }) else {
             return;
         };
 
@@ -447,7 +454,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         // its network.
         let is_view_once = !is_from_own_user && event.bridge_extras().view_limited.is_some();
 
-        match message.msgtype() {
+        match &msgtype {
             MessageType::Image(_)
             | MessageType::Video(_)
             | MessageType::Audio(_)
@@ -469,7 +476,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                 // too old, and not edited too many times already.
                 let features = room.bridge_features();
                 let features = features.as_ref();
-                let is_edited = message.is_edited();
+                let is_edited = message.as_ref().is_some_and(Message::is_edited);
                 if has_event_id
                     && is_from_own_user
                     && permissions.can_send_message()
@@ -607,7 +614,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
 
         // Send by Mail, only while the mail app is installed.
         if matches!(
-            message.msgtype(),
+            msgtype,
             MessageType::Text(_) | MessageType::Emote(_) | MessageType::Notice(_)
         ) {
             let entry = gio::ActionEntry::builder("send-by-mail")
@@ -755,8 +762,13 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
             return None;
         };
         let Some(message) = event.message() else {
-            error!("Could not get text of event that is not a message");
-            return None;
+            let caption = event
+                .media_message()
+                .and_then(|m| m.caption().map(|(caption, _)| caption));
+            if caption.is_none() {
+                error!("Could not get text of event that is not a message");
+            }
+            return caption;
         };
 
         match message.msgtype() {

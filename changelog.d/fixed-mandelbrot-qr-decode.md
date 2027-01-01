@@ -1,0 +1,1 @@
+- Mandelbrot reads Matrix sign-in and verification QR codes from a webcam that it previously found but could not decode.
