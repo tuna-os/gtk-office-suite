@@ -81,8 +81,9 @@ A scheduled run skips its work when an earlier scheduled run of the same
 workflow already passed on the same commit (#3546; #3558 for `release-gate`).
 This covers `file-corpus`, `appearance`, `visual-matrix`, `release-gate`, the
 `smoke` job of `gui-tests` (never on the Monday run) and the `oracle` and
-`coverage` jobs of `nightly`. Both changes merged on 2026-12-30, and their
-saving has not been measured on its own.
+`coverage` jobs of `nightly`. `render-parity.yml` and `render-real.yml` are
+deliberately left ungated (#3198). Both changes merged on 2026-12-30, and
+their saving has not been measured on its own.
 
 #### Cancelling superseded runs on `main` (#3196 / #3135)
 
@@ -206,6 +207,56 @@ group. That was not applied. A pull request and `main` have different refs, so
 the event name does not keep those apart; it keeps a push from cancelling the
 nightly schedule or a manual run on `main`, including jobs that a push does not
 run. `gui-tests` keeps it for the same reason.
+
+#### CI tiering measurement (#3135, recorded 2027-01-01)
+
+**Decision:** no lane is quarantined, and no coverage or required gate is
+dropped under #3135.
+
+Before is 2026-12-17 to 2026-12-23
+([run 53101127820](https://github.com/tuna-os/gtk-office-suite/actions/runs/53101127820)), after is 2026-12-25 to 2026-12-31
+([run 53097814570](https://github.com/tuna-os/gtk-office-suite/actions/runs/53097814570)); the artifacts expire after 30 days.
+These are the windows of the section above, which has the per-event rows for
+`gui-tests`, `render-parity` and `appearance`. Each value is before → after.
+Peak jobs is n/a (sampled) everywhere, so peak runs is only a proxy for job
+slots. † The `appearance` before figures are not a baseline (see above).
+
+| Workflow, event | Runs | Job-min/day | Jobs/run | Failure rate | Cancelled | Wall median / p90 (min) | Peak runs |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `ci`, all | 866 → 616 | 2631.2 → 1827.1 | 6.0 → 6.3 | 46.6% (276/592) → 4.8% (25/521) | 274 → 95 | 24.3 / 81.1 → 13.1 / 27.4 | 35 → 7 |
+| `gui-tests`, all | 862 → 600 | 1953.7 → 935.2 | 0.9 → 1.0 | 0.5% (3/661) → 2.2% (11/492) | 201 → 108 | 27.2 / 59.4 → 12.8 / 34.2 | 33 → 6 |
+| `appearance`†, all | 495 → 599 | 642.4 → 1431.4 | 0.5 → 1.0 | 11.9% (51/427) → 2.2% (10/459) | 68 → 140 | 0.3 / 49.8 → 23.8 / 31.7 | 26 → 8 |
+| `render-parity`, all | 881 → 605 | 3650.2 → 3864.0 | 6.3 → 8.8 | 38.7% (212/548) → 6.5% (31/480) | 333 → 125 | 33.4 / 136.3 → 14.6 / 38.7 | 40 → 8 |
+| `render-real`, all | 677 → 449 | 2571.1 → 1534.4 | 2.7 → 6.9 | 37.8% (208/550) → 9.9% (41/414) | 127 → 35 | 27.0 / 60.9 → 6.9 / 26.7 | 31 → 7 |
+| all workflows, pull_request | 5791 → 4250 | 10337.7 → 9224.8 | 2.4 → 3.3 | 22.7% (911/4007) → 5.7% (177/3129) | 729 → 335 | 14.2 / 61.9 → 4.7 / 31.0 | 208 → 46 |
+| all workflows, push | 1242 → 1123 | 2715.8 → 3918.4 | 2.7 → 3.9 | 16.4% (123/751) → 1.4% (12/834) | 491 → 289 | 10.3 / 50.4 → 12.8 / 35.3 | 22 → 19 |
+| all workflows, all | 7840 → 6059 | 15234.3 → 15345.7 | 2.4 → 3.2 | 21.8% (1081/4963) → 4.9% (206/4181) | 1227 → 625 | 14.1 / 62.3 → 7.7 / 33.0 | 219 → 57 |
+
+| Pull-request critical path, median / p90 (min) | Before | After |
+| --- | --- | --- |
+| every run completed | 36.2 / 136.3 (659 SHAs) | 30.3 / 55.3 (442 SHAs) |
+| of these, no run cancelled | 40.6 / 144.1 (435 SHAs) | 35.2 / 58.8 (326 SHAs) |
+
+Job-min/day and jobs/run are scaled from samples of 500 of 7840 and 500 of
+6059 runs, and the weeks differ in run volume. The after window also has other
+CI changes, among them the shared cache (#3538), the schedule gate (#3546,
+#3558) and lower job timeouts (#3552), so no change here can be attributed to
+#3380 alone.
+
+- **Improved:** the failure rate of all workflows (21.8% → 4.9%), and of `ci`,
+  `render-parity` and `render-real`; cancelled runs and peak runs of all
+  workflows; the pull-request critical path; `ci`, `gui-tests` and
+  `render-real` job-min/day.
+- **Not improved:** total job-min/day (15234.3 → 15345.7), and that of
+  scheduled runs (632.3 → 642.3).
+- **Worse:** job-min/day of all pushes and of `render-parity`; jobs/run overall
+  and for each workflow in the table but `appearance`†; the `gui-tests` failure rate
+  (0.5% → 2.2%); the median wall time of all pushes. Outside the table,
+  `mandelbrot` job-min/day rose 882.7 → 2410.1, and scheduled `nightly` runs
+  went from 0 of 7 failed to 5 of 7.
+
+The lower failure rates count completed runs only. They do not show that each
+lane is green: scheduled `nightly` above is not.
 
 ### Actions cache policy (#3117)
 
