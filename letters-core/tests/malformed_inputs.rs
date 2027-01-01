@@ -806,8 +806,38 @@ fn a_hostile_page_size_does_not_multiply_the_pages_a_tall_row_splits_into() {
     doc.page = Some(letters_core::model::PageGeometry { height_pt: 1.0, ..Default::default() });
 
     let pages = layout(&doc, &LayoutOptions::default(), &mut MonoShaper).pages.len();
-    // Five rows of 17,008pt in bodies of at least 36pt.
-    assert!(pages <= 2_500, "{pages} pages for five rows");
+    // Five rows of 17,008pt, each piece counting as at least 12pt of them.
+    assert!(pages <= 7_200, "{pages} pages for five rows");
+}
+
+/// #3655: bounding a tiny page must not move where lines go on a small real
+/// one. A 9mm label with 2mm margins has 14pt of text height: one line a
+/// page, none past the page's edge.
+#[test]
+fn a_small_label_keeps_its_lines_on_its_pages() {
+    use letters_core::layout::{layout, Item, LayoutOptions, MonoShaper};
+    const MM: f64 = 72.0 / 25.4;
+    let mut doc = letters_core::Document::from_plain_text(&"a line long enough to wrap on a narrow label\n".repeat(4));
+    doc.page = Some(letters_core::model::PageGeometry {
+        width_pt: 90.0 * MM,
+        height_pt: 9.0 * MM,
+        margin_top_pt: 2.0 * MM,
+        margin_bottom_pt: 2.0 * MM,
+        margin_left_pt: 2.0 * MM,
+        margin_right_pt: 2.0 * MM,
+        ..Default::default()
+    });
+
+    let mut lines = 0;
+    for page in layout(&doc, &LayoutOptions::default(), &mut MonoShaper).pages {
+        for item in page.items {
+            if let Item::Line { top_pt, height_pt, .. } = item {
+                lines += 1;
+                assert!(top_pt + height_pt <= 9.0 * MM + 1e-6, "a line ends at {}pt", top_pt + height_pt);
+            }
+        }
+    }
+    assert!(lines >= 4, "{lines} lines");
 }
 
 /// #3655: Pango walks its attribute list to place an attribute that starts
@@ -831,4 +861,27 @@ fn a_paragraph_of_very_many_runs_is_shaped_in_time() {
     layout(&doc, &LayoutOptions::default(), &mut PangoShaper::new());
     let took = started.elapsed();
     assert!(took < std::time::Duration::from_secs(12), "64,000 runs took {took:?}");
+}
+
+/// #3655: a justified line may shrink its spaces, each by an attribute of
+/// its own. Added after the runs' attributes, each made Pango walk the
+/// list: the spaces times the runs, 40s for this paragraph.
+#[cfg(feature = "render")]
+#[test]
+fn a_justified_paragraph_of_very_many_runs_is_shaped_in_time() {
+    use letters_core::layout::{layout, pango::PangoShaper, LayoutOptions};
+    let mut doc = letters_core::Document::from_plain_text("x");
+    doc.paragraphs[0].style.alignment = letters_core::model::Alignment::Justify;
+    doc.paragraphs[0].runs = (0..64_000)
+        .map(|i| {
+            let mut run = letters_core::model::Run::plain("a b ");
+            run.style.bold = i % 2 == 0;
+            run
+        })
+        .collect();
+
+    let started = std::time::Instant::now();
+    layout(&doc, &LayoutOptions::default(), &mut PangoShaper::new());
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(20), "64,000 runs took {took:?}");
 }

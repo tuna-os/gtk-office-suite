@@ -474,14 +474,25 @@ const JUSTIFY_SHRINK: f64 = 0.25;
 /// justified, so it keeps whole spaces where it still fits with them, as
 /// Writer draws it. Returns the attributes it settled on.
 fn shrink_spaces(layout: &pango::Layout, attrs: &pango::AttrList, shrunk: &[(u32, u32, f64)]) -> pango::AttrList {
+    // The two in start order, so each insert appends: Pango walks its list
+    // to place an attribute that starts before the last one, which costs
+    // the spaces times the attributes (#3655). `shrunk` is in order.
     let with = |upto: u32| {
-        let list = attrs.copy().unwrap_or_default();
-        for &(s, e, pt) in shrunk.iter().filter(|(s, _, _)| *s < upto) {
+        let list = pango::AttrList::new();
+        let mut spaces = shrunk.iter().take_while(|(s, _, _)| *s < upto).peekable();
+        let narrow = |&(s, e, pt): &(u32, u32, f64)| {
             let mut a: pango::Attribute = pango::AttrInt::new_letter_spacing(-to_units(pt)).into();
             a.set_start_index(s);
             a.set_end_index(e);
-            list.insert(a);
+            a
+        };
+        for held in attrs.attributes() {
+            while let Some(space) = spaces.next_if(|(s, _, _)| *s < held.start_index()) {
+                list.insert(narrow(space));
+            }
+            list.insert(held);
         }
+        spaces.for_each(|space| list.insert(narrow(space)));
         list
     };
     let all = with(u32::MAX);

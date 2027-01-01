@@ -615,6 +615,10 @@ pub const CELL_RULE_PT: f64 = 0.5;
 /// another, so an unbounded height is an unbounded number of pages.
 pub const MAX_ROW_HEIGHT_PT: f64 = 600.0 * 72.0 / 2.54;
 
+/// The least a piece of a split row counts towards the row's stated height.
+/// Under the text area of any real label: a 9mm tape's is 14pt.
+const MIN_PIECE_PT: f64 = 12.0;
+
 /// Lay out `doc` into pages.
 /// Footnote text size relative to body text: Word's and LibreOffice's
 /// default, 10 pt notes under 12 pt text.
@@ -821,14 +825,9 @@ fn content_width(g: &PageGeometry) -> f64 {
     (g.width_pt - g.margin_left_pt - g.margin_right_pt).max(1.0)
 }
 
-/// The least height a page's text area is laid out with. A file states its
-/// page's size and margins, and a tall table row splits into a piece for
-/// every body's height of it: on a 1pt body, thousands of pages a row (#3655).
-const MIN_BODY_PT: f64 = 36.0;
-
 /// The foot of a page's text area, above its bottom margin.
 fn foot_of(g: &PageGeometry) -> f64 {
-    (g.height_pt - g.margin_bottom_pt).max(g.margin_top_pt + MIN_BODY_PT)
+    (g.height_pt - g.margin_bottom_pt).max(g.margin_top_pt + 1.0)
 }
 
 /// Line-height multiplier of a paragraph (1.0 when unset or nonsensical).
@@ -2072,7 +2071,10 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
             for (n, (to, _)) in next.iter_mut().zip(&takes) {
                 *n = *to;
             }
-            min_left -= height;
+            // On a text area under `MIN_PIECE_PT`, a piece counts as that
+            // much of the height the file states for the row: on a 1pt one,
+            // thousands of pages a row (#3655). Lines break where they did.
+            min_left -= if flow.foot() - flow.top() < MIN_PIECE_PT { MIN_PIECE_PT } else { height };
             flow.y = top + height;
             if done && min_left <= 0.5 {
                 break;
