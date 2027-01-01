@@ -3,7 +3,7 @@
 //! Split out of the former controller.rs (issue #227).
 
 use crate::fill::{extend_fill_kind, infer_fill, FillDirection};
-use suite_common_core::format::NumberFormatKind;
+use suite_common_core::format::{NumberFormat, NumberFormatKind};
 
 /// A cell position, `(row, col)`.
 type Pos = (usize, usize);
@@ -12,6 +12,19 @@ use crate::sheet::SheetModel;
 
 
 use super::core::WorkbookController;
+
+/// The currency format a typed `$5` or `-€1,234.50` asks for: the engine
+/// reads these as numbers, and Calc shows them with two decimals.
+fn typed_currency(input: &str) -> Option<NumberFormatKind> {
+    let unsigned = input.trim();
+    let unsigned = unsigned.strip_prefix('-').unwrap_or(unsigned);
+    ["$", "€"].into_iter().find_map(|symbol| {
+        let amount = unsigned.strip_prefix(symbol)?.replace(',', "");
+        let amount = amount.trim();
+        (amount.starts_with(|c: char| c.is_ascii_digit() || c == '.') && amount.parse::<f64>().is_ok())
+            .then(|| NumberFormatKind::Currency(symbol.to_string(), 2))
+    })
+}
 
 impl WorkbookController {
     /// Set, change or (with `None` or empty text) remove the note on a
@@ -44,12 +57,22 @@ impl WorkbookController {
         let sheet = state.sheet();
         let old_input = state.cell_input(row, col);
         let active = sheet.sheet_id;
+        // A typed amount of money takes a currency format, as in Calc
+        // (#3650), unless the cell already has a format of its own. A
+        // protected sheet keeps its formats, so only the value goes in.
+        let unformatted = !sheet.protection.protected
+            && sheet.formats.get(row).and_then(|r| r.get(col)).is_some_and(|f| f.kind == NumberFormatKind::General);
+        let money = typed_currency(&new_input).filter(|_| unformatted);
         drop(sheet);
         drop(state);
         if old_input == new_input {
             return;
         }
-        self.apply_ops("Edit Cell", vec![super::ops::Op::SetCell { sheet: active, row, col, input: new_input }]);
+        let mut ops = vec![super::ops::Op::SetCell { sheet: active, row, col, input: new_input }];
+        if let Some(kind) = money {
+            ops.push(super::ops::Op::SetFormat { sheet: active, row, col, format: NumberFormat::new(kind) });
+        }
+        self.apply_ops("Edit Cell", ops);
     }
 
     /// Clear the entire selection as one atomic user operation and undo step.
