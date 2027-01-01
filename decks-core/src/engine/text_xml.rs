@@ -606,14 +606,23 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
                 color: props.bu_clr.clone().flatten(),
             },
             // A paragraph with no text is as tall as its end mark: the
-            // level's run properties under its own `a:endParaRPr`.
-            end_run: (!p.children.iter().any(|c| c.name == "a:r" || c.name == "a:fld")).then(|| {
-                let mut run = props.run.clone();
-                if let Some(end) = p.child("a:endParaRPr") {
-                    run.over(&RunProps::of(end, theme));
-                }
-                run.style()
-            }),
+            // level's run properties under its own `a:endParaRPr`. So is
+            // the empty line a closing `a:br` opens, in PowerPoint and
+            // Impress alike: the staffing questionnaire deck's "micro/small
+            // organizations" breaks to a 10 pt end mark, a line 10 pt tall
+            // where the break's own 20 pt stood the next bullet 16 px low.
+            // A closing break with no end mark keeps its own run's size.
+            end_run: {
+                let last = p.children.iter().rev().find(|c| matches!(c.name.as_str(), "a:r" | "a:fld" | "a:br"));
+                let closing_break = last.is_some_and(|c| c.name == "a:br") && p.child("a:endParaRPr").is_some();
+                (last.is_none() || closing_break).then(|| {
+                    let mut run = props.run.clone();
+                    if let Some(end) = p.child("a:endParaRPr") {
+                        run.over(&RunProps::of(end, theme));
+                    }
+                    run.style()
+                })
+            },
             tab_size: props.def_tab.map(emu),
             ..ParaStyle::default()
         });
@@ -1029,6 +1038,19 @@ mod tests {
         assert!(ends[2].is_some(), "an empty paragraph with no endParaRPr still follows its level");
         assert_ne!(ends[2], Some(Some(40)), "not the run before it");
         assert_eq!(ends[3], None);
+    }
+
+    /// The empty line a closing break opens is set in the end mark, as
+    /// PowerPoint and Impress draw it; a closing break with no end mark
+    /// keeps its own run's size.
+    #[test]
+    fn a_closing_breaks_line_takes_the_end_mark() {
+        let got = resolve(&sp(
+            "",
+            r#"<a:p><a:r><a:rPr sz="2000"/><a:t>a</a:t></a:r><a:br><a:rPr sz="2000"/></a:br><a:endParaRPr sz="1000"/></a:p><a:p><a:r><a:rPr sz="2000"/><a:t>b</a:t></a:r><a:br><a:rPr sz="2000"/></a:br></a:p><a:p><a:r><a:rPr sz="2000"/><a:t>c</a:t></a:r><a:br/><a:r><a:t>d</a:t></a:r><a:endParaRPr sz="1000"/></a:p>"#,
+        ));
+        let ends: Vec<_> = got[0].paras.iter().map(|p| p.end_run.as_ref().map(|r| r.font_size_hp)).collect();
+        assert_eq!(ends, [Some(Some(20)), None, None], "closing break with an end mark, without one, and a break inside");
     }
 
     #[test]

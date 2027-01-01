@@ -849,8 +849,13 @@ fn place_inner(
             // Impress count it, so a centred title ending in `<a:br/>`
             // sits half a line higher. Pango ends the paragraph at a final
             // line separator; a zero-width space after it opens that line.
+            // That line is set in the paragraph's end mark where it has
+            // one, as the two draw it, else in the break's own run.
             let (mut runs, opened) = open_breaks(para);
-            if let Some(last) = runs.last_mut() {
+            if let Some(mut style) = st.end_run.clone() {
+                (style.highlight, style.highlight_color) = (false, None);
+                runs.push(Run { text: "\u{200B}".into(), style });
+            } else if let Some(last) = runs.last_mut() {
                 last.text.push('\u{200B}');
             }
             show(&layout, &runs, &opened, text_scale);
@@ -1598,6 +1603,28 @@ mod tests {
         let line = plain[0].layout.pixel_size().1 as f64;
         assert_eq!(with[0].layout.line_count(), 2, "the break's empty line");
         assert!((plain[0].y - with[0].y - line / 2.0).abs() < 1.0, "half a line higher: {} vs {}", plain[0].y, with[0].y);
+    }
+
+    /// The empty line a closing break opens is as tall as the paragraph's
+    /// end mark where it has one, as PowerPoint and Impress draw it: a
+    /// 20 pt line breaking to a 10 pt end mark is half as tall again.
+    #[test]
+    fn a_trailing_breaks_line_is_as_tall_as_the_end_mark() {
+        let broken = format!("Twenty{}", decks_core::engine::LINE_BREAK);
+        let big = vec![Run { text: broken.clone(), style: RunStyle { font_size_hp: Some(40), ..Default::default() } }];
+        let height = |end: Option<RunStyle>| {
+            let body = TextBody {
+                paras: vec![ParaStyle { end_run: end, ..Default::default() }],
+                insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
+                ..Default::default()
+            };
+            let (_, h) = place_fitted(&ctx(), (&broken, &big), &body, (0.0, 0.0, 400.0, 400.0), 1.0.into(), &desc(), Pitch::Slide);
+            h
+        };
+        let own = height(None);
+        let small = height(Some(RunStyle { font_size_hp: Some(20), ..Default::default() }));
+        let line = |pt: f64| pt * 96.0 / 72.0 * SINGLE_LINE;
+        assert!((own - small - (line(20.0) - line(10.0))).abs() < 1.5, "the break's line: {own} at its own size, {small} at the end mark's");
     }
 
     fn marked(text: &str) -> Run {
