@@ -296,13 +296,13 @@ class Push(DriverTest):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def page(self, checked=False):
+    def page(self, checked=False, distributor=None):
         states = SHOWING + ("sensitive",) + ("checked",) * checked
         switch = FakeNode("", "switch", ("toggle",), states=states)
         switch.on_action = lambda: switch.states.symmetric_difference_update({"checked"})
         row = FakeNode("Enable Push Notifications", "switch", (), [switch])
         entry = FakeNode("Push Gateway URL", "text")
-        distributor = FakeNode(self.DISTRIBUTOR, "label", LABEL_ACTIONS)
+        distributor = distributor or FakeNode(self.DISTRIBUTOR, "label", LABEL_ACTIONS)
         app = FakeNode("mandelbrot", "application", (), [distributor, entry, row])
         return app, entry, switch
 
@@ -310,6 +310,14 @@ class Push(DriverTest):
         return types.SimpleNamespace(
             state=state, distributor=self.DISTRIBUTOR, gateway=self.GATEWAY, timeout=20
         )
+
+    def test_a_distributor_that_is_not_shown_fails_without_pressing_anything(self):
+        label = FakeNode("Distributor", "label", LABEL_ACTIONS)
+        row = FakeNode("Distributor", "list item", (), [label])
+        app, entry, switch = self.page(distributor=row)
+        with self.assertRaisesRegex(SystemExit, "Distributor row does not show"):
+            drive_app.step_push(self.driver(app), self.args("on"))
+        self.assertEqual((label.done, entry.text, switch.done), ([], None, []))
 
     def test_turning_push_on_enters_the_gateway_then_flips_the_switch(self):
         app, entry, switch = self.page()
@@ -461,6 +469,59 @@ class UnifiedPushInnerHalf(unittest.TestCase):
         handed_over = (after - before) & read
         self.assertIn("GUI_TOKEN", handed_over)
         self.assertEqual(handed_over - exported, set())
+
+
+class UnifiedPushAppLogs(unittest.TestCase):
+    """The log check covers the app that the distributor starts (#3175).
+
+    The bus starts that one, so its output is not in app*.log: it is in the
+    bus's own output, session.log, or in the journal under the app's name.
+    """
+
+    SCRIPT = r"""
+        cd "$(dirname "$1")"; . ./harness-lib.sh; . ../gui/headless-session.sh
+        eval "$(sed -n '/^redact() {/,/^}/p; /^check_app_logs() {/,/^}/p' "$1")"
+        journalctl() { cat "$LOG_DIR/journal"; }
+        LOG_DIR=$2 WORK=$2 START=0
+        check_app_logs"""
+    STARTED = "DEBUG \x1b[2mfractal::application\x1b[0m: started\n"
+
+    def check(self, session=STARTED, journal="", app=""):
+        with tempfile.TemporaryDirectory() as directory:
+            for name, text in (("session.log", session), ("journal", journal), ("app.log", app)):
+                pathlib.Path(directory, name).write_text(text)
+            run = subprocess.run(
+                ["bash", "-c", self.SCRIPT, "test", UNIFIEDPUSH_E2E, directory],
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("app-log-clean", run.stdout)
+        return "PASS" if "PASS" in run.stdout else "FAIL"
+
+    def test_clean_logs_pass(self):
+        self.assertEqual(self.check(), "PASS")
+        self.assertEqual(self.check(session="", journal=self.STARTED), "PASS")
+
+    def test_what_is_fatal_from_the_started_app_fails(self):
+        for line in (
+            "thread 'main' panicked at src/main.rs:1:1:\n",
+            "ERROR \x1b[2mfractal::session\x1b[0m: broken\n",
+            "(fractal:12): Gtk-CRITICAL **: broken\n",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(self.check(session=self.STARTED + line), "FAIL")
+                self.assertEqual(self.check(journal=line), "FAIL")
+
+    def test_other_services_on_the_bus_do_not_fail_it(self):
+        line = "(xdg-desktop-portal-gtk:7): GLib-CRITICAL **: not the app\n"
+        self.assertEqual(self.check(session=self.STARTED + line), "PASS")
+
+    def test_the_apps_started_by_the_script_are_still_checked(self):
+        self.assertEqual(self.check(app="(fractal:2): Gtk-CRITICAL **: broken\n"), "FAIL")
+
+    def test_no_output_from_the_started_app_fails(self):
+        self.assertEqual(self.check(session="only the script's own lines\n"), "FAIL")
 
 
 class OpenFileCleanup(unittest.TestCase):

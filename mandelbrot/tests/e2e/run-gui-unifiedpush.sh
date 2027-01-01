@@ -191,8 +191,8 @@ drive() { # log name, drive_app.py arguments…
 
 start_compositor "$LOG_DIR/mutter.log"
 start_secret_portal
-export RUST_LOG="fractal=debug,warn"
-dbus-update-activation-environment RUST_LOG XDG_DATA_DIRS ||
+export RUST_LOG="fractal=debug,warn" RUST_BACKTRACE=1
+dbus-update-activation-environment RUST_LOG RUST_BACKTRACE XDG_DATA_DIRS ||
     die "dbus-update-activation-environment failed"
 
 # The distributor's settings: its push server is the local ntfy.
@@ -227,6 +227,27 @@ wait_pushers() { # jq condition on the array, timeout_s
         sleep 1
     done
     return 1
+}
+
+# The apps that the script starts log to app*.log. The one that the distributor
+# starts has the bus's output, which is session.log, or the journal under its
+# name if the bus logs there.
+check_app_logs() {
+    local started=$WORK/started-app.log fatal
+    {
+        cat "$LOG_DIR/session.log"
+        journalctl --no-pager -q --since "@$START" -t "$APP_ID" 2>/dev/null
+    } >"$started"
+    if ! grep -aq 'fractal::' "$started"; then
+        result FAIL app-log-clean "no output of the app that the distributor started: cannot check it"
+        return
+    fi
+    fatal=$(cat "$LOG_DIR"/app*.log | fatal_log_lines -; fatal_app_lines "$started")
+    if [ -z "$fatal" ]; then
+        result PASS app-log-clean "no panic, CRITICAL or app ERROR from the app"
+    else
+        result FAIL app-log-clean "$(head -3 <<<"$fatal" | redact | tr '\n' ' ')"
+    fi
 }
 
 # --- 1. log in and turn push on ---------------------------------------------
@@ -323,11 +344,6 @@ else
     result FAIL pusher-removed "the pusher is still on the homeserver"
 fi
 
-FATAL=$(cat "$LOG_DIR"/app*.log | fatal_log_lines -)
-if [ -z "$FATAL" ]; then
-    result PASS app-log-clean "no panic, CRITICAL or app ERROR in the app logs"
-else
-    result FAIL app-log-clean "$(head -3 <<<"$FATAL" | redact | tr '\n' ' ')"
-fi
+check_app_logs
 
 summary

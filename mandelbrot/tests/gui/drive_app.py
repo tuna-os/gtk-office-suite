@@ -640,24 +640,23 @@ def step_open_notifications(driver, args):
         driver.press(node, name)
 
 
-def choose_distributor(driver, name, timeout):
-    """Choose `name` in the Distributor row; the only one is chosen already."""
+def check_distributor(driver, name, timeout):
+    """Fail unless the Distributor row shows `name`.
+
+    The page chooses the only distributor itself. Another could not be chosen
+    from here: AdwComboRow has no AT-SPI action that opens its list.
+    """
     shows = name_contains(name)
-    if becomes(lambda: bool(driver.find_all(shows))):
-        return
-    row = driver.wait_for("distributor-row", named("Distributor"), timeout)
-    opener = next((node for node, _ in walk(row) if action_names(node)), row)
-    driver.press(opener, "Distributor")
-    if not select_row(driver, driver.wait_for("distributor", shows, timeout)):
-        driver.dump("missing-distributor-row")
-        raise SystemExit(f"the Distributor row has no {name!r}")
+    if not becomes(lambda: bool(driver.find_all(shows)), timeout):
+        driver.dump("missing-distributor")
+        raise SystemExit(f"the Distributor row does not show {name!r}")
 
 
 def step_push(driver, args):
     on = args.state == "on"
     # Off: the distributor and the gateway are locked while push is on.
     if on:
-        choose_distributor(driver, args.distributor, args.timeout)
+        check_distributor(driver, args.distributor, args.timeout)
         entry = wait_editable(driver, ("Push Gateway URL",), args.timeout)
         driver.fill(entry, args.gateway, "push gateway")
 
