@@ -1,0 +1,1 @@
+- Mandelbrot: setting `MANDELBROT_MEDIA_SYNC_NORMAL=1` opens the media cache database with SQLite's `synchronous=NORMAL`, so a cached media read no longer waits for the disk; a power cut can then lose the latest cache entries (#3508).

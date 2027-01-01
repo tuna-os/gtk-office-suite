@@ -1550,6 +1550,7 @@ dependencies = [
  "regex",
  "rmp-serde",
  "ruma",
+ "rusqlite",
  "rustls",
  "secular",
  "serde",
