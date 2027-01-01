@@ -3,8 +3,9 @@
 
 Log in with the proxy's address as the homeserver URL. On Ctrl-C or SIGTERM it
 prints, as JSON, the number of requests by kind and response status. Requests
-that were never answered are not counted. Paths, headers and tokens are not
-printed. For measurements on a test account only.
+still unanswered at that point are not counted. If the homeserver cannot be
+reached or drops a request, the app gets a 502, which is counted. Paths, headers
+and tokens are not printed. For measurements on a test account only.
 """
 
 import argparse
@@ -13,6 +14,7 @@ import http.client
 import json
 import re
 import signal
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,7 +29,13 @@ KINDS = {
 }
 
 # Headers that belong to one connection, and those this proxy sets itself.
-SKIPPED_HEADERS = {"connection", "keep-alive", "transfer-encoding", "content-length"}
+SKIPPED_HEADERS = {
+    "connection",
+    "keep-alive",
+    "transfer-encoding",
+    "content-length",
+    "accept-encoding",
+}
 
 
 def kind(path):
@@ -35,8 +43,22 @@ def kind(path):
     return next((name for name, regex in KINDS.items() if re.search(regex, path)), "other")
 
 
+def without_well_known(data):
+    """The login response without `well_known`, or as it is if it has none."""
+    try:
+        login = json.loads(data)
+    except ValueError:
+        return data
+    if not isinstance(login, dict) or login.pop("well_known", None) is None:
+        return data
+    return json.dumps(login).encode()
+
+
 class Proxy(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Otherwise the body waits for the client's delayed ACK of the headers,
+    # which adds about 40 ms to a request on a reused connection.
+    disable_nagle_algorithm = True
 
     def forward(self):
         server = self.server
@@ -50,22 +72,24 @@ class Proxy(BaseHTTPRequestHandler):
         try:
             upstream.request(self.command, self.path, body or None, headers)
             response = upstream.getresponse()
+            status, response_headers = response.status, response.getheaders()
             data = response.read()
+        except (OSError, http.client.HTTPException) as error:
+            print(f"homeserver request failed: {type(error).__name__}", file=sys.stderr, flush=True)
+            status, response_headers, data = 502, [], b""
         finally:
             upstream.close()
 
         with server.lock:
-            server.counts[f"{kind(self.path)} {response.status}"] += 1
+            server.counts[f"{kind(self.path)} {status}"] += 1
 
         # The login response can name the homeserver's public address, which
         # the client would then use instead of this proxy.
-        if self.path.split("?")[0].endswith("/login") and self.command == "POST":
-            login = json.loads(data)
-            if login.pop("well_known", None) is not None:
-                data = json.dumps(login).encode()
+        if self.command == "POST" and self.path.split("?")[0].endswith("/login") and status == 200:
+            data = without_well_known(data)
 
-        self.send_response_only(response.status)
-        for key, value in response.getheaders():
+        self.send_response_only(status)
+        for key, value in response_headers:
             if key.lower() not in SKIPPED_HEADERS:
                 self.send_header(key, value)
         self.send_header("Content-Length", str(len(data)))
@@ -82,8 +106,11 @@ class Server(ThreadingHTTPServer):
     request_queue_size = 128
 
     def handle_error(self, request, client_address):
-        # The app drops long polls as it likes.
-        pass
+        error = sys.exc_info()[1]
+        # The app drops long polls as it likes. Only the type of any other
+        # error is printed, as its message can quote a header or a path.
+        if not isinstance(error, ConnectionError):
+            print(f"request failed: {type(error).__name__}", file=sys.stderr, flush=True)
 
 
 def address(text):
