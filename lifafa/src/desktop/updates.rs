@@ -149,6 +149,9 @@ pub(crate) fn check(install: &Install) -> Result<Option<Found>, String> {
 /// version of what the Flatpak's portal found, which it only knows by
 /// commit. Blocks on the network: run it off the main thread.
 pub(crate) fn newer_on_channel() -> Option<Version> {
+    if !lifafa::channel_is_ours() {
+        return None;
+    }
     channel_version().filter(|v| *v > running())
 }
 
