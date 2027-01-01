@@ -12,6 +12,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeMap,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -19,12 +20,15 @@ use std::{
 use adw::prelude::*;
 use gettextrs::gettext;
 use gtk::glib::{self, clone};
-use mandelbrot_bridges::provisioning::{Cookie, CookieCollector, CookieSourceType, Cookies};
+use mandelbrot_bridges::provisioning::{
+    Cookie, CookieCollector, CookieSourceType, Cookies, webkit_url_regex_is_safe,
+};
 use regex::Regex;
+use serde::Deserialize;
 use tracing::{debug, warn};
 use webkit6::{
     CookieManager, LoadEvent, NetworkSession, URIRequest, UserContentInjectedFrames, UserScript,
-    UserScriptInjectionTime, WebView, prelude::*,
+    UserScriptInjectionTime, WebView, javascriptcore, prelude::*,
 };
 
 use super::login_dialog::BridgeLoginDialog;
@@ -38,12 +42,37 @@ const HIDDEN_TIMEOUT: Duration = Duration::from_mins(1);
 /// also makes its script fail, and that is no error.
 const SCRIPT_ERROR_DELAY: Duration = Duration::from_millis(500);
 
+/// The script that reports the bodies of the page's requests, for the
+/// `request_body` source.
+const REQUEST_BODY_JS: &str = include_str!("request_body.js");
+
+/// The name of the message handler that `REQUEST_BODY_JS` posts to.
+const REQUEST_BODY_HANDLER: &str = "mandelbrotRequestBody";
+
+/// Maximum message length checked in JavaScript code units before copying it
+/// to Rust. This accommodates a 64 KiB body JSON-escaped by the injected
+/// script.
+const MAX_REQUEST_BODY_MESSAGE_LENGTH: usize = 512 * 1024;
+
+/// What `REQUEST_BODY_JS` posts. The page can post to the handler too, so none
+/// of it is trusted.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum RequestBodyMessage {
+    Body {
+        url: String,
+        content_type: String,
+        body: String,
+    },
+}
+
 /// One cookie login.
 ///
 /// Kept alive by its one-second timer, which stops once the login is over;
 /// every signal handler only holds a weak reference.
 pub(crate) struct CookieLogin {
     dialog: glib::WeakRef<BridgeLoginDialog>,
+    submit: Box<dyn Fn(BTreeMap<String, String>)>,
     params: Cookies,
     wait_for: Option<Regex>,
     collector: RefCell<CookieCollector>,
@@ -100,7 +129,6 @@ impl CookieLogin {
             warn!(field, "The bridge sent an invalid pattern for a field");
         }
         for field in params.fields_without_source() {
-            // Notably `request_body`, which is not implemented.
             warn!(
                 field,
                 "The bridge requires a field from a source that is not supported"
@@ -108,23 +136,19 @@ impl CookieLogin {
         }
 
         let session = NetworkSession::new_ephemeral();
-        let web_view = web_view(&session, &params);
-        let login = Rc::new(Self {
-            dialog: dialog.downgrade(),
-            wait_for,
-            collector: RefCell::new(collector),
-            web_view: RefCell::new(Some(web_view.clone())),
-            window: RefCell::default(),
-            started: Instant::now(),
-            document: Cell::default(),
-            script_document: Cell::default(),
-            script_done: Cell::default(),
-            script_task: RefCell::default(),
-            poll_task: RefCell::default(),
-            done: Cell::default(),
+        let submit_dialog = dialog.downgrade();
+        let (login, web_view) = Self::new(
+            dialog.downgrade(),
             params,
-        });
-        login.watch_web_view(&web_view);
+            wait_for,
+            collector,
+            &session,
+            move |values| {
+                if let Some(dialog) = submit_dialog.upgrade() {
+                    dialog.submit_cookies(values);
+                }
+            },
+        );
 
         // Closing the dialog cancels the login.
         dialog.connect_closed(clone!(
@@ -191,6 +215,37 @@ impl CookieLogin {
         ));
     }
 
+    /// A login with its sign-in web view, set up and watched but with nothing
+    /// loaded yet.
+    fn new(
+        dialog: glib::WeakRef<BridgeLoginDialog>,
+        params: Cookies,
+        wait_for: Option<Regex>,
+        collector: CookieCollector,
+        session: &NetworkSession,
+        submit: impl Fn(BTreeMap<String, String>) + 'static,
+    ) -> (Rc<Self>, WebView) {
+        let web_view = web_view(session, &params);
+        let login = Rc::new(Self {
+            dialog,
+            submit: Box::new(submit),
+            wait_for,
+            collector: RefCell::new(collector),
+            web_view: RefCell::new(Some(web_view.clone())),
+            window: RefCell::default(),
+            started: Instant::now(),
+            document: Cell::default(),
+            script_document: Cell::default(),
+            script_done: Cell::default(),
+            script_task: RefCell::default(),
+            poll_task: RefCell::default(),
+            done: Cell::default(),
+            params,
+        });
+        login.watch_web_view(&web_view);
+        (login, web_view)
+    }
+
     fn watch_web_view(self: &Rc<Self>, web_view: &WebView) {
         web_view.connect_load_changed(clone!(
             #[weak(rename_to = login)]
@@ -215,6 +270,50 @@ impl CookieLogin {
             self,
             move |_, _, request| login.request_started(request)
         ));
+        // Request bodies are only seen by a script in the page.
+        if wants_request_body(&self.params)
+            && let Some(manager) = web_view.user_content_manager()
+        {
+            manager.connect_script_message_received(
+                Some(REQUEST_BODY_HANDLER),
+                clone!(
+                    #[weak(rename_to = login)]
+                    self,
+                    move |_, message| login.request_body_sent(message)
+                ),
+            );
+            if !manager.register_script_message_handler(REQUEST_BODY_HANDLER, None) {
+                warn!("Could not watch the request bodies of the sign-in page");
+            }
+        }
+    }
+
+    /// Take the fields that come from a request body.
+    fn request_body_sent(&self, message: &javascriptcore::Value) {
+        if self.done.get() || !message.is_string() {
+            return;
+        }
+        let Some(message) = bounded_string(message, MAX_REQUEST_BODY_MESSAGE_LENGTH) else {
+            return;
+        };
+        // Don't log the error: it may quote the message.
+        let Ok(message) = serde_json::from_str::<RequestBodyMessage>(message.as_str()) else {
+            return;
+        };
+        match message {
+            RequestBodyMessage::Body {
+                url,
+                content_type,
+                body,
+            } => {
+                self.collector.borrow_mut().accept_request_body(
+                    &url,
+                    &content_type,
+                    body.as_bytes(),
+                );
+                self.finish_if_complete();
+            }
+        }
     }
 
     /// The one-second timer.
@@ -378,9 +477,9 @@ impl CookieLogin {
                             .is_some_and(|v| self.accept(&field.id, &v.to_str()))
                     }
                     // Headers and redirects are seen while pages load, in
-                    // `request_started`, and only `extract_js` returns special
-                    // values. `request_body` is not implemented; `run` warned
-                    // if the login needs it.
+                    // `request_started`, request bodies in
+                    // `request_body_sent`, and only `extract_js` returns
+                    // special values.
                     CookieSourceType::RequestHeader
                     | CookieSourceType::RedirectUrl
                     | CookieSourceType::Special
@@ -477,9 +576,7 @@ impl CookieLogin {
         }
         let values = self.collector.borrow().found().clone();
         debug!(fields = values.len(), "Cookie login collected its fields");
-        if let Some(dialog) = self.dialog.upgrade() {
-            dialog.submit_cookies(values);
-        }
+        (self.submit)(values);
     }
 
     /// End the login with an error, unless it is over already.
@@ -510,6 +607,18 @@ impl CookieLogin {
     }
 }
 
+/// Get a bounded JavaScript string without first copying its contents to Rust.
+///
+/// The `length` property is UTF-16 code units, so a string that passes the
+/// bound can allocate at most three UTF-8 bytes per unit when converted.
+fn bounded_string(value: &javascriptcore::Value, max_length: usize) -> Option<glib::GString> {
+    let length = value.object_get_property("length")?;
+    if !length.is_number() || length.to_double() > max_length as f64 {
+        return None;
+    }
+    Some(value.to_str())
+}
+
 /// The web view for a login, set up as the bridge asked.
 fn web_view(session: &NetworkSession, params: &Cookies) -> WebView {
     let web_view = WebView::builder().network_session(session).build();
@@ -519,18 +628,59 @@ fn web_view(session: &NetworkSession, params: &Cookies) -> WebView {
         }
         settings.set_enable_developer_extras(false);
     }
-    if let Some(js) = params.init_js.as_deref().filter(|js| !js.is_empty())
-        && let Some(manager) = web_view.user_content_manager()
-    {
-        manager.add_script(&UserScript::new(
-            js,
-            UserContentInjectedFrames::TopFrame,
-            UserScriptInjectionTime::Start,
-            &[],
-            &[],
-        ));
+    if let Some(manager) = web_view.user_content_manager() {
+        // Before `init_js`, so that it wraps the page's own functions.
+        let request_body = request_body_script(params);
+        let init_js = params.init_js.as_deref().filter(|js| !js.is_empty());
+        for js in request_body.as_deref().into_iter().chain(init_js) {
+            manager.add_script(&UserScript::new(
+                js,
+                UserContentInjectedFrames::TopFrame,
+                UserScriptInjectionTime::Start,
+                &[],
+                &[],
+            ));
+        }
     }
     web_view
+}
+
+/// Build the page script with only the body sources this step requested.
+fn request_body_script(params: &Cookies) -> Option<String> {
+    let sources: Vec<_> = params
+        .fields
+        .iter()
+        .flat_map(|field| &field.sources)
+        .filter(|source| source.kind == CookieSourceType::RequestBody)
+        .filter(|source| {
+            source
+                .request_url_regex
+                .as_deref()
+                .is_none_or(webkit_url_regex_is_safe)
+        })
+        .map(|source| {
+            serde_json::json!({
+                "url": source.request_url_regex,
+                "name": source.name,
+            })
+        })
+        .collect();
+    if sources.is_empty() {
+        return None;
+    }
+
+    let sources = serde_json::to_string(&sources)
+        .expect("serializing request-body source configuration cannot fail");
+    Some(format!("({REQUEST_BODY_JS})({sources});"))
+}
+
+/// Whether any field can come from a request body.
+fn wants_request_body(params: &Cookies) -> bool {
+    params
+        .fields
+        .iter()
+        .flat_map(|field| &field.sources)
+        .any(|source| source.kind == CookieSourceType::RequestBody)
 }
 
 /// The cookies of the web view's own, ephemeral session.
@@ -585,5 +735,180 @@ async fn set_cookie(manager: &CookieManager, cookie: &Cookie) {
     soup_cookie.set_http_only(cookie.http_only);
     if let Err(error) = manager.add_cookie_future(&soup_cookie).await {
         warn!("Could not set initial cookie: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use serde_json::json;
+
+    use super::*;
+
+    /// A sign-in page that sends a form with `XMLHttpRequest`, a request to a
+    /// URL that no source asks about, and then JSON with `fetch`.
+    const FIXTURE: &str = r#"<!DOCTYPE html><script>
+        window.webkit.messageHandlers.mandelbrotRequestBody.postMessage(JSON.stringify({
+            url: "https://signin.example/api/" + "x".repeat(16 * 1024),
+            contentType: "application/json",
+            body: JSON.stringify({token: "wrong"}),
+            extra: "x".repeat(1024 * 1024),
+        }));
+        window.webkit.messageHandlers.mandelbrotRequestBody.postMessage(JSON.stringify({
+            url: "https://signin.example/api/login",
+            contentType: "application/json",
+            body: JSON.stringify({token: "wrong"}) + " ".repeat(128 * 1024),
+        }));
+        const form = new XMLHttpRequest();
+        form.open("POST", "/api/form");
+        form.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+        form.send("user=ann&device=d%201");
+        fetch("/other", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({token: "wrong", other: "wrong"}),
+        }).catch(() => {});
+        fetch("/api/login", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({token: "secret", password: "not-requested"}),
+        }).catch(() => {});
+    </script>"#;
+
+    /// What the child test prints once all its assertions have passed.
+    const LOGIN_COMPLETED: &str = "request_body login completed";
+
+    const RUN_WEBKIT_TEST: &str = "MANDELBROT_REQUEST_BODY_WEBKIT_TEST";
+
+    /// Runs [`request_body_login_in_web_view`] in a process of its own.
+    ///
+    /// The test starts a `WebKit` web view, and in CI the test binary aborted
+    /// at exit after all its tests had passed, most likely because of that
+    /// web view. So only the marker decides: an abort after it is
+    /// tolerated.
+    #[test]
+    fn request_body_fields_complete_a_login() {
+        // The test harness names tests without the crate.
+        let (_, module) = module_path!()
+            .split_once("::")
+            .expect("a module inside the crate");
+        let output = Command::new(std::env::current_exe().expect("path of the test binary"))
+            .arg(format!("{module}::request_body_login_in_web_view"))
+            .args(["--exact", "--nocapture", "--test-threads=1"])
+            .env(RUN_WEBKIT_TEST, "1")
+            .output()
+            .expect("the child process starts");
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains(LOGIN_COMPLETED),
+            "the child test did not pass: {}\nstdout:\n{stdout}\nstderr:\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+
+    #[test]
+    fn request_body_login_in_web_view() {
+        if std::env::var_os(RUN_WEBKIT_TEST).is_none() {
+            return;
+        }
+        gtk::init().expect("GTK starts in the WebKit test child process");
+
+        let field = |id: &str, required: bool| {
+            json!({"id": id, "required": required, "sources": [{
+                "type": "request_body",
+                "name": id,
+                "request_url_regex": "^https://signin\\.example/api/",
+            }]})
+        };
+        let params: Cookies = serde_json::from_value(json!({
+            "url": "https://signin.example/",
+            "fields": [
+                field("token", true),
+                field("user", false),
+                field("device", false),
+                field("other", false),
+            ],
+        }))
+        .expect("valid fixture step");
+        let collector = CookieCollector::new(&params);
+        let session = NetworkSession::new_ephemeral();
+        let submitted = Rc::new(RefCell::new(None));
+        let submit_result = submitted.clone();
+        let (login, web_view) = CookieLogin::new(
+            glib::WeakRef::new(),
+            params,
+            None,
+            collector,
+            &session,
+            move |values| *submit_result.borrow_mut() = Some(values),
+        );
+        web_view.load_html(FIXTURE, Some("https://signin.example/"));
+
+        let context = glib::MainContext::default();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        // Wakes the loop, so that the deadline is looked at.
+        let wake =
+            glib::timeout_add_local(Duration::from_millis(100), || glib::ControlFlow::Continue);
+        while !login.done.get() && Instant::now() < deadline {
+            context.iteration(true);
+        }
+        wake.remove();
+
+        assert!(login.done.get(), "the login did not finish in time");
+        let submitted = submitted
+            .borrow()
+            .clone()
+            .expect("the collected values were submitted");
+        let expected = [("device", "d 1"), ("token", "secret"), ("user", "ann")];
+        assert_eq!(
+            submitted,
+            expected
+                .map(|(id, value)| (id.to_owned(), value.to_owned()))
+                .into()
+        );
+        println!("{LOGIN_COMPLETED}");
+    }
+
+    #[test]
+    fn request_body_script_safely_serializes_requested_sources() {
+        let regex = r#"^https://signin\.example/"\\</script>$"#;
+        let params: Cookies = serde_json::from_value(json!({
+            "url": "https://signin.example/",
+            "fields": [
+                {"id": "token", "sources": [{
+                    "type": "request_body", "name": "token",
+                    "request_url_regex": regex,
+                }]},
+                {"id": "end_anchor", "sources": [{
+                    "type": "request_body", "name": "case_insensitive",
+                    "request_url_regex": r"^https://signin\.example/api/\z",
+                }]},
+                {"id": "invalid", "sources": [{
+                    "type": "request_body", "name": "ignored",
+                    "request_url_regex": "[",
+                }]},
+                {"id": "backtracking", "sources": [{
+                    "type": "request_body", "name": "ignored",
+                    "request_url_regex": r"^https://signin\.example/api/(a+)+$",
+                }]},
+            ],
+        }))
+        .expect("valid fixture step");
+
+        let script = request_body_script(&params).expect("a valid source is included");
+        let start = 1 + REQUEST_BODY_JS.len();
+        let (prefix, argument) = script.split_at(start);
+        assert_eq!(prefix, format!("({REQUEST_BODY_JS}"));
+        let argument = argument
+            .strip_prefix(")(")
+            .and_then(|argument| argument.strip_suffix(");"))
+            .expect("the JSON is passed as one function argument");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(argument).expect("valid JSON argument"),
+            json!([{"url": regex, "name": "token"}]),
+        );
     }
 }

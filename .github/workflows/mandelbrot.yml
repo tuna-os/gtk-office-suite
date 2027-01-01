@@ -139,6 +139,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: Test the request-body script
+        run: node --test tests/request_body.test.cjs
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-12-07
@@ -213,6 +215,9 @@ jobs:
       # #[gtk::test] prints a GTK init panic and reports "ok" without running
       # its body, so serve a Broadway display. In a sandbox GTK asks a portal
       # for its file dialogs and there is none here, so turn portals off.
+      # WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: WebKit would sandbox its web
+      # process through the Flatpak portal, which is not here either. The
+      # tests load only their own fixture pages.
       - name: tests
         run: |
           flatpak-builder --disable-rofiles-fuse --build-shell=fractal \
@@ -223,6 +228,7 @@ jobs:
           ninja -C _flatpak_build data/resources/resources.gresource src/ui-resources.gresource
           gtk4-broadwayd :5 >/dev/null 2>&1 &
           export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5 GDK_DEBUG=no-portals
+          export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
           cargo test --workspace --features calls-media
           EOF
 
