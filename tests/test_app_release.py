@@ -428,6 +428,11 @@ class MandelbrotReleaseDocs(unittest.TestCase):
                 self.assertNotIn("(or delete it)", text)
                 self.assertNotIn("no publish moves users back", text)
 
+    def test_the_roadmap_knows_about_the_releases_from_here(self):
+        text = self.read("mandelbrot/ROADMAP.md")
+        self.assertNotIn("No tag since", text)
+        self.assertNotRegex(text, r"First (GitHub Release|Releases-page artifact)[^⬜✅]*⬜")
+
 
 class LifafaRepositoryDocs(unittest.TestCase):
     """tuna-os/lifafa is archived: nothing publishes to its Pages repository."""
@@ -443,7 +448,11 @@ class LifafaRepositoryDocs(unittest.TestCase):
                 ("lifafa/fork/README.md", "name the Pages repository"),
                 ("lifafa/fork/MAINTAINING.md", "keeps only the Pages Flatpak repository"),
                 ("docs/CUTOVER-LIFAFA-MANDELBROT.md", "still publishes its signed"),
-                ("docs/CUTOVER-LIFAFA-MANDELBROT.md", "keep the repository unarchived")):
+                ("docs/CUTOVER-LIFAFA-MANDELBROT.md", "keep the repository unarchived"),
+                ("docs/CUTOVER-LIFAFA-MANDELBROT.md", "or keep publishing the Pages"),
+                ("docs/CUTOVER-LIFAFA-MANDELBROT.md", "call to archive the standalone repositories"),
+                ("docs/SUITE-INTEGRATION.md", "is still published from its standalone repository"),
+                ("docs/LIFAFA-INTEGRATION.md", "the app is still published from")):
             with self.subTest(path=path, phrase=phrase):
                 self.assertNotIn(phrase, self.read(path))
 

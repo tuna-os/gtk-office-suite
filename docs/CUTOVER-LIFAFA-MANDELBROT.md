@@ -17,7 +17,7 @@ What the two apps do today, for reference:
 | Upstream | [hyprlab/hylki](https://github.com/hyprlab/hylki), merged continuously (`lifafa/fork/MAINTAINING.md`) | Fractal (GNOME), no remote (`mandelbrot/RELEASING.md`) |
 | App ID shipped | `org.tunaos.lifafa`, rewritten from `co.hyprlab.Hylki` at build time by `lifafa/fork/rebrand.sh` | `org.tunaos.mandelbrot` |
 | How users get updates | `.flatpak` downloads on `lifafa-v*` GitHub Releases of this repository, installed by hand. The signed OSTree repository on GitHub Pages that older installs follow gets no more releases | FlatPark, or `.flatpak` files from `mandelbrot-v*` GitHub Releases of this repository (#2294); the TunaOS remote that served the older builds is retired |
-| Versions | Upstream's plus a suffix, e.g. `1.47.1-tuna6` | Its own, e.g. `v14.1.1` |
+| Versions | Upstream's plus a suffix, e.g. `2.0.0-tuna9` | Its own, e.g. `14.3.0` |
 | Licence | AGPL-3.0-or-later | GPL-3.0-or-later |
 | Workflows in its own repo, not imported | `upstream-sync`, `fork-release`, `tuta-helper`, `proton-helper` | `publish-flatpak` (the org's reusable workflow), CI |
 | What this repository runs | `.github/workflows/lifafa.yml`: build, tests, RustSec and licences | `.github/workflows/mandelbrot.yml`: `matrixrtc` tests and the Flatpak build |
@@ -56,14 +56,9 @@ The questions those answer:
   Until then the standalone repository stays authoritative and changes made
   here are carried back to it, or the two copies drift.
   Both apps' maintainer documents now name this repository (step 4), so
-  what is left is the owner's call to archive the standalone repositories.
-- [ ] **Lifafa's update channel.** Either move it to the TunaOS OCI remote with
-  the other four apps (one remote for the whole suite), or keep publishing the
-  Pages OSTree repository. Every existing Lifafa install follows the Pages
-  repository, so moving means publishing to both for a transition and telling
-  users to switch (the way `lifafa/fork/CHANGELOG.md` handled the move off
-  bundles). Recommended: move, with both published until two releases have
-  gone out on each.
+  what is left is archiving tuna-os/mandelbrot (step 8).
+- [x] **Lifafa's update channel.** FlatPark, as for the other apps. The Pages
+  OSTree repository that older installs follow gets no more releases (step 3).
 - [ ] **Versions and tags.** The suite tags `vX.Y.Z` for Letters, Tables and
   Decks. Either the two apps keep their own versions under prefixed tags
   (`lifafa-v1.48.0-tuna1`, `mandelbrot-v14.2.0`), or they take the suite's.
