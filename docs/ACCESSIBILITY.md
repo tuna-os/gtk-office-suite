@@ -54,6 +54,10 @@ In every app, **Ctrl+Shift+Z** redoes as well as Ctrl+Y.
 | Underline | Ctrl+U |
 | Bullet List | Shift+Ctrl+8 |
 | Numbered List | Shift+Ctrl+7 |
+| Align Left | Ctrl+L |
+| Align Center | Ctrl+E |
+| Align Right | Ctrl+R |
+| Justify | Ctrl+J |
 | Insert Link… | Shift+Ctrl+K |
 | Indent List | Ctrl+] |
 | Outdent List | Ctrl+[ |

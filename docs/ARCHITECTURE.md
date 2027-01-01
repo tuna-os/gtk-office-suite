@@ -117,7 +117,7 @@ Other files over their soft limit (measured 2026-09-25):
 | File | Lines |
 |---|---|
 | `tables-core/src/sheet.rs` | 1,874 |
-| `suite-common/src/lib.rs` | 1,238 |
+| `suite-common/src/lib.rs` | 1,235 |
 | `letters/src/bridge.rs` | 2,059 |
 
 These are real debt, not a style preference: the reentrancy crashes fixed

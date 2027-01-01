@@ -1,0 +1,1 @@
+- Mandelbrot: the welcome page no longer shows a Back button on first run, when there is nothing to go back to.

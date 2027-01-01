@@ -78,6 +78,17 @@ pub fn focus_active_view(tv: &adw::TabView) {
     }
 }
 
+/// Give the keyboard back to the active tab's page view, with the line at
+/// buffer offset `off` at its top.
+pub fn focus_active_view_at(tv: &adw::TabView, off: usize) {
+    let Some(child) = tv.selected_page().map(|p| p.child()) else { return };
+    if let Some(view) = crate::page_container::find(&child).and_then(|pc| pc.page_view()) {
+        // Focus first: the viewport scrolls to a newly focused child.
+        view.grab_focus();
+        gtk::glib::idle_add_local_once(move || view.scroll_to_top(off));
+    }
+}
+
 /// Show the header and footer configuration dialog.
 ///
 /// The header and footer are the document's: the page view, print and

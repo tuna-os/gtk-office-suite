@@ -128,7 +128,7 @@ pub(super) fn open_file(
                                     sd.set_selected(
                                         opening.min(names.len().saturating_sub(1)) as u32
                                     );
-                                    fx.set_text("");
+                                    crate::protection_ui::show_active_input(&fx, &s);
                                     st.set_visible_child_name("editor");
                                     let name = std::path::Path::new(&path_str)
                                         .file_name()

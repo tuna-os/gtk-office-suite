@@ -70,4 +70,77 @@ impl LettersWindow {
             crate::dialogs::focus_active_view(&self.tab_view);
         }
     }
+
+    /// Recover every snapshot orphaned by a crash, each into its own new
+    /// tab — unlike Tables/Decks (one document per window), Letters can
+    /// have several dirty tabs open at once, and a crash with N of them
+    /// dirty leaves N orphans; recovering only the first would silently
+    /// drop the rest. Call once, right after construction, before any
+    /// explicit CLI-open. Returns each recovered tab with the id of the
+    /// document it was.
+    pub fn recover_from_snapshot(&self) -> Vec<(String, adw::TabPage)> {
+        let state_dir = autosave_state_dir();
+        let orphan_ids = suite_common::autosave::find_orphaned_snapshots(&state_dir);
+        let mut recovered = Vec::new();
+        for orphan_id in orphan_ids {
+            let orphan = suite_common::autosave::AutosaveSlot::new(state_dir.clone(), orphan_id.clone());
+            let Some((bytes, meta)) = orphan.read() else { continue };
+            let Ok(doc) = serde_json::from_slice::<letters_core::model::Document>(&bytes) else { continue };
+
+            let (container, buf) = make_doc_widget(Some(&self.settings));
+            crate::bridge::load_document(&doc, &buf);
+            apply_page_setup_from_buffer(&container, &buf);
+            // render_to_buffer ends with buf.set_modified(false) (it's also
+            // used for a normal file open); recovered content is unsaved by
+            // definition, so mark it dirty right back so the close guard
+            // protects it and autosave keeps snapshotting it under this
+            // tab's own doc_id.
+            buf.set_modified(true);
+
+            let td = TabData::new();
+            td.0.borrow_mut().file = meta.original_path.clone();
+            // A recovered tab's content comes from the snapshot, but its
+            // unmodelled parts, if any are still recoverable, live in the original
+            // path as it reads now — pin to that, so a save neither warns about
+            // bytes from before the crash nor carries them silently (LET-001).
+            if let Some(original) = meta.original_path.as_ref() {
+                td.0.borrow_mut().set_import_context(crate::bridge::import_context_for(
+                    &original.to_string_lossy(),
+                ));
+            }
+            // See AutosaveSlot::adopt_recovered for why this precedes the
+            // clear. It mattered most here: Letters shipped with its autosave
+            // timer switched off, so "the next tick will re-snapshot it" was
+            // never going to happen at all.
+            let protected = td.0.borrow().autosave_slot.adopt_recovered(&bytes, &meta);
+            tab_data_set(&container, td);
+            let page = self.tab_view.append(&container);
+            let name = meta.original_path.as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Untitled Document".to_string());
+            page.set_title(&format!("{name} (Recovered)"));
+            page.set_needs_attention(true);
+            self.stack.set_visible_child_name("editor");
+            let wc = self.word_count_label.clone();
+            let sl = self.style_label.clone();
+            buf.connect_modified_changed({
+                let p = page.clone();
+                move |b| { p.set_needs_attention(b.is_modified()); }
+            });
+            connect_word_count(&buf, &wc);
+            update_word_count(&buf, &wc);
+            connect_style_readout(&buf, &sl);
+            update_style_readout(&buf, &sl);
+
+            if protected {
+                orphan.clear_or_report();
+            }
+            recovered.push((orphan_id, page));
+        }
+        if !recovered.is_empty() {
+            self.window.set_title(Some("Letters — Recovered documents"));
+        }
+        recovered
+    }
 }

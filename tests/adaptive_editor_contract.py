@@ -14,7 +14,8 @@ def test_shared_breakpoints_cover_audit_viewports():
 
 def test_shared_toolbar_enforces_touch_target():
     assert "TOUCH_TARGET_SP: i32 = 44" in COMMON
-    assert "apply_touch_target(&b)" in COMMON
+    toolbar = (ROOT / "suite-common" / "src" / "toolbar.rs").read_text()
+    assert "apply_touch_target(&b)" in toolbar
 
 
 def test_adaptive_design_records_theme_and_keyboard_policy():

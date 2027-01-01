@@ -10,7 +10,6 @@
 
 use gtk4::{self as gtk, gio, glib, prelude::*};
 use gtk4::subclass::prelude::*;
-use libadwaita as adw;
 use std::cell::Cell;
 
 pub const A4_WIDTH_PT: f64 = 595.0;
@@ -77,10 +76,9 @@ mod imp {
             let h = self.obj().height() as f64;
             if w <= 0.0 || h <= 0.0 { return; }
             // The page view draws its own pages on this backdrop.
-            let is_dark = adw::StyleManager::default().is_dark();
-            let bg = if is_dark { 0.13 } else { 0.753 };
+            let (r, g, b) = suite_common::canvas_backdrop();
             snapshot.append_color(
-                &gtk4::gdk::RGBA::new(bg, bg, bg, 1.0),
+                &gtk4::gdk::RGBA::new(r as f32, g as f32, b as f32, 1.0),
                 &gtk4::graphene::Rect::new(0.0, 0.0, w as f32, h as f32),
             );
             self.parent_snapshot(snapshot);
@@ -96,6 +94,9 @@ mod imp {
         // mapping, focusability, and the AT-SPI tree from real allocations.
         fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
             if let Some(ps) = self.print_scroll.borrow().as_ref() {
+                if let Some(view) = self.page_view.borrow().as_ref() {
+                    view.rest_on_text(&ps.hadjustment(), width.max(1));
+                }
                 ps.size_allocate(&gtk4::Allocation::new(0, 0, width.max(1), height.max(1)), -1);
             }
         }
@@ -135,17 +136,13 @@ impl PageContainer {
         let view = crate::page_view::PageView::new();
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_child(Some(&view));
-        // The page view draws only the pages on screen, so a scroll needs a
-        // redraw: GTK just moves what is already drawn. The caret's blink
-        // used to hide it, so without the focus the pages scrolled to blank.
-        let weak = view.downgrade();
-        let redraw = move |_: &gtk::Adjustment| {
-            if let Some(view) = weak.upgrade() {
-                view.queue_draw();
-            }
-        };
-        scroll.vadjustment().connect_value_changed(redraw.clone());
-        scroll.vadjustment().connect_page_size_notify(redraw);
+        // The view scrolls to its caret itself. The viewport's own answer to
+        // a focused child, scrolling to its top left corner, lost the place
+        // each time the keyboard came back to the document.
+        if let Some(viewport) = view.parent().and_downcast::<gtk::Viewport>() {
+            viewport.set_scroll_to_focus(false);
+        }
+        view.redraw_for(&scroll.vadjustment());
         scroll.set_parent(self);
         self.imp().print_scroll.replace(Some(scroll));
         self.imp().page_view.replace(Some(view.clone()));

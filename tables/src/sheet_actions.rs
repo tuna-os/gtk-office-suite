@@ -23,10 +23,11 @@ type Ctl = Rc<RefCell<WorkbookController>>;
 /// The toolbar entries for the actions installed by [`install`].
 /// The toolbar's text styling, always shown.
 pub(crate) fn primary_toolbar() -> Vec<suite_common::ToolbarItem> {
+    use suite_common::ToolbarItem::Toggle;
     vec![
-        ("format-text-bold-symbolic", "Bold (Ctrl+B)", "app.bold"),
-        ("format-text-italic-symbolic", "Italic (Ctrl+I)", "app.italic"),
-        ("format-text-underline-symbolic", "Underline (Ctrl+U)", "app.underline"),
+        Toggle("format-text-bold-symbolic", "Bold (Ctrl+B)", "app.bold"),
+        Toggle("format-text-italic-symbolic", "Italic (Ctrl+I)", "app.italic"),
+        Toggle("format-text-underline-symbolic", "Underline (Ctrl+U)", "app.underline"),
     ]
 }
 
@@ -113,6 +114,18 @@ pub(crate) fn apply(
     accepted
 }
 
+/// Set Bold, Italic and Underline's states from the active cell, for the
+/// toolbar's toggles. Mid-edit it does nothing: the next refresh catches up.
+pub(crate) fn sync_toggles(app: &impl IsA<gio::ActionMap>, ctl: &Ctl) {
+    let Ok(ctl) = ctl.try_borrow() else { return };
+    let (style, _) = ctl.active_style();
+    for (name, on) in [("bold", style.bold), ("italic", style.italic), ("underline", style.underline)] {
+        if let Some(action) = app.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            action.set_state(&on.to_variant());
+        }
+    }
+}
+
 pub(crate) fn install(app: &impl IsA<gio::ActionMap>, ctl: &Ctl, grid: &gtk::DrawingArea, toasts: &adw::ToastOverlay, refresh: Rc<dyn Fn()>) {
     // Bold, Italic and Underline toggle on the selection, from the active
     // cell's style, as in every other spreadsheet. Tables had no such
@@ -125,7 +138,8 @@ pub(crate) fn install(app: &impl IsA<gio::ActionMap>, ctl: &Ctl, grid: &gtk::Dra
     ];
     for (name, description, field) in flags {
         let (ctl, grid, refresh) = (ctl.clone(), grid.clone(), refresh.clone());
-        let act = gio::SimpleAction::new(name, None);
+        // Its state is the active cell's (`sync_toggles`).
+        let act = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
         act.connect_activate(move |_, _| {
             let (mut style, _) = ctl.borrow().active_style();
             let on = !*field(&mut style);
