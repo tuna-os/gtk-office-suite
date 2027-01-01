@@ -110,6 +110,17 @@ fn marker_run_style(
     style
 }
 
+/// How far a centred or right-aligned layout's first line starts to the
+/// right of where a left-aligned one would, in pixels; 0 for any other.
+fn aligned_shift(layout: &pango::Layout) -> f64 {
+    if layout.is_justify() || layout.alignment() == pango::Alignment::Left || layout.text().is_empty() {
+        return 0.0;
+    }
+    let (_, logical) = layout.iter().line_extents();
+    let left = layout.indent().max(0);
+    f64::from((logical.x() - left).max(0)) / f64::from(pango::SCALE)
+}
+
 /// A bullet or number: its layout, left edge, and how far below the
 /// paragraph's top it starts so that the two baselines line up.
 struct Marker {
@@ -956,6 +967,12 @@ fn place_inner(
             let dy = (layout.baseline() - ml.baseline()) as f64 / pango::SCALE as f64;
             Marker { layout: ml, x: mx, dy }
         });
+        // A centred or right-aligned paragraph's marker moves with its
+        // first line, as PowerPoint and Impress draw it: it hangs the
+        // indent's distance before the line's text, not at the paragraph's
+        // margin (the 2024-06-12 HR and pay report's centred, ticked last
+        // line, whose tick sat a whole half-line away from its text).
+        let marker = marker.map(|m| Marker { x: m.x + aligned_shift(&layout), ..m });
         // The paragraph's height as Impress counts it: its first line,
         // then Pango's pitch for each line after, unrounded. The layout's
         // pixel height rounds to the nearest pixel and a line's pixel
@@ -1772,6 +1789,31 @@ mod tests {
         assert_eq!(m.x, 10.0, "marker at margin + indent");
         assert_eq!(m.layout.text().as_str(), "•");
         assert_eq!(m.dy, 0.0, "same size, same baseline");
+    }
+
+    /// PowerPoint and Impress hang a centred or right-aligned paragraph's
+    /// marker the indent's distance before its first line, not at the
+    /// paragraph's margin.
+    #[test]
+    fn a_centred_paragraphs_marker_moves_with_its_text() {
+        for (align, name) in [(ParaAlign::Center, "centred"), (ParaAlign::Right, "right-aligned"), (ParaAlign::Left, "left")] {
+            let body = TextBody {
+                paras: vec![ParaStyle { align, margin_left: 20.0, indent: -20.0, bullet: Bullet::Char("•".into()), ..Default::default() }],
+                insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
+                ..Default::default()
+            };
+            let placed = place(&ctx(), "One", &runs("One"), &body, (10.0, 10.0, 300.0, 100.0), 1.0, &desc());
+            let p = &placed[0];
+            let (_, ink) = p.layout.iter().line_extents();
+            let text_x = p.x + f64::from(ink.x()) / f64::from(pango::SCALE);
+            let m = p.marker.as_ref().expect("a marker");
+            assert!((text_x - m.x - 20.0).abs() < 0.01, "{name}: marker {} and text {text_x} are not the indent apart", m.x);
+            if align == ParaAlign::Left {
+                assert_eq!(m.x, 10.0, "a left-aligned marker stays at margin + indent");
+            } else {
+                assert!(m.x > 100.0, "{name}: the marker stayed at {}", m.x);
+            }
+        }
     }
 
     #[test]
