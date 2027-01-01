@@ -19,7 +19,7 @@ mandelbrot-core = { path = "../core" }
 matrix-sdk = { version = "0.21", default-features = false, features = ["bundled-sqlite"] }
 # Rune has no releases, and rune-adwaita none either: pinned by revision.
 # Neither Blueprint files nor GSettings are used, so no GLib is linked.
-rune-adwaita = { git = "https://github.com/hanthor/rune-adwaita", rev = "c26a6b6630a80814a551a9f830dd698315825d38", default-features = false }
+rune-adwaita = { git = "https://github.com/hanthor/rune-adwaita", rev = "c02ca795d93d62edde648ed2638920c9ac126fc2", default-features = false }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [profile.dev]

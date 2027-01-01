@@ -5,9 +5,11 @@
 //!     MB_TEST_TRUST_USER=new cargo test -p mandelbrot-core --features live-tests
 //! ```
 //!
-//! `MB_TEST_USER` needs to be in at least one room. `MB_TEST_TRUST_USER`, with
-//! the same password, must never have signed in with encryption before.
-//! `MB_TEST_KEYRING=1` keeps secrets in the Secret Service instead of files.
+//! `MB_TEST_USER` needs to be in at least one room, and in an unencrypted one
+//! named `MB_TEST_ROOM` with `MB_TEST_OTHER` (same password).
+//! `MB_TEST_TRUST_USER`, with the same password, must never have signed in with
+//! encryption before. `MB_TEST_KEYRING=1` keeps secrets in the Secret Service
+//! instead of files.
 
 use std::{
     env,
@@ -16,8 +18,8 @@ use std::{
 };
 
 use mandelbrot_core::{
-    Body, Command, Delivery, Engine, Event, Paths, Recovery, SecretStore, SessionState, Trust,
-    VerificationStep,
+    Body, Command, Delivery, Engine, Event, MarkStyle, MediaKind, Message, Paths, Recovery,
+    SecretStore, SessionState, Trust, VerificationStep,
 };
 
 fn paths(dir: &tempfile::TempDir, name: &str) -> Paths {
@@ -31,6 +33,11 @@ fn paths(dir: &tempfile::TempDir, name: &str) -> Paths {
     }
 }
 
+/// Unlike a process ID, not used again by a later run in a fresh container.
+fn stamp() -> u128 {
+    std::time::UNIX_EPOCH.elapsed().unwrap().as_micros()
+}
+
 fn start(paths: &Paths) -> (Engine, Receiver<Event>) {
     let (sender, events) = channel();
     let engine = Engine::start(paths.clone(), move |event| {
@@ -39,6 +46,7 @@ fn start(paths: &Paths) -> (Engine, Receiver<Event>) {
     (engine, events)
 }
 
+#[track_caller]
 fn until<T>(events: &Receiver<Event>, mut want: impl FnMut(Event) -> Option<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -60,7 +68,7 @@ fn login_read_send_restore_logout() {
     let var = |name: &str| env::var(name).unwrap_or_else(|_| panic!("set {name}"));
     let dir = tempfile::tempdir().unwrap();
     let paths = paths(&dir, "one");
-    let sent = format!("hello from the live test {}", std::process::id());
+    let sent = format!("hello from the live test {}", stamp());
 
     let (engine, events) = start(&paths);
     until(&events, |e| {
@@ -97,7 +105,7 @@ fn login_read_send_restore_logout() {
         until(events, |e| match e {
             Event::Timeline { messages, .. } => messages
                 .iter()
-                .any(|m| m.body == Body::Text(sent.clone()) && m.delivery == Delivery::Sent)
+                .any(|m| m.body.summary() == sent && m.delivery == Delivery::Sent)
                 .then_some(()),
             _ => None,
         });
@@ -107,6 +115,7 @@ fn login_read_send_restore_logout() {
     engine.send(Command::Send {
         room_id: room.id.clone(),
         body: sent.clone(),
+        reply_to: None,
     });
     delivered(&events);
     drop(engine);
@@ -151,7 +160,8 @@ fn recovery_and_verification_between_devices() {
     };
     let step = |events: &Receiver<Event>| {
         until(events, |e| match e {
-            Event::Verification(step) if step != VerificationStep::Waiting => Some(step),
+            Event::Verification(VerificationStep::Waiting | VerificationStep::Cancelled) => None,
+            Event::Verification(step) => Some(step),
             _ => None,
         })
     };
@@ -181,8 +191,22 @@ fn recovery_and_verification_between_devices() {
     let (third, third_events) = start(&paths("third"));
     third.send(again());
     trusted(&third_events, |t| t.verified == Some(false));
-    third.send(Command::RequestVerification);
-    assert_eq!(step(&first_events), VerificationStep::Requested);
+    // A request from a device whose keys haven't arrived yet can be dropped,
+    // so ask again, as a person would.
+    let asked = (0..4).any(|_| {
+        third.send(Command::RequestVerification);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            if let Ok(Event::Verification(VerificationStep::Requested)) =
+                first_events.recv_timeout(left)
+            {
+                return true;
+            }
+        }
+        third.send(Command::CancelVerification);
+        false
+    });
+    assert!(asked, "the request never arrived");
     first.send(Command::AcceptVerification);
     let (VerificationStep::Emoji(a), VerificationStep::Emoji(b)) =
         (step(&first_events), step(&third_events))
@@ -197,4 +221,166 @@ fn recovery_and_verification_between_devices() {
     trusted(&third_events, |t| t.verified == Some(true));
     third.send(Command::Logout);
     first.send(Command::Logout);
+}
+
+/// The first message of the open room that `want` likes.
+#[track_caller]
+fn message(events: &Receiver<Event>, want: impl Fn(&Message) -> bool) -> Message {
+    until(events, |e| match e {
+        Event::Timeline { messages, .. } => messages.into_iter().find(|m| want(m)),
+        _ => None,
+    })
+}
+
+/// Two people in a room: what one does to a message, the other sees.
+#[test]
+fn replies_reactions_receipts_and_files_between_two_people() {
+    let var = |name: &str| env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+    let dir = tempfile::tempdir().unwrap();
+    let sign_in = |name: &str, user: String| {
+        let (engine, events) = start(&paths(&dir, name));
+        engine.send(Command::Login {
+            homeserver: var("MB_TEST_HOMESERVER"),
+            username: user,
+            password: var("MB_TEST_PASSWORD"),
+        });
+        let wanted = var("MB_TEST_ROOM");
+        let room = until(&events, |e| match e {
+            Event::Rooms(rooms) => rooms.into_iter().find(|r| r.name == wanted),
+            _ => None,
+        });
+        assert!(!room.is_encrypted, "the room must be unencrypted");
+        engine.send(Command::OpenRoom(room.id.clone()));
+        (engine, events, room.id)
+    };
+    let (ours, our_events, room_id) = sign_in("ours", var("MB_TEST_USER"));
+    let (theirs, their_events, _) = sign_in("theirs", var("MB_TEST_OTHER"));
+    let id = || room_id.clone();
+    let word = format!("shears-{}", stamp());
+    let ended = |m: &Message| m.body.summary().ends_with(&word);
+
+    ours.send(Command::Send {
+        room_id: id(),
+        body: format!("**bring** the {word}"),
+        reply_to: None,
+    });
+    let got = message(&their_events, ended);
+    let Body::Text(text) = &got.body else {
+        panic!("{got:?}")
+    };
+    assert!(
+        text.blocks[0]
+            .marks
+            .iter()
+            .any(|m| m.style == MarkStyle::Bold)
+    );
+
+    theirs.send(Command::Send {
+        room_id: id(),
+        body: format!("which {word}?"),
+        reply_to: Some(got.key.clone()),
+    });
+    theirs.send(Command::React {
+        room_id: id(),
+        key: got.key.clone(),
+        reaction: "👍".into(),
+    });
+    let reply = message(&our_events, |m| {
+        m.reply
+            .as_ref()
+            .is_some_and(|q| q.text == format!("bring the {word}"))
+    });
+    assert!(!reply.own);
+    let reacted = |m: &Message| ended(m) && m.reactions.iter().any(|r| r.key == "👍" && !r.own);
+    let mine = message(&our_events, reacted);
+    assert_eq!(mine.reactions[0].count, 1);
+    // Their own messages say they have read what is above, so only ours can
+    // show a receipt.
+    let asked = format!("seen the {word}?");
+    ours.send(Command::Send {
+        room_id: id(),
+        body: asked.clone(),
+        reply_to: None,
+    });
+    message(&their_events, |m| m.body.summary() == asked);
+    theirs.send(Command::MarkRead { room_id: id() });
+    // On it, or on something said since.
+    until(&our_events, |e| match e {
+        Event::Timeline { messages, .. } => messages
+            .iter()
+            .skip_while(|m| m.body.summary() != asked)
+            .any(|m| !m.read_by.is_empty())
+            .then_some(()),
+        _ => None,
+    });
+
+    let ours_now = mine;
+    assert!(ours_now.own && ours_now.editable);
+    ours.send(Command::Edit {
+        room_id: id(),
+        key: ours_now.key.clone(),
+        body: format!("leave the {word}"),
+    });
+    let edited = message(&their_events, |m| {
+        m.edited && m.body.summary() == format!("leave the {word}")
+    });
+
+    let notes = dir.path().join(format!("{word}.txt"));
+    std::fs::write(&notes, b"tide at six").unwrap();
+    ours.send(Command::SendFile {
+        room_id: id(),
+        path: notes,
+    });
+    let file = message(
+        &their_events,
+        |m| matches!(&m.body, Body::Media(f) if f.kind == MediaKind::File && f.name.starts_with(&word)),
+    );
+    let folder = dir.path().join("downloads");
+    std::fs::create_dir(&folder).unwrap();
+    theirs.send(Command::SaveFile {
+        room_id: id(),
+        key: file.key,
+        folder,
+    });
+    let saved = until(&their_events, |e| match e {
+        Event::Saved(path) => Some(path),
+        _ => None,
+    });
+    assert_eq!(std::fs::read(saved).unwrap(), b"tide at six");
+
+    // A one-pixel picture.
+    const PNG: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6,
+        0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240,
+        31, 0, 5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+    let picture = dir.path().join(format!("{word}.png"));
+    std::fs::write(&picture, PNG).unwrap();
+    ours.send(Command::SendFile {
+        room_id: id(),
+        path: picture,
+    });
+    let image = message(
+        &their_events,
+        |m| matches!(&m.body, Body::Media(f) if f.kind == MediaKind::Image && f.name.starts_with(&word)),
+    );
+    theirs.send(Command::FetchPicture {
+        room_id: id(),
+        key: image.key,
+    });
+    let data = until(&their_events, |e| match e {
+        Event::Picture { data, .. } => Some(data),
+        _ => None,
+    });
+    assert!(data.is_some_and(|d| !d.is_empty()));
+
+    ours.send(Command::Delete {
+        room_id: id(),
+        key: ours_now.key,
+    });
+    message(&their_events, |m| {
+        m.key == edited.key && m.body == Body::Redacted
+    });
+    ours.send(Command::Logout);
+    theirs.send(Command::Logout);
 }

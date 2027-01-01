@@ -1,5 +1,7 @@
 //! The room list in the sidebar: pinned chats first.
 
+use std::path::PathBuf;
+
 use adw::{Build, prelude::*, rune};
 use mandelbrot_core::{RoomSummary, filter_rooms};
 
@@ -38,7 +40,17 @@ pub fn list(app: &Mandelbrot, query: &str) -> ListView<Mandelbrot> {
             Line::Section(name) => (*name).into(),
             Line::Room(room) => room.id.clone().into(),
         },
-        move |_: &Mandelbrot, row| Row(lines[row.index].clone()),
+        move |app: &Mandelbrot, row| {
+            let line = lines[row.index].clone();
+            let picture = match &line {
+                Line::Room(room) => room
+                    .avatar
+                    .as_ref()
+                    .and_then(|uri| app.avatars.get(uri).cloned()),
+                Line::Section(_) => None,
+            };
+            Row(line, picture)
+        },
     )
     .label("Chats")
     .estimated_row_height(48.0)
@@ -57,7 +69,7 @@ pub fn list(app: &Mandelbrot, query: &str) -> ListView<Mandelbrot> {
     })
 }
 
-struct Row(Line);
+struct Row(Line, Option<PathBuf>);
 
 impl Widget<Mandelbrot> for Row {
     fn build(self: Box<Self>, b: &mut Build<'_, Mandelbrot>) -> rune::El {
@@ -72,8 +84,11 @@ impl Widget<Mandelbrot> for Row {
             }
             Line::Room(room) => room,
         };
-        let avatar = Box::new(Avatar::new(32.0, room.name.clone()));
-        let avatar = Widget::<Mandelbrot>::build(avatar, b);
+        let mut avatar = Avatar::new(32.0, room.name.clone());
+        if let Some(file) = self.1 {
+            avatar = avatar.image(file);
+        }
+        let avatar = Widget::<Mandelbrot>::build(Box::new(avatar), b);
         let name = rune::text(room.name)
             .font(s.body())
             .truncate()

@@ -127,6 +127,10 @@ impl Paths {
         self.cache.join("matrix-store")
     }
 
+    pub(crate) fn avatar_cache(&self) -> PathBuf {
+        self.cache.join("avatars")
+    }
+
     /// Creates the data directory, private to its owner, and takes it.
     pub(crate) fn lock(&self) -> Result<DataLock, StorageError> {
         create_private_dir(&self.data)?;
@@ -219,6 +223,7 @@ impl Paths {
         remove(fs::remove_file(self.secrets_file()))?;
         remove(fs::remove_dir_all(self.store()))?;
         remove(fs::remove_dir_all(self.cache_store()))?;
+        remove(fs::remove_dir_all(self.avatar_cache()))?;
         // A keyring that can't be reached only matters if something is in it.
         if self.secrets == SecretStore::Keyring {
             let deleted = async {

@@ -1,18 +1,30 @@
 //! The window: what is on screen for each state of the engine.
 
-use std::rc::Rc;
+use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc};
 
-use adw::{Build, prelude::*, rune};
+use adw::{prelude::*, rune};
 use jiff::tz::TimeZone;
 use mandelbrot_core::{
-    Command, Event as EngineEvent, Message, Older, Recovery, RoomSummary, SessionState, Trust,
-    VerificationStep,
+    Body, Command, Delivery, Event as EngineEvent, MediaKind, Message, Older, Recovery,
+    RoomSummary, SessionState, Trust, VerificationStep,
 };
 
 use crate::{
+    composer::Composer,
     rooms, timeline,
     trust::{self, Sheet},
 };
+
+/// What the draft will become.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Writing {
+    #[default]
+    New,
+    /// A reply to the message with this key.
+    Reply(String),
+    /// A new text for the message with this key.
+    Edit(String),
+}
 
 /// Whether the open room has older messages to ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,14 +37,14 @@ pub(crate) enum History {
 }
 
 pub struct Mandelbrot {
-    engine: Box<dyn Fn(Command)>,
+    engine: Rc<dyn Fn(Command)>,
     session: SessionState,
     online: bool,
     error: Option<String>,
     homeserver: String,
     username: String,
     password: String,
-    draft: String,
+    pub(crate) draft: String,
     pub(crate) rooms: Vec<RoomSummary>,
     pub(crate) open: Option<String>,
     pub(crate) messages: Rc<Vec<Message>>,
@@ -40,6 +52,18 @@ pub struct Mandelbrot {
     /// Changes when the open room's messages do.
     pub(crate) revision: u64,
     pub(crate) history: History,
+    pub(crate) writing: Writing,
+    /// The key of the message to be deleted, while asking.
+    pub(crate) deleting: Option<String>,
+    /// Avatar files, by the address events give.
+    pub(crate) avatars: HashMap<String, PathBuf>,
+    /// The open room's pictures by message key; `None` while on the way, or
+    /// if there is none to be had.
+    pub(crate) pictures: HashMap<String, Option<Picture>>,
+    saved: Option<PathBuf>,
+    at_bottom: bool,
+    /// A read receipt is owed for the open room.
+    unread: Rc<Cell<bool>>,
     /// Whether the oldest loaded messages are in sight.
     pub(crate) near_start: bool,
     pub(crate) trust: Trust,
@@ -52,7 +76,7 @@ pub struct Mandelbrot {
 impl Mandelbrot {
     pub fn new(engine: impl Fn(Command) + 'static) -> Self {
         Self {
-            engine: Box::new(engine),
+            engine: Rc::new(engine),
             session: SessionState::Restoring,
             online: true,
             error: None,
@@ -67,6 +91,13 @@ impl Mandelbrot {
             revision: 0,
             history: History::Loading,
             near_start: false,
+            writing: Writing::New,
+            deleting: None,
+            avatars: HashMap::new(),
+            pictures: HashMap::new(),
+            saved: None,
+            at_bottom: true,
+            unread: Rc::default(),
             trust: Trust::default(),
             verification: None,
             recovery_key: None,
@@ -83,6 +114,9 @@ impl Mandelbrot {
                     self.rooms.clear();
                     self.open = None;
                     self.messages = Rc::default();
+                    self.avatars.clear();
+                    self.pictures.clear();
+                    self.writing = Writing::New;
                     self.revision += 1;
                     self.draft.clear();
                     self.trust = Trust::default();
@@ -111,11 +145,29 @@ impl Mandelbrot {
             // A late answer for a room that was left is dropped.
             EngineEvent::Timeline { room_id, messages } => {
                 if self.open.as_ref() == Some(&room_id) {
+                    // Something new at the bottom, with the bottom in sight.
+                    let newest = messages.last().filter(|m| !m.own).map(|m| &m.key);
+                    if self.at_bottom
+                        && newest.is_some()
+                        && newest != self.messages.last().map(|m| &m.key)
+                    {
+                        self.unread.set(true);
+                    }
                     self.messages = Rc::new(messages);
                     self.revision += 1;
                 }
             }
             EngineEvent::Online(online) => self.online = online,
+            EngineEvent::Avatar { uri, path } => {
+                self.avatars.insert(uri, path);
+            }
+            EngineEvent::Picture { room_id, key, data } => {
+                if self.open.as_ref() == Some(&room_id) {
+                    let picture = data.and_then(|data| decode(&data));
+                    self.pictures.insert(key, picture);
+                }
+            }
+            EngineEvent::Saved(path) => self.saved = Some(path),
             EngineEvent::Paginated { room_id, older } => {
                 if self.open.as_ref() != Some(&room_id) {
                     return;
@@ -205,6 +257,11 @@ impl Mandelbrot {
         self.open = Some(room_id.clone());
         self.history = History::Loading;
         self.near_start = false;
+        self.writing = Writing::New;
+        self.deleting = None;
+        self.pictures.clear();
+        self.at_bottom = true;
+        self.unread.set(false);
         self.messages = Rc::default();
         self.revision += 1;
         self.draft.clear();
@@ -212,7 +269,7 @@ impl Mandelbrot {
         (self.engine)(Command::OpenRoom(room_id));
     }
 
-    fn send(&mut self) {
+    pub(crate) fn send(&mut self) {
         let Some(room_id) = self.open.clone() else {
             return;
         };
@@ -220,7 +277,90 @@ impl Mandelbrot {
             return;
         }
         let body = std::mem::take(&mut self.draft);
-        (self.engine)(Command::Send { room_id, body });
+        let writing = std::mem::take(&mut self.writing);
+        self.command(match writing {
+            Writing::New => Command::Send {
+                room_id,
+                body,
+                reply_to: None,
+            },
+            Writing::Reply(key) => Command::Send {
+                room_id,
+                body,
+                reply_to: Some(key),
+            },
+            Writing::Edit(key) => Command::Edit { room_id, key, body },
+        });
+    }
+
+    pub(crate) fn reply_to(&mut self, key: &str) {
+        if matches!(self.writing, Writing::Edit(_)) {
+            self.draft.clear();
+        }
+        self.writing = Writing::Reply(key.to_owned());
+    }
+
+    pub(crate) fn edit(&mut self, key: &str) {
+        if let Some(message) = self.messages.iter().find(|m| m.key == key) {
+            self.draft = message.source.clone();
+            self.writing = Writing::Edit(key.to_owned());
+        }
+    }
+
+    pub(crate) fn react(&self, key: &str, reaction: &str) {
+        if let Some(room_id) = self.open.clone() {
+            self.command(Command::React {
+                room_id,
+                key: key.to_owned(),
+                reaction: reaction.to_owned(),
+            });
+        }
+    }
+
+    /// Asks for the pictures of the image messages in sight, once each.
+    pub(crate) fn fetch_pictures(&mut self, rows: std::ops::Range<usize>) {
+        let Some(room_id) = self.open.clone() else {
+            return;
+        };
+        let rows = rows.start.min(self.messages.len())..rows.end.min(self.messages.len());
+        for message in &self.messages[rows] {
+            let image = matches!(&message.body, Body::Media(m) if m.kind == MediaKind::Image);
+            // A local echo has no file on the server yet.
+            if image
+                && message.delivery == Delivery::Sent
+                && !self.pictures.contains_key(&message.key)
+            {
+                self.pictures.insert(message.key.clone(), None);
+                (self.engine)(Command::FetchPicture {
+                    room_id: room_id.clone(),
+                    key: message.key.clone(),
+                });
+            }
+        }
+    }
+
+    /// The newest message came into sight, or went out of it.
+    pub(crate) fn at_bottom(&mut self, at_bottom: bool) {
+        if at_bottom && !self.at_bottom {
+            self.unread.set(true);
+        }
+        self.at_bottom = at_bottom;
+    }
+
+    /// What is shown above the composer.
+    fn writing_about(&self) -> Option<String> {
+        match &self.writing {
+            Writing::New => None,
+            Writing::Edit(_) => Some("Editing your message".into()),
+            Writing::Reply(key) => {
+                let message = self.messages.iter().find(|m| m.key == *key)?;
+                Some(format!(
+                    "Replying to {}: {}",
+                    message.sender_name,
+                    message.body.summary().replace('\n', " ")
+                ))
+            }
+        }
     }
 
     fn login_window(&self) -> Window<Self> {
@@ -303,8 +443,16 @@ impl Mandelbrot {
             return self.with_banner(Page::status("", status));
         };
         let timeline = timeline::list(self, &room.id);
+        let (engine, room_id) = (self.engine.clone(), room.id.clone());
         let page = Page::fill(room.name.clone(), timeline).bottom_bar(Composer {
             draft: self.draft.clone(),
+            context: self.writing_about(),
+            unread: self.unread.clone(),
+            mark_read: Box::new(move || {
+                engine(Command::MarkRead {
+                    room_id: room_id.clone(),
+                });
+            }),
         });
         self.with_banner(page)
     }
@@ -313,6 +461,11 @@ impl Mandelbrot {
     fn with_banner(&self, page: Page<Self>) -> Page<Self> {
         if !self.online {
             return page.banner("Reconnecting…", None);
+        }
+        if let Some(saved) = &self.saved {
+            let dismiss = Button::new("dismiss-saved", "Dismiss")
+                .on_press(|app: &mut Self, _| app.saved = None);
+            return page.banner(format!("Saved to {}", saved.display()), Some(dismiss));
         }
         if let Some(error) = &self.error {
             let dismiss = Button::new("dismiss-error", "Dismiss")
@@ -326,6 +479,45 @@ impl Mandelbrot {
         }
         page
     }
+}
+
+/// A decoded picture and its size in pixels.
+#[derive(Clone)]
+pub(crate) struct Picture {
+    pub(crate) pixels: rune::Pixels,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+/// Decodes a picture to no more pixels than it is shown with.
+fn decode(data: &[u8]) -> Option<Picture> {
+    let (width, height, rgba) =
+        rune::raster_rgba_contain(data, 720, 560, Default::default()).ok()?;
+    Some(Picture {
+        pixels: rune::Pixels::from_rgba(width, height, rgba),
+        width,
+        height,
+    })
+}
+
+/// The question before a message is removed for everyone.
+fn delete_alert(app: &Mandelbrot) -> Option<AlertDialog<Mandelbrot>> {
+    app.deleting.as_ref()?;
+    let alert = AlertDialog::new(
+        "Delete This Message?",
+        "It is removed for everyone in the room, and can’t be brought back.",
+    )
+    .response("cancel", "Cancel", ResponseStyle::Default)
+    .response("delete", "Delete", ResponseStyle::Destructive)
+    .on_response(|app: &mut Mandelbrot, response, _| {
+        let key = app.deleting.take();
+        if response == "delete"
+            && let (Some(key), Some(room_id)) = (key, app.open.clone())
+        {
+            app.command(Command::Delete { room_id, key });
+        }
+    });
+    Some(alert)
 }
 
 impl App for Mandelbrot {
@@ -349,35 +541,8 @@ impl App for Mandelbrot {
             SessionState::LoggedIn { .. } => Window::new(self.room_page())
                 .sidebar(self.sidebar(&cx.search))
                 .dialog(trust::dialog(self))
-                .alert(trust::alert(self)),
+                .alert(delete_alert(self).or_else(|| trust::alert(self))),
         }
-    }
-}
-
-/// The message field and the send button.
-struct Composer {
-    draft: String,
-}
-
-impl Widget<Mandelbrot> for Composer {
-    fn build(self: Box<Self>, b: &mut Build<'_, Mandelbrot>) -> rune::El {
-        let entry = Entry::new("composer", "Message", self.draft)
-            .placeholder("Send a message…")
-            .on_change(|app: &mut Mandelbrot, text, _| app.draft = text)
-            .on_activate(|app: &mut Mandelbrot, _| app.send());
-        let send = Button::icon("send", "mail-send-symbolic", "Send")
-            .style(ButtonStyle::Suggested)
-            .on_press(|app: &mut Mandelbrot, _| app.send());
-        let entry = Box::new(entry).build(b).grow(1.0).shrink().min_w(0.0);
-        let send = Widget::build(Box::new(send), b);
-        rune::row()
-            .w_full()
-            .items_center()
-            .gap(6.0)
-            .px(12.0)
-            .py(8.0)
-            .child(entry)
-            .child(send)
     }
 }
 
@@ -427,12 +592,12 @@ mod tests {
         t.click(demo::ROOM);
         assert!(matches!(&sent.borrow()[..], [Command::OpenRoom(id)] if id == demo::ROOM));
         t.act(|app, _| app.apply(demo::timeline()));
-        assert!(t.reads("Bring the big flask"));
+        assert!(t.reads("the big flask"));
         t.type_text("See you there");
         t.press(rune::Key::Enter);
         assert!(matches!(
             &sent.borrow()[1..],
-            [Command::Send { room_id, body }]
+            [Command::Send { room_id, body, .. }]
                 if room_id == demo::ROOM && body == "See you there"
         ));
         assert!(t.app().draft.is_empty());
@@ -498,6 +663,74 @@ mod tests {
             });
         });
         assert_eq!(asked(&sent), 1);
+    }
+
+    #[test]
+    fn a_message_is_replied_to_edited_reacted_to_and_deleted() {
+        let (mut t, sent) = tester(demo::logged_in());
+        t.click(demo::ROOM);
+        t.act(|app, _| app.apply(demo::timeline()));
+        // The last command, apart from read receipts.
+        let last = |sent: &Sent| {
+            let mut sent = sent.borrow_mut();
+            sent.retain(|c| !matches!(c, Command::MarkRead { .. }));
+            sent.pop()
+        };
+
+        t.act(|app, ev| {
+            app.reply_to("2");
+            ev.tx.focus("composer-entry", true);
+        });
+        assert!(t.reads("Replying to Juniper Vale"));
+        t.type_text("Yes");
+        t.press(rune::Key::Enter);
+        assert!(matches!(
+            last(&sent),
+            Some(Command::Send { reply_to: Some(key), .. }) if key == "2"
+        ));
+
+        t.act(|app, ev| {
+            app.edit("3");
+            ev.tx.focus("composer-entry", true);
+        });
+        assert_eq!(t.app().draft, "Yes. I'll bring the shears.");
+        t.press(rune::Key::Enter);
+        assert!(matches!(
+            last(&sent),
+            Some(Command::Edit { key, .. }) if key == "3"
+        ));
+        assert_eq!(t.app().writing, Writing::New);
+
+        t.click("reaction-2-🎉");
+        assert!(matches!(
+            last(&sent),
+            Some(Command::React { key, reaction, .. }) if key == "2" && reaction == "🎉"
+        ));
+
+        t.act(|app, _| app.deleting = Some("3".into()));
+        t.click("response-delete");
+        assert!(matches!(
+            last(&sent),
+            Some(Command::Delete { key, .. }) if key == "3"
+        ));
+    }
+
+    #[test]
+    fn a_room_in_sight_is_marked_as_read() {
+        let (mut t, sent) = tester(demo::logged_in());
+        t.click(demo::ROOM);
+        t.act(|app, _| app.apply(demo::timeline()));
+        let read = || {
+            let sent = sent.borrow();
+            sent.iter()
+                .filter(|c| matches!(c, Command::MarkRead { room_id } if room_id == demo::ROOM))
+                .count()
+        };
+        // Not while the window is in the background.
+        assert_eq!(read(), 0);
+        t.runtime().window_focus(true);
+        t.settle();
+        assert_eq!(read(), 1);
     }
 
     #[test]

@@ -91,12 +91,18 @@ State in the Rune app: **yes**, **partly**, or empty for not started.
 | Verification with another of your devices (emoji), recovery key, setting recovery up | yes | 2 |
 | Verifying other people, verification by QR code | | 5 |
 | Sliding sync with classic fallback | yes | 1 |
-| Room list, unread counts, search by name | partly | 1, 3 |
+| Room list with avatars, unread counts, search by name | yes | 1, 3 |
 | Pinned chats as a grid of large round avatars | | 3 |
 | Timeline: text, send state | yes | 1 |
 | Virtualised lists; older messages load as you scroll up | yes | 3 |
-| Media, formatted text, replies, reactions, edits, polls, stickers | | 3 |
-| Read receipts, typing, presence | | 3 |
+| Formatted text, links, quotes, code, lists (spoilers are withheld, with no way to reveal) | partly | 3 |
+| Replies, reactions, editing, deleting, copying | yes | 3 |
+| Pictures shown; any file sent and saved | yes | 3 |
+| Video and audio playback, drag and drop, paste to send | | 3 |
+| Emoji picker (five reactions in a menu for now) | | 3 |
+| Polls, stickers, edit history | | 3 |
+| Read receipts (sent only while the window is focused), unread marker | yes | 3 |
+| Typing, presence | | 3 |
 | Sending text (Markdown) | yes | 1 |
 | Multiline composer, mentions, attachments, voice messages | | 4 |
 | Spell checking | | 4 |

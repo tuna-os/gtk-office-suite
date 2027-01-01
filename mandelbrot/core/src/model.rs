@@ -1,5 +1,7 @@
 //! The plain data a front end draws.
 
+use crate::Rich;
+
 /// A joined room, as a room list shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RoomSummary {
@@ -19,19 +21,75 @@ pub struct RoomSummary {
     pub mentions: u64,
     /// When something last happened, in milliseconds since the Unix epoch.
     pub last_activity: u64,
+    /// The room's picture, to be looked up in [`Event::Avatar`](crate::Event).
+    pub avatar: Option<String>,
 }
 
 /// What a timeline entry says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Body {
     /// A text, notice or emote message.
-    Text(String),
+    Text(Rich),
+    /// A picture or other file.
+    Media(Media),
     /// Something this front end can't draw yet, described in words.
     Placeholder(String),
     /// A deleted message.
     Redacted,
     /// An encrypted message this device has no key for.
     UnableToDecrypt,
+}
+
+impl Body {
+    /// The message in a few words, for quoting it or announcing it.
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Text(text) => text.text(),
+            Self::Media(media) => match &media.caption {
+                Some(caption) => caption.text(),
+                None => media.name.clone(),
+            },
+            Self::Placeholder(what) => what.clone(),
+            Self::Redacted => "A removed message".into(),
+            Self::UnableToDecrypt => "A message that can’t be read".into(),
+        }
+    }
+}
+
+/// What kind of file a message carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaKind {
+    Image,
+    Video,
+    Audio,
+    File,
+}
+
+/// A file a message carries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Media {
+    pub kind: MediaKind,
+    pub name: String,
+    pub caption: Option<Rich>,
+    /// In bytes, if the sender said.
+    pub size: Option<u64>,
+}
+
+/// The message another one replies to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Quote {
+    /// Empty while the message isn't loaded.
+    pub sender_name: String,
+    pub text: String,
+}
+
+/// One emoji (or short text) people reacted with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reaction {
+    pub key: String,
+    pub count: usize,
+    /// Whether we are among them.
+    pub own: bool,
 }
 
 /// How far one of our own messages has got.
@@ -58,12 +116,26 @@ pub struct Message {
     pub own: bool,
     /// What it says.
     pub body: Body,
+    /// The text as typed (Markdown from most clients), to edit it.
+    pub source: String,
     /// Whether it has been edited.
     pub edited: bool,
     /// When it was sent, in milliseconds since the Unix epoch.
     pub timestamp: u64,
     /// For our own messages.
     pub delivery: Delivery,
+    /// The sender's picture, to be looked up in
+    /// [`Event::Avatar`](crate::Event).
+    pub sender_avatar: Option<String>,
+    pub reply: Option<Quote>,
+    pub reactions: Vec<Reaction>,
+    /// Who has read up to here, by name, apart from us and the sender.
+    pub read_by: Vec<String>,
+    /// Whether this is the first message we haven't read.
+    pub first_unread: bool,
+    pub can_reply: bool,
+    /// Ours, and can still be changed.
+    pub editable: bool,
 }
 
 /// Orders rooms as the list shows them: the latest activity first, and by name

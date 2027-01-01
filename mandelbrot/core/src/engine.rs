@@ -1,35 +1,29 @@
 //! The Matrix client behind a front end: login, sync, rooms and timelines.
 
-use std::{sync::Arc, thread, time::Duration};
+use std::{path::PathBuf, sync::Arc, thread, time::Duration};
 
-use futures_util::StreamExt;
 use matrix_sdk::{
     Client, Room, RoomState, SessionChange, SessionMeta,
     authentication::matrix::MatrixSession,
     config::SyncSettings,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
     ruma::{
-        OwnedRoomId, RoomId,
-        api::FeatureFlag,
-        events::room::message::{MessageType, RoomMessageEventContent},
+        OwnedRoomId, RoomId, UserId,
+        api::{FeatureFlag, client::receipt::create_receipt::v3::ReceiptType},
     },
 };
 use matrix_sdk_ui::{
-    eyeball_im::Vector,
     sync_service::{State as SyncState, SyncService},
-    timeline::{
-        EventSendState, MsgLikeKind, RoomExt, Timeline, TimelineDetails, TimelineItem,
-        TimelineItemContent,
-    },
+    timeline::{RoomExt, Timeline},
 };
 use rand::distr::{Alphanumeric, SampleString};
 use tokio::{sync::mpsc, task::JoinHandle, time::sleep};
 use tracing::{debug, warn};
 
 use crate::{
-    Body, Delivery, Message, Paths, RoomSummary, Trust, VerificationStep, check_homeserver_url,
-    sort_rooms,
+    Message, Paths, RoomSummary, Trust, VerificationStep, check_homeserver_url, media, sort_rooms,
     storage::{DataLock, PublicSession, Secrets, StoredSession},
+    timeline::{self, Action},
     trust::{self, Flow},
 };
 
@@ -54,8 +48,40 @@ pub enum Command {
     CloseRoom,
     /// Loads older messages of the open room.
     LoadOlder,
-    /// Sends Markdown to the open room. Nothing is sent if `room_id` isn't it.
-    Send { room_id: String, body: String },
+    /// Sends Markdown to the open room. Nothing is sent if `room_id` isn't it;
+    /// the same goes for every command here that names a room.
+    Send {
+        room_id: String,
+        body: String,
+        /// The key of the message this answers.
+        reply_to: Option<String>,
+    },
+    /// Replaces the text of our message `key`.
+    Edit {
+        room_id: String,
+        key: String,
+        body: String,
+    },
+    /// Adds our reaction to a message, or takes it back.
+    React {
+        room_id: String,
+        key: String,
+        reaction: String,
+    },
+    /// Removes a message for everyone.
+    Delete { room_id: String, key: String },
+    /// Says the open room has been read to its end.
+    MarkRead { room_id: String },
+    /// Asks for an image message's picture: see [`Event::Picture`].
+    FetchPicture { room_id: String, key: String },
+    /// Writes a message's file into `folder`.
+    SaveFile {
+        room_id: String,
+        key: String,
+        folder: PathBuf,
+    },
+    /// Sends the file at `path`.
+    SendFile { room_id: String, path: PathBuf },
     /// Unlocks the account's secrets with its recovery key or passphrase,
     /// which also verifies this device.
     Recover(String),
@@ -106,6 +132,20 @@ pub enum Event {
     Error(String),
     /// Every joined room, ordered as [`sort_rooms`] does.
     Rooms(Vec<RoomSummary>),
+    /// The encoded picture of an image message of the open room, or none if it
+    /// can't be had.
+    Picture {
+        room_id: String,
+        key: String,
+        data: Option<Arc<Vec<u8>>>,
+    },
+    /// A file was saved.
+    Saved(PathBuf),
+    /// The picture with this address is in this file.
+    Avatar {
+        uri: String,
+        path: PathBuf,
+    },
     /// A request for older messages of a room is over.
     Paginated {
         room_id: String,
@@ -207,6 +247,8 @@ struct Account {
     verification: Option<Flow>,
     /// Requests to verify from our other devices, by flow ID.
     requests: mpsc::UnboundedReceiver<String>,
+    /// The listener for what has pictures to fetch: rooms and timelines.
+    show: Listener,
     _tasks: Vec<Task>,
 }
 
@@ -233,7 +275,7 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
     let (expired_sender, mut expired) = mpsc::unbounded_channel();
     listener(Event::Session(SessionState::Restoring));
     let mut account = match restore(&paths).await {
-        Ok(Some(client)) => Some(start_account(client, &listener, &expired_sender).await),
+        Ok(Some(client)) => Some(start_account(client, &paths, &listener, &expired_sender).await),
         Ok(None) => {
             listener(Event::Session(SessionState::LoggedOut));
             None
@@ -317,7 +359,8 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
                 listener(Event::Session(SessionState::LoggingIn));
                 match login(&paths, &homeserver, &username, &password).await {
                     Ok(client) => {
-                        account = Some(start_account(client, &listener, &expired_sender).await);
+                        account =
+                            Some(start_account(client, &paths, &listener, &expired_sender).await);
                     }
                     Err(error) => {
                         listener(Event::Error(error));
@@ -360,17 +403,86 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
                     );
                 }
             }
-            Some(Command::Send { room_id, body }) => {
-                let Some(account) = &account else { continue };
-                let Some(open) = account.open.as_ref().filter(|o| o.room_id == *room_id) else {
-                    listener(Event::Error("The message was not sent".into()));
+            Some(Command::Send {
+                room_id,
+                body,
+                reply_to,
+            }) => {
+                let Some((client, timeline)) = in_room(&account, &room_id, &listener) else {
                     continue;
                 };
                 // A failed send turns the queue off.
-                account.client.send_queue().set_enabled(true).await;
-                let content = RoomMessageEventContent::text_markdown(body);
-                if let Err(error) = open.timeline.send(content.into()).await {
-                    listener(Event::Error(format!("The message was not sent: {error}")));
+                client.send_queue().set_enabled(true).await;
+                report(timeline::send(&timeline, body, reply_to).await, &listener);
+            }
+            Some(Command::Edit { room_id, key, body }) => {
+                if let Some((_, timeline)) = in_room(&account, &room_id, &listener) {
+                    let done = timeline::act(&timeline, &key, Action::Edit(body)).await;
+                    report(done, &listener);
+                }
+            }
+            Some(Command::React {
+                room_id,
+                key,
+                reaction,
+            }) => {
+                if let Some((_, timeline)) = in_room(&account, &room_id, &listener) {
+                    let done = timeline::act(&timeline, &key, Action::React(reaction)).await;
+                    report(done, &listener);
+                }
+            }
+            Some(Command::Delete { room_id, key }) => {
+                if let Some((_, timeline)) = in_room(&account, &room_id, &listener) {
+                    report(
+                        timeline::act(&timeline, &key, Action::Delete).await,
+                        &listener,
+                    );
+                }
+            }
+            Some(Command::MarkRead { room_id }) => {
+                if let Some((_, timeline)) = in_room(&account, &room_id, &listener) {
+                    tokio::spawn(async move {
+                        if let Err(error) = timeline.mark_as_read(ReceiptType::Read).await {
+                            warn!("Could not mark the room as read: {error}");
+                        }
+                    });
+                }
+            }
+            Some(Command::FetchPicture { room_id, key }) => {
+                if let Some((client, timeline)) = in_room(&account, &room_id, &listener) {
+                    let listener = listener.clone();
+                    tokio::spawn(async move {
+                        let data = media::picture(&client, &timeline, &key)
+                            .await
+                            .inspect_err(|error| debug!("No picture: {error}"))
+                            .ok()
+                            .map(Arc::new);
+                        listener(Event::Picture { room_id, key, data });
+                    });
+                }
+            }
+            Some(Command::SaveFile {
+                room_id,
+                key,
+                folder,
+            }) => {
+                if let Some((client, timeline)) = in_room(&account, &room_id, &listener) {
+                    let listener = listener.clone();
+                    tokio::spawn(async move {
+                        match media::save(&client, &timeline, &key, &folder).await {
+                            Ok(path) => listener(Event::Saved(path)),
+                            Err(error) => listener(Event::Error(error)),
+                        }
+                    });
+                }
+            }
+            Some(Command::SendFile { room_id, path }) => {
+                if let Some((client, timeline)) = in_room(&account, &room_id, &listener) {
+                    client.send_queue().set_enabled(true).await;
+                    let listener = listener.clone();
+                    tokio::spawn(async move {
+                        report(media::send_file(&timeline, path).await, &listener);
+                    });
                 }
             }
         }
@@ -378,6 +490,44 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
 
     if let Some(mut account) = account {
         account.stop().await;
+    }
+}
+
+/// `listener`, asking on the way for the pictures that events mention.
+fn with_avatars(listener: Listener, wanted: mpsc::UnboundedSender<String>) -> Listener {
+    Arc::new(move |event| {
+        let uris: Vec<&String> = match &event {
+            Event::Rooms(rooms) => rooms.iter().filter_map(|r| r.avatar.as_ref()).collect(),
+            Event::Timeline { messages, .. } => messages
+                .iter()
+                .filter_map(|m| m.sender_avatar.as_ref())
+                .collect(),
+            _ => Vec::new(),
+        };
+        for uri in uris {
+            let _ = wanted.send(uri.clone());
+        }
+        listener(event);
+    })
+}
+
+/// The open room's client and timeline, if it is `room_id`.
+fn in_room(
+    account: &Option<Account>,
+    room_id: &str,
+    listener: &Listener,
+) -> Option<(Client, Arc<Timeline>)> {
+    let account = account.as_ref()?;
+    let Some(open) = account.open.as_ref().filter(|o| o.room_id == room_id) else {
+        listener(Event::Error("That room is no longer open".into()));
+        return None;
+    };
+    Some((account.client.clone(), open.timeline.clone()))
+}
+
+fn report(done: Result<(), String>, listener: &Listener) {
+    if let Err(error) = done {
+        listener(Event::Error(error));
     }
 }
 
@@ -484,6 +634,7 @@ async fn login(
 
 async fn start_account(
     client: Client,
+    paths: &Paths,
     listener: &Listener,
     expired: &mpsc::UnboundedSender<()>,
 ) -> Account {
@@ -493,7 +644,9 @@ async fn start_account(
         .unwrap_or_default();
     listener(Event::Session(SessionState::LoggedIn { user_id }));
 
-    let mut tasks = vec![watch_rooms(client.clone(), listener.clone())];
+    let (wanted, fetcher) = media::avatars(client.clone(), paths.avatar_cache(), listener.clone());
+    let show = with_avatars(listener.clone(), wanted);
+    let mut tasks = vec![fetcher, watch_rooms(client.clone(), show.clone())];
 
     let mut changes = client.subscribe_to_session_changes();
     let expired = expired.clone();
@@ -518,6 +671,7 @@ async fn start_account(
         open: None,
         verification: None,
         requests,
+        show,
         _tasks: tasks,
     }
 }
@@ -621,6 +775,22 @@ async fn room_summaries(client: &Client) -> Vec<RoomSummary> {
     rooms
 }
 
+/// The room's picture, or for a direct chat without one, the other person's.
+async fn avatar(room: &Room) -> Option<String> {
+    if let Some(uri) = room.avatar_url() {
+        return Some(uri.to_string());
+    }
+    if !room.is_direct().await.unwrap_or_default() {
+        return None;
+    }
+    let other = room.direct_targets().into_iter().next()?;
+    let member = room
+        .get_member_no_sync(<&UserId>::try_from(other.as_str()).ok()?)
+        .await
+        .ok()??;
+    member.avatar_url().map(ToString::to_string)
+}
+
 async fn summary(room: &Room) -> RoomSummary {
     let name = match room.display_name().await {
         Ok(name) => name.to_string(),
@@ -645,6 +815,7 @@ async fn summary(room: &Room) -> RoomSummary {
         last_activity: room
             .latest_event_timestamp()
             .map_or(0, |t| u64::from(t.get())),
+        avatar: avatar(room).await,
     }
 }
 
@@ -674,23 +845,18 @@ async fn open_room(account: &mut Account, room_id: &str, listener: &Listener) {
         }
     };
 
-    let (mut items, mut diffs) = timeline.subscribe().await;
-    let (id, out) = (room_id.to_string(), listener.clone());
-    let updates = Task(tokio::spawn(async move {
-        let emit = |items: &Vector<Arc<TimelineItem>>| {
-            out(Event::Timeline {
-                room_id: id.clone(),
-                messages: items.iter().filter_map(|item| message(item)).collect(),
-            });
-        };
-        emit(&items);
-        while let Some(batch) = diffs.next().await {
-            for diff in batch {
-                diff.apply(&mut items);
-            }
-            emit(&items);
-        }
-    }));
+    let own = account
+        .client
+        .user_id()
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    let updates = timeline::watch(
+        room_id.to_string(),
+        timeline.clone(),
+        own,
+        account.show.clone(),
+    )
+    .await;
 
     paginate(room_id.to_string(), timeline.clone(), listener.clone());
     account.open = Some(Open {
@@ -714,54 +880,4 @@ fn paginate(room_id: String, timeline: Arc<Timeline>, listener: Listener) {
         };
         listener(Event::Paginated { room_id, older });
     });
-}
-
-/// A timeline item as a message. State changes and dividers are left out.
-fn message(item: &TimelineItem) -> Option<Message> {
-    let event = item.as_event()?;
-    let TimelineItemContent::MsgLike(content) = event.content() else {
-        return None;
-    };
-    let mut edited = false;
-    let body = match &content.kind {
-        MsgLikeKind::Message(message) => {
-            edited = message.is_edited();
-            match message.msgtype() {
-                MessageType::Text(t) => Body::Text(t.body.clone()),
-                MessageType::Notice(t) => Body::Text(t.body.clone()),
-                MessageType::Emote(t) => Body::Text(format!("* {}", t.body)),
-                MessageType::Image(_) => Body::Placeholder("Image".into()),
-                MessageType::Video(_) => Body::Placeholder("Video".into()),
-                MessageType::Audio(_) => Body::Placeholder("Audio".into()),
-                MessageType::File(_) => Body::Placeholder("File".into()),
-                MessageType::Location(_) => Body::Placeholder("Location".into()),
-                _ => Body::Text(message.body().to_owned()),
-            }
-        }
-        MsgLikeKind::Sticker(_) => Body::Placeholder("Sticker".into()),
-        MsgLikeKind::Poll(_) => Body::Placeholder("Poll".into()),
-        MsgLikeKind::Redacted => Body::Redacted,
-        MsgLikeKind::UnableToDecrypt(_) => Body::UnableToDecrypt,
-        _ => Body::Placeholder("Unsupported message".into()),
-    };
-    let sender = event.sender().to_string();
-    let sender_name = match event.sender_profile() {
-        TimelineDetails::Ready(profile) => profile.display_name.clone(),
-        _ => None,
-    }
-    .unwrap_or_else(|| sender.clone());
-    Some(Message {
-        key: item.unique_id().0.clone(),
-        sender,
-        sender_name,
-        own: event.is_own(),
-        body,
-        edited,
-        timestamp: u64::from(event.timestamp().get()),
-        delivery: match event.send_state() {
-            Some(EventSendState::NotSentYet { .. }) => Delivery::Sending,
-            Some(EventSendState::SendingFailed { .. }) => Delivery::Failed,
-            Some(EventSendState::Sent { .. }) | None => Delivery::Sent,
-        },
-    })
 }

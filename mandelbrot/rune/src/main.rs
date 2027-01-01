@@ -4,6 +4,7 @@
 //! under the XDG data and cache directories, and never touches the GTK app's.
 
 mod app;
+mod composer;
 mod demo;
 mod rooms;
 mod timeline;

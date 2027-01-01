@@ -11,9 +11,11 @@ publish = false
 # Please keep dependencies sorted.
 [dependencies]
 futures-util = "0.3"
+mime_guess = "2"
 rand = "0.10"
 # Only to install the TLS crypto provider, as the GTK app does in `main`.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ruma-html = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
