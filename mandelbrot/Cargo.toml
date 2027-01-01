@@ -212,6 +212,8 @@ oo7 = { version = "0.7", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+# Only to read `last_access` in the store tests; matrix-sdk-sqlite's version.
+rusqlite = { version = "0.43", default-features = false }
 strass = "0.2.2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "time"] }
 

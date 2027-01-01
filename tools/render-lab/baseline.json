@@ -222,7 +222,8 @@
     "B": "green"
   },
   "decks/table-height-sweep-tall-slide": {
-    "A": "green"
+    "A": "green",
+    "B": "red"
   },
   "decks/table-height-sweep-two-line": {
     "A": "green",
