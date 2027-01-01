@@ -15,22 +15,15 @@ pub(super) struct SheetBar {
     pub(super) sheet_bar: gtk4::Box,
     pub(super) sheet_model: gtk4::StringList,
     pub(super) sheet_switcher: gtk4::DropDown,
-    pub(super) add_btn: gtk4::Button,
-    pub(super) rename_sheet_btn: gtk4::Button,
-    pub(super) move_sheet_left_btn: gtk4::Button,
-    pub(super) move_sheet_right_btn: gtk4::Button,
-    pub(super) delete_sheet_btn: gtk4::Button,
 }
 
-/// Sheet switcher and buttons; the selection statistics sit at the right end.
+/// The switcher, Add Sheet and the menu of what can be done to the sheet on
+/// screen; the selection statistics sit at the right end.
 pub(super) fn build(fx: &FxBar) -> SheetBar {
     let stats_label = fx.stats_label.clone();
 
     let sheet_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-    sheet_bar.set_margin_start(6);
-    sheet_bar.set_margin_end(6);
-    sheet_bar.set_margin_top(2);
-    sheet_bar.set_margin_bottom(2);
+    sheet_bar.add_css_class("toolbar");
 
     let sheet_model = gtk4::StringList::new(&["Sheet1"]);
     let sheet_switcher = gtk4::DropDown::builder()
@@ -43,96 +36,73 @@ pub(super) fn build(fx: &FxBar) -> SheetBar {
     let add_btn = gtk4::Button::builder()
         .icon_name("list-add-symbolic")
         .tooltip_text("Add Sheet")
+        .action_name("app.add-sheet")
         .build();
-    add_btn.set_css_classes(&["flat", "circular"]);
+    add_btn.add_css_class("flat");
     add_btn.update_property(&[gtk4::accessible::Property::Label("Add Sheet")]);
     sheet_bar.append(&add_btn);
 
-    let rename_sheet_btn = gtk4::Button::builder()
-        .icon_name("document-edit-symbolic")
-        .tooltip_text("Rename Sheet")
+    // Rename, move and delete were four more buttons in the bar, arrows that
+    // read as "previous sheet" and "next sheet" among them. They are named
+    // in a menu, which fits every width: a narrow window used to lose them.
+    let menu = suite_common::menus::section(&[
+        (&suite_common::i18n("_Rename Sheet\u{2026}"), "app.rename-sheet"),
+        (&suite_common::i18n("Move Sheet _Left"), "app.move-sheet-left"),
+        (&suite_common::i18n("Move Sheet Ri_ght"), "app.move-sheet-right"),
+    ]);
+    let delete = suite_common::menus::section(&[(&suite_common::i18n("_Delete Sheet\u{2026}"), "app.delete-sheet")]);
+    let sheet_menu = gtk4::gio::Menu::new();
+    sheet_menu.append_section(None, &menu);
+    sheet_menu.append_section(None, &delete);
+    let options = gtk4::MenuButton::builder()
+        .icon_name("view-more-symbolic")
+        .tooltip_text("Sheet Options")
+        .menu_model(&sheet_menu)
+        .direction(gtk4::ArrowType::Up)
         .build();
-    rename_sheet_btn.set_css_classes(&["flat", "circular"]);
-    rename_sheet_btn.update_property(&[gtk4::accessible::Property::Label("Rename Sheet")]);
-    sheet_bar.append(&rename_sheet_btn);
-
-    let move_sheet_left_btn = gtk4::Button::builder()
-        .icon_name("go-previous-symbolic")
-        .tooltip_text("Move Sheet Left")
-        .build();
-    move_sheet_left_btn.set_css_classes(&["flat", "circular"]);
-    move_sheet_left_btn.update_property(&[gtk4::accessible::Property::Label("Move sheet left")]);
-    sheet_bar.append(&move_sheet_left_btn);
-
-    let move_sheet_right_btn = gtk4::Button::builder()
-        .icon_name("go-next-symbolic")
-        .tooltip_text("Move Sheet Right")
-        .build();
-    move_sheet_right_btn.set_css_classes(&["flat", "circular"]);
-    move_sheet_right_btn.update_property(&[gtk4::accessible::Property::Label("Move sheet right")]);
-    sheet_bar.append(&move_sheet_right_btn);
-
-    let delete_sheet_btn = gtk4::Button::builder()
-        .icon_name("user-trash-symbolic")
-        .tooltip_text("Delete Sheet")
-        .build();
-    delete_sheet_btn.set_css_classes(&["flat", "circular"]);
-    delete_sheet_btn.update_property(&[gtk4::accessible::Property::Label("Delete Sheet")]);
-    sheet_bar.append(&delete_sheet_btn);
+    options.add_css_class("flat");
+    options.update_property(&[gtk4::accessible::Property::Label("Sheet Options")]);
+    sheet_bar.append(&options);
     // Selection statistics live at the right end of the sheet bar,
     // Calc-style (one bottom bar, tabs left / stats right).
+    stats_label.set_margin_end(6);
     sheet_bar.append(&stats_label);
 
     SheetBar {
         sheet_bar,
         sheet_model,
         sheet_switcher,
-        add_btn,
-        rename_sheet_btn,
-        move_sheet_left_btn,
-        move_sheet_right_btn,
-        delete_sheet_btn,
     }
 }
 
-/// The sheet operations as app actions, so they exist somewhere other than a
-/// button that the narrow breakpoint hides (#520).
-pub(super) fn sheet_actions(core: &Core, sheets: &SheetBar) {
-    let app = &core.app;
-    let sheet_model = sheets.sheet_model.clone();
-    let add_btn = sheets.add_btn.clone();
-    let rename_sheet_btn = sheets.rename_sheet_btn.clone();
-    let move_sheet_left_btn = sheets.move_sheet_left_btn.clone();
-    let move_sheet_right_btn = sheets.move_sheet_right_btn.clone();
-    let delete_sheet_btn = sheets.delete_sheet_btn.clone();
+/// Register the sheet operation `name` as an app action: the sheet bar, its
+/// menu and the command palette all reach it, at every width (#520).
+fn sheet_action(core: &Core, name: &str, run: impl Fn() + 'static) -> gtk4::gio::SimpleAction {
+    let act = gtk4::gio::SimpleAction::new(name, None);
+    act.connect_activate(move |_, _| run());
+    core.app.add_action(&act);
+    act
+}
 
-    for (name, button) in [
-        ("add-sheet", &add_btn),
-        ("rename-sheet", &rename_sheet_btn),
-        ("move-sheet-left", &move_sheet_left_btn),
-        ("move-sheet-right", &move_sheet_right_btn),
-        ("delete-sheet", &delete_sheet_btn),
-    ] {
-        let btn = button.clone();
-        let act = gtk4::gio::SimpleAction::new(name, None);
-        act.connect_activate(move |_, _| btn.emit_clicked());
-        app.add_action(&act);
-    }
-    // A workbook keeps at least one sheet: with one left, Delete
-    // Sheet is disabled rather than offered and then refused.
-    let delete_action = app
-        .lookup_action("delete-sheet")
-        .and_downcast::<gtk4::gio::SimpleAction>();
-    let btn = delete_sheet_btn.clone();
-    let sync = move |model: &gtk4::StringList| {
-        let more = model.n_items() > 1;
-        btn.set_sensitive(more);
-        if let Some(a) = &delete_action {
-            a.set_enabled(more);
+/// A workbook keeps at least one sheet, and the first can't move left nor
+/// the last right: those actions are disabled rather than offered and then
+/// refused.
+fn follow_sheet_position(core: &Core, sheets: &SheetBar) {
+    let action = |name: &str| core.app.lookup_action(name).and_downcast::<gtk4::gio::SimpleAction>();
+    let (left, right, delete) = (action("move-sheet-left"), action("move-sheet-right"), action("delete-sheet"));
+    let sync = move |switcher: &gtk4::DropDown| {
+        let count = switcher.model().map_or(0, |m| m.n_items());
+        let at = switcher.selected();
+        for (action, on) in [(&left, at > 0 && at < count), (&right, at.saturating_add(1) < count), (&delete, count > 1)] {
+            if let Some(action) = action {
+                action.set_enabled(on);
+            }
         }
     };
-    sync(&sheet_model);
-    sheet_model.connect_items_changed(move |model, _, _, _| sync(model));
+    sync(&sheets.sheet_switcher);
+    let (s, switcher) = (sync.clone(), sheets.sheet_switcher.clone());
+    sheets.sheet_model.connect_items_changed(move |_, _, _, _| s(&switcher));
+    sheets.sheet_switcher.connect_selected_notify(move |switcher| sync(switcher));
 }
 
 /// Rename sheet.
@@ -141,15 +111,13 @@ pub(super) fn rename(core: &Core, grid: &Grid, sheets: &SheetBar) {
     let drawing_area = grid.drawing_area.clone();
     let sheet_model = sheets.sheet_model.clone();
     let sheet_switcher = sheets.sheet_switcher.clone();
-    let rename_sheet_btn = sheets.rename_sheet_btn.clone();
 
     let ctl = controller.clone();
     let sm = sheet_model.clone();
     let sd = sheet_switcher.clone();
-    let btn = rename_sheet_btn.clone();
     let da = drawing_area.clone();
-    rename_sheet_btn.connect_clicked(move |_| {
-        let w = btn.root().and_downcast::<adw::ApplicationWindow>();
+    sheet_action(core, "rename-sheet", move || {
+        let w = sd.root().and_downcast::<adw::ApplicationWindow>();
         let idx = sd.selected() as usize;
         let controller = ctl.borrow();
         let state = controller.state.clone();
@@ -184,13 +152,12 @@ pub(super) fn move_left(core: &Core, grid: &Grid, sheets: &SheetBar) {
     let drawing_area = grid.drawing_area.clone();
     let sheet_model = sheets.sheet_model.clone();
     let sheet_switcher = sheets.sheet_switcher.clone();
-    let move_sheet_left_btn = sheets.move_sheet_left_btn.clone();
 
     let ctl = controller.clone();
     let sm = sheet_model.clone();
     let sd = sheet_switcher.clone();
     let da = drawing_area.clone();
-    move_sheet_left_btn.connect_clicked(move |_| {
+    sheet_action(core, "move-sheet-left", move || {
         let controller = ctl.borrow();
         let state = controller.state.clone();
         drop(controller);
@@ -214,13 +181,12 @@ pub(super) fn move_right(core: &Core, grid: &Grid, sheets: &SheetBar) {
     let drawing_area = grid.drawing_area.clone();
     let sheet_model = sheets.sheet_model.clone();
     let sheet_switcher = sheets.sheet_switcher.clone();
-    let move_sheet_right_btn = sheets.move_sheet_right_btn.clone();
 
     let ctl = controller.clone();
     let sm = sheet_model.clone();
     let sd = sheet_switcher.clone();
     let da = drawing_area.clone();
-    move_sheet_right_btn.connect_clicked(move |_| {
+    sheet_action(core, "move-sheet-right", move || {
         let controller = ctl.borrow();
         let state = controller.state.clone();
         drop(controller);
@@ -240,15 +206,13 @@ pub(super) fn delete(core: &Core, grid: &Grid, sheets: &SheetBar) {
     let drawing_area = grid.drawing_area.clone();
     let sheet_model = sheets.sheet_model.clone();
     let sheet_switcher = sheets.sheet_switcher.clone();
-    let delete_sheet_btn = sheets.delete_sheet_btn.clone();
 
     let ctl = controller.clone();
     let sm = sheet_model.clone();
     let sd = sheet_switcher.clone();
     let da = drawing_area.clone();
-    let btn = delete_sheet_btn.clone();
-    delete_sheet_btn.connect_clicked(move |_| {
-        let w = btn.root().and_downcast::<adw::ApplicationWindow>();
+    sheet_action(core, "delete-sheet", move || {
+        let w = sd.root().and_downcast::<adw::ApplicationWindow>();
         let controller = ctl.borrow();
         let state = controller.state.clone();
         let idx = sd.selected() as usize;
@@ -294,13 +258,12 @@ pub(super) fn add(core: &Core, grid: &Grid, sheets: &SheetBar) {
     let drawing_area = grid.drawing_area.clone();
     let sheet_model = sheets.sheet_model.clone();
     let sheet_switcher = sheets.sheet_switcher.clone();
-    let add_btn = sheets.add_btn.clone();
 
     let ctl = controller.clone();
     let sm = sheet_model.clone();
     let sd = sheet_switcher.clone();
     let da = drawing_area.clone();
-    add_btn.connect_clicked(move |_| {
+    sheet_action(core, "add-sheet", move || {
         let state = ctl.borrow().state.clone();
         let name = format!("Sheet{}", state.borrow().sheets.len() + 1);
         // The borrow of `ctl` ends at the `;`: GtkDropDown fires
@@ -339,7 +302,8 @@ pub(super) fn switch(core: &Core, grid: &Grid, fx: &FxBar, sheets: &SheetBar) {
             .switch_sheet(idx)
             .is_ok()
         {
-            fx.set_text("");
+            // The new sheet's active cell, not an empty bar.
+            crate::protection_ui::show_active_input(&fx, &s);
             refresh_grid_a11y(&da, &s);
             da.queue_draw();
         }
@@ -348,11 +312,11 @@ pub(super) fn switch(core: &Core, grid: &Grid, fx: &FxBar, sheets: &SheetBar) {
 
 /// Wires the sheet bar buttons, their actions and the switcher.
 pub(super) fn wire(core: &Core, grid: &Grid, fx: &FxBar, sheets: &SheetBar) {
-    sheet_actions(core, sheets);
     rename(core, grid, sheets);
     move_left(core, grid, sheets);
     move_right(core, grid, sheets);
     delete(core, grid, sheets);
     add(core, grid, sheets);
     switch(core, grid, fx, sheets);
+    follow_sheet_position(core, sheets);
 }

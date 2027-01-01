@@ -1,0 +1,1 @@
+- Lifafa: updated the library that cleans mail HTML (RUSTSEC-2026-0756). The fault was in a setting Lifafa does not use.

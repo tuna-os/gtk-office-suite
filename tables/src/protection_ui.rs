@@ -58,6 +58,17 @@ pub(crate) fn show_input(fx: &gtk::Entry, state: &Rc<RefCell<WorkbookState>>, ro
     }
 }
 
+/// [`show_input`] for the active cell: a workbook just opened, a sheet just
+/// switched to.
+pub(crate) fn show_active_input(fx: &gtk::Entry, state: &Rc<RefCell<WorkbookState>>) {
+    let (row, col) = {
+        let st = state.borrow();
+        let sh = st.sheet();
+        (sh.selected_row, sh.selected_col)
+    };
+    show_input(fx, state, row, col);
+}
+
 /// Keep the formula bar on the active cell while it isn't being edited:
 /// after a jump, undo, or a protection change, it must neither show a
 /// formula that is now hidden nor stale text from another cell. Also

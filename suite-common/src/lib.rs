@@ -39,6 +39,8 @@ pub mod new_document;
 pub mod notification_portal;
 pub mod open_documents;
 pub mod print_file;
+mod toolbar;
+pub use toolbar::{toolbar_separator, SuiteToolbar, ToolbarItem};
 pub use recent_files::{clear_recent_files, get_recent_files, push_recent_file};
 pub use suite_common_core::{actions, palette, perf_budget, format, undo, events, string_pool, units, props, style, themes, search, print, atomic_save, autosave, interop, carry, recent, templates, session, report};
 
@@ -50,7 +52,6 @@ pub use dialogs::{confirm_discarding, show_error_dialog};
 use libadwaita as adw;
 use adw::prelude::*;
 use gtk4::{self as gtk, gio, glib};
-use std::cell::Cell;
 
 // ---------------------------------------------------------------------------
 // SuiteApp — application-level scaffolding
@@ -466,12 +467,6 @@ where
 // SuiteToolbar — responsive formatting toolbar
 // ---------------------------------------------------------------------------
 
-/// One toolbar item: (symbolic icon name, tooltip, fully qualified action
-/// name like `"app.bold"`). Buttons activate the named GioAction, so every
-/// toolbar capability is automatically keyboard-reachable, palette-listable,
-/// and collapsible into a real menu.
-pub type ToolbarItem = (&'static str, &'static str, &'static str);
-
 /// Shared GNOME adaptive-shell contract.
 pub const TOUCH_TARGET_SP: i32 = 44;
 pub const NARROW_WIDTH_SP: f64 = 500.0;
@@ -512,118 +507,22 @@ pub fn use_ui_font_rendering(cr: &gtk4::cairo::Context) {
     cr.set_font_options(&options);
 }
 
+/// What a document's pages or slides lie on: a quiet step away from the
+/// window's own background, in either style. One colour for every app, so
+/// Letters' desk and Decks' match. It is the light one where GTK is not
+/// running (a headless export or a unit test).
+pub fn canvas_backdrop() -> (f64, f64, f64) {
+    if gtk::is_initialized_main_thread() && adw::StyleManager::default().is_dark() {
+        (0.118, 0.118, 0.133)
+    } else {
+        (0.898, 0.898, 0.910)
+    }
+}
+
 /// Theme-aware foreground color for canvas text. Keep the fallback contrast
 /// explicit for high-contrast themes where a named color may be unavailable.
 pub fn canvas_foreground(is_dark: bool) -> (f64, f64, f64) {
     if is_dark { (0.94, 0.94, 0.94) } else { (0.08, 0.08, 0.08) }
-}
-
-/// A responsive toolbar with a primary (always-visible) section and an
-/// extended section that collapses into a "More" menu on narrow windows.
-///
-/// Layout:
-///   [ Bold | Italic | Underline ]  [ Strikethrough | ... | More▾ ]
-///    ← always visible →              ← collapses on narrow →
-pub struct SuiteToolbar {
-    pub container: gtk::Box,
-    pub extended_box: gtk::Box,
-    pub more_button: gtk::MenuButton,
-    collapse_callback: Option<Box<dyn Fn(bool)>>,
-    expanded: Cell<bool>,
-}
-
-/// Menu label for an action: registry label if present, else the tooltip
-/// with any trailing accelerator hint ("Bold (<Control>b)") stripped.
-fn menu_label(action: &str, tooltip: &str) -> String {
-    actions::label_for(action)
-        .unwrap_or_else(|| tooltip.split(" (").next().unwrap_or(tooltip).to_string())
-}
-
-impl SuiteToolbar {
-    /// Build a responsive toolbar from action-named items.
-    pub fn new(primary: Vec<ToolbarItem>, extended: Vec<ToolbarItem>) -> Self {
-        // libadwaita's toolbar style pads the bar on every side and flattens
-        // its buttons. Without it the buttons sat flush against the header
-        // bar above and the page below, with only side margins.
-        let container = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        container.add_css_class("toolbar");
-
-        if primary.is_empty() && extended.is_empty() {
-            container.set_visible(false);
-        }
-
-        let make_button = |icon: &str, tooltip: &str, action: &str| -> gtk::Button {
-            let b = gtk::Button::new();
-            if icon.ends_with("-symbolic") {
-                b.set_icon_name(icon);
-                // GNOME HIG: symbolic icons with tooltips, NOT text labels
-                b.add_css_class("image-button");
-            } else {
-                b.set_label(icon);
-            }
-            b.set_tooltip_text(Some(tooltip));
-            b.set_action_name(Some(action));
-            apply_touch_target(&b);
-            b
-        };
-
-        // ---- Primary section (always visible) ----
-        let primary_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        primary_box.add_css_class("linked");
-        for (icon, tooltip, action) in &primary {
-            primary_box.append(&make_button(icon, tooltip, action));
-        }
-        container.append(&primary_box);
-
-        // ---- Extended section + More button ----
-        let extended_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        extended_box.add_css_class("linked");
-        let more_menu = gio::Menu::new();
-        for (icon, tooltip, action) in &extended {
-            extended_box.append(&make_button(icon, tooltip, action));
-            // Same action in the overflow menu, shown when collapsed.
-            more_menu.append(Some(&menu_label(action, tooltip)), Some(action));
-        }
-
-        let more_button = gtk::MenuButton::builder()
-            .icon_name("view-more-symbolic")
-            .tooltip_text(i18n("More"))
-            .menu_model(&more_menu)
-            .build();
-
-        container.append(&extended_box);
-        container.append(&more_button);
-
-        let toolbar = SuiteToolbar {
-            container,
-            extended_box,
-            more_button,
-            collapse_callback: None,
-            expanded: Cell::new(true),
-        };
-
-        toolbar.set_narrow(false);
-        toolbar
-    }
-
-    /// Switch between wide and narrow layout.
-    pub fn set_narrow(&self, narrow: bool) {
-        self.extended_box.set_visible(!narrow);
-        self.more_button.set_visible(narrow);
-        if let Some(ref cb) = self.collapse_callback {
-            cb(narrow);
-        }
-        self.expanded.set(!narrow);
-    }
-
-    /// Set a callback invoked when the toolbar collapses/expands.
-    pub fn on_collapse_changed<F: Fn(bool) + 'static>(&mut self, f: F) {
-        self.collapse_callback = Some(Box::new(f));
-    }
-
-    pub fn is_expanded(&self) -> bool {
-        self.expanded.get()
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -664,6 +563,21 @@ impl SuiteWindow {
 
         // ---- Header bar ----
         let header_bar = make_header_bar(title);
+        // The document's name alone: the window's title goes on naming the
+        // app too, for the overview and the task switcher, where nothing
+        // else says which app it is.
+        let window_title = adw::WindowTitle::new(title, "");
+        win.bind_property("title", &window_title, "title")
+            .transform_to(|_, title: Option<String>| Some(header_title(&title.unwrap_or_default()).to_string()))
+            .sync_create()
+            .build();
+        header_bar.set_title_widget(Some(&window_title));
+        let open_btn = gtk::Button::builder()
+            .icon_name("document-open-symbolic")
+            .tooltip_text(i18n("Open Document"))
+            .action_name("app.open")
+            .build();
+        header_bar.pack_start(&open_btn);
 
         // ---- Toolbar ----
         let toolbar = SuiteToolbar::new(primary_toolbar, extended_toolbar);
@@ -697,6 +611,8 @@ impl SuiteWindow {
         ));
         narrow_bp.add_setter(&toolbar.extended_box, "visible", Some(&false.to_value()));
         narrow_bp.add_setter(&toolbar.more_button, "visible", Some(&true.to_value()));
+        // The main menu has Open too, and a narrow header bar needs the room.
+        narrow_bp.add_setter(&open_btn, "visible", Some(&false.to_value()));
         win.add_breakpoint(narrow_bp.clone());
 
         // ---- Window sizing ----
@@ -727,10 +643,51 @@ impl SuiteWindow {
         self.toolbar_view.add_top_bar(widget);
     }
 
+    /// Add `bar` above the content, shown only while `stack` shows a
+    /// document: see [`document_bar`]. A bar already in the window's top
+    /// bars moves.
+    pub fn add_document_top_bar(&self, stack: &gtk::Stack, bar: &impl IsA<gtk::Widget>) {
+        if bar.as_ref().parent().is_some() {
+            self.toolbar_view.remove(bar);
+        }
+        self.toolbar_view.add_top_bar(&document_bar(stack, bar));
+    }
+
+    /// Add `bar` below the content, shown only while `stack` shows a
+    /// document.
+    pub fn add_document_bottom_bar(&self, stack: &gtk::Stack, bar: &impl IsA<gtk::Widget>) {
+        self.toolbar_view.add_bottom_bar(&document_bar(stack, bar));
+    }
+
     /// Display the window.
     pub fn present(&self) {
         self.window.present();
     }
+}
+
+/// The part of a window title ("Budget.xlsx — Tables") the header bar
+/// shows: the document's name, or the app's when no document is open.
+fn header_title(window_title: &str) -> &str {
+    window_title.rsplit_once(" \u{2014} ").map_or(window_title, |(document, _)| document)
+}
+
+/// Show `widget` only while `stack` shows a document ("editor") and not
+/// the start page: there is nothing yet for it to act on.
+pub fn show_with_document(stack: &gtk::Stack, widget: &impl IsA<gtk::Widget>) {
+    stack
+        .bind_property("visible-child-name", widget.as_ref(), "visible")
+        .transform_to(|_, name: Option<String>| Some(name.as_deref() == Some("editor")))
+        .sync_create()
+        .build();
+}
+
+/// `bar` in a holder that follows [`show_with_document`]. The bar's own
+/// visibility stays free for the settings and breakpoints that own it.
+fn document_bar(stack: &gtk::Stack, bar: &impl IsA<gtk::Widget>) -> gtk::Box {
+    let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    holder.append(bar);
+    show_with_document(stack, &holder);
+    holder
 }
 
 /// Restore window size/maximized state from `window-width`/`window-height`/
@@ -780,15 +737,23 @@ pub fn make_header_bar(app_name: &str) -> adw::HeaderBar {
     // ---- End: Primary menu ----
     let menu = gio::Menu::new();
 
+    // An item for a command only some of the apps have (Print Preview is
+    // Letters'): absent from the others' menus, not greyed out for good.
+    let if_supported = |label: &str, action: &str| {
+        let item = gio::MenuItem::new(Some(&i18n(label)), Some(action));
+        item.set_attribute_value("hidden-when", Some(&"action-missing".to_variant()));
+        item
+    };
+
     let file_section = gio::Menu::new();
     file_section.append(Some(&i18n("_New")), Some("app.new"));
     file_section.append(Some(&i18n("New From _Template\u{2026}")), Some("app.new-from-template"));
     file_section.append(Some(&i18n("_Open\u{2026}")), Some("app.open"));
     file_section.append(Some(&i18n("_Save")), Some("app.save"));
     file_section.append(Some(&i18n("Save _As\u{2026}")), Some("app.save-as"));
-    file_section.append(Some(&i18n("Page Set_up\u{2026}")), Some("app.page-setup"));
-    file_section.append(Some(&i18n("Print Pre_view\u{2026}")), Some("app.print-preview"));
-    file_section.append(Some(&i18n("_Print\u{2026}")), Some("app.print"));
+    file_section.append_item(&if_supported("Page Set_up\u{2026}", "app.page-setup"));
+    file_section.append_item(&if_supported("Print Pre_view\u{2026}", "app.print-preview"));
+    file_section.append_item(&if_supported("_Print\u{2026}", "app.print"));
     // GNOME primary menus group items in unlabelled sections.
     menu.append_section(None, &file_section);
 
@@ -1060,32 +1025,28 @@ pub fn make_preferences_group(title: &str, description: &str) -> adw::Preference
 // Empty state builder
 // ---------------------------------------------------------------------------
 
-/// Build an `AdwStatusPage` for the empty-state pattern.
-/// Shown when no document is open; swapped with editor via GtkStack.
-pub fn make_empty_state(
-    title: &str,
-    description: &str,
-    icon_name: &str,
-    button_label: &str,
-) -> gtk::Box {
-    let page = adw::StatusPage::new();
-    page.set_title(title);
-    page.set_description(Some(description));
-    page.set_icon_name(Some(icon_name));
+/// Build the start page: an `AdwStatusPage` shown when no document is
+/// open, swapped with the editor via GtkStack. `new_label` starts a
+/// document and is the suggested action; Open opens one.
+pub fn make_empty_state(title: &str, description: &str, icon_name: &str, new_label: &str) -> adw::StatusPage {
+    let pill = |label: &str, action: &str| {
+        let b = gtk::Button::builder().label(label).use_underline(true).action_name(action).build();
+        b.add_css_class("pill");
+        b
+    };
+    let new_btn = pill(new_label, "app.new-document");
+    new_btn.add_css_class("suggested-action");
+    let buttons = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    buttons.set_halign(gtk::Align::Center);
+    buttons.append(&new_btn);
+    buttons.append(&pill(&i18n("_Open File\u{2026}"), "app.open"));
 
-    let open_btn = gtk::Button::with_label(button_label);
-    open_btn.add_css_class("suggested-action");
-    open_btn.add_css_class("pill");
-    open_btn.connect_clicked(|_| {
-        // emit app.open action
-    });
-    page.set_child(Some(&open_btn));
-
-    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    box_.set_halign(gtk::Align::Center);
-    box_.set_valign(gtk::Align::Center);
-    box_.append(&page);
-    box_
+    adw::StatusPage::builder()
+        .title(title)
+        .description(description)
+        .icon_name(icon_name)
+        .child(&buttons)
+        .build()
 }
 
 // ---------------------------------------------------------------------------
@@ -1172,8 +1133,40 @@ mod tests {
     #[test]
     fn test_empty_state_created() {
         crate::gtk_test::run(|| {
-            let state = make_empty_state("Title", "Description", "icon", "Open");
-            assert_eq!(state.width_request(), -1);
+            let state = make_empty_state("Title", "Description", "icon", "_New Document");
+            let mut actions = Vec::new();
+            let mut button = state.child().and_then(|b| b.first_child());
+            while let Some(b) = button {
+                actions.extend(b.downcast_ref::<gtk::Button>().and_then(|b| b.action_name()).map(|a| a.to_string()));
+                button = b.next_sibling();
+            }
+            // Open's click handler used to be empty: the page's one button
+            // did nothing.
+            assert_eq!(actions, ["app.new-document", "app.open"]);
+        });
+    }
+
+    #[test]
+    fn the_header_bar_shows_the_document_and_not_the_app() {
+        assert_eq!(header_title("Budget.xlsx \u{2014} Tables"), "Budget.xlsx");
+        assert_eq!(header_title("Q1 \u{2014} Q2.odt \u{2014} Letters"), "Q1 \u{2014} Q2.odt");
+        assert_eq!(header_title("Decks"), "Decks");
+    }
+
+    /// The start page has no document for the editing bars to act on; a
+    /// bar's own visibility (a setting, a breakpoint) is left alone.
+    #[test]
+    fn editing_bars_show_only_with_a_document() {
+        crate::gtk_test::run(|| {
+            let stack = gtk::Stack::new();
+            stack.add_named(&gtk::Label::new(None), Some("empty"));
+            stack.add_named(&gtk::Label::new(None), Some("editor"));
+            let bar = gtk::Label::new(None);
+            let holder = document_bar(&stack, &bar);
+            // is_visible() would ask the parents too.
+            assert!(!holder.get_visible() && bar.get_visible());
+            stack.set_visible_child_name("editor");
+            assert!(holder.get_visible());
         });
     }
 }
