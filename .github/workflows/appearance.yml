@@ -8,6 +8,12 @@ name: Appearance journey
 # Runs in Fedora 45 so all five apps compile against GTK >= 4.20 and
 # libadwaita >= 1.8 (which supports accent-color) and run inside a nested
 # Wayland compositor with xdg-desktop-portal-gtk and gnome-keyring.
+#
+# The journey is not a required check, and every push to main and the schedule
+# run it. A pull request runs it only when it changes what no other pull
+# request lane builds for all five apps (suite-common*, which Mandelbrot and
+# Lifafa compile), or the journey itself, or when it carries the `full-ci`
+# label (takes effect on the next push).
 
 on:
   push:
@@ -74,8 +80,9 @@ jobs:
         id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
-          if [ "$EVENT_NAME" != pull_request ]; then
+          if [ "$EVENT_NAME" != pull_request ] || [ "${FULL_CI:-}" = true ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -83,11 +90,11 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           }
-          if git diff --no-renames --name-only HEAD^1 HEAD | grep -Eq '^(letters|tables|decks|suite-common|suite-common-core|lifafa|mandelbrot|flatpak|tests/gui)/|^Cargo\.(toml|lock)$|^\.github/workflows/appearance\.yml$'; then
+          if git diff --no-renames --name-only HEAD^1 HEAD | grep -Eq '^(suite-common|suite-common-core|tests/gui/appearance)/|^tests/gui/(appearance_compare\.py|test_appearance\.py|run_appearance_tests\.sh|requirements-capture\.txt)$|^\.github/workflows/appearance\.yml$'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "Nothing in this pull request reaches app UI or appearance; skipping build and journey." >> "$GITHUB_STEP_SUMMARY"
+            echo "This pull request changes neither the shared app code nor the journey, so it runs on the push to main (add the \`full-ci\` label and push to run it here)." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Install build, portal, and nested Wayland dependencies

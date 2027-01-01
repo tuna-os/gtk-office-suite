@@ -18,9 +18,14 @@ To maintain rapid developer feedback without compromising test coverage or data 
 
 | Event | What runs | A newer one cancels it? |
 |---|---|---|
-| Pull request | The subset the change can reach: `scripts/ci_scope.py` (workspace tests, journeys, Flatpaks), `tests/gui/select_journeys.sh` (which apps' journeys) and `tools/render-lab/real_scope.py` (which apps render). A draft skips the Flatpak builds and journeys without the `full-ci` label, and the render labs without `render-ci`. | Yes |
+| Pull request | The subset the change can reach: `scripts/ci_scope.py` (workspace tests, journeys, Flatpaks), `tests/gui/select_journeys.sh` (which apps' journeys) and `tools/render-lab/real_scope.py` (which apps render). The appearance journey runs only for `suite-common*` or the journey itself, and Mandelbrot's end-to-end jobs outside `Mandelbrot gate` only for their tests, the bridges crate or the workflow; `full-ci` runs both. A draft skips the Flatpak builds and journeys without the `full-ci` label, and the render labs without `render-ci`. | Yes |
 | Push to `main` | `ci.yml`, `gui-tests.yml`, `appearance.yml` and `render-parity.yml`, for every app, and the path-filtered lanes (`mandelbrot.yml`, `lifafa.yml`, `collab-*.yml`) when their paths change. | Yes for the first four; the path-filtered lanes finish |
 | Nightly schedule | The same journeys, appearance and render-parity lanes for every app, plus lanes a push to `main` does not start: `render-real.yml`, `nightly.yml` (LibreOffice oracle, fuzzing, coverage), `visual-matrix.yml` and `release-gate.yml`. | Not by a push |
+
+The appearance journey and those Mandelbrot jobs are not required checks.
+Skipping them on a pull request means a break they would have caught shows on
+the push to `main` instead. A push files no issue, so check `main` after a
+merge that changes app UI.
 
 Cancelling a superseded push to `main` loses no coverage. A push runs every
 app rather than only the apps in its own diff, so the newest push covers what
