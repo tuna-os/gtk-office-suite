@@ -239,6 +239,22 @@ mod imp {
 
             let item = Arc::new(item);
             let prev_item = self.item.replace(Some(item.clone()));
+            let previous_was_failed = prev_item.as_ref().is_some_and(|prev| {
+                matches!(
+                    prev.content(),
+                    TimelineItemContent::FailedToParseMessageLike { .. }
+                )
+            });
+            let is_failed = matches!(
+                item.content(),
+                TimelineItemContent::FailedToParseMessageLike { .. }
+            );
+            log_failed_event(
+                previous_was_failed,
+                is_failed,
+                item.original_json(),
+                |message| warn!("{message}"),
+            );
 
             self.reactions.update(item.reactions());
             self.update_read_receipts(item.read_receipts());
@@ -633,18 +649,6 @@ impl Event {
             .build();
 
         obj.imp().set_item(item);
-
-        let item = obj.item();
-        if let TimelineItemContent::FailedToParseMessageLike { .. } = item.content()
-            && let Some(raw) = item.original_json()
-            && read_floe_content(raw).is_none()
-            && let Ok(raw_json) = raw.deserialize_as_unchecked::<serde_json::Value>()
-        {
-            let event_type = redacted_failed_event_type(&raw_json);
-            let shape = redacted_failed_event_shape(&raw_json);
-            warn!("Failed to deserialize timeline event ({event_type}): {shape}");
-        }
-
         obj
     }
 
@@ -1374,6 +1378,33 @@ impl Event {
     }
 }
 
+fn log_failed_event(
+    previous_was_failed: bool,
+    is_failed: bool,
+    raw: Option<&Raw<AnySyncTimelineEvent>>,
+    emit: impl FnOnce(String),
+) {
+    if previous_was_failed || !is_failed {
+        return;
+    }
+
+    let Some(raw) = raw else {
+        return;
+    };
+    if read_floe_content(raw).is_some() {
+        return;
+    }
+
+    let Ok(raw_json) = raw.deserialize_as_unchecked::<serde_json::Value>() else {
+        return;
+    };
+    emit(format!(
+        "Failed to deserialize timeline event ({}): {}",
+        redacted_failed_event_type(&raw_json),
+        redacted_failed_event_shape(&raw_json),
+    ));
+}
+
 /// Whether the change between the given send states is only that a media upload
 /// made some progress.
 fn is_upload_progress(previous: Option<&EventSendState>, new: Option<&EventSendState>) -> bool {
@@ -1408,8 +1439,88 @@ mod tests {
     use matrix_sdk::send_queue::AbstractProgress;
     use matrix_sdk_ui::timeline::MediaUploadProgress;
     use ruma::owned_event_id;
+    use serde_json::{Value, json};
 
     use super::*;
+
+    fn raw_event(content: Value) -> Raw<AnySyncTimelineEvent> {
+        Raw::from_json_string(
+            json!({
+                "type": "m.room.message",
+                "event_id": "$event:example.org",
+                "sender": "@user:example.org",
+                "origin_server_ts": 1_700_000_000_000_u64,
+                "content": content,
+            })
+            .to_string(),
+        )
+        .unwrap()
+    }
+
+    fn malformed_message_raw() -> Raw<AnySyncTimelineEvent> {
+        raw_event(json!({
+            "msgtype": "m.image",
+            "body": "message-secret",
+            "file": {
+                "url": "mxc://example.org/media",
+                "key": "media-key-secret",
+                "iv": "media-iv-secret",
+                "v": "v2",
+            },
+        }))
+    }
+
+    fn floe_message_raw() -> Raw<AnySyncTimelineEvent> {
+        let samples: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../../../bridges/tests/fixtures/floe.json"
+        ))
+        .unwrap();
+        let sample = &samples[0];
+        raw_event(json!({
+            "msgtype": "m.image",
+            "body": "message-secret",
+            "file": {
+                "v": "com.beeper.floe.v1",
+                "url": "mxc://example.org/media",
+                "floe_key": sample["key"],
+                "floe_header": sample["header"],
+            },
+        }))
+    }
+
+    #[test]
+    fn logs_failed_event_on_creation_and_late_decryption() {
+        let raw = malformed_message_raw();
+        let mut logs = Vec::new();
+
+        // New item: Event::new calls set_item with no previous failed item.
+        log_failed_event(false, true, Some(&raw), |message| logs.push(message));
+
+        // Late decryption: Event::update_with replaces UnableToDecrypt with a
+        // failed-to-parse item in place, which has the same transition gate.
+        log_failed_event(false, true, Some(&raw), |message| logs.push(message));
+
+        // Further changes to an already-failed item do not log it again.
+        log_failed_event(true, true, Some(&raw), |message| logs.push(message));
+
+        assert_eq!(logs.len(), 2);
+        for message in logs {
+            assert!(message.contains("m.room.message"), "{message}");
+            assert!(message.contains("\"file\""), "{message}");
+            assert!(!message.contains("\"hashes\""), "{message}");
+            assert!(!message.contains("message-secret"), "{message}");
+            assert!(!message.contains("media-key-secret"), "{message}");
+        }
+    }
+
+    #[test]
+    fn skips_successfully_read_floe_media_when_logging_failed_events() {
+        let raw = floe_message_raw();
+        assert!(read_floe_content(&raw).is_some());
+        let mut logs = Vec::new();
+        log_failed_event(false, true, Some(&raw), |message| logs.push(message));
+        assert!(logs.is_empty());
+    }
 
     #[test]
     fn upload_progress_is_not_a_new_content() {

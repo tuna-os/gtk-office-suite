@@ -130,9 +130,10 @@ fn redact_shape_value(
     *nodes += 1;
 
     match value {
-        Value::Object(_) if depth >= MAX_SHAPE_DEPTH => Value::String("<depth-limit>".to_owned()),
+        Value::Object(_) | Value::Array(_) if depth >= MAX_SHAPE_DEPTH => {
+            Value::String("<depth-limit>".to_owned())
+        }
         Value::Object(object) => redact_shape_object(object, path, depth, nodes),
-        Value::Array(_) if depth >= MAX_SHAPE_DEPTH => Value::String("<depth-limit>".to_owned()),
         Value::Array(array) => {
             let mut shape = array
                 .iter()
