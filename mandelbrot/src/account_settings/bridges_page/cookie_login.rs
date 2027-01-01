@@ -704,9 +704,10 @@ mod tests {
 
     /// Runs [`request_body_login_in_web_view`] in a process of its own.
     ///
-    /// The test starts a WebKit web view, and in CI the test binary aborted at
-    /// exit after all its tests had passed, most likely because of that web
-    /// view. So only the marker decides: an abort after it is tolerated.
+    /// The test starts a `WebKit` web view, and in CI the test binary aborted
+    /// at exit after all its tests had passed, most likely because of that
+    /// web view. So only the marker decides: an abort after it is
+    /// tolerated.
     #[test]
     fn request_body_fields_complete_a_login() {
         // The test harness names tests without the crate.
