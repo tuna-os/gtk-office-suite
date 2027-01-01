@@ -247,7 +247,12 @@ pub fn widget_to_png(
         .native()
         .and_then(|n| n.renderer())
         .ok_or("widget is not in a realized window")?;
-    let (x, y, cw, ch) = clip.unwrap_or((0.0, 0.0, w, h));
+    // On the screen's pixel grid: a region starting at a fraction of a
+    // pixel (a centred slide) would be drawn half a pixel off the pixels
+    // GTK put on screen, blurring every one-pixel line, and Tier B would
+    // not find the page (decks/table-height-sweep-tall-slide: 7.3 grey
+    // levels, over MAX_LOCATE_DIFF).
+    let (x, y, cw, ch) = clip.map_or((0.0, 0.0, w, h), |(x, y, cw, ch)| (x.floor(), y.floor(), cw, ch));
     let viewport = graphene::Rect::new(x as f32, y as f32, cw as f32, ch as f32);
     let texture: gdk::Texture = renderer.render_texture(&node, Some(&viewport));
     texture.save_to_png(path).map_err(|e| e.to_string())

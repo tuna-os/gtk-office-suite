@@ -754,3 +754,32 @@ fn a_hostile_indent_and_tab_stops_do_not_multiply_the_stops_a_line_crosses() {
     let crossed = req.tab_stops.len() as f64 + ((reach - b.pos_pt) / gap).max(0.0);
     assert!(crossed <= 4096.0, "a line can cross {crossed} stops");
 }
+
+/// #2999: a table's grid is as wide as its longest row and as tall as its
+/// row count, so one long row and many one-cell rows state the product of
+/// the two in positions. The case reads such a file, lays it out and counts
+/// the cell boxes. It times nothing.
+#[test]
+fn a_hostile_table_grid_does_not_multiply_the_boxes_the_layout_places() {
+    use letters_core::layout::{layout, Item, LayoutOptions, MonoShaper};
+    let n = 300;
+    let cell = "<table:table-cell><text:p>x</text:p></table:table-cell>";
+    let content = format!(
+        "<office:document-content xmlns:office=\"o\" xmlns:text=\"t\" xmlns:table=\"ta\">\
+         <office:body><office:text><table:table><table:table-row>{}</table:table-row>{}</table:table>\
+         </office:text></office:body></office:document-content>",
+        cell.repeat(n),
+        format!("<table:table-row>{cell}</table:table-row>").repeat(n)
+    );
+    let mut file = tempfile::Builder::new().suffix(".odt").tempfile().unwrap();
+    file.write_all(&package(&content)).unwrap();
+    file.flush().unwrap();
+    let doc = letters_core::odt::read(file.path().to_str().unwrap()).expect("the file reads");
+    let held = doc.paragraphs.iter().filter(|p| p.style.table_cell.is_some()).count();
+    assert_eq!(held, 2 * n, "the file states what the case is about");
+
+    let tree = layout(&doc, &LayoutOptions::default(), &mut MonoShaper);
+    let boxes = tree.pages.iter().flat_map(|p| &p.items).filter(|i| matches!(i, Item::Cell { .. })).count();
+    // The full grid would be (n + 1) x n = 90,300.
+    assert!(boxes <= 9 * held, "{boxes} cell boxes for {held} cells");
+}
