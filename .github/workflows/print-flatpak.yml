@@ -132,7 +132,17 @@ jobs:
           echo "XDG_DOCUMENTS_DIR=\"\$HOME/Documents\"" > "$HOME/.config/user-dirs.dirs"
           printf '[preferred]\ndefault=gtk\n' > "$HOME/.config/xdg-desktop-portal/portals.conf"
           test -s /etc/machine-id || dbus-uuidgen --ensure=/etc/machine-id
-          timeout 900 xvfb-run -a dbus-run-session -- python3 tests/flatpak/print_portal.py
+          # Also annotates what raises nothing in the driver, such as a crash.
+          # A file, not a pipe: a portal that outlives the bus would hold it open.
+          status=0
+          timeout 900 xvfb-run -a dbus-run-session -- python3 tests/flatpak/print_portal.py \
+            > print-run.log 2>&1 || status=$?
+          cat print-run.log
+          if [ "$status" != 0 ]; then
+            tail=$(sed '/^::/d' print-run.log | tail -n 30 | tail -c 3000 | sed 's/%/%25/g; s/\r/%0D/g')
+            echo "::error title=Print check output::${tail//$'\n'/%0A}"
+            exit 1
+          fi
 
       - name: Keep the printed PDFs and the apps' logs
         if: always()
@@ -142,5 +152,7 @@ jobs:
           path: |
             org.tunaos.*.pdf
             org.tunaos.*.log
+            print-error.log
+            print-run.log
           retention-days: 7
           if-no-files-found: ignore

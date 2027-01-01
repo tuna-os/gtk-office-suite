@@ -12,6 +12,9 @@ hook, must stay unset: it bypasses the dialog.
 
 `--documents DIR` only writes the two documents, and `--verify APP PDF` only
 reads a PDF, so both can be tried without Flatpak.
+
+A failure is also printed as a GitHub annotation, and written with its
+traceback to print-error.log: the job log needs admin rights to read.
 """
 
 import os
@@ -19,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 import zipfile
 from pathlib import Path
 
@@ -26,6 +30,7 @@ TABLES = "org.tunaos.tables"
 DECKS = "org.tunaos.decks"
 PORTAL_UI = "xdg-desktop-portal-gtk"
 TIMEOUT = 90
+ERROR_LOG = "print-error.log"
 
 # Wider and longer than one A4 page.
 ROWS, COLUMNS = 120, 24
@@ -210,6 +215,26 @@ def complete(path):
     return subprocess.run(["pdfinfo", str(path)], capture_output=True, timeout=TIMEOUT).returncode == 0
 
 
+def note_accessibles(error):
+    """Add what the portal shows to `error`, without ever replacing it."""
+    try:
+        found = [(n.getRoleName(), n.name) for n in portal_nodes() if n.name]
+        error.add_note(f"portal accessibles: {found}")
+    except Exception as unreadable:
+        error.add_note(f"portal accessibles unreadable: {unreadable!r}")
+
+
+def stop(app, process):
+    """End the app; a cleanup that hangs must not replace the first error."""
+    try:
+        subprocess.run(["flatpak", "kill", app], check=False, timeout=TIMEOUT)
+        process.wait(timeout=TIMEOUT)
+    except subprocess.TimeoutExpired as hung:
+        print(f"stopping {app}: {hung}", file=sys.stderr)
+        process.kill()
+        process.wait()
+
+
 def print_from(app, documents):
     document = DOCUMENTS[app](documents)
     before = written_pdfs()
@@ -236,26 +261,44 @@ def print_from(app, documents):
         # and it is out of the next app's way.
         pdf = shutil.move(printed[0], f"{app}.pdf")
         verify(app, read_pdf(pdf))
-    except BaseException:
-        print("portal accessibles:", [(n.getRoleName(), n.name) for n in portal_nodes() if n.name], file=sys.stderr)
+    except BaseException as error:
+        note_accessibles(error)  # while the app still holds its dialog open
         raise
     finally:
-        subprocess.run(["flatpak", "kill", app], check=False, timeout=TIMEOUT)
-        process.wait(timeout=TIMEOUT)
+        stop(app, process)
         log.close()
         print(Path(log.name).read_text(), file=sys.stderr)
 
 
+def report(error, app):
+    """One `::error::` line and ERROR_LOG, with the end of `app`'s log."""
+    if not getattr(error, "__notes__", None):
+        note_accessibles(error)
+    Path(ERROR_LOG).write_text("".join(traceback.format_exception(error)))
+    message = f"{type(error).__name__}: {error}"
+    log = Path(f"{app}.log")
+    if app and log.exists():
+        tail = "\n".join(log.read_text(errors="replace").splitlines()[-30:])
+        message += f"\n--- end of {log} ---\n{tail[-3000:]}"
+    escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::error title=Print check::{escaped}", flush=True)
+
+
 def drive():
-    expect("SUITE_PRINT_SPOOL is unset", "SUITE_PRINT_SPOOL" not in os.environ)
-    # Starts the portal with its print backend, or fails here.
-    version = gdbus("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
-                    "org.freedesktop.DBus.Properties.Get", "org.freedesktop.portal.Print", "version")
-    expect("the print portal is there", version.returncode == 0, version.stderr)
-    documents = Path.home() / "Documents"
-    documents.mkdir(exist_ok=True)
-    for app in DOCUMENTS:
-        print_from(app, documents)
+    app = None
+    try:
+        expect("SUITE_PRINT_SPOOL is unset", "SUITE_PRINT_SPOOL" not in os.environ)
+        # Starts the portal with its print backend, or fails here.
+        version = gdbus("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                        "org.freedesktop.DBus.Properties.Get", "org.freedesktop.portal.Print", "version")
+        expect("the print portal is there", version.returncode == 0, version.stderr)
+        documents = Path.home() / "Documents"
+        documents.mkdir(exist_ok=True)
+        for app in DOCUMENTS:
+            print_from(app, documents)
+    except BaseException as error:
+        report(error, app)
+        raise
 
 
 if __name__ == "__main__":

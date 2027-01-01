@@ -5,11 +5,16 @@ print-flatpak.yml runs it. What it prints and what it accepts as a good PDF
 are checked here.
 """
 
+import contextlib
+import io
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 from xml.dom import minidom
 
 import yaml
@@ -102,6 +107,70 @@ class ABadPdfFails(unittest.TestCase):
             check.verify(check.DECKS, self.good()[check.DECKS][::-1])
 
 
+class AFailureIsReadableOutsideTheJobLog(unittest.TestCase):
+    """Only annotations and artifacts are readable without admin rights."""
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(work.name)
+        patcher = mock.patch.dict(os.environ, {"HOME": work.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("SUITE_PRINT_SPOOL", None)
+
+    def drive(self, error, portal=0, nodes=()):
+        """Run drive() to its failure; what it printed on stdout."""
+        answer = subprocess.CompletedProcess([], portal, "", "no portal: 100% gone")
+        out = io.StringIO()
+        with mock.patch.object(check, "gdbus", return_value=answer), \
+                mock.patch.object(check, "portal_nodes", side_effect=lambda: iter(nodes)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(error):
+            check.drive()
+        return out.getvalue()
+
+    def annotation(self, out):
+        lines = [line for line in out.splitlines() if line.startswith("::error ")]
+        self.assertEqual(len(lines), 1, out)
+        return lines[0]
+
+    def test_a_missing_portal(self):
+        line = self.annotation(self.drive(AssertionError, portal=1))
+        self.assertIn("AssertionError: FAILED: the print portal is there no portal: 100%25 gone", line)
+        self.assertIn("print portal is there", Path(check.ERROR_LOG).read_text())
+
+    def test_any_exception_of_an_app_with_the_end_of_its_log(self):
+        def popen(command, stdout, stderr):
+            stdout.write("".join(f"line {n}\n" for n in range(100)) + "bwrap: no\n")
+            return mock.Mock(**{"poll.return_value": None})
+
+        with mock.patch.object(check.subprocess, "Popen", popen), \
+                mock.patch.object(check.subprocess, "run"), \
+                mock.patch.object(check, "wait_for", side_effect=ImportError("no pyatspi")):
+            line = self.annotation(self.drive(ImportError, nodes=[Node("dialog", "Print")]))
+        self.assertIn("ImportError: no pyatspi", line)
+        self.assertIn("line 99%0Abwrap: no", line)
+        self.assertNotIn("line 1%0A", line)
+        written = Path(check.ERROR_LOG).read_text()
+        self.assertIn("Traceback", written)
+        self.assertIn("('dialog', 'Print')", written)
+
+    def test_neither_the_cleanup_nor_the_tree_dump_replaces_the_error(self):
+        process = mock.Mock(**{"poll.return_value": None})
+        process.wait.side_effect = [subprocess.TimeoutExpired("flatpak", 1), 0]
+        broken = mock.Mock(side_effect=RuntimeError("no accessibility bus"))
+        with mock.patch.object(check.subprocess, "Popen", return_value=process), \
+                mock.patch.object(check.subprocess, "run"), \
+                mock.patch.object(check, "wait_for", side_effect=LookupError("the cause")), \
+                mock.patch.object(check, "portal_nodes", broken), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaisesRegex(LookupError, "the cause"):
+            check.print_from(check.TABLES, Path.cwd())
+        process.kill.assert_called_once()
+
+
 class TheWorkflowRunsIt(unittest.TestCase):
     def setUp(self):
         self.workflow = yaml.safe_load(WORKFLOW.read_text())
@@ -117,6 +186,28 @@ class TheWorkflowRunsIt(unittest.TestCase):
                 self.assertIn(path, paths, event)
             for path in paths:
                 self.assertTrue(any(REPO_ROOT.glob(path)), f"{path} matches nothing")
+
+    def test_a_driver_that_dies_without_an_exception_is_annotated(self):
+        # A segfault, or xvfb-run or dbus-run-session failing, raises nothing.
+        steps = self.workflow["jobs"]["print"]["steps"]
+        script = next(s["run"] for s in steps if s.get("name") == "Print from Tables and Decks")
+        with tempfile.TemporaryDirectory() as work:
+            stubs = {"timeout": "echo '::error title=x::inner'; echo '50% done'; echo 'Segmentation fault' >&2; exit 139",
+                     "mkdir": "exit 0", "chmod": "exit 0", "dbus-uuidgen": "exit 0"}
+            for name, body in stubs.items():
+                Path(work, name).write_text(f"#!/bin/sh\n{body}\n")
+                Path(work, name).chmod(0o755)
+            os.makedirs(Path(work, ".config/xdg-desktop-portal"))
+            done = subprocess.run(["bash", "-e", "-c", script], cwd=work, capture_output=True, text=True, timeout=60,
+                                  env={"HOME": work, "PATH": f"{work}:{os.environ['PATH']}"})
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("::error title=Print check output::50%25 done%0ASegmentation fault\n", done.stdout)
+
+    def test_the_errors_are_kept(self):
+        steps = self.workflow["jobs"]["print"]["steps"]
+        kept = next(s["with"]["path"] for s in steps if s.get("name", "").startswith("Keep"))
+        for name in (check.ERROR_LOG, "print-run.log"):
+            self.assertIn(name, kept.split())
 
     def test_it_publishes_nothing_and_goes_through_the_dialog(self):
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
