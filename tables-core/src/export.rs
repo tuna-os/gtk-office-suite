@@ -220,18 +220,17 @@ fn typst_pt(pt: f64) -> String {
     format!("{}pt", (pt * 100.0).round() / 100.0)
 }
 
-/// Escape Typst special characters (`\`, `[`, `]`, `#`) in a table cell
-/// so that the cell content is treated as literal text.
+/// Escape a table cell so that its content is literal text, never Typst
+/// markup (#2839): `@`, `<`, `*`, `//`, a leading `-` or `1.` and the rest
+/// all start with ASCII punctuation, and a backslash before any of it
+/// prints the character itself. Spaces and line breaks are left as they are.
 pub fn escape_typst_cell(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '[' => out.push_str("\\["),
-            ']' => out.push_str("\\]"),
-            '#' => out.push_str("\\#"),
-            _ => out.push(c),
+        if c.is_ascii_punctuation() {
+            out.push('\\');
         }
+        out.push(c);
     }
     out
 }
@@ -417,9 +416,10 @@ mod tests {
         assert_eq!(escape_typst_cell("[brackets]"), r"\[brackets\]");
         assert_eq!(
             escape_typst_cell("#nonexistent_function()"),
-            r"\#nonexistent_function()"
+            r"\#nonexistent\_function\(\)"
         );
         assert_eq!(escape_typst_cell(r"\\#test"), r"\\\\\#test");
+        assert_eq!(escape_typst_cell("a@b.c < 1. é\n- 2"), "a\\@b\\.c \\< 1\\. é\n\\- 2");
     }
 
     #[test]
@@ -431,7 +431,7 @@ mod tests {
 
         let out = to_typst(&e);
         assert!(
-            out.contains(r"[\#nonexistent_function()]"),
+            out.contains(r"[\#nonexistent\_function\(\)]"),
             "function call syntax not escaped: {out}"
         );
         assert!(
@@ -623,5 +623,43 @@ mod tests {
         let pdf = suite_export::compile_pdf(&to_typst_for_sheet(&TablesEngine::new(1, 1).unwrap(), &empty))
             .expect("empty sheet compiles");
         assert!(pdf.starts_with(b"%PDF-"));
+    }
+
+    /// Cell text is text, never Typst markup (#2839): each of these either
+    /// failed to compile or printed as something else. Both export paths,
+    /// and a repeated title row, print it verbatim. poppler does the reading.
+    #[test]
+    fn cell_text_prints_verbatim_and_never_as_markup() {
+        let cells = [
+            "a@example.org", "<tag>", "a < b", "*", "**bold**", "snake_case", "_x_", "$5", "`", "/* x",
+            "x // y", "http://x.test", "-5", "--- ...", "~", "= total", "+ plus", "- minus", "/ term: x",
+            "1. item", "\"quoted\" 'single'", "#f() [b] a\\b", "<label> @ref", "first\n- second", "",
+        ];
+        let mut ss = TablesEngine::new(cells.len(), 1).unwrap();
+        for (r, text) in cells.iter().enumerate() {
+            // The apostrophe enters it as text, not as a number or formula.
+            let input = if text.is_empty() { String::new() } else { format!("'{text}") };
+            ss.set_cell_text(r, 0, &input).unwrap();
+        }
+        let mut sheet = SheetModel::new("S", cells.len(), 1, 0);
+        sheet.sync_from_engine(&ss);
+        sheet.col_widths[0] = 400.0;
+        sheet.print_title_rows = Some((0, 0));
+
+        let dir = tempfile::tempdir().unwrap();
+        let whole = dir.path().join("whole.pdf");
+        let by_sheet = dir.path().join("sheet.pdf");
+        to_pdf(&ss, whole.to_str().unwrap()).expect("to_pdf compiles cell text");
+        to_pdf_for_sheet(&ss, &sheet, by_sheet.to_str().unwrap()).expect("the sheet export compiles cell text");
+
+        for path in [whole, by_sheet] {
+            // Skipped where poppler is not installed.
+            let Ok(out) = std::process::Command::new("pdftotext").arg("-raw").arg(&path).arg("-").output() else { return };
+            let text = String::from_utf8_lossy(&out.stdout).replace('\u{c}', "");
+            let got: Vec<&str> = text.lines().collect();
+            // A single line break in a cell prints as a space.
+            let want: Vec<String> = cells.iter().filter(|c| !c.is_empty()).map(|c| c.replace('\n', " ")).collect();
+            assert_eq!(got, want, "{}", path.display());
+        }
     }
 }

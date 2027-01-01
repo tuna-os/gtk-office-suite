@@ -9,6 +9,7 @@ mod connectors;
 mod controller_property;
 mod empty_paragraphs;
 mod exact_sizes;
+mod field_runs;
 mod fill_alpha;
 mod freeform;
 mod glow;

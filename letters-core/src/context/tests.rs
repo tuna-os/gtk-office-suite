@@ -5,8 +5,10 @@ use serde_json::{json, Value};
 use suite_context_mcp::{handle_line, Config, ContextSource, Grant, TableSnapshot};
 
 use super::{LettersContext, OpenDocument};
+use crate::chips::{self, Chip, ChipKind};
 use crate::edit::{self, Op};
-use crate::model::{Document, TableCell};
+use crate::model::{Document, Run, TableCell};
+use crate::track;
 
 /// An open tab as the app holds it: the model and its edit counter.
 struct Tab {
@@ -149,4 +151,67 @@ fn a_bare_caret_is_not_a_selection() {
     let context = context_of(Document::from_plain_text("hello"), Some((2, 2)));
     assert_eq!(context.selection, None);
     assert_eq!(context.text, "hello");
+}
+
+/// `doc` with the sequence offsets `at..at + len` deleted under change
+/// tracking: the text stays in the model, marked.
+fn delete_tracked(doc: &mut Document, at: usize, len: usize) {
+    let ops = track::tracked(doc, &[Op::Delete { at, len }], "Ada", "2026-12-31T00:00:00Z").unwrap();
+    for op in &ops {
+        edit::apply(doc, op).unwrap();
+    }
+}
+
+#[test]
+fn tracked_deletions_are_not_shared() {
+    let mut doc = Document::from_plain_text("keep secret this\nnext");
+    delete_tracked(&mut doc, 5, 7);
+    // A tracked insertion is live text and stays.
+    let ops = track::tracked(&doc, &[edit::typing(&doc, 0, "new ").unwrap()], "Ada", "2026-12-31T00:00:00Z").unwrap();
+    for op in &ops {
+        edit::apply(&mut doc, op).unwrap();
+    }
+    assert_eq!(context_of(doc, None).text, "new keep this\nnext");
+}
+
+#[test]
+fn deleted_text_still_counts_towards_selection_offsets() {
+    let mut doc = Document::from_plain_text("keep secret this\nnext");
+    delete_tracked(&mut doc, 5, 7);
+    // Across the deletion.
+    assert_eq!(context_of(doc.clone(), Some((0, 16))).selection.as_deref(), Some("keep this"));
+    // After it, in the same paragraph and the next.
+    assert_eq!(context_of(doc.clone(), Some((12, 21))).selection.as_deref(), Some("this\nnext"));
+    // Only deleted text.
+    assert_eq!(context_of(doc, Some((5, 11))).selection.as_deref(), Some(""));
+}
+
+#[test]
+fn a_deletion_across_a_paragraph_break_keeps_the_break() {
+    // The model does not track breaks: the window still shows two lines.
+    let mut doc = Document::from_plain_text("one two\nthree four");
+    delete_tracked(&mut doc, 4, 10);
+    assert_eq!(context_of(doc, None).text, "one \nfour");
+}
+
+#[test]
+fn deleted_chips_and_objects_are_not_shared() {
+    let mut doc = Document::from_plain_text("a");
+    let chip = chips::chip_run(Chip { kind: ChipKind::Person, value: "ada@example.org".into() }, "Ada");
+    let mut image = Run::plain("alt text");
+    image.style.image = Some("picture.png".into());
+    doc.paragraphs[0].runs.extend([chip, image, Run::plain("b")]);
+    delete_tracked(&mut doc, 1, 2);
+    assert_eq!(context_of(doc.clone(), None).text, "ab");
+    assert_eq!(context_of(doc, Some((0, 4))).selection.as_deref(), Some("ab"));
+}
+
+#[test]
+fn tracked_deletions_are_not_shared_from_table_cells() {
+    let mut doc = with_table();
+    // "before\nA\n…": offset 7 is the first cell's only character.
+    delete_tracked(&mut doc, 7, 1);
+    let context = context_of(doc, None);
+    assert_eq!(context.tables[0].rows[0], vec![String::new(), "B".to_string()]);
+    assert_eq!(context.text, "before\n\nB\nC\nD\nafter");
 }
