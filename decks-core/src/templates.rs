@@ -212,7 +212,7 @@ fn slide(title: &str, objects: Vec<SlideObject>) -> Slide {
         // Empty is "unset": the slide shows its master's background. White
         // here would be an explicit white, drawn over the theme (DCK-006).
         background: String::new(),
-        background_picture: None,
+        background_picture: None, background_gradient: None,
         objects,
         notes: String::new(),
         // Stamped with the template master's id below, once it has one.
@@ -238,7 +238,7 @@ pub fn blank_deck() -> (Vec<Slide>, Vec<MasterSlide>) {
         default_font: MasterSlide::DEFAULT_FONT.into(),
         shapes: Vec::new(),
         theme_id: None,
-        color_map: Default::default(),
+        color_map: Default::default(), background_paint: Default::default(),
         layouts: Vec::new(),
     };
     (vec![blank_slide("Slide 1")], vec![master])
@@ -257,7 +257,7 @@ pub fn deck(index: usize) -> Option<(Vec<Slide>, Vec<MasterSlide>)> {
         shapes: (theme.decorations)(),
         // Authored without a theme part: resolves against the default.
         theme_id: None,
-        color_map: Default::default(),
+        color_map: Default::default(), background_paint: Default::default(),
         // The standard six: the title slide is on the first, the bulleted
         // one on Title and Content, in exactly their places.
         layouts: crate::layouts::standard(),

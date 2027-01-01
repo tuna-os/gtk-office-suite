@@ -1211,7 +1211,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
         let background_picture = background_blip
             .as_deref()
             .and_then(|id| part_picture(&mut archive, &mut budget, &target_path, &slide_rels_xml, id))
-            .map(|path| crate::engine::BackgroundPicture { path, fill: background_fill });
+            .map(|path| crate::engine::BackgroundPicture { path, fill: background_fill, tile: None, alpha: None });
         slides.push(Slide {
             fields: Default::default(),
             // The name the slide carries, falling back to a positional
@@ -1226,6 +1226,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                 .unwrap_or_else(|| format!("Slide {}", slide_index + 1)),
             background,
             background_picture,
+            background_gradient: None,
             objects,
             notes,
             // Resolved to a master id once the master parts below are
@@ -1364,6 +1365,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                     default_font: theme_font.unwrap_or_default(),
                     shapes,
                     theme_id,
+                    background_paint: Default::default(),
                     color_map,
                     layouts,
                 });
@@ -1405,7 +1407,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
             default_font: MasterSlide::DEFAULT_FONT.into(),
             shapes: vec![],
             theme_id: None,
-            color_map: Default::default(),
+            color_map: Default::default(), background_paint: Default::default(),
             layouts: Vec::new(),
         });
     }
@@ -1414,7 +1416,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
         slides.push(Slide { hidden: false, fields: Default::default(),
             title: "Slide 1".into(),
             background: "#ffffff".into(),
-            background_picture: None,
+            background_picture: None, background_gradient: None,
             objects: vec![],
             notes: String::new(),
             master_id: None,

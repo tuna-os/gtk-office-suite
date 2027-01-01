@@ -859,6 +859,8 @@ fn place_inner(
             show(&layout, &runs, &opened, text_scale);
         }
         let overhang = if body.no_wrap { unwrap(&layout, g.text_width, st.align) } else { 0.0 };
+        // A paragraph spaced by its font is, on a slide too.
+        let pitch = if pitch == Pitch::Slide && st.font_line { Pitch::Font } else { pitch };
         let line_h = layout
             .line_readonly(0)
             .map(|line| line.pixel_extents().1.height() as f64)

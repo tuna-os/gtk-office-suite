@@ -194,6 +194,11 @@ pub struct ParaStyle {
     /// resume after the last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tab_stops: Vec<TabStop>,
+    /// Its lines are as tall as the font makes them, as in a deck made in
+    /// Impress (`style:font-independent-line-spacing="false"`), rather than
+    /// 1.2 times the type's size as in one from PowerPoint.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub font_line: bool,
     /// The file states an `indent`, at any level, for a paragraph with
     /// `tab_stops`. Only they need to know: see `draws_tab_stops`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

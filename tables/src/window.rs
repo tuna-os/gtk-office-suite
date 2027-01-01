@@ -22,6 +22,8 @@ use suite_common::format::{NumberFormat, NumberFormatKind};
 
 // ── Constants ──────────────────────────────────────────────────────────
 // ── Shared state ─────────────────────────────────────────────────────
+use suite_common::open_documents::{OpenDocument, Place};
+
 pub type AppState = WorkbookState;
 
 struct HistoryActionListener {
@@ -180,7 +182,39 @@ impl TablesWindow {
         history::register(&core, &grid, &sheets, &shared.refresh_sel);
         keyboard::connect(&core, &grid, &fx, &shared.refresh_sel);
 
-        let Core { controller, state, current_path, autosave_slot, .. } = core;
+        let Core { app, controller, state, current_path, autosave_slot, .. } = core;
+        {
+            // The action just registered is this window's own.
+            let autosave = app.lookup_action("autosave-now");
+            let (slot, path, ctl, state) =
+                (autosave_slot.clone(), current_path.clone(), controller.clone(), state.clone());
+            suite_common::open_documents::track(
+                &suite_win.window,
+                move || {
+                    if let Some(autosave) = &autosave {
+                        autosave.activate(None);
+                    }
+                },
+                move || {
+                    let path = suite_common::open_documents::reopenable(path.borrow().clone());
+                    if path.is_none() && !ctl.borrow().is_dirty() {
+                        return Vec::new(); // Nothing to come back to.
+                    }
+                    let state = state.borrow();
+                    let sheet = state.sheet();
+                    vec![OpenDocument {
+                        doc_id: slot.doc_id().to_owned(),
+                        path,
+                        place: Place::Cell {
+                            sheet: state.active_sheet,
+                            row: sheet.selected_row,
+                            col: sheet.selected_col,
+                        },
+                        active: true,
+                    }]
+                },
+            );
+        }
         Self {
             _autosave_owner: autosave_slot.claim(),
             autosave_slot: autosave_slot.clone(),
@@ -199,11 +233,33 @@ impl TablesWindow {
 
     pub fn present(&self) { self.window.present(); }
 
+    /// Go back to `place`, if the workbook still has it.
+    pub fn go_to(&self, place: &Place) {
+        let Place::Cell { sheet, row, col } = *place else { return };
+        if self.state.borrow_mut().switch_sheet(sheet).is_ok() {
+            crate::sheet_bar::follow(&self.sheet_model, &self.sheet_switcher, &self.state);
+            let state = self.state.borrow();
+            let mut sheet = state.sheet_mut();
+            if row < sheet.rows && col < sheet.cols {
+                sheet.select_cell(row, col);
+                drop(sheet);
+                self.fx_entry.set_text(&state.presented_input(row, col).unwrap_or_default());
+            }
+        }
+        // Scrolling to the cell needs the grid's size.
+        let refresh = self.refresh_sel.clone();
+        let area = self.drawing_area.clone();
+        suite_common::open_documents::when_laid_out(&self.drawing_area, move || {
+            refresh();
+            area.queue_draw();
+        });
+    }
+
     /// Check for a snapshot orphaned by a crash (no matching clean save or
     /// discard ever cleared it) and load it if found. Call once, right
     /// after construction, before any explicit CLI-open — an explicit open
     /// target should win over recovering an unrelated document. Returns
-    /// true if a snapshot was recovered.
+    /// the id of the document it was, if one was recovered.
     ///
     /// A window holds one workbook, so this recovers one snapshot: the
     /// newest, which `find_orphaned_snapshots` now returns first. It tries
@@ -217,10 +273,10 @@ impl TablesWindow {
     /// Snapshots after the one recovered here stay on disk and are offered
     /// on the next launch, which is as much as a single-document window can
     /// do without discarding them.
-    pub fn recover_from_snapshot(&self) -> bool {
+    pub fn recover_from_snapshot(&self) -> Option<String> {
         let state_dir = autosave_state_dir();
         for orphan_id in suite_common::autosave::find_orphaned_snapshots(&state_dir) {
-            let orphan = suite_common::autosave::AutosaveSlot::new(state_dir.clone(), orphan_id);
+            let orphan = suite_common::autosave::AutosaveSlot::new(state_dir.clone(), orphan_id.clone());
             let Some((bytes, meta)) = orphan.read() else { continue };
             let tmp = suite_common::autosave::recovery_scratch_path(&state_dir, "xlsx");
             if std::fs::write(&tmp, &bytes).is_err() {
@@ -250,9 +306,9 @@ impl TablesWindow {
             if self.autosave_slot.adopt_recovered(&bytes, &meta) {
                 orphan.clear_or_report();
             }
-            return true;
+            return Some(orphan_id);
         }
-        false
+        None
     }
 
     /// Open a spreadsheet file directly (CLI / file-manager open).

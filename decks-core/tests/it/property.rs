@@ -49,7 +49,7 @@ fn build_deck(slides: &[Vec<String>]) -> Deck {
         .map(|texts| Slide { hidden: false, fields: Default::default(),
             title: "Slide".into(),
             background: "#ffffff".into(),
-            background_picture: None,
+            background_picture: None, background_gradient: None,
             objects: texts
                 .iter()
                 .map(|t| SlideObject::TextBox {

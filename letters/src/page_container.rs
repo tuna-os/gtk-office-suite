@@ -135,6 +135,17 @@ impl PageContainer {
         let view = crate::page_view::PageView::new();
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_child(Some(&view));
+        // The page view draws only the pages on screen, so a scroll needs a
+        // redraw: GTK just moves what is already drawn. The caret's blink
+        // used to hide it, so without the focus the pages scrolled to blank.
+        let weak = view.downgrade();
+        let redraw = move |_: &gtk::Adjustment| {
+            if let Some(view) = weak.upgrade() {
+                view.queue_draw();
+            }
+        };
+        scroll.vadjustment().connect_value_changed(redraw.clone());
+        scroll.vadjustment().connect_page_size_notify(redraw);
         scroll.set_parent(self);
         self.imp().print_scroll.replace(Some(scroll));
         self.imp().page_view.replace(Some(view.clone()));

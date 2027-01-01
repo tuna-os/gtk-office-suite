@@ -196,7 +196,7 @@ mod tests {
             default_font: "Sans".into(),
             shapes: vec![],
             theme_id: None,
-            color_map: Default::default(),
+            color_map: Default::default(), background_paint: Default::default(),
             layouts: crate::layouts::standard(),
         };
         let xml = format!(

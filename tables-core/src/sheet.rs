@@ -2141,14 +2141,70 @@ impl SheetModel {
         extent
     }
 
-    /// [`used_extent`](Self::used_extent), widened to the last column any
+    /// [`used_extent`](Self::used_extent), widened to the empty cells past
+    /// it that draw a fill or a border, by Calc's rules (`ScTable::
+    /// GetPrintArea`): a box's empty last row prints, but formatting that
+    /// runs on alike for `PAINTED_ROWS_STOP` rows or `PAINTED_COLS_STOP`
+    /// columns past the data is a formatted row or column, not content.
+    pub fn painted_extent(&self) -> Option<(usize, usize)> {
+        const PAINTED_ROWS_STOP: usize = 84;
+        const PAINTED_COLS_STOP: usize = 30;
+        let used = self.used_extent();
+        let look = |r: usize, c: usize| {
+            let b = &self.borders[r][c];
+            (self.styles[r][c].fill, &b.top, &b.bottom, &b.left, &b.right)
+        };
+        let none = &BorderStyle::None;
+        let nothing = (None, none, none, none, none);
+        // Each column's last painted row.
+        let last_painted: Vec<Option<usize>> = (0..self.cols)
+            .map(|c| {
+                if self.is_col_hidden(c) {
+                    return None;
+                }
+                let last_data = (0..self.rows).rposition(|r| !self.data[r][c].is_empty()).unwrap_or(0);
+                let (mut r, mut last) = (last_data, None);
+                while r < self.rows {
+                    let here = look(r, c);
+                    let end = (r..self.rows).take_while(|&k| look(k, c) == here).last().unwrap_or(r);
+                    if end - r.max(last_data) >= PAINTED_ROWS_STOP {
+                        break;
+                    }
+                    if here != nothing {
+                        last = Some(end);
+                    }
+                    r = end + 1;
+                }
+                last
+            })
+            .collect();
+        let data_cols = used.map_or(0, |(_, c)| c + 1);
+        let alike = |a: usize, b: usize| (0..self.rows).all(|r| look(r, a) == look(r, b));
+        let mut col_end = self.cols;
+        let mut c = data_cols;
+        while c < self.cols {
+            let end = (c + 1..self.cols).take_while(|&k| alike(c, k)).last().unwrap_or(c);
+            if end + 1 - c >= PAINTED_COLS_STOP {
+                col_end = c;
+                break;
+            }
+            c = end + 1;
+        }
+        last_painted[..col_end]
+            .iter()
+            .enumerate()
+            .filter_map(|(c, r)| r.map(|r| (r, c)))
+            .fold(used, |extent, (r, c)| Some(extent.map_or((r, c), |(er, ec)| (er.max(r), ec.max(c)))))
+    }
+
+    /// [`painted_extent`](Self::painted_extent), widened to the last column any
     /// cell's text runs on into: Calc prints those empty columns too. A
     /// print area is not widened (it cuts the text at its edge), and text in
     /// a frozen column widens only as far as the pane it is drawn in.
     /// `text_width(r, c)` is the width that cell's text needs, padding
     /// included, in pixels; it is asked only of a cell that may overflow.
     pub fn extent_with_overflow(&self, mut text_width: impl FnMut(usize, usize) -> f64) -> Option<(usize, usize)> {
-        let (last_row, mut last_col) = self.used_extent()?;
+        let (last_row, mut last_col) = self.painted_extent()?;
         if self.print_area.is_some() {
             return Some((last_row, last_col));
         }
@@ -2487,6 +2543,29 @@ mod used_extent_tests {
         s.styles[0][2].h_align = HAlign::Right;
         assert_eq!(s.resolved_h_align(0, 0), HAlign::Center, "an explicit alignment wins");
         assert_eq!(s.resolved_h_align(0, 2), HAlign::Right);
+    }
+
+    /// Calc prints a box's empty last row and column, but not a fill that
+    /// runs on down or across the sheet.
+    #[test]
+    fn painted_empty_cells_past_the_data_print() {
+        use crate::style::Rgb;
+        let mut s = SheetModel::new("t", 200, 60, 0);
+        s.data[1][1] = "Contents".into();
+        assert_eq!(s.painted_extent(), Some((1, 1)));
+        s.borders[3][1].bottom = BorderStyle::Solid;
+        s.styles[0][2].fill = Some(Rgb(1, 2, 3));
+        assert_eq!(s.painted_extent(), Some((3, 2)));
+        assert_eq!(s.used_extent(), Some((1, 1)), "nothing new holds a value");
+        for row in &mut s.styles[10..100] {
+            row[1].fill = Some(Rgb(1, 2, 3));
+        }
+        assert_eq!(s.painted_extent(), Some((3, 2)), "a filled column");
+        for style in &mut s.styles[0][5..40] {
+            style.fill = Some(Rgb(1, 2, 3));
+        }
+        assert_eq!(s.painted_extent(), Some((3, 2)), "a filled row");
+        assert_eq!(SheetModel::new("t", 5, 5, 0).painted_extent(), None);
     }
 
     #[test]
