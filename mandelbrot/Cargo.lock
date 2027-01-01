@@ -3699,6 +3699,7 @@ version = "0.1.0"
 dependencies = [
  "regex",
  "reqwest 0.13.5",
+ "ring",
  "ruma",
  "rustls",
  "serde",

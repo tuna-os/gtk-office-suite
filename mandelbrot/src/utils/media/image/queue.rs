@@ -21,6 +21,7 @@ use crate::{
     spawn, spawn_tokio,
     utils::{
         File,
+        matrix::media_content,
         media::{FrameDimensions, MediaFileError},
     },
 };
@@ -553,7 +554,7 @@ impl IntoFuture for DownloadRequest {
 
         Box::pin(async move {
             let media = client.media();
-            let data = spawn_tokio!(async move { media.get_media_content(&settings, true).await })
+            let data = spawn_tokio!(async move { media_content(&media, &settings).await })
                 .await
                 .expect("task should not be aborted")
                 .map_err(MediaFileError::from)?;

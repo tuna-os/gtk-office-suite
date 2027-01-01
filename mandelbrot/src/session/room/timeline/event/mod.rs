@@ -3,6 +3,7 @@ use std::{sync::Arc, time::Duration};
 use gtk::{gio, glib, glib::closure_local, prelude::*, subclass::prelude::*};
 use indexmap::IndexMap;
 use mandelbrot_bridges::{
+    floe::{FloeContent, read_floe_content},
     gate::FeatureGate,
     message::{
         ActionMessage, MessageExtras, PerMessageProfile, TRANSCRIPTION_EVENT_TYPE, Transcription,
@@ -783,7 +784,40 @@ impl Event {
                 return true;
             }
         }
+        if matches!(
+            item.content(),
+            TimelineItemContent::FailedToParseMessageLike { .. }
+                | TimelineItemContent::FailedToParseState { .. }
+        ) && !self.shows_floe_content()
+        {
+            return true;
+        }
         self.is_excluded_from_timeline()
+    }
+
+    /// The content of a media message that the SDK couldn't read, because a
+    /// bridge encrypted its file with FLOE and left the hash out.
+    pub(crate) fn floe_content(&self) -> Option<FloeContent> {
+        if !matches!(
+            self.item().content(),
+            TimelineItemContent::FailedToParseMessageLike { .. }
+        ) {
+            return None;
+        }
+        read_floe_content(&self.raw()?)
+    }
+
+    /// Whether this is such a message and belongs in this timeline: a reply in
+    /// a thread is only shown in its thread.
+    fn shows_floe_content(&self) -> bool {
+        if self.floe_content().is_none() {
+            return false;
+        }
+        let in_thread = self
+            .raw()
+            .and_then(|raw| raw.get_field::<serde_json::Value>("content").ok().flatten())
+            .is_some_and(|content| content["m.relates_to"]["rel_type"] == "m.thread");
+        !in_thread || self.timeline().is_thread()
     }
 
     /// Emit the signal that what a bridge added to this event changed.
@@ -1020,6 +1054,10 @@ impl Event {
                 MsgLikeKind::Message(message) => MediaMessage::from_message(message.msgtype()),
                 _ => None,
             },
+            TimelineItemContent::FailedToParseMessageLike { .. } => match self.floe_content()? {
+                FloeContent::Message(content) => MediaMessage::from_message(&content.msgtype),
+                FloeContent::Sticker(content) => Some((*content).into()),
+            },
             _ => None,
         }
     }
@@ -1035,7 +1073,8 @@ impl Event {
     /// Whether this event can show a header.
     pub(crate) fn can_show_header(&self) -> bool {
         // Bridged call notices are shown like calls, without a header.
-        self.item().content().can_show_header() && self.bridged_call().is_none()
+        (self.item().content().can_show_header() && self.bridged_call().is_none())
+            || self.floe_content().is_some()
     }
 
     /// Get the ID of the root event of the thread this event is a reply in,
