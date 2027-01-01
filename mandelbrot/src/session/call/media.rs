@@ -543,6 +543,14 @@ async fn handle_room_event(
         // LiveKit also publishes our tracks again by itself, after it restarted
         // its connection, with frame cryptors at key index 0.
         livekit::RoomEvent::LocalTrackPublished { .. } => connection.apply_sender_key_index(),
+        // Whether a participant's media can be decrypted. The call journey
+        // with two apps (tests/e2e/run-gui-call-e2ee.sh) reads this line.
+        livekit::RoomEvent::E2eeStateChanged { participant, state } => {
+            debug!(
+                "Media encryption state of {}: {state:?}",
+                participant.identity()
+            );
+        }
         livekit::RoomEvent::Disconnected { reason } => {
             debug!("Disconnected from LiveKit: {reason:?}");
             // Nobody is heard until the connection is back.

@@ -113,9 +113,12 @@ def _ocr_crop_text(grey, psm, scale):
     segmentation mode `psm`, normalized as ocr_words, or ""."""
     import tempfile
 
+    import observation
+
     with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
         grey.resize((grey.width * scale, grey.height * scale), Image.LANCZOS).save(tmp.name)
-        r = subprocess.run(["tesseract", tmp.name, "-", "--psm", str(psm), "tsv"], capture_output=True, text=True)
+        argv = ["tesseract", tmp.name, "-", "--psm", str(psm), *observation.KERNEL_ARGS, "tsv"]
+        r = subprocess.run(argv, capture_output=True, text=True)
     for line in r.stdout.splitlines()[1:]:
         f = line.split("\t")
         if len(f) < 12 or not f[11].strip():
