@@ -83,13 +83,14 @@ mod tests {
 
     #[test]
     fn history_button_stays_parented_to_its_focus_revealer() {
-        gtk::init().expect("a display");
-        let button = gtk::Button::new();
-        let revealer = history_button_revealer(&button);
+        suite_common::gtk_test::run(|| {
+            let button = gtk::Button::new();
+            let revealer = history_button_revealer(&button);
 
-        assert!(button
-            .parent()
-            .is_some_and(|parent| parent == revealer.clone().upcast::<gtk::Widget>()));
+            assert!(button
+                .parent()
+                .is_some_and(|parent| parent == revealer.clone().upcast::<gtk::Widget>()));
+        });
     }
 }
 

@@ -11,6 +11,15 @@ use super::super::model::AppModel;
 use super::super::msg::AppMsg;
 use super::{HistoryStep, Visit};
 
+fn sync_history_button_state(button: &gtk::Button, sensitive: bool, visible: bool) {
+    if button.get_sensitive() != sensitive {
+        button.set_sensitive(sensitive);
+    }
+    if button.get_visible() != visible {
+        button.set_visible(visible);
+    }
+}
+
 /// The Go Back button, in a Focus Mode revealer like the toolbar's others
 /// (Settings → Appearance → Toolbar; hidden until put there). A click goes
 /// back, a right-click or a held finger opens Recently Read.
@@ -118,12 +127,31 @@ impl AppModel {
     /// The button greys out with nothing to go back to.
     pub(in crate::app) fn sync_history_button(&self) {
         let on = self.read_history.can_go_back();
-        if self.history_btn.is_sensitive() != on {
-            self.history_btn.set_sensitive(on);
-        }
         let shown = self.toolbar_visible(ToolbarItem::Back);
-        if self.history_btn.is_visible() != shown {
-            self.history_btn.set_visible(shown);
-        }
+        sync_history_button_state(&self.history_btn, on, shown);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_uses_button_state_not_hidden_or_insensitive_ancestors() {
+        suite_common::gtk_test::run(|| {
+            let parent = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            let button = gtk::Button::new();
+            parent.append(&button);
+            parent.set_visible(false);
+            parent.set_sensitive(false);
+
+            assert!(button.get_visible());
+            assert!(button.get_sensitive());
+
+            sync_history_button_state(&button, false, false);
+
+            assert!(!button.get_visible());
+            assert!(!button.get_sensitive());
+        });
     }
 }

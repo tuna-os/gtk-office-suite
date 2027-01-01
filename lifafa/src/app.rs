@@ -297,6 +297,7 @@ impl AppModelWidgets {
         self.count_label.set_label(&model.list_count);
 
         self.reader_bin.set_visible(model.reader_pane_shown());
+        model.sync_history_button();
         self.reader_header.set_show_end_title_buttons(
             !model.controls_in_list() && model.side_panel_shown().is_none(),
         );
