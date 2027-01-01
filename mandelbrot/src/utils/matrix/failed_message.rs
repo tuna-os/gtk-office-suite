@@ -93,22 +93,44 @@ pub(crate) fn should_show_failed_message(
     true
 }
 
-/// Try to recover a [`RoomMessageEventContent`] when deserialization only
-/// failed because `content.info.thumbnail_file` is invalid (for example missing
-/// `hashes`).
-pub(crate) fn recover_failed_message(
+/// The given event without its `content.info.thumbnail_file`, if that file is
+/// invalid (for example missing `hashes`).
+///
+/// Returns `None` if there is nothing to remove.
+pub(crate) fn without_invalid_thumbnail(
     raw: &Raw<AnySyncTimelineEvent>,
-) -> Option<RoomMessageEventContent> {
-    let mut content = raw.get_field::<Value>("content").ok().flatten()?;
-    let info = content.get_mut("info").and_then(Value::as_object_mut)?;
+) -> Option<Raw<AnySyncTimelineEvent>> {
+    let mut event = raw.deserialize_as_unchecked::<Value>().ok()?;
+    let info = event.get_mut("content")?.get_mut("info")?.as_object_mut()?;
     let thumbnail_file = info.get("thumbnail_file").filter(|v| !v.is_null())?;
     if serde_json::from_value::<EncryptedFile>(thumbnail_file.clone()).is_ok() {
         return None;
     }
     info.remove("thumbnail_file");
 
+    serde_json::value::to_raw_value(&event)
+        .ok()
+        .map(Raw::from_json)
+}
+
+/// Try to recover a [`RoomMessageEventContent`] when deserialization only
+/// failed because `content.info.thumbnail_file` is invalid.
+pub(crate) fn recover_failed_message(
+    raw: &Raw<AnySyncTimelineEvent>,
+) -> Option<RoomMessageEventContent> {
+    let content = without_invalid_thumbnail(raw)?
+        .get_field::<Value>("content")
+        .ok()
+        .flatten()?;
     let parsed = serde_json::from_value::<RoomMessageEventContent>(content).ok()?;
     is_displayable_msgtype(&parsed.msgtype).then_some(parsed)
+}
+
+/// Whether a failed-to-parse message that is shown in the timeline counts as
+/// unread: like other messages, unless it is a notice.
+pub(crate) fn failed_message_counts_as_unread(raw: Option<&Raw<AnySyncTimelineEvent>>) -> bool {
+    raw.and_then(|raw| raw.get_field::<Value>("content").ok().flatten())
+        .is_none_or(|content| content["msgtype"] != "m.notice")
 }
 
 /// Extract a non-empty plain-text fallback `body` from a failed-to-parse
@@ -149,7 +171,7 @@ mod tests {
         file
     }
 
-    fn raw_message_event(content: Value) -> Raw<AnySyncTimelineEvent> {
+    fn raw_message_event(content: &Value) -> Raw<AnySyncTimelineEvent> {
         let event = json!({
             "type": "m.room.message",
             "event_id": "$event:example.org",
@@ -162,7 +184,7 @@ mod tests {
 
     #[test]
     fn missing_hashes_in_file_causes_sdk_deserialization_failure_and_fallback() {
-        let raw = raw_message_event(json!({
+        let raw = raw_message_event(&json!({
             "msgtype": "m.image",
             "body": "photo.jpg",
             "file": encrypted_file_without_hashes(),
@@ -173,7 +195,7 @@ mod tests {
 
         // Adding hashes back lets Ruma deserialize the event, proving only the
         // missing `hashes` field triggers the failure.
-        let valid_raw = raw_message_event(json!({
+        let valid_raw = raw_message_event(&json!({
             "msgtype": "m.image",
             "body": "photo.jpg",
             "file": valid_encrypted_file(),
@@ -191,7 +213,7 @@ mod tests {
 
     #[test]
     fn missing_hashes_in_thumbnail_file_recovers_message() {
-        let raw = raw_message_event(json!({
+        let raw = raw_message_event(&json!({
             "msgtype": "m.image",
             "body": "photo.jpg",
             "file": valid_encrypted_file(),
@@ -230,7 +252,7 @@ mod tests {
 
     #[test]
     fn non_message_and_edit_and_thread_failed_events_are_hidden() {
-        let plain_failed = raw_message_event(json!({
+        let plain_failed = raw_message_event(&json!({
             "msgtype": "m.image",
             "body": "photo.jpg",
             "file": encrypted_file_without_hashes(),
@@ -241,7 +263,7 @@ mod tests {
             false,
         ));
 
-        let edit_failed = raw_message_event(json!({
+        let edit_failed = raw_message_event(&json!({
             "msgtype": "m.image",
             "body": "* photo.jpg",
             "m.relates_to": {
@@ -256,7 +278,7 @@ mod tests {
             false,
         ));
 
-        let thread_failed = raw_message_event(json!({
+        let thread_failed = raw_message_event(&json!({
             "msgtype": "m.image",
             "body": "photo.jpg",
             "m.relates_to": {
@@ -276,7 +298,7 @@ mod tests {
             true,
         ));
 
-        let unsupported_msgtype = raw_message_event(json!({
+        let unsupported_msgtype = raw_message_event(&json!({
             "msgtype": "m.key.verification.request",
             "body": "verify",
         }));
@@ -316,7 +338,7 @@ mod tests {
             json!({ "rel_type": "m.thread", "event_id": "$root:example.org" }),
         );
         content["msgtype"] = json!("m.image");
-        let in_thread = raw_message_event(content);
+        let in_thread = raw_message_event(&content);
         assert!(!should_show_failed_message(
             &MessageLikeEventType::RoomMessage,
             Some(&in_thread),
@@ -331,14 +353,14 @@ mod tests {
 
     #[test]
     fn fallback_body_trims_and_skips_blank() {
-        let blank = raw_message_event(json!({
+        let blank = raw_message_event(&json!({
             "msgtype": "m.image",
             "body": "   \n  ",
             "file": encrypted_file_without_hashes(),
         }));
         assert_eq!(fallback_body(&blank), None);
 
-        let trimmed = raw_message_event(json!({
+        let trimmed = raw_message_event(&json!({
             "msgtype": "m.image",
             "body": "  vacation.png  ",
             "file": encrypted_file_without_hashes(),

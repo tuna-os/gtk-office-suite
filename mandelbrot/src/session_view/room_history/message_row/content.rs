@@ -8,10 +8,7 @@ use matrix_sdk_ui::timeline::{
 };
 use ruma::{
     OwnedEventId, OwnedTransactionId,
-    events::{
-        MessageLikeEventType,
-        room::message::{FormattedBody, MessageType},
-    },
+    events::room::message::{FormattedBody, MessageType},
 };
 use tracing::{error, warn};
 
@@ -33,11 +30,7 @@ use crate::{
     session::{Event, Member, Room},
     session_view::room_history::message_toolbar::MessageEventSource,
     spawn,
-    utils::matrix::{
-        MediaMessage, MessageCacheKey,
-        failed_message::{fallback_body, recover_failed_message},
-        utd::UtdAdvice,
-    },
+    utils::matrix::{MediaMessage, MessageCacheKey, failed_message::fallback_body, utd::UtdAdvice},
 };
 
 #[derive(Debug, Default, Hash, Eq, PartialEq, Clone, Copy, glib::Enum)]
@@ -231,9 +224,18 @@ impl MessageContent {
                     });
 
                     let reply = MessageReply::new();
-                    reply.set_show_related_content_header(
-                        replied_to_event.content.can_show_header(),
-                    );
+                    // A quoted message that the SDK couldn't read is built from
+                    // its raw content, like its own row.
+                    let unparsed_event = quoted_event.as_ref().filter(|quoted| {
+                        matches!(
+                            quoted.content(),
+                            TimelineItemContent::FailedToParseMessageLike { .. }
+                        )
+                    });
+                    reply.set_show_related_content_header(unparsed_event.map_or_else(
+                        || replied_to_event.content.can_show_header(),
+                        Event::can_show_header,
+                    ));
                     reply.set_related_content_sender(
                         replied_to_sender.upcast_ref(),
                         quoted_event
@@ -248,18 +250,10 @@ impl MessageContent {
                             .as_ref()
                             .and_then(Event::per_message_fallback_name),
                     );
-                    if let Some(content) = quoted_event.as_ref().and_then(Event::floe_content) {
-                        reply.related_content().build_floe_content(
-                            content,
-                            ContentFormat::Compact,
-                            &replied_to_sender,
-                            replied_to_sender.can_notify_room(),
-                            MessageCacheKey {
-                                transaction_id: None,
-                                event_id: event.reply_to_id(),
-                                is_edited: false,
-                            },
-                        );
+                    if let Some(quoted) = unparsed_event {
+                        reply
+                            .related_content()
+                            .build_unparsed_content(quoted, ContentFormat::Compact);
                     } else {
                         reply.related_content().build_content(
                             replied_to_event.content,
@@ -291,22 +285,11 @@ impl MessageContent {
         }
 
         PROFILE_FALLBACK.replace(event.per_message_fallback_name());
-        if let Some(content) = event.floe_content() {
-            self.build_floe_content(
-                content,
-                format,
-                &event.sender(),
-                event.sender().can_notify_room(),
-                MessageCacheKey {
-                    transaction_id: event.transaction_id(),
-                    event_id: event.event_id(),
-                    is_edited: false,
-                },
-            );
-        } else if let TimelineItemContent::FailedToParseMessageLike { event_type, error } =
-            event.content()
-        {
-            self.build_failed_message_content(event, &event_type, &error, format);
+        if matches!(
+            event.content(),
+            TimelineItemContent::FailedToParseMessageLike { .. }
+        ) {
+            self.build_unparsed_content(event, format);
         } else {
             self.build_content(
                 event.content(),
@@ -435,31 +418,18 @@ trait MessageContentContainer: ChildPropertyExt {
         }
     }
 
-    /// Build the content widget for an event that failed SDK deserialization.
+    /// Build the content widget of an event that failed SDK deserialization.
     ///
-    /// If only an optional `info.thumbnail_file` failed (e.g. missing
-    /// `hashes`), recover and display the message normally; otherwise show
-    /// an explicit fallback instead of letting the message disappear
-    /// (#2853).
-    fn build_failed_message_content(
-        &self,
-        event: &Event,
-        event_type: &MessageLikeEventType,
-        error: &dyn std::fmt::Display,
-        format: ContentFormat,
-    ) {
-        let raw = event.raw();
-        if *event_type == MessageLikeEventType::RoomMessage
-            && let Some(recovered) = raw.as_ref().and_then(recover_failed_message)
-        {
+    /// What Mandelbrot can read of it is displayed normally. Otherwise, show an
+    /// explicit fallback instead of letting the message disappear (#2853).
+    fn build_unparsed_content(&self, event: &Event, format: ContentFormat) {
+        if let Some(content) = event.recovered_content() {
             let sender = event.sender();
-            let detect_at_room =
-                recovered.mentions.as_ref().is_none_or(|m| m.room) && sender.can_notify_room();
-            self.build_message_content(
-                &recovered.msgtype,
+            self.build_recovered_content(
+                content,
                 format,
                 &sender,
-                detect_at_room,
+                sender.can_notify_room(),
                 MessageCacheKey {
                     transaction_id: event.transaction_id(),
                     event_id: event.event_id(),
@@ -469,8 +439,11 @@ trait MessageContentContainer: ChildPropertyExt {
             return;
         }
 
-        warn!("Rendering fallback for failed-to-parse timeline event ({event_type}): {error}");
-        let text = match raw.as_ref().and_then(fallback_body) {
+        if let TimelineItemContent::FailedToParseMessageLike { event_type, error } = event.content()
+        {
+            warn!("Rendering fallback for failed-to-parse timeline event ({event_type}): {error}");
+        }
+        let text = match event.raw().as_ref().and_then(fallback_body) {
             Some(body) => gettext_f(
                 // Translators: Do NOT translate the content between '{' and '}',
                 // this is a variable name.
@@ -483,9 +456,9 @@ trait MessageContentContainer: ChildPropertyExt {
         child.set_info(MessageInfoIcon::Warning, &text);
     }
 
-    /// Build the content widget of a media message that only Mandelbrot can
-    /// read (FLOE) as a child of this widget.
-    fn build_floe_content(
+    /// Build the content widget of a message that only Mandelbrot can read as a
+    /// child of this widget.
+    fn build_recovered_content(
         &self,
         content: FloeContent,
         format: ContentFormat,

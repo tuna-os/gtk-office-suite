@@ -7,6 +7,8 @@ mod audio;
 mod bridge_extras;
 mod caption;
 mod content;
+#[cfg(test)]
+mod failed_message_tests;
 mod file;
 mod info;
 mod live_location;
