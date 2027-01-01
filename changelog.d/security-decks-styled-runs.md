@@ -1,0 +1,1 @@
+- Decks: a deck no longer stalls Decks through one paragraph cut into very many styled runs or lines. A paragraph is laid out in at most 1,024 runs, the text past them in the style of the last one; one with more than 1,024 line breaks is laid out in one style, and a box with that many is not shrunk to fit. No text is lost and the file is saved as it was (#2999).
