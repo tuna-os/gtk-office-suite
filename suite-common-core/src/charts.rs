@@ -21,13 +21,24 @@ pub fn nice_axis(max: f64) -> (f64, f64) {
     if !max.is_finite() || max <= 0.0 {
         return (1.0, 0.2);
     }
-    // The top is the first tick above `max` (headroom over the tallest bar).
-    let top_for = |step: f64| ((max / step).floor() + 1.0) * step;
-    let mag = 10f64.powf((max / 10.0).log10().floor());
+    // The top is the first tick above `max` (headroom over the tallest
+    // bar) that also clears it by a twentieth, as Excel and LibreOffice
+    // scale an automatic axis: 99% is 0..120% by 20%, not 0..100% by 10%
+    // with the tallest bar touching the top (the staffing questionnaire
+    // deck's satisfaction bars, which drew nearly the plot's width).
+    let exp = (max / 10.0).log10().floor();
+    // A power of ten and a whole multiple of it, read off exactly: 1.2,
+    // not the 1.2000000000000002 that six steps of 0.2 add up to.
+    let of = |whole: f64| if exp < 0.0 { whole / 10f64.powf(-exp) } else { whole * 10f64.powf(exp) };
+    let mag = of(1.0);
+    let axis = |m: f64| {
+        let step = of(m);
+        let ticks = ((max / step).floor() + 1.0).max((max * 1.05 / step - 1e-9).ceil());
+        (of(ticks * m), step, ticks)
+    };
     [1.0, 2.0, 5.0, 10.0, 20.0, 50.0]
-        .iter()
-        .map(|m| m * mag)
-        .map(|step| (top_for(step), step))
-        .find(|(top, step)| (top / step).round() <= 10.0)
-        .unwrap_or((top_for(100.0 * mag), 100.0 * mag))
+        .into_iter()
+        .map(axis)
+        .find(|&(_, _, ticks)| ticks <= 10.0)
+        .map_or_else(|| (axis(100.0).0, 100.0 * mag), |(top, step, _)| (top, step))
 }

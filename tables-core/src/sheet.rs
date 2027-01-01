@@ -2658,6 +2658,9 @@ mod used_extent_tests {
         assert_eq!(nice_axis(47.0), (50.0, 5.0));
         assert_eq!(nice_axis(0.8), (0.9, 0.1));
         assert_eq!(nice_axis(0.0), (1.0, 0.2));
+        // A twentieth of headroom, as Excel and LibreOffice scale it.
+        assert_eq!(nice_axis(0.99), (1.2, 0.2));
+        assert_eq!(nice_axis(20.0), (25.0, 5.0));
     }
 
     #[test]
