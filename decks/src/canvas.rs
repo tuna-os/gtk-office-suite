@@ -2641,7 +2641,7 @@ mod font_tests {
         // quarters as tall, seven, with room for ten over its foot inset.
         let body = |autofit| TextBody {
             insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 2.5 * LINE }),
-            columns: Some(Columns { count: 2, gap: 0.0, grows: false }),
+            columns: Some(Columns { count: 2, gap: 0.0 }),
             text_factor: FileTextFactor { type_size: None, stretch: Some(1333) },
             autofit,
             ..Default::default()
@@ -2686,7 +2686,7 @@ mod font_tests {
                         text: text.clone(),
                         body: TextBody {
                             anchor,
-                            columns: Some(Columns { count: 2, gap: 0.0, grows: false }),
+                            columns: Some(Columns { count: 2, gap: 0.0 }),
                             text_factor: FileTextFactor { type_size: None, stretch: Some(1333) },
                             autofit,
                             ..Default::default()

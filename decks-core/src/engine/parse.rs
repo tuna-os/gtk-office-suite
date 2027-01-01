@@ -1070,13 +1070,17 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             }
                         } else if name.as_ref() == "p:graphicFrame" {
                             if let Some(t) = tables.iter().find(|t| t.index == frame_index) {
+                                // A growing text box before the table makes
+                                // Impress fit the table's rows to its frame
+                                // (`TableData::laid_out_rows`).
+                                let fills_frame = objects.iter().any(|o| matches!(o, SlideObject::TextBox { body, .. } if body.grows));
                                 objects.push(SlideObject::Table {
                                     x: t.x * scale.x,
                                     y: t.y * scale.y,
                                     w: t.w * scale.x,
                                     h: t.h * scale.y,
                                     rotation: 0.0,
-                                    table: t.table.clone(),
+                                    table: super::table::TableData { fills_frame, ..t.table.clone() },
                                 });
                             } else if let Some(c) = charts.iter().find(|c| c.index == frame_index) {
                                 // The chart part the frame's relationship
