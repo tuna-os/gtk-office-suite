@@ -1,9 +1,9 @@
 # RFC-0006: a local, read-only MCP document-context adapter (evaluation)
 
-Status: evaluation with a prototype (#1786). Letters serves the adapter while
-the user shares a tab ("Share with Local Agent"). A GUI journey compares what
-a client reads with the window. No third-party MCP client implementation has
-run against it.
+Status: evaluation with a prototype (#1786). Letters and Tables serve the
+adapter while the user shares a saved document ("Share with Local Agent"). A
+GUI journey compares what a client reads with the window. No third-party MCP
+client implementation has run against it.
 
 ## What was evaluated
 
@@ -25,7 +25,7 @@ Three ideas carry over; one does not.
   stdio. The client starts a small relay (`suite_context_mcp::relay`) that
   copies bytes between its stdio and the app's socket, and opens no document.
   The app listens only while a document is shared, on a socket in a user-only
-  (0700) directory under `$XDG_RUNTIME_DIR/app/org.tunaos.letters/`, and runs
+  (0700) directory under `$XDG_RUNTIME_DIR/app/org.tunaos.<app>/`, and runs
   `serve` on each accepted connection. There is no network listener, no remote
   endpoint, no new Flatpak permission and no external model call. The crate
   depends on `serde_json` alone.
@@ -94,6 +94,20 @@ The relay exits with an error on stderr when nothing is shared, so the user
 turns sharing on before the client starts it, and restarts it after a share
 ends.
 
+## Sharing from Tables
+
+Tables offers the same off-by-default "Share with Local Agent" switch for a
+saved workbook. It shares the live workbook model, not its file: metadata
+includes the file title, format, revision and dirty flag; context includes
+bounded cell snapshots for each sheet. The share ends when switched off, the
+window closes, another workbook is loaded into that window, or Save As changes
+the granted file. Untitled workbooks are not offered.
+
+The socket is
+`$XDG_RUNTIME_DIR/app/org.tunaos.tables/context-mcp/context.sock`. A client
+starts `tables --mcp-relay` (or its Flatpak equivalent), following the Letters
+examples above with `tables` and `org.tunaos.tables`.
+
 ## Agreement with the window
 
 `LettersLocalAgentShareSmoke` (`tests/gui/test_smoke.py`, in the smoke lane)
@@ -112,8 +126,7 @@ The client in the journey is our own, with hand-written JSON-RPC.
 ## Not done / open
 
 - No third-party MCP client implementation has run against the adapter.
-- Tables and Decks have no `ContextSource` and share nothing. Sharing from them
-  is outside #1786, whose first slice is Letters.
+- Decks has no `ContextSource` and shares nothing; it is a separate follow-up.
 - Letters' source shares only the selected characters when there is a
   selection (no tables). Footnote texts, text boxes, headers and footers are
   not shared. Neither is text marked as a tracked deletion (tracked insertions

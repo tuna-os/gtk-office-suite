@@ -96,6 +96,7 @@ pub(super) fn open_file(
                             // collapsing to a single "Sheet1".
                             match load_workbook(&path_str) {
                                 Ok((engine, sheets)) => {
+                                    crate::context_share::replaced(&ctl);
                                     // The sheet the file was left on,
                                     // never a hidden one (`opening_sheet`).
                                     let opening = tables_core::io::opening_sheet(&path_str);
@@ -215,6 +216,7 @@ pub(super) fn save_file_as(core: &Core, suite_win: &suite_common::SuiteWindow) {
                             .map(|p| p.to_string_lossy().into_owned());
                         let save_path = path.clone();
                         let target_name = path.to_string_lossy().to_string();
+                        let ctl_for_saved = ctl.clone();
                         crate::persistence::request_save(
                             w2,
                             source.as_deref(),
@@ -226,6 +228,7 @@ pub(super) fn save_file_as(core: &Core, suite_win: &suite_common::SuiteWindow) {
                                 let settings = gtk4::gio::Settings::new("org.tunaos.tables");
                                 suite_common::push_recent_file(&settings, &target_name);
                                 *path_state.borrow_mut() = Some(path);
+                                crate::context_share::saved(&ctl_for_saved);
                             },
                         );
                     }
@@ -286,6 +289,7 @@ pub(super) fn save_file(core: &Core, suite_win: &suite_common::SuiteWindow) {
         // Ask first when the save would drop content the file
         // holds (#1272); cancelling writes nothing.
         let target = path_str.clone();
+        let ctl_for_saved = ctl.clone();
         crate::persistence::request_save(
             w.clone(),
             Some(&path_str),
@@ -296,6 +300,7 @@ pub(super) fn save_file(core: &Core, suite_win: &suite_common::SuiteWindow) {
             move || {
                 let settings = gtk4::gio::Settings::new("org.tunaos.tables");
                 suite_common::push_recent_file(&settings, &target);
+                crate::context_share::saved(&ctl_for_saved);
             },
         );
     });
