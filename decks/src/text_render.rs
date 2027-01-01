@@ -791,9 +791,20 @@ fn unrounded_height(layout: &pango::Layout, first_h: f64, h: f64) -> f64 {
 /// paragraph is aligned. Returns how far left of the box the layout starts.
 fn unwrap(layout: &pango::Layout, width: f64, align: ParaAlign) -> f64 {
     layout.set_width(-1);
+    let lines = layout.line_count();
     let natural = layout.size().0 as f64 / pango::SCALE as f64;
-    let overhang = (natural - width).max(0.0);
+    let mut overhang = (natural - width).max(0.0);
     layout.set_width(((width + overhang) * pango::SCALE as f64).ceil() as i32 + 1);
+    // Letter-spaced type breaks a line a little wider than Pango measures
+    // it (the spacing after its last letter): widen a pixel at a time
+    // until no line breaks that the file didn't.
+    for _ in 0..64 {
+        if layout.line_count() <= lines {
+            break;
+        }
+        overhang += 1.0;
+        layout.set_width(((width + overhang) * pango::SCALE as f64).ceil() as i32 + 1);
+    }
     overhang
         * match align {
             ParaAlign::Center => 0.5,
@@ -2517,6 +2528,25 @@ mod tests {
 
         let short = place(&ctx(), "a", &runs("a"), &body, (0.0, 0.0, 40.0, 200.0), 1.0, &desc());
         assert_eq!(short[0].x, 0.0, "a line that fits is aligned in the box as before");
+    }
+
+    /// Letter-spaced type in a box that does not wrap stays on one line:
+    /// the infographic deck's "DARK" (14 pt bold, spc 100) broke its last
+    /// letter onto a line of its own.
+    #[test]
+    fn letter_spaced_type_in_a_box_that_does_not_wrap_stays_whole() {
+        let zero = Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
+        let centred = vec![ParaStyle { align: ParaAlign::Center, ..Default::default() }];
+        let body = TextBody { paras: centred, insets: Some(zero), no_wrap: true, ..Default::default() };
+        for text in ["DARK", "FACILITIES", "ISOLATED", "ASB"] {
+            for spc in [100, 300, 1000] {
+                let spaced = vec![Run { text: text.into(), style: RunStyle { letter_spacing_cpt: Some(spc), ..Default::default() } }];
+                for w in [10.0, 30.0, 57.0] {
+                    let placed = place(&ctx(), text, &spaced, &body, (0.0, 0.0, w, 200.0), 1.0, &desc());
+                    assert_eq!(placed[0].layout.line_count(), 1, "{text} spc {spc} in {w}");
+                }
+            }
+        }
     }
 
     /// A bullet with no margin to hang in (marL 0, a negative indent)
