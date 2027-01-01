@@ -12,6 +12,10 @@ rust-version = "1.99"
 publish = false
 
 # Please keep dependencies sorted.
+[package.metadata.cargo-machete]
+# Named for its `bundled-sqlite` feature only.
+ignored = ["matrix-sdk"]
+
 [dependencies]
 jiff = "0.2"
 mandelbrot-core = { path = "../core" }

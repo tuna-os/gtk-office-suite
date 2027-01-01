@@ -15,7 +15,7 @@ Surveyed in `src/` (about 147,000 lines of Rust and 170 Blueprint files):
 | Files that use `ListModel` | 63 |
 | Uses of `spawn_tokio!` (GLib main loop handing work to tokio) | 329 |
 
-The model is not beneath the UI: it *is* GObject. `Session`, `Room`, `Timeline`, `Member`, the room
+The model is not beneath the UI: it _is_ GObject. `Session`, `Room`, `Timeline`, `Member`, the room
 list and the sidebar are GObject subclasses whose properties the Blueprint files bind to, and whose
 lists are `GListModel`s. 71 of the 93 files in `src/session/` use GTK, GLib or GIO, as do 132 of the
 140 in `src/session_view/`. So there is no layer to lift out whole. The Rune app cannot reuse the
@@ -63,9 +63,9 @@ with the GTK app closed, that copies rather than moves.
 2. **Trust.** Secrets in the Secret Service instead of a file; device verification and recovery key
    entry, without which older encrypted messages stay unreadable. Then it can hold a real account.
    Signing in with OAuth (MAS) or single sign-on, and by showing a QR code, is done.
-3. **Reading.** Room list and timeline virtualised (done: `ListView`); pictures for avatars; images, files, audio and
-   video; formatted text, links, replies, reactions, edits, redactions; read receipts and unread
-   markers; the pinned-chat grid with large round avatars.
+3. **Reading.** Room list and timeline virtualised (done: `ListView`); pictures for avatars; images,
+   files, audio and video; formatted text, links, replies, reactions, edits, redactions; read
+   receipts and unread markers; the pinned-chat grid with large round avatars.
 4. **Writing and reach.** Composer (multiline, mentions, attachments, voice messages, drafts, spell
    check); notifications; running in the background; UnifiedPush.
 5. **Structure.** Threads, spaces, search, room details and members, invitations and joining,
