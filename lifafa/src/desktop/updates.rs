@@ -17,6 +17,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 pub(crate) use appimage::Bundle;
+pub(crate) use lifafa::can_check_now;
 pub(crate) use version::Version;
 
 /// How this copy of Hylki was installed, as far as updating it goes.
@@ -102,6 +103,9 @@ pub(crate) fn running() -> Version {
 /// Look for a newer Hylki than this one. Blocks on the network: run it off
 /// the main thread. Ok(None) when this is the newest.
 pub(crate) fn check(install: &Install) -> Result<Option<Found>, String> {
+    if !can_check_now(install) {
+        return Ok(None);
+    }
     let newer = |v: Option<Version>| v.filter(|v| *v > running());
     match install {
         Install::Flatpak => {

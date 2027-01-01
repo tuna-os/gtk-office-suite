@@ -15,6 +15,8 @@ use crate::i18n::i18n;
 use crate::ui::sidebar::SidebarInput;
 
 mod alert;
+#[cfg(test)]
+mod lifafa_tests;
 
 /// The first look comes a minute after the start, out of its way.
 const FIRST_CHECK: Duration = Duration::from_secs(60);
@@ -46,6 +48,22 @@ pub(super) struct Updates {
     #[expect(deprecated)]
     dialog: Option<adw::MessageDialog>,
     progress: Option<gtk::ProgressBar>,
+}
+
+impl Updates {
+    /// The burger menu's entry for updates, when this install has them:
+    /// its label for where the update stands.
+    fn menu_label(&self) -> Option<String> {
+        let install = self.install.as_ref()?;
+        match &self.state {
+            State::Available(_) => Some(i18n("Update Available…")),
+            State::Installing(..) => Some(i18n("Updating…")),
+            State::Ready(_) => Some(i18n("Restart to Update…")),
+            State::Idle | State::Checking => {
+                crate::desktop::updates::can_check_now(install).then(|| i18n("Check for Updates…"))
+            }
+        }
+    }
 }
 
 /// The messages for updates.
@@ -112,16 +130,9 @@ impl AppModel {
         }
     }
 
-    /// The burger menu's entry for updates, when this install has them:
-    /// its label for where the update stands.
+    /// The burger menu's entry for updates, when it has one.
     pub(super) fn update_menu_label(&self) -> Option<String> {
-        self.updates.install.as_ref()?;
-        match &self.updates.state {
-            State::Available(_) => Some(i18n("Update Available…")),
-            State::Installing(..) => Some(i18n("Updating…")),
-            State::Ready(_) => Some(i18n("Restart to Update…")),
-            State::Idle | State::Checking => Some(i18n("Check for Updates…")),
-        }
+        self.updates.menu_label()
     }
 
     /// The sidebar's indicator for where the update stands: its tooltip,

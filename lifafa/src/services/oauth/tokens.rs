@@ -282,11 +282,22 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
-            use std::io::{Read, Write};
+            use std::io::{BufRead, Read, Write};
             for (code, body) in answers {
                 let (mut conn, _) = listener.accept().unwrap();
-                let mut buf = [0u8; 4096];
-                let _ = conn.read(&mut buf);
+                // The whole request is read first: closing with some of it
+                // unread resets the connection and loses the answer.
+                let mut request = std::io::BufReader::new(&conn);
+                let mut length = 0u64;
+                let mut line = String::new();
+                while request.read_line(&mut line).unwrap() > 2 {
+                    let lower = line.to_ascii_lowercase();
+                    if let Some(value) = lower.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                std::io::copy(&mut request.take(length), &mut std::io::sink()).unwrap();
                 let _ = write!(
                     conn,
                     "HTTP/1.1 {code} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
