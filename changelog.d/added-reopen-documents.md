@@ -1,0 +1,1 @@
+- Letters, Tables and Decks open the documents you had open again, at the same place, after you log out or the app or computer stops. Changes you had not saved come back as a recovered copy; your file stays as you last saved it. Choosing Quit still starts afresh next time (tuna-os/tuna-desktop#4016).
