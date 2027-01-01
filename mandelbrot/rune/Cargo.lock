@@ -1926,10 +1926,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "mandelbrot-bridges"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "reqwest",
+ "ruma",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
 name = "mandelbrot-core"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "mandelbrot-bridges",
  "matrix-sdk",
  "matrix-sdk-ui",
  "mime_guess",
@@ -3030,6 +3044,9 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",

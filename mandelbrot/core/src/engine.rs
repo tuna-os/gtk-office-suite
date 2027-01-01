@@ -3,7 +3,7 @@
 use std::{path::PathBuf, pin::pin, sync::Arc, thread, time::Duration};
 
 use matrix_sdk::{
-    Client, Room, RoomState, SessionChange, SessionMeta,
+    Client, Room, RoomState, SessionChange, SessionMeta, ThreadingSupport,
     authentication::{
         matrix::MatrixSession,
         oauth::{ClientId, OAuthSession, UserSession},
@@ -11,14 +11,14 @@ use matrix_sdk::{
     config::SyncSettings,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
     ruma::{
-        OwnedRoomId, RoomId, UserId,
+        EventId, OwnedRoomId, RoomId, UserId,
         api::{FeatureFlag, client::receipt::create_receipt::v3::ReceiptType},
     },
     store::RoomLoadSettings,
 };
 use matrix_sdk_ui::{
     sync_service::{State as SyncState, SyncService},
-    timeline::{RoomExt, Timeline},
+    timeline::{RoomExt, Timeline, TimelineFocus},
 };
 use tokio::{
     sync::mpsc,
@@ -28,7 +28,8 @@ use tokio::{
 use tracing::{debug, warn};
 
 use crate::{
-    LoginStep, Message, Notice, Paths, RoomSummary, StorageError, Trust, VerificationStep,
+    LoginStep, Message, Notice, Paths, RoomSummary, Settings, StorageError, Trust,
+    VerificationStep, bridge,
     login::{self, Method},
     media, notify, sort_rooms,
     storage::{DataLock, StoredSession},
@@ -55,6 +56,13 @@ pub enum Command {
     CheckCode(u8),
     /// Gives up on the login under way.
     CancelLogin,
+    /// Keeps the user's choices for next time.
+    SaveSettings(Settings),
+    /// Pins a chat to the top, or unpins it.
+    Pin { room_id: String, pinned: bool },
+    /// Replaces the open room's messages with the thread that starts at the
+    /// event `root`. Opening the room again leaves the thread.
+    OpenThread { room_id: String, root: String },
     /// Signs out and deletes this front end's data.
     Logout,
     /// Follows a room's timeline, instead of any other.
@@ -147,6 +155,8 @@ pub enum Event {
     Error(String),
     /// Every joined room, ordered as [`sort_rooms`] does.
     Rooms(Vec<RoomSummary>),
+    /// The saved choices, sent once at the start.
+    Settings(Settings),
     /// What the user has to do for the login under way.
     Login(LoginStep),
     /// Something new arrived that the user wants to hear about.
@@ -168,11 +178,14 @@ pub enum Event {
     /// A request for older messages of a room is over.
     Paginated {
         room_id: String,
+        thread: Option<String>,
         older: Older,
     },
     /// The open room's messages, oldest first.
     Timeline {
         room_id: String,
+        /// The root of the thread these are, if they are one.
+        thread: Option<String>,
         messages: Vec<Message>,
     },
     /// Whether sync is reaching the homeserver.
@@ -254,6 +267,7 @@ impl Drop for Task {
 }
 
 struct Open {
+    thread: Option<String>,
     room_id: OwnedRoomId,
     timeline: Arc<Timeline>,
     _updates: Task,
@@ -312,6 +326,7 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
         }
     };
 
+    listener(Event::Settings(paths.settings()));
     let (expired_sender, mut expired) = mpsc::unbounded_channel();
     listener(Event::Session(SessionState::Restoring));
     let mut account = match restore(&paths).await {
@@ -462,7 +477,27 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
             }
             Some(Command::OpenRoom(room_id)) => {
                 if let Some(account) = &mut account {
-                    open_room(account, &room_id, &listener).await;
+                    open_room(account, &room_id, None, &listener).await;
+                }
+            }
+            Some(Command::OpenThread { room_id, root }) => {
+                if let Some(account) = &mut account {
+                    open_room(account, &room_id, Some(root), &listener).await;
+                }
+            }
+            Some(Command::SaveSettings(settings)) => {
+                if let Err(error) = paths.save_settings(settings) {
+                    listener(Event::Error(format!("Could not save the setting: {error}")));
+                }
+            }
+            Some(Command::Pin { room_id, pinned }) => {
+                let room = account
+                    .as_ref()
+                    .and_then(|account| account.client.get_room(&RoomId::parse(&room_id).ok()?));
+                if let Some(room) = room
+                    && let Err(error) = room.set_is_favourite(pinned, None).await
+                {
+                    listener(Event::Error(format!("Could not pin the chat: {error}")));
                 }
             }
             Some(Command::CloseRoom) => {
@@ -474,6 +509,7 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
                 if let Some(open) = account.as_ref().and_then(|a| a.open.as_ref()) {
                     paginate(
                         open.room_id.to_string(),
+                        open.thread.clone(),
                         open.timeline.clone(),
                         listener.clone(),
                     );
@@ -573,7 +609,13 @@ async fn run(paths: Paths, listener: Listener, mut commands: mpsc::UnboundedRece
 fn with_avatars(listener: Listener, wanted: mpsc::UnboundedSender<String>) -> Listener {
     Arc::new(move |event| {
         let uris: Vec<&String> = match &event {
-            Event::Rooms(rooms) => rooms.iter().filter_map(|r| r.avatar.as_ref()).collect(),
+            Event::Rooms(rooms) => rooms
+                .iter()
+                .flat_map(|r| {
+                    let mark = r.network.as_ref().and_then(|n| n.icon.as_ref());
+                    r.avatar.iter().chain(mark)
+                })
+                .collect(),
             Event::Timeline { messages, .. } => messages
                 .iter()
                 .filter_map(|m| m.sender_avatar.as_ref())
@@ -625,6 +667,10 @@ pub(crate) async fn build_client(
         .sqlite_store_with_cache_path(paths.store(), paths.cache_store(), Some(passphrase))
         // Access tokens from OAuth 2.0 are short-lived.
         .handle_refresh_tokens()
+        // Threads are summed up on their first message.
+        .with_threading_support(ThreadingSupport::Enabled {
+            with_subscriptions: false,
+        })
         .with_encryption_settings(EncryptionSettings {
             auto_enable_cross_signing: true,
             backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure,
@@ -763,6 +809,7 @@ async fn start_sync(
                 let service = Arc::new(service);
                 let mut states = service.state();
                 service.start().await;
+                tasks.push(bridge::sync(client.clone()));
                 let (watched, listener) = (Arc::downgrade(&service), listener.clone());
                 tasks.push(Task(tokio::spawn(async move {
                     while let Some(state) = states.next().await {
@@ -873,7 +920,8 @@ async fn summary(room: &Room) -> RoomSummary {
         id: room.room_id().to_string(),
         name,
         is_direct: room.is_direct().await.unwrap_or_default(),
-        is_favourite: room.is_favourite(),
+        is_favourite: room.is_favourite() && !room.is_low_priority(),
+        network: bridge::network(room).await,
         is_encrypted: room.encryption_state().is_encrypted(),
         // Sliding sync has no counts on some homeservers (Synapse), so take the
         // SDK's own where the server's is lower, as the GTK app does.
@@ -888,7 +936,12 @@ async fn summary(room: &Room) -> RoomSummary {
     }
 }
 
-async fn open_room(account: &mut Account, room_id: &str, listener: &Listener) {
+async fn open_room(
+    account: &mut Account,
+    room_id: &str,
+    thread: Option<String>,
+    listener: &Listener,
+) {
     account.open = None;
     let Ok(room_id) = RoomId::parse(room_id) else {
         return;
@@ -906,7 +959,16 @@ async fn open_room(account: &mut Account, room_id: &str, listener: &Listener) {
             .set_room_subscriptions(&[&room_id])
             .await;
     }
-    let timeline = match room.timeline().await {
+    let focus = match &thread {
+        None => TimelineFocus::Live {
+            hide_threaded_events: true,
+        },
+        Some(root) => match EventId::parse(root) {
+            Ok(thread_id) => TimelineFocus::Thread { thread_id },
+            Err(_) => return,
+        },
+    };
+    let timeline = match room.timeline_builder().with_focus(focus).build().await {
         Ok(timeline) => Arc::new(timeline),
         Err(error) => {
             listener(Event::Error(format!("Could not open the room: {error}")));
@@ -921,21 +983,28 @@ async fn open_room(account: &mut Account, room_id: &str, listener: &Listener) {
         .unwrap_or_default();
     let updates = timeline::watch(
         room_id.to_string(),
+        thread.clone(),
         timeline.clone(),
         own,
         account.show.clone(),
     )
     .await;
 
-    paginate(room_id.to_string(), timeline.clone(), listener.clone());
+    paginate(
+        room_id.to_string(),
+        thread.clone(),
+        timeline.clone(),
+        listener.clone(),
+    );
     account.open = Some(Open {
+        thread,
         room_id,
         timeline,
         _updates: updates,
     });
 }
 
-fn paginate(room_id: String, timeline: Arc<Timeline>, listener: Listener) {
+fn paginate(room_id: String, thread: Option<String>, timeline: Arc<Timeline>, listener: Listener) {
     tokio::spawn(async move {
         let older = match timeline.paginate_backwards(PAGE).await {
             Ok(true) => Older::None,
@@ -947,6 +1016,10 @@ fn paginate(room_id: String, timeline: Arc<Timeline>, listener: Listener) {
                 Older::Failed
             }
         };
-        listener(Event::Paginated { room_id, older });
+        listener(Event::Paginated {
+            room_id,
+            thread,
+            older,
+        });
     });
 }

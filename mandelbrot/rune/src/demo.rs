@@ -2,7 +2,7 @@
 
 use mandelbrot_core::{
     Body, Delivery, Event, Media, MediaKind, Message, Quote, Reaction, Rich, RoomSummary,
-    SessionState,
+    SessionState, ThreadInfo,
 };
 
 pub const ROOM: &str = "!allotment:example.org";
@@ -32,6 +32,8 @@ pub fn logged_in() -> Vec<Event> {
 pub fn timeline() -> Event {
     let message = |key: &str, sender: &str, body: &str, minute: u64, own| Message {
         key: key.into(),
+        event_id: Some(format!("$event-{key}")),
+        thread: None,
         sender: sender.into(),
         sender_name: sender.into(),
         own,
@@ -72,6 +74,11 @@ pub fn timeline() -> Event {
             false,
         ),
     ];
+    messages[1].event_id = Some("$party".into());
+    messages[1].thread = Some(ThreadInfo {
+        replies: 3,
+        latest: "I can do the morning".into(),
+    });
     messages[1].reactions = vec![
         Reaction {
             key: "👍".into(),
@@ -109,6 +116,7 @@ pub fn timeline() -> Event {
     messages.push(file);
     Event::Timeline {
         room_id: ROOM.into(),
+        thread: None,
         messages,
     }
 }

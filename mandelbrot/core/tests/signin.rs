@@ -142,6 +142,8 @@ fn a_qr_code_signs_in_and_verifies() {
     let user = var("MB_TEST_QR_USER");
     let dir = tempfile::tempdir().unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
+    // Done by `Engine::start`, but this client comes first.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     // The device that is already signed in, as another client would be.
     let old = runtime.block_on(async {
         let client = Client::builder()

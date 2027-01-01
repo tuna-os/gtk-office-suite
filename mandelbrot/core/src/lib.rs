@@ -7,12 +7,14 @@
 // matrix-sdk's futures are deeply nested: without this, rustc gives up proving them `Send`.
 #![recursion_limit = "256"]
 
+mod bridge;
 mod engine;
 mod format;
 mod login;
 mod media;
 mod model;
 mod notify;
+mod settings;
 mod storage;
 mod timeline;
 mod trust;
@@ -21,9 +23,10 @@ pub use engine::{Command, Engine, Event, Older, SessionState};
 pub use format::{Block, BlockKind, Mark, MarkStyle, Rich};
 pub use login::LoginStep;
 pub use model::{
-    Body, Delivery, Media, MediaKind, Message, Quote, Reaction, RoomSummary, filter_rooms,
-    sort_rooms,
+    Body, Delivery, Media, MediaKind, Message, Network, Quote, Reaction, RoomSummary, ThreadInfo,
+    filter_rooms, sort_rooms,
 };
 pub use notify::Notice;
+pub use settings::Settings;
 pub use storage::{Paths, SecretStore, StorageError, check_homeserver_url};
 pub use trust::{Emoji, Recovery, Trust, VerificationStep};

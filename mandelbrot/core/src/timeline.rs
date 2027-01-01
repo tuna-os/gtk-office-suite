@@ -27,13 +27,14 @@ use matrix_sdk_ui::{
 };
 
 use crate::{
-    Body, Delivery, Event, Media, MediaKind, Message, Quote, Reaction, Rich,
+    Body, Delivery, Event, Media, MediaKind, Message, Quote, Reaction, Rich, ThreadInfo,
     engine::{Listener, Task},
 };
 
 /// Sends the timeline now, and again after every change.
 pub(crate) async fn watch(
     room_id: String,
+    thread: Option<String>,
     timeline: Arc<Timeline>,
     own: String,
     listener: Listener,
@@ -45,6 +46,7 @@ pub(crate) async fn watch(
         let mut emit = |items: &Vector<Arc<TimelineItem>>| {
             listener(Event::Timeline {
                 room_id: room_id.clone(),
+                thread: thread.clone(),
                 messages: messages(items, &own),
             });
             for event_id in missing_quotes(items) {
@@ -175,8 +177,17 @@ fn message(
         _ => None,
     };
     let sent = event.event_id().is_some();
+    let thread = content.thread_summary.as_ref().map(|thread| ThreadInfo {
+        replies: thread.num_replies.into(),
+        latest: match &thread.latest_event {
+            TimelineDetails::Ready(latest) => summary(&latest.content),
+            _ => String::new(),
+        },
+    });
     Some(Message {
         key: key.to_owned(),
+        event_id: event.event_id().map(ToString::to_string),
+        thread,
         sender_name: profile
             .and_then(|p| p.display_name.clone())
             .unwrap_or_else(|| sender.clone()),

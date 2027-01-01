@@ -19,7 +19,7 @@ use std::{
 
 use mandelbrot_core::{
     Body, Command, Delivery, Engine, Event, MarkStyle, MediaKind, Message, Paths, Recovery,
-    SecretStore, SessionState, Trust, VerificationStep,
+    RoomSummary, SecretStore, SessionState, Trust, VerificationStep,
 };
 
 fn paths(dir: &tempfile::TempDir, name: &str) -> Paths {
@@ -396,4 +396,115 @@ fn replies_reactions_receipts_and_files_between_two_people() {
     assert!(!notice.sender_name.is_empty());
     ours.send(Command::Logout);
     theirs.send(Command::Logout);
+}
+
+/// A bridged room, made by another client, is pinned and threaded.
+#[test]
+fn pins_threads_and_bridge_marks() {
+    let var = |name: &str| env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+    let word = format!("ferry-{}", stamp());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    // Done by `Engine::start`, but this client comes first.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    // As a bridge would set the room up.
+    runtime.block_on(async {
+        use matrix_sdk::ruma::{api::client::room::create_room::v3::Request, serde::Raw};
+        let client = matrix_sdk::Client::builder()
+            .homeserver_url(var("MB_TEST_HOMESERVER"))
+            .build()
+            .await
+            .unwrap();
+        client
+            .matrix_auth()
+            .login_username(var("MB_TEST_USER"), &var("MB_TEST_PASSWORD"))
+            .await
+            .unwrap();
+        let mut request = Request::new();
+        request.name = Some(word.clone());
+        request.initial_state = vec![
+            Raw::new(&serde_json::json!({
+                "type": "m.bridge",
+                "state_key": "invented://bridge",
+                "content": {
+                    "bridgebot": "@ferrybot:example.org",
+                    "protocol": {"id": "ferry", "displayname": "Ferry Post"},
+                    "channel": {"id": "1"},
+                },
+            }))
+            .unwrap()
+            .cast_unchecked(),
+        ];
+        client.create_room(request).await.unwrap();
+        client.logout().await.unwrap();
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, events) = start(&paths(&dir, "one"));
+    engine.send(Command::Login {
+        homeserver: var("MB_TEST_HOMESERVER"),
+        username: var("MB_TEST_USER"),
+        password: var("MB_TEST_PASSWORD"),
+    });
+    let room = |want: &dyn Fn(&RoomSummary) -> bool| {
+        until(&events, |e| match e {
+            Event::Rooms(rooms) => rooms.into_iter().find(|r| r.name == word && want(r)),
+            _ => None,
+        })
+    };
+    let id = room(&|r| r.network.as_ref().is_some_and(|n| n.name == "Ferry Post")).id;
+
+    engine.send(Command::Pin {
+        room_id: id.clone(),
+        pinned: true,
+    });
+    room(&|r| r.is_favourite);
+    engine.send(Command::Pin {
+        room_id: id.clone(),
+        pinned: false,
+    });
+    room(&|r| !r.is_favourite);
+
+    let say = |body: &str| {
+        engine.send(Command::Send {
+            room_id: id.clone(),
+            body: body.into(),
+            reply_to: None,
+        });
+    };
+    let shown = |thread: Option<&str>, want: &dyn Fn(&[Message]) -> bool| {
+        until(&events, |e| match e {
+            Event::Timeline {
+                thread: of,
+                messages,
+                ..
+            } if of.as_deref() == thread && want(&messages) => Some(messages),
+            _ => None,
+        })
+    };
+    engine.send(Command::OpenRoom(id.clone()));
+    say("When does it sail?");
+    let messages = shown(None, &|m| {
+        m.iter()
+            .any(|m| m.event_id.is_some() && m.body.summary() == "When does it sail?")
+    });
+    let root = messages.last().and_then(|m| m.event_id.clone()).unwrap();
+
+    engine.send(Command::OpenThread {
+        room_id: id.clone(),
+        root: root.clone(),
+    });
+    say("At six");
+    shown(Some(&root), &|m| {
+        m.iter()
+            .any(|m| m.body.summary() == "At six" && m.delivery == Delivery::Sent)
+    });
+
+    // Back in the room, the answer is summed up on the question.
+    engine.send(Command::OpenRoom(id.clone()));
+    let messages = shown(None, &|m| {
+        m.iter()
+            .any(|m| m.thread.as_ref().is_some_and(|t| t.replies == 1))
+    });
+    assert!(messages.iter().all(|m| m.body.summary() != "At six"));
+    engine.send(Command::Logout);
 }

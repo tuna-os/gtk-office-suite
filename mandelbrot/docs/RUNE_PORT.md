@@ -94,7 +94,8 @@ State in the Rune app: **yes**, **partly**, or empty for not started.
 | Verifying other people, verification by QR code | | 5 |
 | Sliding sync with classic fallback | yes | 1 |
 | Room list with avatars, unread counts, search by name | yes | 1, 3 |
-| Pinned chats as a grid of large round avatars | | 3 |
+| Pinned chats as a grid of large round avatars, pin and unpin (six from here) | yes | 3 |
+| Pinned grid: drag and drop, message previews, typing, call mark | | 3 |
 | Timeline: text, send state | yes | 1 |
 | Virtualised lists; older messages load as you scroll up | yes | 3 |
 | Formatted text, links, quotes, code, lists (spoilers are withheld, with no way to reveal) | partly | 3 |
@@ -111,15 +112,18 @@ State in the Rune app: **yes**, **partly**, or empty for not started.
 | Notifications as the push rules say, opening the room when clicked | partly | 4 |
 | Notification pictures and actions, per-room settings | | 4 |
 | Background running, UnifiedPush, launcher badge | | 4 |
-| Threads | | 5 |
+| Threads: summary on the first message, reading and replying | yes | 5 |
+| A room's list of threads, per-thread unread marks, opening a thread from its notification | | 5 |
 | Pinned messages | | 5 |
 | Spaces | | 5 |
 | Message search | | 5 |
 | Room details, members, moderation, invites, explore | | 5 |
 | Account and app settings | | 5 |
 | Widgets | | 5 |
-| Bridges: status, features, management, login wizards | | 6 |
-| Network badges on bridged chats, and a setting to hide them | | 6 |
+| Bridges: which network a chat is on | yes | 6 |
+| Bridges: status, features, management, login wizards (cookie logins need a web view) | | 6 |
+| Network badges on bridged chats, and a setting to hide them | yes | 6 |
+| Beeper's archive (done) state | | 6 |
 | Calls and video, incoming call notifications, screen sharing | | 6 |
 | Desktop contacts, open-room and share-file hand-off | | 7 |
 | Translations, accessibility audit, Flatpak | | 7 |

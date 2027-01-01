@@ -10,6 +10,7 @@ publish = false
 
 # Please keep dependencies sorted.
 [dependencies]
+mandelbrot-bridges = { path = "../bridges" }
 futures-util = "0.3"
 mime_guess = "2"
 rand = "0.10"

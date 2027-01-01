@@ -11,8 +11,11 @@ pub struct RoomSummary {
     pub name: String,
     /// Whether it is a direct chat.
     pub is_direct: bool,
-    /// Whether it is tagged `m.favourite`: a pinned chat.
+    /// Whether it is tagged `m.favourite` and not low priority: a pinned
+    /// chat.
     pub is_favourite: bool,
+    /// The network a bridged room is on.
+    pub network: Option<Network>,
     /// Whether it is encrypted.
     pub is_encrypted: bool,
     /// Messages that notify, as the server counts them.
@@ -23,6 +26,22 @@ pub struct RoomSummary {
     pub last_activity: u64,
     /// The room's picture, to be looked up in [`Event::Avatar`](crate::Event).
     pub avatar: Option<String>,
+}
+
+/// Where a bridged room's other side is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Network {
+    pub name: String,
+    /// Its mark, to be looked up in [`Event::Avatar`](crate::Event).
+    pub icon: Option<String>,
+}
+
+/// The replies hanging off a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadInfo {
+    pub replies: u64,
+    /// The newest reply in a few words, once it is known.
+    pub latest: String,
 }
 
 /// What a timeline entry says.
@@ -108,6 +127,11 @@ pub enum Delivery {
 pub struct Message {
     /// Stable for as long as the timeline is open, for keying widgets.
     pub key: String,
+    /// Its Matrix event ID, once the server has it. A thread is named after
+    /// that of its first message.
+    pub event_id: Option<String>,
+    /// For the first message of a thread.
+    pub thread: Option<ThreadInfo>,
     /// The sender's Matrix ID.
     pub sender: String,
     /// The sender's display name, or their ID without one.

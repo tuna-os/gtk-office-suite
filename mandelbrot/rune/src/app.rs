@@ -6,7 +6,7 @@ use adw::{prelude::*, rune};
 use jiff::tz::TimeZone;
 use mandelbrot_core::{
     Body, Command, Delivery, Event as EngineEvent, LoginStep, MediaKind, Message, Notice, Older,
-    Recovery, RoomSummary, SessionState, Trust, VerificationStep,
+    Recovery, RoomSummary, SessionState, Settings, Trust, VerificationStep,
 };
 
 use crate::{
@@ -53,6 +53,9 @@ pub struct Mandelbrot {
     pub(crate) revision: u64,
     pub(crate) history: History,
     pub(crate) login_step: Option<LoginStep>,
+    /// The root of the thread shown instead of the open room's messages.
+    pub(crate) thread: Option<String>,
+    pub(crate) settings: Settings,
     pub(crate) qr_code: Option<Picture>,
     pub(crate) check_code: String,
     pub(crate) writing: Writing,
@@ -95,6 +98,8 @@ impl Mandelbrot {
             history: History::Loading,
             near_start: false,
             login_step: None,
+            thread: None,
+            settings: Settings::default(),
             qr_code: None,
             check_code: String::new(),
             writing: Writing::New,
@@ -154,8 +159,12 @@ impl Mandelbrot {
                 self.rooms = rooms;
             }
             // A late answer for a room that was left is dropped.
-            EngineEvent::Timeline { room_id, messages } => {
-                if self.open.as_ref() == Some(&room_id) {
+            EngineEvent::Timeline {
+                room_id,
+                thread,
+                messages,
+            } => {
+                if self.open.as_ref() == Some(&room_id) && thread == self.thread {
                     // Something new at the bottom, with the bottom in sight.
                     let newest = messages.last().filter(|m| !m.own).map(|m| &m.key);
                     if self.at_bottom
@@ -185,10 +194,15 @@ impl Mandelbrot {
                 }
                 self.login_step = Some(step);
             }
+            EngineEvent::Settings(settings) => self.settings = settings,
             // Raised by `main`, which can reach the desktop.
             EngineEvent::Notice(_) => {}
-            EngineEvent::Paginated { room_id, older } => {
-                if self.open.as_ref() != Some(&room_id) {
+            EngineEvent::Paginated {
+                room_id,
+                thread,
+                older,
+            } => {
+                if self.open.as_ref() != Some(&room_id) || thread != self.thread {
                     return;
                 }
                 self.history = match older {
@@ -279,7 +293,10 @@ impl Mandelbrot {
 
     /// Whether to raise a notification, given whether the app is looked at.
     pub(crate) fn wants_notice(&self, notice: &Notice, focused: bool) -> bool {
-        !(focused && self.open.as_deref() == Some(&notice.room_id) && self.at_bottom)
+        !(focused
+            && self.open.as_deref() == Some(&notice.room_id)
+            && self.thread.is_none()
+            && self.at_bottom)
     }
 
     pub(crate) fn log_in(&mut self) {
@@ -301,10 +318,30 @@ impl Mandelbrot {
     }
 
     pub(crate) fn open_room(&mut self, room_id: String) {
-        if self.open.as_ref() == Some(&room_id) {
-            return;
+        if self.open.as_ref() != Some(&room_id) || self.thread.is_some() {
+            self.show(room_id, None);
         }
+    }
+
+    /// Shows the thread that starts at the event `root` in the open room.
+    pub(crate) fn open_thread(&mut self, root: String) {
+        if let Some(room_id) = self.open.clone() {
+            self.show(room_id, Some(root));
+        }
+    }
+
+    pub(crate) fn close_thread(&mut self) {
+        if let Some(room_id) = self.open.clone()
+            && self.thread.is_some()
+        {
+            self.show(room_id, None);
+        }
+    }
+
+    /// Starts on an empty timeline and asks for its messages.
+    fn show(&mut self, room_id: String, thread: Option<String>) {
         self.open = Some(room_id.clone());
+        self.thread.clone_from(&thread);
         self.history = History::Loading;
         self.near_start = false;
         self.writing = Writing::New;
@@ -316,7 +353,39 @@ impl Mandelbrot {
         self.revision += 1;
         self.draft.clear();
         self.error = None;
-        (self.engine)(Command::OpenRoom(room_id));
+        (self.engine)(match thread {
+            Some(root) => Command::OpenThread { room_id, root },
+            None => Command::OpenRoom(room_id),
+        });
+    }
+
+    pub(crate) fn pin(&mut self, room_id: &str, pinned: bool, ev: &mut Event<'_>) {
+        let count = self.rooms.iter().filter(|r| r.is_favourite).count();
+        if pinned && count >= rooms::MAX_PINS {
+            ev.toast(format!("You can pin up to {} chats", rooms::MAX_PINS));
+            return;
+        }
+        self.command(Command::Pin {
+            room_id: room_id.to_owned(),
+            pinned,
+        });
+    }
+
+    pub(crate) fn picture_of(&self, room: &RoomSummary) -> Option<PathBuf> {
+        let uri = room.avatar.as_ref()?;
+        self.avatars.get(uri).cloned()
+    }
+
+    /// The network's mark for a room, unless they are turned off.
+    pub(crate) fn mark_of(&self, room: &RoomSummary) -> Option<PathBuf> {
+        let icon = room.network.as_ref()?.icon.as_ref()?;
+        let shown = self.settings.network_badges;
+        self.avatars.get(icon).filter(|_| shown).cloned()
+    }
+
+    fn toggle_network_badges(&mut self) {
+        self.settings.network_badges = !self.settings.network_badges;
+        self.command(Command::SaveSettings(self.settings));
     }
 
     pub(crate) fn send(&mut self) {
@@ -427,6 +496,15 @@ impl Mandelbrot {
                 app.command(Command::SetUpRecovery);
             });
         }
+        let badges = if self.settings.network_badges {
+            "Hide Network Badges"
+        } else {
+            "Show Network Badges"
+        };
+        let menu = menu.item(badges, |app: &mut Self, ev| {
+            ev.close_popover();
+            app.toggle_network_badges();
+        });
         let menu = menu.item("Log Out", |app: &mut Self, ev| {
             ev.close_popover();
             app.log_out();
@@ -440,7 +518,7 @@ impl Mandelbrot {
             ))
             .searchable()
             .search_placeholder("Search chats")
-            .body(rooms::list(self, query))
+            .body(rooms::body(self, query))
     }
 
     fn room_page(&self) -> Page<Self> {
@@ -455,7 +533,31 @@ impl Mandelbrot {
         };
         let timeline = timeline::list(self, &room.id);
         let (engine, room_id) = (self.engine.clone(), room.id.clone());
-        let page = Page::fill(room.name.clone(), timeline).bottom_bar(Composer {
+        let page =
+            match &self.thread {
+                Some(_) => Page::fill("Thread", timeline)
+                    .subtitle(room.name.clone())
+                    .header_start(
+                        Button::icon("close-thread", "go-previous-symbolic", "Back to the Room")
+                            .on_press(|app: &mut Self, _| app.close_thread()),
+                    ),
+                None => {
+                    let (id, pinned) = (room.id.clone(), room.is_favourite);
+                    let label = if pinned { "Unpin Chat" } else { "Pin Chat" };
+                    let menu = Menu::new().item(label, move |app: &mut Self, ev| {
+                        ev.close_popover();
+                        app.pin(&id, !pinned, ev);
+                    });
+                    let page = Page::fill(room.name.clone(), timeline).header_end(
+                        MenuButton::icon("room-menu", "view-more-symbolic", "Chat Menu", menu),
+                    );
+                    match &room.network {
+                        Some(network) => page.subtitle(format!("Bridged to {}", network.name)),
+                        None => page,
+                    }
+                }
+            };
+        let page = page.bottom_bar(Composer {
             draft: self.draft.clone(),
             context: self.writing_about(),
             unread: self.unread.clone(),
@@ -562,6 +664,7 @@ mod tests {
     use std::cell::RefCell;
 
     use adw::testing::Tester;
+    use mandelbrot_core::Network;
 
     use super::*;
     use crate::demo;
@@ -662,6 +765,7 @@ mod tests {
         assert_eq!(asked(&sent), 0);
         t.act(|app, _| {
             app.apply(EngineEvent::Paginated {
+                thread: None,
                 room_id: demo::ROOM.into(),
                 older: Older::More,
             });
@@ -669,6 +773,7 @@ mod tests {
         assert_eq!(asked(&sent), 1);
         t.act(|app, _| {
             app.apply(EngineEvent::Paginated {
+                thread: None,
                 room_id: demo::ROOM.into(),
                 older: Older::None,
             });
@@ -788,6 +893,56 @@ mod tests {
         assert!(!app.wants_notice(&notice(demo::ROOM), true));
         assert!(app.wants_notice(&notice(demo::ROOM), false));
         assert!(app.wants_notice(&notice("!tide:example.org"), true));
+    }
+
+    #[test]
+    fn pinned_chats_are_a_grid_until_searching() {
+        let (mut t, _) = tester(demo::logged_in());
+        assert!(t.has("pin-!juniper:example.org"));
+        t.click("pin-!juniper:example.org");
+        assert_eq!(t.app().open.as_deref(), Some("!juniper:example.org"));
+    }
+
+    #[test]
+    fn a_thread_replaces_the_room_until_left() {
+        let (mut t, sent) = tester(demo::logged_in());
+        t.click(demo::ROOM);
+        t.act(|app, _| app.apply(demo::timeline()));
+        t.click("thread-2");
+        assert_eq!(t.app().thread.as_deref(), Some("$party"));
+        assert!(t.app().messages.is_empty());
+        // The room's messages still on the way don't belong here.
+        t.act(|app, _| app.apply(demo::timeline()));
+        assert!(t.app().messages.is_empty());
+        t.click("close-thread");
+        assert!(t.app().thread.is_none());
+        assert!(matches!(
+            &sent.borrow()[..],
+            [.., Command::OpenThread { .. }, Command::OpenRoom(_)]
+        ));
+    }
+
+    #[test]
+    fn network_badges_can_be_turned_off() {
+        let (mut t, sent) = tester(demo::logged_in());
+        let mut room = t.app().rooms[0].clone();
+        room.network = Some(Network {
+            name: "Ferry Post".into(),
+            icon: Some("mxc://example.org/ferry".into()),
+        });
+        t.act(|app, _| {
+            app.avatars
+                .insert("mxc://example.org/ferry".into(), "ferry.png".into());
+        });
+        assert!(t.app().mark_of(&room).is_some());
+        t.act(|app, _| app.toggle_network_badges());
+        assert!(t.app().mark_of(&room).is_none());
+        assert!(matches!(
+            sent.borrow().last(),
+            Some(Command::SaveSettings(Settings {
+                network_badges: false
+            }))
+        ));
     }
 
     #[test]

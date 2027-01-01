@@ -23,7 +23,10 @@ const PICTURE: (f32, f32) = (360.0, 280.0);
 /// newest message.
 pub fn list(app: &Mandelbrot, room_id: &str) -> ListView<Mandelbrot> {
     ListView::new(
-        format!("timeline-{room_id}"),
+        format!(
+            "timeline-{room_id}{}",
+            app.thread.as_deref().unwrap_or_default()
+        ),
         app.messages.len(),
         |app: &Mandelbrot, i| app.messages[i].key.as_str().into(),
         |app: &Mandelbrot, row| Row::new(app, row.index),
@@ -53,6 +56,15 @@ fn menu(app: &Mandelbrot, key: &str) -> Menu<Mandelbrot> {
         let key = message.key.clone();
         menu = menu.item("Reply", move |app: &mut Mandelbrot, ev| {
             app.reply_to(&key);
+            ev.tx.focus("composer-entry", true);
+        });
+    }
+    if app.thread.is_none()
+        && message.can_reply
+        && let Some(root) = message.event_id.clone()
+    {
+        menu = menu.item("Reply in Thread", move |app: &mut Mandelbrot, ev| {
+            app.open_thread(root.clone());
             ev.tx.focus("composer-entry", true);
         });
     }
@@ -214,6 +226,23 @@ impl Widget<Mandelbrot> for Row {
                 reactions = reactions.child(Widget::build(Box::new(button), b));
             }
             body = body.child(reactions);
+        }
+        if let (Some(thread), Some(root)) = (&message.thread, message.event_id.clone()) {
+            let replies = match thread.replies {
+                1 => "1 reply".to_owned(),
+                n => format!("{n} replies"),
+            };
+            let label = match thread.latest.lines().next() {
+                Some(latest) if !latest.is_empty() => format!("{replies} · {latest}"),
+                _ => replies,
+            };
+            let button = Button::new(format!("thread-{}", message.key), label)
+                .on_press(move |app: &mut Mandelbrot, _| app.open_thread(root.clone()));
+            body = body.child(
+                rune::row()
+                    .py(2.0)
+                    .child(Widget::build(Box::new(button), b).max_w(360.0)),
+            );
         }
         if !message.read_by.is_empty() {
             let readers = format!("Read by {}", message.read_by.join(", "));
