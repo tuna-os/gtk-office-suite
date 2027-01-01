@@ -709,6 +709,10 @@
     "B": "green",
     "C": "green"
   },
+  "tables/paginated-overflow": {
+    "A": "green",
+    "B": "green"
+  },
   "tables/paginated-print-scale": {
     "A": "green",
     "B": "green"

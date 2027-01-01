@@ -368,6 +368,10 @@ def app_argv(app, doc):
 # reading its ruled first row and column as heading boxes
 # (compare.unheaded_grid); the other ruled documents below have not been
 # scored again since. The rest stay on the single image, tracked on #2765.
+# Run 53117927060 scored it amber with the ends of rows 2 and 3 lost: text
+# running past the page break is printed on the next page of columns by
+# LibreOffice 24.2 (26.2 leaves it off), and the grid drew nothing of a cell
+# left of the page. Fixed; fixture: tables/paginated-overflow.
 # hampshire stays on the single image: paged, its Tier A verdict fell from
 # green to amber in render-real run 52430465733. The print scale is not the
 # cause (the file is already at scale-to 100%), and the cause is not found.
@@ -409,6 +413,7 @@ PAGED_DUMP = {
     "tables/paginated-sheets",
     "tables/paginated-print-scale",
     "tables/paginated-fit-width",
+    "tables/paginated-overflow",
     "tables/paginated-ods-header-margin",
     "tables/paginated-ods-optimal-height",
     "tables/paginated-ods-optimal-height-long",

@@ -787,6 +787,16 @@ pub fn draw_grid(
     for &(r, cy) in &vis_rows {
         if (r < sheet.frozen_rows) != frozen_r { continue; }
         let rh = sheet.row_height(r);
+        // Text of a cell left of the window runs on into it.
+        let first = vis_cols.iter().map(|&(c, _)| c).find(|&c| c >= sheet.frozen_cols);
+        if let Some((first, c)) = first.filter(|_| !frozen_c)
+            .and_then(|first| Some((first, sheet.overflow_source(r, first, sheet.frozen_cols)?)))
+        {
+            let last = vis_cols.last().map_or(first, |&(last, _)| last);
+            let end = c + sheet.overflow_span(r, c, last - c);
+            let w: f64 = (c..=end).filter(|&k| !sheet.is_col_hidden(k)).map(|k| sheet.col_width(k)).sum();
+            spilled.push((r, c, (tables_core::sheet::col_x(c, scroll_x, sheet), cy, w, rh)));
+        }
         for &(c, cx) in &vis_cols {
             if (c < sheet.frozen_cols) != frozen_c { continue; }
             let cw = sheet.col_width(c);
@@ -1669,6 +1679,36 @@ mod tests {
                 *s.cell_mut(0, 3) = "x".into();
             });
             assert!((w - columns_pt(2)).abs() < 0.01, "page width {w} widened for text that is not drawn");
+        });
+    }
+
+    /// A window that starts past a cell still draws the end of its text, as
+    /// LibreOffice prints it on the next page of columns (#2922).
+    #[test]
+    fn overflowing_text_is_drawn_from_a_cell_left_of_the_window() {
+        suite_common::gtk_test::run(|| {
+            let state = export_state();
+            {
+                let st = state.borrow();
+                let mut sheet = st.sheet_mut();
+                *sheet.cell_mut(0, 0) = "MMMM".repeat(20);
+                sheet.selected_row = 5;
+                sheet.sel_end_row = 5;
+            }
+            let col = tables_core::sheet::COL_WIDTH;
+            let (w, h) = ((ROW_HEADER_WIDTH + 3.0 * col) as i32, 60);
+            let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
+            {
+                let cr = Context::new(&surface).unwrap();
+                draw_grid(&cr, &state, w.into(), h.into(), 2.0 * col, 0.0, false, &[], (0.2, 0.4, 0.8));
+            }
+            let stride = surface.stride() as usize;
+            let data = surface.data().unwrap();
+            let top = COL_HEADER_HEIGHT as usize;
+            let dark = (top + 2..top + 18).any(|y| {
+                (ROW_HEADER_WIDTH as usize + 4..w as usize - 4).any(|x| data[y * stride + x * 4] < 100)
+            });
+            assert!(dark, "the text's end is not drawn");
         });
     }
 
