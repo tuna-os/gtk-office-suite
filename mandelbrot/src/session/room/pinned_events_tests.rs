@@ -60,6 +60,9 @@ struct ServerState {
     hold_next: Option<&'static str>,
     /// Whether a request is being held.
     is_holding: bool,
+    /// The messages before the ones of the syncs, for the next page of the
+    /// history.
+    older: Vec<JsonValue>,
 }
 
 /// The homeserver, that other clients can use too.
@@ -110,13 +113,18 @@ impl Server {
                 ),
                 self.state_event("m.room.pinned_events", "", &json!({ "pinned": pinned })),
             ];
+            let mut synced = json!({ "events": timeline });
+            if !self.0.lock().unwrap().older.is_empty() {
+                synced["limited"] = true.into();
+                synced["prev_batch"] = "older".into();
+            }
             let room_id = self.0.lock().unwrap().room_id.clone();
             let room_id = room_id.unwrap_or_else(|| test_room_id().to_owned());
             return Some(json!({
                 "next_batch": syncs.to_string(),
                 "rooms": { "join": { room_id.as_str(): {
                     "state": { "events": events },
-                    "timeline": { "events": timeline },
+                    "timeline": synced,
                 } } },
             }));
         }
@@ -156,7 +164,8 @@ impl Server {
         }
 
         if path.ends_with("/messages") {
-            return Some(json!({ "chunk": [], "start": "start" }));
+            let older = std::mem::take(&mut self.0.lock().unwrap().older);
+            return Some(json!({ "chunk": older, "start": "start" }));
         }
 
         let message = |event_id: &str| {
@@ -296,6 +305,18 @@ impl Server {
         self.push_event(event_type, event_id, 1000, content);
     }
 
+    /// Deliver the join of another user in the next sync, a state event that is
+    /// shown in the timeline.
+    pub(crate) fn receive_join(&self, event_id: &str) {
+        let user_id = "@bob:matrix.example";
+        let content = json!({ "membership": "join" });
+        self.push_event("m.room.member", event_id, 1000, &content);
+        let mut state = self.0.lock().unwrap();
+        let event = state.incoming.last_mut().unwrap();
+        event["sender"] = user_id.into();
+        event["state_key"] = user_id.into();
+    }
+
     /// Deliver a message of Alice that was sent at the given time, in
     /// milliseconds, in the next sync.
     pub(crate) fn receive_event_at(&self, event_id: &str, timestamp: u64, content: &JsonValue) {
@@ -309,6 +330,19 @@ impl Server {
             "sender": ALICE,
             "type": event_type,
             "content": content,
+        }));
+    }
+
+    /// Have a message with the given ID before the ones of the next sync, that
+    /// is only loaded with the history.
+    pub(crate) fn add_older_event(&self, event_id: &str) {
+        self.0.lock().unwrap().older.push(json!({
+            "event_id": event_id,
+            "room_id": test_room_id(),
+            "origin_server_ts": 500,
+            "sender": ALICE,
+            "type": "m.room.message",
+            "content": { "msgtype": "m.text", "body": event_id },
         }));
     }
 

@@ -23,6 +23,19 @@ use crate::{
     spawn, spawn_tokio, toast,
 };
 
+/// Whether "mark unread from here" makes sense for the given event: it is a
+/// message in the live history of a room that we are in, not in a thread, the
+/// pinned messages or the history around one event, and an earlier event is
+/// loaded.
+fn can_be_marked_unread_from(room: &Room, event: &Event) -> bool {
+    event.is_message_like()
+        && room.is_joined()
+        && event.timeline() == room.live_timeline()
+        && event
+            .event_id()
+            .is_some_and(|event_id| room.previous_event_id(&event_id).is_some())
+}
+
 /// Trait to help a row that presents an `Event` to provide the proper actions.
 pub(crate) trait EventActionsGroup: ObjectSubclass {
     /// The current event of the row, if any.
@@ -352,16 +365,16 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                 .build()]);
         }
 
-        self.add_mark_unread_action(action_group, room, event);
+        self.update_mark_unread_action(action_group, room, event);
         self.add_message_actions(action_group, room, event);
     }
 
-    /// Add the action to mark unread from the given event, if the user opted in
-    /// to this prototype.
+    /// Add or remove the action to mark unread from the given event, if the
+    /// user opted in to this prototype.
     ///
-    /// Only for the live history of the room: not for threads, pinned messages
-    /// or the history around one event.
-    fn add_mark_unread_action(
+    /// Call this again before showing the actions: whether there is an earlier
+    /// event changes when the history is loaded, which rebuilds nothing.
+    fn update_mark_unread_action(
         &self,
         action_group: &gio::SimpleActionGroup,
         room: &Room,
@@ -375,23 +388,23 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         <<<Self::Weak as glib::clone::Upgrade>::Strong as Deref>::Target as ObjectSubclass>::Type:
             IsA<gtk::Widget>,
     {
+        const NAME: &str = "mark-unread-from-here";
+
         let Some(opt_in) = mark_unread_opt_in() else {
             return;
         };
-        let Some(event_id) = event.event_id() else {
+        if !can_be_marked_unread_from(room, event) {
+            action_group.remove_action(NAME);
             return;
-        };
-        if !room.is_joined()
-            || event.timeline() != room.live_timeline()
-            || room.previous_event_id(&event_id).is_none()
-        {
+        }
+        if action_group.has_action(NAME) {
             return;
         }
         let Some(session) = room.session() else {
             return;
         };
 
-        let entry = gio::ActionEntry::builder("mark-unread-from-here")
+        let entry = gio::ActionEntry::builder(NAME)
             .activate(clone!(
                 #[weak(rename_to = imp)]
                 self,
