@@ -31,11 +31,6 @@ pub(in crate::app) fn history_button(sender: &ComponentSender<AppModel>) -> gtk:
     });
     hold_for_menu(&button, &menu);
     button.add_controller(menu);
-    let revealer = gtk::Revealer::new();
-    revealer.set_transition_type(gtk::RevealerTransitionType::SlideRight);
-    revealer.set_transition_duration(crate::ui::FOCUS_ANIM_MS);
-    revealer.add_css_class("focus-fade");
-    revealer.set_child(Some(&button));
     button
 }
 

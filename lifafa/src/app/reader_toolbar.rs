@@ -73,6 +73,26 @@ fn action_entry(
     .enabled(enabled)
 }
 
+fn history_button_revealer(button: &gtk::Button) -> gtk::Revealer {
+    super::focus_revealer(button, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_button_stays_parented_to_its_focus_revealer() {
+        gtk::init().expect("a display");
+        let button = gtk::Button::new();
+        let revealer = history_button_revealer(&button);
+
+        assert!(button
+            .parent()
+            .is_some_and(|parent| parent == revealer.clone().upcast::<gtk::Widget>()));
+    }
+}
+
 impl AppModel {
     pub(super) fn remote_allowed(&self, m: &Message) -> bool {
         // A choice made for this one message wins over the standing policy,
@@ -718,9 +738,10 @@ impl AppModel {
         let (packed_sum, button_w) = button_widths(&buttons);
         // Go Back (#824) is made in code and packed by the relayout below:
         // the row was measured without it.
-        if let Some(revealer) = self.history_btn.parent() {
-            buttons.push((config::ToolbarItem::Back, revealer));
-        }
+        buttons.push((
+            config::ToolbarItem::Back,
+            history_button_revealer(&self.history_btn).upcast(),
+        ));
         let base = if full <= 0 {
             0
         } else {
