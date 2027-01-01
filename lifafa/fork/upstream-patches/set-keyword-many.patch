@@ -14,9 +14,10 @@ diff --git a/src/worker/preempt/reader_tests.rs b/src/worker/preempt/reader_test
 index b30619f6..40d47f25 100644
 --- a/src/worker/preempt/reader_tests.rs
 +++ b/src/worker/preempt/reader_tests.rs
-@@ -700,5 +700,33 @@ fn a_body_overtakes_a_sweeps_chunks() {
+@@ -700,6 +700,33 @@ fn a_body_overtakes_a_sweeps_chunks() {
      ));
  }
+-
 +
 +/// A message clicked while a large folder is being tagged passes queued
 +/// chunks because they only change keywords.
