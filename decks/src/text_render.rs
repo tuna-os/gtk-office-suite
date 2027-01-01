@@ -1367,6 +1367,23 @@ mod tests {
         assert!(!plain_lines.iter().any(|l| l.contains(url)), "plain text breaks at its hyphens: {plain_lines:?}");
     }
 
+    /// A field stands on one line however narrow its box, as Impress lays
+    /// out a slide number: "13" in a box narrower than it runs past the
+    /// box, where the same text as a plain run breaks between its digits
+    /// (LibreOffice 26.2, boxes from 8 to 20.3 px wide).
+    #[test]
+    fn a_field_breaks_nowhere() {
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let lines = |field: bool| {
+            let runs = vec![Run { text: "13".into(), style: RunStyle { field, ..Default::default() } }];
+            let wide = place(&ctx(), "13", &runs, &body, (0.0, 0.0, 400.0, 200.0), 1.0, &desc());
+            let w = f64::from(wide[0].layout.line_readonly(0).unwrap().extents().1.width()) / f64::from(pango::SCALE);
+            lines_of(&place(&ctx(), "13", &runs, &body, (0.0, 0.0, w * 0.9, 200.0), 1.0, &desc())[0])
+        };
+        assert_eq!(lines(true), ["13"], "the field whole");
+        assert_eq!(lines(false), ["1", "3"], "plain text breaks");
+    }
+
     /// A link longer than its line still breaks, a character at a time,
     /// as Impress breaks a field it can't fit: it never runs past the box.
     #[test]
