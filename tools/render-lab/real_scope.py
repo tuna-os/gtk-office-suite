@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Does a pull request's change reach an app's rendering? (render-real.yml, render-parity.yml)
+"""Does a change reach an app's rendering? (render-real.yml, render-parity.yml)
 
 The real-document lab used to run on a pull request only when the corpus or
 the lab itself changed, so the engines it exists to watch could not trigger
@@ -32,7 +32,7 @@ Usage:
       --app decks --changed changed.txt                       # true / false
   python3 tools/render-lab/real_scope.py --workflow .github/workflows/render-parity.yml \\
       --changed changed.txt                                   # ["decks"]
-  python3 tools/render-lab/real_scope.py --workflow ... --all # every app, not a pull request
+  python3 tools/render-lab/real_scope.py --workflow ... --all # every app, nothing to diff
 """
 
 import argparse
@@ -111,12 +111,12 @@ def main(argv=None) -> int:
     source.add_argument("--changed",
                         help="file listing the changed paths, one per line ('-' for stdin)")
     source.add_argument("--all", action="store_true",
-                        help="not a pull request: every app is in scope")
+                        help="nothing to diff against: every app is in scope")
     args = parser.parse_args(argv)
     apps = [args.app] if args.app else list(APPS)
     if args.all:
         reached = apps
-        print("not a pull request: every app is in scope", file=sys.stderr)
+        print("--all: every app is in scope", file=sys.stderr)
     else:
         if args.changed == "-":
             text = sys.stdin.read()

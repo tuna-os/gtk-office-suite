@@ -38,7 +38,8 @@ on:
     types: [render-parity]
 
 # A newer push to main supersedes a render of an older main commit: the newer
-# run renders every app and syncs the issues itself. Week to 2026-12-09: 22
+# run renders everything changed since the last successful push run, so the
+# cancelled run's changes too, and syncs the issues itself. Week to 2026-12-09: 22
 # of 37 completed main push runs were still running when the next push
 # landed (~1,400 runner-minutes). The group carries the event, so a push never
 # cancels the nightly or a requested run.
@@ -54,17 +55,23 @@ env:
   DOCKER_BUILD_RECORD_RETENTION_DAYS: 7
 
 jobs:
-  # Which apps a pull request can change the rendering of: each app's crate
+  # Which apps a pull request or push can change the rendering of: each app's crate
   # and every workspace crate it links (derived from the Cargo manifests),
   # the lockfile, the workspace manifest, the lab and this workflow
   # (tools/render-lab/real_scope.py, the scope render-real.yml uses). Only
   # those apps get lab jobs; a docs-only change starts none, and a
   # Decks-only change does not render Letters and Tables, which would render
-  # as on main. Push to main, the schedule and a requested run render every app.
+  # as on main. A push to main is diffed against the head of the last
+  # successful push run (not `github.event.before`, which would skip what a
+  # cancelled or failed run never rendered) and renders every app when that
+  # cannot be established. The schedule and a requested run render every app.
   scope:
     name: Render scope
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # to find the last successful push run
     outputs:
       apps: ${{ steps.scope.outputs.apps }}
     steps:
@@ -72,8 +79,11 @@ jobs:
         with:
           persist-credentials: false
           # On a pull request this is its merge commit; the scope diffs it
-          # against its first parent, the base branch it merges into.
-          fetch-depth: 2
+          # against its first parent, the base branch it merges into. A push
+          # is diffed against an older commit, so it needs the history (the
+          # commits and trees; no old file contents).
+          fetch-depth: 0
+          filter: blob:none
 
       # A draft pull request renders nothing unless it carries the
       # `render-ci` label (#2903): drafts are where work is still moving,
@@ -86,15 +96,25 @@ jobs:
         env:
           DRAFT: ${{ github.event.pull_request.draft }}
           RENDER_CI: ${{ contains(github.event.pull_request.labels.*.name, 'render-ci') }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$DRAFT" = true ] && [ "$RENDER_CI" != true ]; then
             echo "apps=[]" | tee -a "$GITHUB_OUTPUT"
             echo "A draft pull request renders nothing; mark it ready for review, or add the \`render-ci\` label and push, to render it (#2903)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            source=(--all)
-          else
+          source=(--all)
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            base=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/render-parity.yml/runs?branch=main&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty') || base=
+            if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$base" HEAD &&
+              git diff --no-renames --name-only "$base" HEAD > "$RUNNER_TEMP/changed.txt"; then
+              source=(--changed "$RUNNER_TEMP/changed.txt")
+              echo "Changes since $base, the last successful push run." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::no usable successful push run to diff against; rendering every app"
+            fi
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             git rev-parse --verify -q HEAD^2 >/dev/null || {
               echo "::error::expected the pull request's merge commit at HEAD; cannot tell what it changes"
               exit 1
@@ -232,9 +252,13 @@ jobs:
             echo "skipped=$(jq -r '["letters", "tables", "decks"] - . | join(", ")' <<<"$APPS")"
           } | tee -a "$GITHUB_OUTPUT"
           if [ "$(jq length <<<"$APPS")" -eq 0 ]; then
+            changes="this pull request changes" before="on main"
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              changes="changed since the last successful push run" before="in that run"
+            fi
             mkdir -p render-lab-out
             { echo "## Render parity vs LibreOffice"; echo
-              echo "Nothing this pull request changes reaches an app's rendering (tools/render-lab/real_scope.py), so no fixture was rendered: every app would render as on main."
+              echo "Nothing $changes reaches an app's rendering (tools/render-lab/real_scope.py), so no fixture was rendered: every app would render as $before."
             } > render-lab-out/summary.md
           fi
 
@@ -376,7 +400,9 @@ jobs:
           # runner's user cannot append to it until it owns it.
           sudo chown -R "$(id -u):$(id -g)" render-lab-out 2>/dev/null || true
           if [ "$ANY" = true ] && [ -n "$SKIPPED" ] && [ -f render-lab-out/summary.md ]; then
-            { echo; echo "Not rendered: $SKIPPED. Nothing this pull request changes reaches them (tools/render-lab/real_scope.py)."; } >> render-lab-out/summary.md
+            changes="this pull request changes"
+            [ "$GITHUB_EVENT_NAME" != push ] || changes="changed since the last successful push run"
+            { echo; echo "Not rendered: $SKIPPED. Nothing $changes reaches them (tools/render-lab/real_scope.py)."; } >> render-lab-out/summary.md
           fi
           # The pixel scoreboard, folded under the verdicts.
           if [ -s render-lab-out/pixel-scoreboard.md ] && [ -f render-lab-out/summary.md ]; then
@@ -535,7 +561,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every app the scope reaches, and all three outside a pull request.
+        # Every app the scope reaches, and all three on a nightly or requested run.
         # Tables has had an --export-pdf hook since 17eac2b and its fixtures
         # are opted in, but it was once missing here: its baseline verdicts
         # came from local runs and nothing in CI exported a Tables PDF, so
@@ -626,9 +652,13 @@ jobs:
             echo "skipped=$(jq -r '["letters", "tables", "decks"] - . | join(", ")' <<<"$APPS")"
           } | tee -a "$GITHUB_OUTPUT"
           if [ "$(jq length <<<"$APPS")" -eq 0 ]; then
+            changes="this pull request changes" before="on main"
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              changes="changed since the last successful push run" before="in that run"
+            fi
             mkdir -p render-lab-out
             { echo "## Export parity: our PDF vs LibreOffice PDF"; echo
-              echo "Nothing this pull request changes reaches an app's rendering (tools/render-lab/real_scope.py), so no fixture was exported: every app would export as on main."
+              echo "Nothing $changes reaches an app's rendering (tools/render-lab/real_scope.py), so no fixture was exported: every app would export as $before."
             } > render-lab-out/summary-export.md
           fi
 
@@ -714,7 +744,9 @@ jobs:
           # runner's user cannot append to it until it owns it.
           sudo chown -R "$(id -u):$(id -g)" render-lab-out 2>/dev/null || true
           if [ "$ANY" = true ] && [ -n "$SKIPPED" ] && [ -f render-lab-out/summary-export.md ]; then
-            { echo; echo "Not exported: $SKIPPED. Nothing this pull request changes reaches them (tools/render-lab/real_scope.py)."; } >> render-lab-out/summary-export.md
+            changes="this pull request changes"
+            [ "$GITHUB_EVENT_NAME" != push ] || changes="changed since the last successful push run"
+            { echo; echo "Not exported: $SKIPPED. Nothing $changes reaches them (tools/render-lab/real_scope.py)."; } >> render-lab-out/summary-export.md
           fi
           cat render-lab-out/summary-export.md >> "$GITHUB_STEP_SUMMARY" || true
 
