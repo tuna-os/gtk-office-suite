@@ -50,6 +50,7 @@ Everything `meson.build` checks for, with the minimum versions it requires:
 
 * Meson ≥ 1.4 and Ninja
 * `cargo` and `rustc`
+* CMake and a C++20 compiler, which build the bundled zxing-cpp QR code decoder
 * `blueprint-compiler`, `glib-compile-resources` and `glib-compile-schemas`
 * a SASS compiler: `grass` (preferred) or `sass`
 * development files for `glib-2.0` / `gio-2.0` ≥ 2.82, `gtk4` ≥ 4.20.2, `libadwaita-1` ≥ 1.8.0,
