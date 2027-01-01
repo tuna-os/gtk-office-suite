@@ -702,10 +702,19 @@ def mean(vals):
 
 def page_bag(path):
     """A page's words as a multiset, from one quick OCR pass: enough to tell
-    which page shows a sheet, not to score it (None without tesseract)."""
+    which page shows a sheet, not to score it (None without tesseract).
+
+    Our capture is read with its rules erased, as ocr_words reads a grid. The
+    header band and cell borders run through all of it, and on a sheet of six
+    lines (fiscal-risks) they left no word readable: the page it was scored
+    against then hung on stray letters, and Tier C took the wrong one."""
     if not shutil.which("tesseract"):
         return None
-    return Counter(text for text, *_ in ocr_pass(load(path).convert("L"), 2, "6"))
+    img = load(path)
+    g = img.convert("L")
+    if not os.path.basename(path).startswith("lo-"):
+        g = Image.fromarray(erase_rules(np.asarray(g), np.asarray(img.convert("RGB"))))
+    return Counter(text for text, *_ in ocr_pass(g, 2, "6"))
 
 
 def ink_box(img):

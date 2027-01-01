@@ -988,6 +988,22 @@ def tables(img=None):
     )
 
     wb, ws = book()
+    # Reduced from real-july-2026-fiscal-risks-and-sustainability-charts: the
+    # box round a contents list ends in an empty bordered row, and a filled
+    # empty column stands beside it. Calc prints both; we stopped at the last
+    # value and cut the box open.
+    ws.column_dimensions["A"].width = 44
+    ws.column_dimensions["B"].width = 10
+    fill = PatternFill("solid", fgColor="99C5BF")
+    side = Side(style="medium", color="006D5B")
+    lines = ["Contents of this workbook", "Chart 1: Spending by year", "Chart 2: Receipts by year", None]
+    for r, text in enumerate(lines, 1):
+        cell = ws.cell(r, 1, text)
+        cell.border = Border(left=side, right=side, top=side if r == 1 else None, bottom=side if r == len(lines) else None)
+        ws.cell(r, 2).fill = fill
+    save(wb, "painted-empty-cells", "A box whose last row is empty and a filled empty column print past the last value")
+
+    wb, ws = book()
     # Reduced from real-fruit-and-vegetable-aid-scheme-annual-stats-2025
     # (#3120): wrapped rows storing ht without customHeight="1" refitted on
     # open without WRAP_ROW_PAD, leaving each 2-line row 3-4 px shorter
