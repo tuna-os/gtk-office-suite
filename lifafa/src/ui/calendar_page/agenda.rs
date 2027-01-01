@@ -25,6 +25,12 @@ pub(crate) struct Agenda {
     fill: Rc<Cell<u64>>,
 }
 
+/// Opens the calendar on a day.
+pub(crate) type OpenDay = Rc<dyn Fn(NaiveDate)>;
+
+/// The width of an event's dot, and of a task's check in its place.
+const SWATCH: i32 = 13;
+
 /// Search rows added at a time: a search that finds thousands keeps the
 /// window answering while the rest come in.
 const BATCH: usize = 150;
@@ -81,8 +87,16 @@ impl Agenda {
 
     /// Show `occs` (sorted by start), from `from` on, grouped by day. An
     /// event over several days is listed on each day it takes, up to
-    /// `days` days.
-    pub(crate) fn set(&self, occs: &[Occ], from: NaiveDate, days: i64, empty: (&str, &str)) {
+    /// `days` days. With `open`, each day's heading carries a button that
+    /// opens the calendar on that day. Returns whether any day was listed.
+    pub(crate) fn set(
+        &self,
+        occs: &[Occ],
+        from: NaiveDate,
+        days: i64,
+        empty: (&str, &str),
+        open: Option<&OpenDay>,
+    ) -> bool {
         self.clear();
         let mut any = false;
         for i in 0..days {
@@ -96,7 +110,7 @@ impl Agenda {
             }
             here.sort_by_key(|o| (!o.all_day, o.start));
             any = true;
-            self.list.append(&day_heading(day));
+            self.list.append(&day_heading(day, open));
             for o in here {
                 self.list.append(&event_row(&self.ctx, o, Some(day), self.compact, None));
             }
@@ -105,6 +119,7 @@ impl Agenda {
         self.empty.set_description(Some(empty.1));
         self.root
             .set_visible_child_name(if any { "list" } else { "empty" });
+        any
     }
 
     /// Search results, in the order given: each occurrence once, under its
@@ -127,7 +142,7 @@ impl Agenda {
             let end = (next + BATCH).min(occs.len());
             for o in &occs[next..end] {
                 if last != Some(o.first_day) {
-                    this.list.append(&day_heading(o.first_day));
+                    this.list.append(&day_heading(o.first_day, None));
                     last = Some(o.first_day);
                 }
                 this.list.append(&event_row(&this.ctx, o, None, this.compact, None));
@@ -147,7 +162,7 @@ impl Agenda {
     }
 }
 
-fn day_heading(day: NaiveDate) -> gtk::ListBoxRow {
+fn day_heading(day: NaiveDate, open: Option<&OpenDay>) -> gtk::ListBoxRow {
     let today = chrono::Local::now().date_naive();
     let text = if day == today {
         format!("{} · {}", i18n("Today"), long_day(day))
@@ -158,6 +173,9 @@ fn day_heading(day: NaiveDate) -> gtk::ListBoxRow {
     };
     let label = gtk::Label::new(Some(&text));
     label.set_halign(gtk::Align::Start);
+    label.set_hexpand(true);
+    label.set_xalign(0.0);
+    label.set_wrap(true);
     label.add_css_class("heading");
     if day == today {
         label.add_css_class("accent");
@@ -166,7 +184,22 @@ fn day_heading(day: NaiveDate) -> gtk::ListBoxRow {
     row.set_activatable(false);
     row.set_selectable(false);
     row.add_css_class("calendar-agenda-day");
-    row.set_child(Some(&label));
+    match open {
+        Some(open) => {
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            line.append(&label);
+            let button = gtk::Button::from_icon_name("adw-external-link-symbolic");
+            button.set_tooltip_text(Some(&i18n("Open in Calendar")));
+            button.add_css_class("flat");
+            button.add_css_class("calendar-agenda-open");
+            button.set_valign(gtk::Align::Center);
+            let open = open.clone();
+            button.connect_clicked(move |_| open(day));
+            line.append(&button);
+            row.set_child(Some(&line));
+        }
+        None => row.set_child(Some(&label)),
+    }
     row
 }
 
@@ -185,20 +218,29 @@ pub(crate) fn event_row(
     let color = c.color(o);
     let standing = c.standing(o);
     let past = c.past(o);
+    let task = c.task(o).copied();
     drop(c);
     let color = if past { color.with_alpha(0.5) } else { color };
     let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     hbox.add_css_class("calendar-agenda-event");
-    let swatch = gtk::DrawingArea::new();
-    swatch.set_content_width(10);
-    swatch.set_content_height(10);
-    swatch.set_valign(gtk::Align::Center);
-    swatch.set_draw_func(move |_, cr, w, h| {
-        super::paint::dot(cr, f64::from(w) / 2.0, f64::from(h) / 2.0, 5.0, color);
-    });
-    hbox.append(&swatch);
+    match task {
+        Some(t) => hbox.append(&task_check(ctx, o, &t)),
+        None => {
+            let swatch = gtk::DrawingArea::new();
+            swatch.set_content_width(SWATCH);
+            swatch.set_content_height(SWATCH);
+            swatch.set_valign(gtk::Align::Center);
+            swatch.set_draw_func(move |_, cr, w, h| {
+                super::paint::dot(cr, f64::from(w) / 2.0, f64::from(h) / 2.0, 5.0, color);
+            });
+            hbox.append(&swatch);
+        }
+    }
     // Narrow, the start alone; the whole span is in the tooltip.
-    let full = time_text(o, on);
+    let full = match task {
+        Some(t) => task_time(o, &t),
+        None => time_text(o, on),
+    };
     let shown = if compact && !o.all_day && o.end > o.start && o.first_day == o.last_day {
         crate::datefmt::time(o.start)
     } else {
@@ -291,6 +333,51 @@ pub(crate) fn event_row(
     crate::ui::context_menu::hold_for_menu(&row, &menu);
     row.add_controller(menu);
     row
+}
+
+/// A task's check in a list (#783): drawn as the views draw it, in the
+/// place of an event's dot, so the times and titles stay in line.
+fn task_check(ctx: &Shared, o: &Occ, t: &super::ctx::TaskMark) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.set_content_width(SWATCH);
+    area.set_content_height(SWATCH);
+    area.set_valign(gtk::Align::Center);
+    let (mark, color) = (*t, if t.late { super::paint::NOW } else { t.color });
+    area.set_draw_func(move |_, cr, w, h| {
+        let r = f64::from(w.min(h)) / 2.0 - 1.0;
+        super::paint::check(cr, f64::from(w) / 2.0, f64::from(h) / 2.0, r, color, mark.done);
+    });
+    if !t.writable {
+        return area;
+    }
+    area.set_tooltip_text(Some(&if t.done {
+        i18n("Mark as Not Completed")
+    } else {
+        i18n("Mark as Completed")
+    }));
+    area.set_cursor_from_name(Some("pointer"));
+    let click = gtk::GestureClick::new();
+    click.set_button(1);
+    // Ahead of the row's own click, which would select the task instead.
+    click.connect_pressed(|g, _, _, _| {
+        g.set_state(gtk::EventSequenceState::Claimed);
+    });
+    let (key, ctx) = (o.key.clone(), ctx.clone());
+    click.connect_released(move |_, _, _, _| ctx.borrow().emit(Act::Tick(key.clone())));
+    area.add_controller(click);
+    area
+}
+
+/// When a task is due, in a list under its day: overdue, at a time, or on
+/// the day.
+fn task_time(o: &Occ, t: &super::ctx::TaskMark) -> String {
+    if t.late {
+        i18n("Overdue")
+    } else if o.all_day {
+        i18n("Due")
+    } else {
+        crate::datefmt::time(o.start)
+    }
 }
 
 /// "All day", "9:30 – 10:00", or for one day of a longer event, where it

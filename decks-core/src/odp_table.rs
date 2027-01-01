@@ -519,6 +519,7 @@ impl TableReader {
             first_row: self.look.first_row,
             band_row: self.look.band_rows,
             first_col: self.look.first_col,
+            fills_frame: false,
             accent: None,
             cell_margins: Some((PADDING_PT.0 * scale.0, PADDING_PT.1 * scale.1)),
             style_id: Some(NO_STYLE_ID.to_string()),

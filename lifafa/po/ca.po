@@ -333,6 +333,10 @@ msgstr "Lectura"
 msgid "Day Panel"
 msgstr ""
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "Aquesta llista"
+
 msgid "Focus Mode"
 msgstr "Mode d'enfocament"
 
@@ -2242,18 +2246,21 @@ msgstr "T'has donat de baixa de {name}."
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr "La pàgina de baixa de la llista s'ha obert al navegador."
 
-msgid "Hylki {new} is available. You have {old}."
+msgid "Hylki {version} Is Available"
 msgstr ""
+
+msgid "You have {old}."
+msgstr ""
+
+#, fuzzy
+msgid "Update Available"
+msgstr "No hi ha cap carpeta {v1} disponible"
 
 msgid "A newer version of Hylki is available."
 msgstr ""
 
 msgid "Install it with Software, or in a terminal:"
 msgstr ""
-
-#, fuzzy
-msgid "Update Available"
-msgstr "No hi ha cap carpeta {v1} disponible"
 
 msgid "Skip This Version"
 msgstr ""
@@ -2266,14 +2273,27 @@ msgid "Update"
 msgstr "Actualitza"
 
 #, fuzzy
+msgid "Updating to {version}"
+msgstr "Claus OpenPGP"
+
+#, fuzzy
 msgid "Updating Hylki"
 msgstr "S'està reiniciant l'Hylki"
 
 msgid "Hide"
 msgstr ""
 
-msgid "Hylki {new} is installed. Restart to use it."
-msgstr ""
+#, fuzzy
+msgid "Updated to {version}"
+msgstr "Claus OpenPGP"
+
+#, fuzzy
+msgid "Restart to use it."
+msgstr "Reinicia ara"
+
+#, fuzzy
+msgid "Restart to Update"
+msgstr "Reinicia ara"
 
 msgid "A newer version of Hylki is installed. Restart to use it."
 msgstr ""
@@ -2281,10 +2301,6 @@ msgstr ""
 #, fuzzy
 msgid "Close the messages you are writing first."
 msgstr "Envia el missatge que estàs escrivint"
-
-#, fuzzy
-msgid "Restart to Update"
-msgstr "Reinicia ara"
 
 msgid "Hylki Is Up to Date"
 msgstr ""
@@ -2362,6 +2378,10 @@ msgstr "Cerca missatges (Ctrl+F)"
 
 msgid "Search, filters and sort"
 msgstr "Cerca, filtres i ordenació"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Previsualització d'impressió (Ctrl+Maj+P)"
 
 #, fuzzy
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -2548,6 +2568,35 @@ msgid "The file has no rows below its first."
 msgstr "El fitxer no és un fitxer de text"
 
 msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot start its agent and your secret keys cannot be used. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot start its agent "
+"and your secret keys cannot be used. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid "certifies"
+msgstr ""
+
+msgid "signs"
+msgstr ""
+
+#, fuzzy
+msgid "encrypts"
+msgstr "Xifrat"
+
+msgid "authenticates"
+msgstr ""
+
+#, fuzzy
+msgid "No usage set"
+msgstr "No s'ha seleccionat cap missatge"
+
+msgid ""
 "The signing key is not for {addr}, the address this message is from, so the "
 "signature does not show who sent it."
 msgstr ""
@@ -2593,6 +2642,10 @@ msgstr "De confiança"
 
 msgid "Your own key"
 msgstr "La teva pròpia clau"
+
+#, fuzzy
+msgid "OpenPGP v{version}"
+msgstr "Claus OpenPGP"
 
 msgid "{uid} ({id}, Sequoia)"
 msgstr ""
@@ -3995,8 +4048,8 @@ msgstr "Clau importada"
 
 #, fuzzy
 msgid ""
-"The key is in your keyring now. Trust it under Settings → OpenPGP, once you "
-"have checked its fingerprint with its owner."
+"The key is in your keyring now. Trust it under Settings → Encryption, once "
+"you have checked its fingerprint with its owner."
 msgstr ""
 "Ara la clau és al teu anell de claus. Confia-hi a Paràmetres, OpenPGP, un "
 "cop hagis comprovat la seva empremta amb el seu propietari."
@@ -4329,6 +4382,10 @@ msgid "Store Unencrypted"
 msgstr "No desxifrat"
 
 #, fuzzy
+msgid "Edit Task"
+msgstr "Edita l'etiqueta"
+
+#, fuzzy
 msgid "New Event"
 msgstr "Contacte nou"
 
@@ -4507,6 +4564,17 @@ msgstr ""
 
 msgid "Repeats"
 msgstr "Es repeteix"
+
+#, fuzzy
+msgid "Mark as Not Completed"
+msgstr "Marcada com a no confiable"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "Marca com a llegit"
+
+msgid "Overdue"
+msgstr ""
 
 #, fuzzy
 msgid "Loading the calendar list"
@@ -4773,6 +4841,18 @@ msgstr "Vols suprimir «{name}»?"
 msgid "The calendar and every event in it are deleted from this computer."
 msgstr ""
 
+msgid "{name} Cannot Be Deleted"
+msgstr ""
+
+msgid ""
+"Evolution Data Server will not allow this to be deleted. You can instead "
+"switch it off in Settings."
+msgstr ""
+
+#, fuzzy
+msgid "Open Settings"
+msgstr "Paràmetres"
+
 #, fuzzy
 msgid "Could not read the file: {e}"
 msgstr "No s'ha pogut crear la carpeta: {e}"
@@ -5000,6 +5080,32 @@ msgstr "Actualitza"
 msgid "Delete Calendar…"
 msgstr "Suprimeix la carpeta…"
 
+#, fuzzy
+msgid "Overdue since {date}"
+msgstr "caduca el {date}"
+
+#, fuzzy
+msgid "Due {date}"
+msgstr "caduca el {date}"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "Avui"
+
+msgid "Due Tomorrow"
+msgstr ""
+
+msgid "Due in a Week"
+msgstr ""
+
+#, fuzzy
+msgid "No Due Date"
+msgstr "Data de venciment"
+
+#, fuzzy
+msgid "New Task Here"
+msgstr "No hi ha etiquetes noves"
+
 msgid "Go to today (T)"
 msgstr ""
 
@@ -5066,6 +5172,27 @@ msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] "fa {n} minuts"
 msgstr[1] "fa {n} minuts"
+
+#, fuzzy
+msgid "Tasks"
+msgstr "No hi ha etiquetes noves"
+
+#, fuzzy
+msgid "Show tasks in the calendar"
+msgstr "Afegeix al calendari"
+
+msgid "Each task with a due date, on its day beside the events."
+msgstr ""
+
+#, fuzzy
+msgid "Show completed tasks"
+msgstr "Mostra el text citat"
+
+msgid "Show overdue tasks on today"
+msgstr ""
+
+msgid "Disabled when tasks are not shown in the calendar"
+msgstr ""
 
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
@@ -5754,7 +5881,7 @@ msgstr "Desa com a fitxer…"
 #, fuzzy
 msgid ""
 "There is no OpenPGP key of your own for {addr}. Generate one under Settings "
-"→ OpenPGP, or choose a key in the account’s settings."
+"→ Encryption, or choose a key in the account’s settings."
 msgstr ""
 "No hi ha cap clau OpenPGP pròpia per a {addr}. Genera'n una a Paràmetres, "
 "OpenPGP, o tria una clau als paràmetres del compte."
@@ -5762,7 +5889,7 @@ msgstr ""
 #, fuzzy
 msgid ""
 "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch "
-"it under Settings → OpenPGP."
+"it under Settings → Encryption."
 msgstr ""
 "No hi ha cap clau OpenPGP per a {addr}. Demana'ls la seva clau pública, o "
 "obtén-la a Paràmetres, OpenPGP."
@@ -5774,12 +5901,15 @@ msgid ""
 "Nothing confirms that the keys for {addresses} belong to them. If one is "
 "someone else’s, that person can read this message and the recipient cannot. "
 "To check a key, compare its fingerprint with its owner and trust it under "
-"Settings → OpenPGP. Send Anyway does not ask about these keys again."
+"Settings → Encryption. Send Anyway does not ask about these keys again."
 msgstr ""
 
 #, fuzzy
 msgid "OpenPGP Key"
 msgstr "Claus OpenPGP"
+
+msgid "In Sequoia’s key store"
+msgstr ""
 
 msgid "Send later"
 msgstr "Envia més tard"
@@ -7447,8 +7577,8 @@ msgstr "Clau de confiança."
 
 #, fuzzy
 msgid ""
-"Generate a key of your own first (Settings → OpenPGP): trusting a key means "
-"signing it with yours."
+"Generate a key of your own first (Settings → Encryption): trusting a key "
+"means signing it with yours."
 msgstr ""
 "Genera primer una clau pròpia (Paràmetres, OpenPGP): confiar en una clau vol "
 "dir signar-la amb la teva."
@@ -7636,21 +7766,15 @@ msgstr "El fitxer no és un fitxer de text"
 msgid "The fingerprints do not match. Do not trust this key."
 msgstr ""
 
-#, fuzzy
-msgid "Ask Again"
-msgstr "Torna-ho a provar"
+msgid "Primary key"
+msgstr ""
+
+msgid "Subkey"
+msgstr ""
 
 #, fuzzy
-msgid "All keys"
-msgstr "Tots els tipus"
-
-#, fuzzy
-msgid "Not trusted"
-msgstr "Encara no és de confiança"
-
-#, fuzzy
-msgid "Expired or revoked"
-msgstr "Signat, clau revocada"
+msgid "created {date}"
+msgstr "caduca el {date}"
 
 msgid "expires {date}"
 msgstr "caduca el {date}"
@@ -7658,31 +7782,62 @@ msgstr "caduca el {date}"
 msgid "expired {date}"
 msgstr "ha caducat el {date}"
 
-msgid "signs and encrypts"
-msgstr "signa i xifra"
+#, fuzzy
+msgid "Not valid"
+msgstr "No instal·lat"
 
-msgid "signs only: no encryption subkey"
-msgstr "només signa: sense subclau de xifratge"
+#, fuzzy
+msgid "secret key available"
+msgstr "No hi ha cap carpeta {v1} disponible"
 
-msgid "in Sequoia’s key store"
+msgid "Fingerprint"
 msgstr ""
 
-msgid "{n} more address"
-msgid_plural "{n} more addresses"
-msgstr[0] "{n} adreça més"
-msgstr[1] "{n} adreces més"
+msgid "Copy Fingerprint"
+msgstr ""
 
-msgid "Export public key…"
-msgstr "Exporta la clau pública…"
+msgid "Version"
+msgstr ""
 
-msgid "Delete this key"
-msgstr "Suprimeix aquesta clau"
+msgid "Sequoia’s key store"
+msgstr ""
 
-msgid "Trust…"
-msgstr "Confia-hi…"
+msgid "Sequoia’s certificate store"
+msgstr ""
 
-msgid "Remove this key"
-msgstr "Elimina aquesta clau"
+msgid "GnuPG"
+msgstr "GnuPG"
+
+msgid "Kept by"
+msgstr ""
+
+msgid "User IDs"
+msgstr ""
+
+msgid "Keys"
+msgstr ""
+
+#, fuzzy
+msgid "Key Details"
+msgstr "Detalls"
+
+#, fuzzy
+msgid "issued by {issuer}"
+msgstr "Signat per {signer}"
+
+#, fuzzy
+msgid "gpgsm {version} found."
+msgstr "S'ha trobat el GnuPG {version}."
+
+msgid "gpgsm was not found. Install it to sign mail with S/MIME."
+msgstr ""
+
+#, fuzzy
+msgid "No certificate of your own"
+msgstr "Botons de notificació"
+
+msgid "Import one with gpgsm --import."
+msgstr ""
 
 msgid "2 years"
 msgstr "2 anys"
@@ -7692,92 +7847,6 @@ msgstr "1 any"
 
 msgid "5 years"
 msgstr "5 anys"
-
-msgid "GnuPG"
-msgstr "GnuPG"
-
-#, fuzzy
-msgid "Look up recipients’ keys"
-msgstr "Mostra els destinataris"
-
-msgid "Each recipient’s domain (WKD) learns that you write to them."
-msgstr ""
-
-msgid "Also ask a keyserver"
-msgstr ""
-
-msgid "keys.openpgp.org learns who you write to."
-msgstr ""
-
-#, fuzzy
-msgid "Finding keys"
-msgstr "Cerca al missatge"
-
-msgid "Keys found here are kept apart from your keyring."
-msgstr ""
-
-msgid "Your keys"
-msgstr "Les teves claus"
-
-msgid ""
-"Your key signs what you send and opens what is encrypted to you. Share its "
-"public half with people who write to you."
-msgstr ""
-"La teva clau signa el que envies i obre el que s'xifra per a tu. Comparteix "
-"la seva meitat pública amb les persones que t'escriuen."
-
-msgid "Import…"
-msgstr "Importa…"
-
-msgid "Generate…"
-msgstr "Genera…"
-
-msgid "Search by name, address or key ID"
-msgstr ""
-
-msgid "Other people’s keys"
-msgstr "Les claus d'altres persones"
-
-msgid ""
-"Keys you encrypt to and check signatures with. Check a fingerprint with its "
-"owner before trusting it."
-msgstr ""
-"Les claus amb què xifres i comproves signatures. Comprova l'empremta amb el "
-"seu propietari abans de confiar-hi."
-
-msgid "Fetch by address…"
-msgstr "Obtén per adreça…"
-
-msgid "Unchecked keys you encrypt to"
-msgstr ""
-
-msgid "Send Anyway stopped the warning for these keys."
-msgstr ""
-
-msgid "No keys from other people yet."
-msgstr "Encara no hi ha claus d'altres persones."
-
-msgid "GnuPG {version} found."
-msgstr "S'ha trobat el GnuPG {version}."
-
-msgid ""
-"GnuPG was not found. Install the gnupg package to read encrypted mail and "
-"check signatures."
-msgstr ""
-"No s'ha trobat el GnuPG. Instal·la el paquet gnupg per llegir correu xifrat "
-"i comprovar signatures."
-
-msgid "No key of your own yet. Generate one for your address."
-msgstr "Encara no tens cap clau pròpia. Genera'n una per a la teva adreça."
-
-msgid "Your key is ready."
-msgstr "La teva clau està a punt."
-
-msgid "Could not generate the key: {e}"
-msgstr "No s'ha pogut generar la clau: {e}"
-
-msgid "No key found: {e}"
-msgstr "No s'ha trobat cap clau: {e}"
 
 msgid "Generate a Key"
 msgstr "Genera una clau"
@@ -7809,6 +7878,129 @@ msgstr "Escriu la mateixa contrasenya dues vegades."
 
 msgid "Generating the key…"
 msgstr "S'està generant la clau…"
+
+#, fuzzy
+msgid "Ask Again"
+msgstr "Torna-ho a provar"
+
+#, fuzzy
+msgid "All keys"
+msgstr "Tots els tipus"
+
+#, fuzzy
+msgid "Not trusted"
+msgstr "Encara no és de confiança"
+
+#, fuzzy
+msgid "Expired or revoked"
+msgstr "Signat, clau revocada"
+
+msgid "signs and encrypts"
+msgstr "signa i xifra"
+
+msgid "signs only: no encryption subkey"
+msgstr "només signa: sense subclau de xifratge"
+
+msgid "in Sequoia’s key store"
+msgstr ""
+
+msgid "{n} more address"
+msgid_plural "{n} more addresses"
+msgstr[0] "{n} adreça més"
+msgstr[1] "{n} adreces més"
+
+msgid "Export public key…"
+msgstr "Exporta la clau pública…"
+
+msgid "Delete this key"
+msgstr "Suprimeix aquesta clau"
+
+msgid "Trust…"
+msgstr "Confia-hi…"
+
+msgid "Remove this key"
+msgstr "Elimina aquesta clau"
+
+msgid ""
+"Each account chooses its key and whether it signs and encrypts by default."
+msgstr ""
+
+#, fuzzy
+msgid "Look up recipients’ keys"
+msgstr "Mostra els destinataris"
+
+msgid "Each recipient’s domain (WKD) learns that you write to them."
+msgstr ""
+
+msgid "Also ask a keyserver"
+msgstr ""
+
+msgid "keys.openpgp.org learns who you write to."
+msgstr ""
+
+#, fuzzy
+msgid "Finding keys"
+msgstr "Cerca al missatge"
+
+msgid "Keys found here are kept apart from your keyring."
+msgstr ""
+
+msgid "Your keys"
+msgstr "Les teves claus"
+
+msgid "Import…"
+msgstr "Importa…"
+
+msgid "Generate…"
+msgstr "Genera…"
+
+msgid "Search by name, address or key ID"
+msgstr ""
+
+msgid "Other people’s keys"
+msgstr "Les claus d'altres persones"
+
+msgid "Fetch by address…"
+msgstr "Obtén per adreça…"
+
+msgid "Unchecked keys you encrypt to"
+msgstr ""
+
+msgid "Send Anyway stopped the warning for these keys."
+msgstr ""
+
+msgid "S/MIME"
+msgstr ""
+
+msgid ""
+"Your certificates, kept by gpgsm. Each account turns on S/MIME signing in "
+"its settings."
+msgstr ""
+
+msgid "No keys from other people yet."
+msgstr "Encara no hi ha claus d'altres persones."
+
+msgid "GnuPG {version} found."
+msgstr "S'ha trobat el GnuPG {version}."
+
+msgid ""
+"GnuPG was not found. Install the gnupg package to read encrypted mail and "
+"check signatures."
+msgstr ""
+"No s'ha trobat el GnuPG. Instal·la el paquet gnupg per llegir correu xifrat "
+"i comprovar signatures."
+
+msgid "No key of your own yet. Generate one for your address."
+msgstr "Encara no tens cap clau pròpia. Genera'n una per a la teva adreça."
+
+msgid "Your key is ready."
+msgstr "La teva clau està a punt."
+
+msgid "Could not generate the key: {e}"
+msgstr "No s'ha pogut generar la clau: {e}"
+
+msgid "No key found: {e}"
+msgstr "No s'ha trobat cap clau: {e}"
 
 msgid "Import Key"
 msgstr "Importa una clau"
@@ -8858,6 +9050,13 @@ msgstr "Mostra al missatge"
 msgid "Refresh button position"
 msgstr "Posició de l'editor de respostes"
 
+#, fuzzy
+msgid "Show folders on long press in rail"
+msgstr "Mostra els logotips dels remitents"
+
+msgid "Disabled when sidebar is expanded"
+msgstr ""
+
 msgid "Open at startup"
 msgstr "Obre en iniciar"
 
@@ -8960,6 +9159,12 @@ msgid "The items below start folded up in the rail. Long-press to open one."
 msgstr ""
 "Els elements de sota comencen replegats a la barra. Mantén premut per obrir-"
 "ne un."
+
+msgid "Disabled when classic layout is enabled"
+msgstr ""
+
+msgid "Disabled when standard layout is enabled"
+msgstr ""
 
 #, fuzzy
 msgid ""
@@ -9184,6 +9389,88 @@ msgstr "Insereix un enllaç"
 
 msgid "Insert"
 msgstr "Insereix"
+
+#, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "No s'ha pogut canviar la destacat: {e}"
+
+#. Never narrower than All Tasks: the panel is held wide enough for it
+#. and every button beside it, and a longer name shortens instead.
+#, fuzzy
+msgid "All Tasks"
+msgstr "Tots els tipus"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "caduca el {date}"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "Aquesta llista"
+
+#, fuzzy
+msgid "Task moved"
+msgstr "Aquesta llista"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "Aquesta llista"
+
+#, fuzzy
+msgid "Task Lists"
+msgstr "Aquesta llista"
+
+#, fuzzy
+msgid "Show Only This List"
+msgstr "Mostra només aquest tipus"
+
+#, fuzzy
+msgid "Task Lists: {n} hidden"
+msgid_plural "Task Lists: {n} hidden"
+msgstr[0] "Afegeix al calendari"
+msgstr[1] "Afegeix al calendari"
+
+#, fuzzy
+msgid "This Week"
+msgstr "Aquesta carpeta"
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "Afegeix un àlies"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "Aquesta llista"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"Google i Microsoft 365 inicien sessió a través dels comptes en línia del "
+"GNOME. Afegeix-hi el compte amb els contactes activats, i es llistarà aquí."
+
+msgid "Every Task List Hidden"
+msgstr ""
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "No hi ha etiquetes noves"
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "Vols suprimir «{name}»?"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
 
 #, fuzzy
 msgid "Show or hide favorites"
@@ -9571,7 +9858,7 @@ msgstr "No s'ha pogut obrir el fitxer"
 
 #, fuzzy
 msgid ""
-"no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
+"no OpenPGP key of your own for {addr}; generate one in Settings → Encryption"
 msgstr ""
 "no tens cap clau OpenPGP pròpia per a {addr}; genera'n una a Paràmetres, "
 "OpenPGP"
@@ -10337,7 +10624,8 @@ msgid "Run every filter over the mail already in your inboxes"
 msgstr ""
 "Executa totes les regles sobre el correu que ja hi ha a les bústies d'entrada"
 
-msgid "Keys are managed under OpenPGP in the sidebar."
+#, fuzzy
+msgid "Keys are managed under Encryption in the sidebar."
 msgstr "Les claus es gestionen a OpenPGP, a la barra lateral."
 
 msgid "Automatic uses the key whose address matches."
@@ -10371,11 +10659,9 @@ msgstr "Expandeix les converses per defecte"
 msgid "Mail to people who ask for the same is encrypted."
 msgstr ""
 
-msgid "S/MIME"
-msgstr ""
-
-msgid "Certificates are managed with gpgsm."
-msgstr ""
+#, fuzzy
+msgid "Certificates are listed under Encryption in the sidebar."
+msgstr "Les claus es gestionen a OpenPGP, a la barra lateral."
 
 #, fuzzy
 msgid "The Send menu turns it off for one message."
@@ -10749,6 +11035,13 @@ msgid "Evolution Data Server keeps it; its sign-in is changed in Evolution."
 msgstr ""
 
 #, fuzzy
+msgid "Kept on this computer"
+msgstr "Hylki, en aquest ordinador"
+
+msgid "Switched off, a calendar is gone from the calendar's list too."
+msgstr ""
+
+#, fuzzy
 msgid "Add Account"
 msgstr "Afegeix un compte"
 
@@ -10804,6 +11097,10 @@ msgstr "El missatge encara no s'ha carregat."
 
 #, fuzzy
 msgid "Show its calendars"
+msgstr "Afegeix al calendari"
+
+#, fuzzy
+msgid "Show its calendars and task lists"
 msgstr "Afegeix al calendari"
 
 #, fuzzy
@@ -11468,6 +11765,20 @@ msgstr "La bústia d'entrada unificada en mode clar"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#~ msgid ""
+#~ "Your key signs what you send and opens what is encrypted to you. Share "
+#~ "its public half with people who write to you."
+#~ msgstr ""
+#~ "La teva clau signa el que envies i obre el que s'xifra per a tu. "
+#~ "Comparteix la seva meitat pública amb les persones que t'escriuen."
+
+#~ msgid ""
+#~ "Keys you encrypt to and check signatures with. Check a fingerprint with "
+#~ "its owner before trusting it."
+#~ msgstr ""
+#~ "Les claus amb què xifres i comproves signatures. Comprova l'empremta amb "
+#~ "el seu propietari abans de confiar-hi."
 
 #, fuzzy
 #~ msgid "{account}: {count} message"
