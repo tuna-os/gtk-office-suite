@@ -1202,6 +1202,7 @@ fn draw_chart_object(
             // of 96 to the inch.
             text_px: chart.text_size.map(|v| v as f64 / 100.0 * 96.0 / 72.0),
             text_bold: chart.text_bold,
+            legend_bold: chart.legend_bold,
             series_colors: &series_colors,
             gap: chart.gap.map(f64::from),
             hide_category_axis: chart.hide_category_axis,

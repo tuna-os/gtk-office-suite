@@ -123,6 +123,9 @@ pub struct Options<'a> {
     pub text_px: Option<f64>,
     /// The chart's text is bold, as the file sets it.
     pub text_bold: bool,
+    /// The legend's own weight, where the file gives the legend one; the
+    /// chart's otherwise.
+    pub legend_bold: Option<bool>,
     /// A colour per series, the first included, as the file colours them;
     /// `None` keeps the accent.
     pub series_colors: &'a [Option<(f64, f64, f64)>],
@@ -195,6 +198,7 @@ pub fn draw_chart_with(cr: &Context, categories: &[String], series: &[Series], k
     cr.set_font_size(opts.text_px.unwrap_or(CHART_TEXT_PX));
     TEXT.with(|t| t.set(opts.text_color.unwrap_or(CHART_TEXT)));
     LEGEND_TEXT.with(|t| t.set(opts.legend_color));
+    BOLD.with(|b| b.set((opts.text_bold, opts.legend_bold.unwrap_or(opts.text_bold))));
     let (w, mut h) = (width, height);
     let mut top = 0.0;
     // The title first, over the plot, which takes the room below it.
@@ -243,6 +247,7 @@ pub fn draw_chart_with(cr: &Context, categories: &[String], series: &[Series], k
     }
     TEXT.with(|t| t.set(CHART_TEXT));
     LEGEND_TEXT.with(|t| t.set(None));
+    BOLD.with(|b| b.set((false, false)));
     let _ = cr.restore();
 }
 
@@ -363,7 +368,7 @@ pub fn draw_chart_decorated(cr: &Context, categories: &[String], series: &[Serie
                     Key::Marker => 14.0,
                     Key::Line => 34.0,
                 };
-                let row_w: f64 = entries.iter().map(|(n, _)| offset(key) + text_w(cr, n)).sum::<f64>() + LEGEND_GAP * (entries.len() - 1) as f64;
+                let row_w: f64 = entries.iter().map(|(n, _)| offset(key) + legend_text_w(cr, n)).sum::<f64>() + LEGEND_GAP * (entries.len() - 1) as f64;
                 let mid = if legend == LegendPos::Top { margin.0 - LEGEND_STRIP / 2.0 } else { height - if x_title.is_some() { AXIS_TITLE } else { 0.0 } - LEGEND_STRIP / 2.0 };
                 let mut x = margin.2 + (plot_w - row_w) / 2.0;
                 for entry in &entries {
@@ -409,6 +414,30 @@ thread_local! {
     static TEXT: std::cell::Cell<(f64, f64, f64)> = const { std::cell::Cell::new(CHART_TEXT) };
     /// The legend's text colour: the file's legend's own, else `TEXT`.
     static LEGEND_TEXT: std::cell::Cell<Option<(f64, f64, f64)>> = const { std::cell::Cell::new(None) };
+    /// Whether the chart's text and the legend's are bold.
+    static BOLD: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
+}
+
+/// `f` with the legend's weight selected, then the chart's again: a
+/// legend can be regular in a chart whose labels are bold.
+fn in_legend_face<T>(cr: &Context, f: impl FnOnce(&Context) -> T) -> T {
+    let (chart, legend) = BOLD.with(|b| b.get());
+    if chart == legend {
+        return f(cr);
+    }
+    let face = |bold: bool| {
+        let weight = if bold { gtk4::cairo::FontWeight::Bold } else { gtk4::cairo::FontWeight::Normal };
+        cr.select_font_face("Calibri", gtk4::cairo::FontSlant::Normal, weight);
+    };
+    face(legend);
+    let out = f(cr);
+    face(chart);
+    out
+}
+
+/// A legend entry's name's width, in the legend's weight.
+fn legend_text_w(cr: &Context, t: &str) -> f64 {
+    in_legend_face(cr, |cr| text_w(cr, t))
 }
 
 /// Office's default theme accents 1 to 6, which Excel and LibreOffice give
@@ -442,7 +471,7 @@ fn show(cr: &Context, x: f64, y: f64, t: &str) {
 /// A legend entry's name at (x, y), in the legend's colour.
 fn show_legend_text(cr: &Context, x: f64, y: f64, t: &str) {
     let color = LEGEND_TEXT.with(|c| c.get()).unwrap_or_else(|| TEXT.with(|c| c.get()));
-    show_in(cr, color, x, y, t);
+    in_legend_face(cr, |cr| show_in(cr, color, x, y, t));
 }
 
 /// `t` at (x, y) in `color`.
@@ -479,7 +508,7 @@ fn legend_width(cr: &Context, names: &[(&str, (f64, f64, f64))], key: Key) -> f6
         Key::Square => 12.0,
         Key::Marker => 14.0,
     };
-    names.iter().map(|(n, _)| text_w(cr, n) + sample + 13.0).fold(0.0, f64::max)
+    names.iter().map(|(n, _)| legend_text_w(cr, n) + sample + 13.0).fold(0.0, f64::max)
 }
 
 /// A scatter point's marker in `color`: a filled circle with a darker rim,
@@ -662,7 +691,7 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
     };
     let axis = ValueAxis::new(max);
     let legend = if opts.no_legend { Vec::new() } else { legend_in(series, opts) };
-    let legend_w = legend.iter().map(|(n, _)| text_w(cr, n) + 30.0).fold(0.0, f64::max);
+    let legend_w = legend.iter().map(|(n, _)| legend_text_w(cr, n) + 30.0).fold(0.0, f64::max);
     let axis_w = if opts.hide_value_axis { 0.0 } else { axis.widest(cr) + 4.0 };
     let (left, right, top_y, bottom) = match rect {
         Some((x, y, pw, ph)) => (x, x + pw, y, y + ph),
@@ -766,7 +795,7 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
         ValueAxis::new(max_of(series))
     };
     let legend = if opts.no_legend { Vec::new() } else { legend_in(series, opts) };
-    let legend_w = legend.iter().map(|(n, _)| text_w(cr, n) + 30.0).fold(0.0, f64::max);
+    let legend_w = legend.iter().map(|(n, _)| legend_text_w(cr, n) + 30.0).fold(0.0, f64::max);
     // Category labels wrap at spaces to fit 45% of the width, as Calc and
     // PowerPoint break a long one over lines, or the room left of a plot
     // placed by hand.
@@ -967,7 +996,7 @@ fn draw_pie(cr: &Context, categories: &[String], series: &Series, w: f64, h: f64
     // A legend below flows its entries into rows across the width, the
     // pie above them; one at the right takes a column of the widest name.
     let below = opts.legend_below && !opts.no_legend;
-    let entry_w = |c: &str| text_w(cr, c) + 12.0 + 18.0;
+    let entry_w = |c: &str| legend_text_w(cr, c) + 12.0 + 18.0;
     let rows: Vec<Vec<usize>> = if below {
         let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
         let mut used = 0.0;
@@ -987,7 +1016,7 @@ fn draw_pie(cr: &Context, categories: &[String], series: &Series, w: f64, h: f64
     let legend_h = if below { (rows.len() as f64 * LEGEND_ROW + 6.0).min(h * 0.5) } else { 0.0 };
     let h_full = h;
     let h = h - legend_h;
-    let legend_w = if opts.no_legend || below { 0.0 } else { data.iter().map(|(c, _)| text_w(cr, c)).fold(0.0, f64::max) + 30.0 };
+    let legend_w = if opts.no_legend || below { 0.0 } else { data.iter().map(|(c, _)| legend_text_w(cr, c)).fold(0.0, f64::max) + 30.0 };
     let plot_w = (w - legend_w - 10.0).max(1.0);
     let (r, cx, cy) = match rect {
         // The square centred in the plot's own rectangle, as Calc and

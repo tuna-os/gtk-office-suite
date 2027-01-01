@@ -84,6 +84,9 @@ pub struct ChartData {
     /// that states it, as the size and colour are read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub text_bold: bool,
+    /// The legend's own weight (its `c:txPr`'s `b`), where it gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend_bold: Option<bool>,
     /// The room a pie with nothing beside it leaves on each side of its
     /// frame, in model units, where the file's slide isn't the model's 10in
     /// one; `None` is [`ChartData::PIE_INSET`]. Set by the PPTX reader and
@@ -189,6 +192,7 @@ impl ChartData {
             text_color: None,
             text_size: None,
             text_bold: false,
+            legend_bold: None,
             pie_inset: None,
             series_colors: Vec::new(),
             gap: None,
@@ -256,6 +260,7 @@ impl ChartData {
             || self.text_color.is_some()
             || self.text_size.is_some()
             || self.text_bold
+            || self.legend_bold.is_some()
             || self.series_colors.iter().any(Option::is_some)
             || self.gap.is_some()
             || self.hide_category_axis
@@ -665,12 +670,18 @@ pub fn chart_space_xml(chart: &ChartData) -> String {
         format!(
             "<c:legend><c:legendPos val=\"{}\"/><c:overlay val=\"0\"/>{}</c:legend>",
             if chart.legend_below { "b" } else { "r" },
-            chart
-                .legend_color
-                .map(|[r, g, b]| format!(
-                    "<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr><a:solidFill><a:srgbClr val=\"{r:02X}{g:02X}{b:02X}\"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang=\"en-US\"/></a:p></c:txPr>"
-                ))
-                .unwrap_or_default()
+            if chart.legend_color.is_some() || chart.legend_bold.is_some() {
+                format!(
+                    "<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr{}>{}</a:defRPr></a:pPr><a:endParaRPr lang=\"en-US\"/></a:p></c:txPr>",
+                    chart.legend_bold.map(|b| format!(" b=\"{}\"", u8::from(b))).unwrap_or_default(),
+                    chart
+                        .legend_color
+                        .map(|[r, g, b]| format!("<a:solidFill><a:srgbClr val=\"{r:02X}{g:02X}{b:02X}\"/></a:solidFill>"))
+                        .unwrap_or_default()
+                )
+            } else {
+                String::new()
+            }
         )
     } else {
         String::new()
@@ -1054,6 +1065,12 @@ pub fn parse_chart_space(xml: &str) -> Option<ChartData> {
                 .and_then(|t| t.find("defRPr"))
                 .and_then(|d| d.child("solidFill").and_then(|f| f.child("srgbClr")).and_then(|c| c.attr("val")).and_then(hex_rgb))
         },
+        legend_bold: chart_el
+            .and_then(|c| c.child("legend"))
+            .and_then(|l| l.child("txPr"))
+            .and_then(|t| t.find("defRPr"))
+            .and_then(|d| d.attr("b"))
+            .map(|v| v == "1" || v == "true"),
         legend_below: chart_el
             .and_then(|c| c.child("legend"))
             .and_then(|l| l.child("legendPos"))
@@ -1461,6 +1478,7 @@ pub fn parse_odf_chart(xml: &str) -> Option<ChartData> {
         text_color: None,
         text_size: None,
         text_bold: false,
+        legend_bold: None,
         pie_inset: None,
         series_colors: Vec::new(),
         gap: None,
@@ -1969,6 +1987,17 @@ mod tests {
         assert!(read.text_bold, "{xml}");
         assert!(parse_chart_space(&chart_space_xml(&read)).unwrap().text_bold);
         assert!(!parse_chart_space(&chart_space_xml(&c)).unwrap().text_bold);
+        // A legend regular in a bold chart, as the staffing deck's donut
+        // has it, keeps its own weight.
+        let legend = xml.replacen(
+            "<c:plotVisOnly",
+            "<c:legend><c:legendPos val=\"r\"/><c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz=\"1100\" b=\"0\"/></a:pPr></a:p></c:txPr></c:legend><c:plotVisOnly",
+            1,
+        );
+        let read = parse_chart_space(&legend).expect("reads");
+        assert_eq!((read.text_bold, read.legend_bold), (true, Some(false)), "{legend}");
+        assert_eq!(parse_chart_space(&chart_space_xml(&read)).unwrap().legend_bold, Some(false));
+        assert_eq!(parse_chart_space(&xml).unwrap().legend_bold, None);
     }
 
     #[test]
