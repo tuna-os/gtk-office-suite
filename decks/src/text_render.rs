@@ -1004,8 +1004,7 @@ fn place_inner(
         placed.push(Placed { layout, marker, x: g.text_x - overhang, y: top });
         sizes.push((before, h, after));
     }
-    let grows = body.columns.is_some_and(|c| c.grows);
-    let (slots, content_h) = column_slots(&sizes, count, column_h, grows);
+    let (slots, content_h) = column_slots(&sizes, count, column_h, body.grows);
     for (p, (column, y)) in placed.iter_mut().zip(slots) {
         let col_x = column as f64 * (inner_w + gap);
         p.x += col_x;
@@ -2272,7 +2271,7 @@ mod tests {
         let body = TextBody {
             anchor: Anchor::Middle,
             insets: Some(Insets { left: 3.93 * kx, top: 1.966 * ky, right: 3.93 * kx, bottom: 1.966 * ky }),
-            columns: Some(Columns { count: 3, gap: 0.0, grows: false }),
+            columns: Some(Columns { count: 3, gap: 0.0 }),
             ..Default::default()
         };
         (text, body)
@@ -2364,7 +2363,7 @@ mod tests {
             let text = vec!["Item"; items].join("\n");
             let body = TextBody {
                 insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: FOOT }),
-                columns: Some(Columns { count: 2, gap: 0.0, grows: false }),
+                columns: Some(Columns { count: 2, gap: 0.0 }),
                 autofit: Some(Autofit { font_scale: 1.0, line_reduction: 0.0 }),
                 text_factor: FileTextFactor { type_size: None, stretch },
                 ..Default::default()
@@ -2406,7 +2405,7 @@ mod tests {
             let body = TextBody {
                 anchor,
                 insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
-                columns: Some(Columns { count: 2, gap: 0.0, grows: false }),
+                columns: Some(Columns { count: 2, gap: 0.0 }),
                 autofit: shrinks.then_some(Autofit { font_scale: 1.0, line_reduction: 0.0 }),
                 text_factor: FileTextFactor { type_size: None, stretch },
                 ..Default::default()
@@ -2452,7 +2451,7 @@ mod tests {
         let text = ["I"; 12].join("\n");
         let body = TextBody {
             insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
-            columns: Some(Columns { count: 2, gap: 0.0, grows: false }),
+            columns: Some(Columns { count: 2, gap: 0.0 }),
             text_factor: FileTextFactor { type_size: None, stretch: Some(1150) },
             frame: Some(Frame { kind: ShapeKind::Ellipse, style: ShapeStyle::default() }),
             ..Default::default()

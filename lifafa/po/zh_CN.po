@@ -296,6 +296,10 @@ msgstr "阅读窗格"
 msgid "Day Panel"
 msgstr "日期面板"
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "日期面板"
+
 msgid "Focus Mode"
 msgstr "专注模式"
 
@@ -1949,18 +1953,21 @@ msgstr "已退订 {name}。"
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr "邮件列表的退订页面已在你的浏览器中打开。"
 
-msgid "Hylki {new} is available. You have {old}."
+msgid "Hylki {version} Is Available"
 msgstr ""
+
+msgid "You have {old}."
+msgstr ""
+
+#, fuzzy
+msgid "Update Available"
+msgstr "无可用预览"
 
 msgid "A newer version of Hylki is available."
 msgstr ""
 
 msgid "Install it with Software, or in a terminal:"
 msgstr ""
-
-#, fuzzy
-msgid "Update Available"
-msgstr "无可用预览"
 
 msgid "Skip This Version"
 msgstr ""
@@ -1973,14 +1980,27 @@ msgid "Update"
 msgstr "更新"
 
 #, fuzzy
+msgid "Updating to {version}"
+msgstr "OpenPGP 密钥"
+
+#, fuzzy
 msgid "Updating Hylki"
 msgstr "正在重启 Hylki"
 
 msgid "Hide"
 msgstr ""
 
-msgid "Hylki {new} is installed. Restart to use it."
-msgstr ""
+#, fuzzy
+msgid "Updated to {version}"
+msgstr "OpenPGP 密钥"
+
+#, fuzzy
+msgid "Restart to use it."
+msgstr "立即重启"
+
+#, fuzzy
+msgid "Restart to Update"
+msgstr "立即重启"
 
 msgid "A newer version of Hylki is installed. Restart to use it."
 msgstr ""
@@ -1988,10 +2008,6 @@ msgstr ""
 #, fuzzy
 msgid "Close the messages you are writing first."
 msgstr "发送正在撰写的邮件"
-
-#, fuzzy
-msgid "Restart to Update"
-msgstr "立即重启"
 
 msgid "Hylki Is Up to Date"
 msgstr ""
@@ -2071,6 +2087,10 @@ msgstr "搜索邮件（Ctrl+F）"
 
 msgid "Search, filters and sort"
 msgstr "搜索、过滤规则和排序"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "日期面板（Ctrl+Shift+D）"
 
 msgid "Day Panel (Ctrl+Shift+D)"
 msgstr "日期面板（Ctrl+Shift+D）"
@@ -2239,6 +2259,35 @@ msgid "The file has no rows below its first."
 msgstr "该文件除首行外没有任何数据行。"
 
 msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot start its agent and your secret keys cannot be used. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot start its agent "
+"and your secret keys cannot be used. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid "certifies"
+msgstr ""
+
+msgid "signs"
+msgstr ""
+
+#, fuzzy
+msgid "encrypts"
+msgstr "加密"
+
+msgid "authenticates"
+msgstr ""
+
+#, fuzzy
+msgid "No usage set"
+msgstr "未选择邮件"
+
+msgid ""
 "The signing key is not for {addr}, the address this message is from, so the "
 "signature does not show who sent it."
 msgstr ""
@@ -2283,6 +2332,10 @@ msgstr "受信任"
 
 msgid "Your own key"
 msgstr "你自己的密钥"
+
+#, fuzzy
+msgid "OpenPGP v{version}"
+msgstr "OpenPGP 密钥"
 
 msgid "{uid} ({id}, Sequoia)"
 msgstr "{uid}（{id}，Sequoia）"
@@ -3475,9 +3528,10 @@ msgstr "从服务器删除…"
 msgid "Key imported"
 msgstr "密钥已导入"
 
+#, fuzzy
 msgid ""
-"The key is in your keyring now. Trust it under Settings → OpenPGP, once you "
-"have checked its fingerprint with its owner."
+"The key is in your keyring now. Trust it under Settings → Encryption, once "
+"you have checked its fingerprint with its owner."
 msgstr ""
 "密钥现已存入你的密钥环。与所有者核对指纹后，可在“设置”的“OpenPGP”中信任它。"
 
@@ -3797,6 +3851,10 @@ msgstr "以未加密方式存储邮件？"
 msgid "Store Unencrypted"
 msgstr "以未加密方式存储"
 
+#, fuzzy
+msgid "Edit Task"
+msgstr "编辑标签"
+
 msgid "New Event"
 msgstr "新建事件"
 
@@ -3949,6 +4007,17 @@ msgstr "明天"
 
 msgid "Repeats"
 msgstr "重复"
+
+#, fuzzy
+msgid "Mark as Not Completed"
+msgstr "邮件缓存未转换"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "标记为已读"
+
+msgid "Overdue"
+msgstr ""
 
 msgid "Loading the calendar list"
 msgstr "正在加载日历列表"
@@ -4172,6 +4241,20 @@ msgstr "删除 {name}？"
 msgid "The calendar and every event in it are deleted from this computer."
 msgstr "该日历及其中的所有事件都将从本机删除。"
 
+#, fuzzy
+msgid "{name} Cannot Be Deleted"
+msgstr "无法解锁邮件缓存"
+
+#, fuzzy
+msgid ""
+"Evolution Data Server will not allow this to be deleted. You can instead "
+"switch it off in Settings."
+msgstr "此会话中的全部 {n} 封邮件将被删除。你可以在设置中关闭此警告。"
+
+#, fuzzy
+msgid "Open Settings"
+msgstr "设置"
+
 msgid "Could not read the file: {e}"
 msgstr "无法读取文件：{e}"
 
@@ -4348,6 +4431,33 @@ msgstr "刷新"
 msgid "Delete Calendar…"
 msgstr "删除日历…"
 
+#, fuzzy
+msgid "Overdue since {date}"
+msgstr "自 {date} 起"
+
+#, fuzzy
+msgid "Due {date}"
+msgstr "日期：{date}"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "今天"
+
+#, fuzzy
+msgid "Due Tomorrow"
+msgstr "明天"
+
+msgid "Due in a Week"
+msgstr ""
+
+#, fuzzy
+msgid "No Due Date"
+msgstr "截止日期"
+
+#, fuzzy
+msgid "New Task Here"
+msgstr "新建任务"
+
 msgid "Go to today (T)"
 msgstr "转到今天（T）"
 
@@ -4403,6 +4513,28 @@ msgstr "{n} 小时"
 msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] "{n} 分钟"
+
+#, fuzzy
+msgid "Tasks"
+msgstr "新建任务"
+
+#, fuzzy
+msgid "Show tasks in the calendar"
+msgstr "显示其日历"
+
+msgid "Each task with a due date, on its day beside the events."
+msgstr ""
+
+#, fuzzy
+msgid "Show completed tasks"
+msgstr "显示格式化文本"
+
+msgid "Show overdue tasks on today"
+msgstr ""
+
+#, fuzzy
+msgid "Disabled when tasks are not shown in the calendar"
+msgstr "仅在启用经典布局时使用。"
 
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr "关闭后它会从侧边栏移除，并停止提醒。"
@@ -5010,27 +5142,30 @@ msgstr "联系人组"
 msgid "Choose a CSV File…"
 msgstr "选择 CSV 文件…"
 
+#, fuzzy
 msgid ""
 "There is no OpenPGP key of your own for {addr}. Generate one under Settings "
-"→ OpenPGP, or choose a key in the account’s settings."
+"→ Encryption, or choose a key in the account’s settings."
 msgstr ""
 "{addr} 没有你自己的 OpenPGP 密钥。请在“设置”的“OpenPGP”中生成一个，或在账户设"
 "置中选择一个密钥。"
 
+#, fuzzy
 msgid ""
 "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch "
-"it under Settings → OpenPGP."
+"it under Settings → Encryption."
 msgstr ""
 "没有 {addr} 的 OpenPGP 密钥。请向他们索取公钥，或在“设置”的“OpenPGP”中获取。"
 
 msgid "Encrypt to Keys You Have Not Checked?"
 msgstr "加密到尚未核验的密钥？"
 
+#, fuzzy
 msgid ""
 "Nothing confirms that the keys for {addresses} belong to them. If one is "
 "someone else’s, that person can read this message and the recipient cannot. "
 "To check a key, compare its fingerprint with its owner and trust it under "
-"Settings → OpenPGP. Send Anyway does not ask about these keys again."
+"Settings → Encryption. Send Anyway does not ask about these keys again."
 msgstr ""
 "没有任何证据能确认 {addresses} 的密钥属于他们。如果其中某个密钥属于他人，那个"
 "人就能读取此邮件，而收件人反而不能。要核验密钥，请将它的指纹与其所有者比对，"
@@ -5038,6 +5173,10 @@ msgstr ""
 
 msgid "OpenPGP Key"
 msgstr "OpenPGP 密钥"
+
+#, fuzzy
+msgid "In Sequoia’s key store"
+msgstr "在 Sequoia 密钥库中"
 
 msgid "Send later"
 msgstr "稍后发送"
@@ -6401,9 +6540,10 @@ msgstr "该密钥已不在你的密钥环中。"
 msgid "Key trusted."
 msgstr "已信任该密钥。"
 
+#, fuzzy
 msgid ""
-"Generate a key of your own first (Settings → OpenPGP): trusting a key means "
-"signing it with yours."
+"Generate a key of your own first (Settings → Encryption): trusting a key "
+"means signing it with yours."
 msgstr ""
 "请先生成你自己的密钥（设置中的 OpenPGP）：信任某个密钥意味着用你的密钥为它签"
 "名。"
@@ -6573,17 +6713,15 @@ msgstr "指纹一致。"
 msgid "The fingerprints do not match. Do not trust this key."
 msgstr "指纹不一致，请勿信任此密钥。"
 
-msgid "Ask Again"
-msgstr "再次询问"
+msgid "Primary key"
+msgstr ""
 
-msgid "All keys"
-msgstr "所有密钥"
+msgid "Subkey"
+msgstr ""
 
-msgid "Not trusted"
-msgstr "不受信任"
-
-msgid "Expired or revoked"
-msgstr "已过期或已吊销"
+#, fuzzy
+msgid "created {date}"
+msgstr "日期：{date}"
 
 msgid "expires {date}"
 msgstr "{date} 过期"
@@ -6591,30 +6729,64 @@ msgstr "{date} 过期"
 msgid "expired {date}"
 msgstr "已于 {date} 过期"
 
-msgid "signs and encrypts"
-msgstr "签名并加密"
+#, fuzzy
+msgid "Not valid"
+msgstr "未安装"
 
-msgid "signs only: no encryption subkey"
-msgstr "仅签名：没有加密子密钥"
+#, fuzzy
+msgid "secret key available"
+msgstr "无可用预览"
 
-msgid "in Sequoia’s key store"
+msgid "Fingerprint"
+msgstr ""
+
+msgid "Copy Fingerprint"
+msgstr ""
+
+msgid "Version"
+msgstr ""
+
+#, fuzzy
+msgid "Sequoia’s key store"
 msgstr "在 Sequoia 密钥库中"
 
-msgid "{n} more address"
-msgid_plural "{n} more addresses"
-msgstr[0] "另有 {n} 个地址"
+#, fuzzy
+msgid "Sequoia’s certificate store"
+msgstr "在 Sequoia 密钥库中"
 
-msgid "Export public key…"
-msgstr "导出公钥…"
+msgid "GnuPG"
+msgstr "GnuPG"
 
-msgid "Delete this key"
-msgstr "删除此密钥"
+msgid "Kept by"
+msgstr ""
 
-msgid "Trust…"
-msgstr "信任…"
+msgid "User IDs"
+msgstr ""
 
-msgid "Remove this key"
-msgstr "移除此密钥"
+msgid "Keys"
+msgstr ""
+
+#, fuzzy
+msgid "Key Details"
+msgstr "详情"
+
+#, fuzzy
+msgid "issued by {issuer}"
+msgstr "由 {signer} 签名"
+
+#, fuzzy
+msgid "gpgsm {version} found."
+msgstr "已找到 GnuPG {version}。"
+
+msgid "gpgsm was not found. Install it to sign mail with S/MIME."
+msgstr ""
+
+#, fuzzy
+msgid "No certificate of your own"
+msgstr "通知按钮"
+
+msgid "Import one with gpgsm --import."
+msgstr ""
 
 msgid "2 years"
 msgstr "2 年"
@@ -6624,86 +6796,6 @@ msgstr "1 年"
 
 msgid "5 years"
 msgstr "5 年"
-
-msgid "GnuPG"
-msgstr "GnuPG"
-
-msgid "Finding keys"
-msgstr "查找密钥"
-
-msgid "Keys found here are kept apart from your keyring."
-msgstr "在此找到的密钥与你的密钥环分开保存。"
-
-msgid "Look up recipients’ keys"
-msgstr "查找收件人的密钥"
-
-msgid "Each recipient’s domain (WKD) learns that you write to them."
-msgstr "每个收件人的域名（WKD）都会得知你在给他们写信。"
-
-msgid "Also ask a keyserver"
-msgstr "同时询问密钥服务器"
-
-msgid "keys.openpgp.org learns who you write to."
-msgstr "keys.openpgp.org 会得知你在给谁写信。"
-
-msgid "Your keys"
-msgstr "你的密钥"
-
-msgid ""
-"Your key signs what you send and opens what is encrypted to you. Share its "
-"public half with people who write to you."
-msgstr ""
-"你的密钥会为你发送的内容签名，并解密发送给你的加密内容。请把它的公钥部分分享"
-"给给你写信的人。"
-
-msgid "Import…"
-msgstr "导入…"
-
-msgid "Generate…"
-msgstr "生成…"
-
-msgid "Other people’s keys"
-msgstr "其他人的密钥"
-
-msgid ""
-"Keys you encrypt to and check signatures with. Check a fingerprint with its "
-"owner before trusting it."
-msgstr "你用于加密和验证签名的密钥。信任之前，请与密钥所有者核对指纹。"
-
-msgid "Fetch by address…"
-msgstr "按地址获取…"
-
-msgid "Search by name, address or key ID"
-msgstr "按姓名、地址或密钥 ID 搜索"
-
-msgid "Unchecked keys you encrypt to"
-msgstr "你向其加密但未核实的密钥"
-
-msgid "Send Anyway stopped the warning for these keys."
-msgstr "“仍然发送”已停止对这些密钥发出警告。"
-
-msgid "No keys from other people yet."
-msgstr "还没有其他人的密钥。"
-
-msgid "GnuPG {version} found."
-msgstr "已找到 GnuPG {version}。"
-
-msgid ""
-"GnuPG was not found. Install the gnupg package to read encrypted mail and "
-"check signatures."
-msgstr "未找到 GnuPG。请安装 gnupg 软件包以阅读加密邮件并验证签名。"
-
-msgid "No key of your own yet. Generate one for your address."
-msgstr "你还没有自己的密钥。请为你的地址生成一个。"
-
-msgid "Your key is ready."
-msgstr "你的密钥已就绪。"
-
-msgid "Could not generate the key: {e}"
-msgstr "无法生成密钥：{e}"
-
-msgid "No key found: {e}"
-msgstr "未找到密钥：{e}"
 
 msgid "Generate a Key"
 msgstr "生成密钥"
@@ -6733,6 +6825,120 @@ msgstr "请将同一口令输入两次。"
 
 msgid "Generating the key…"
 msgstr "正在生成密钥…"
+
+msgid "Ask Again"
+msgstr "再次询问"
+
+msgid "All keys"
+msgstr "所有密钥"
+
+msgid "Not trusted"
+msgstr "不受信任"
+
+msgid "Expired or revoked"
+msgstr "已过期或已吊销"
+
+msgid "signs and encrypts"
+msgstr "签名并加密"
+
+msgid "signs only: no encryption subkey"
+msgstr "仅签名：没有加密子密钥"
+
+msgid "in Sequoia’s key store"
+msgstr "在 Sequoia 密钥库中"
+
+msgid "{n} more address"
+msgid_plural "{n} more addresses"
+msgstr[0] "另有 {n} 个地址"
+
+msgid "Export public key…"
+msgstr "导出公钥…"
+
+msgid "Delete this key"
+msgstr "删除此密钥"
+
+msgid "Trust…"
+msgstr "信任…"
+
+msgid "Remove this key"
+msgstr "移除此密钥"
+
+msgid ""
+"Each account chooses its key and whether it signs and encrypts by default."
+msgstr ""
+
+msgid "Finding keys"
+msgstr "查找密钥"
+
+msgid "Keys found here are kept apart from your keyring."
+msgstr "在此找到的密钥与你的密钥环分开保存。"
+
+msgid "Look up recipients’ keys"
+msgstr "查找收件人的密钥"
+
+msgid "Each recipient’s domain (WKD) learns that you write to them."
+msgstr "每个收件人的域名（WKD）都会得知你在给他们写信。"
+
+msgid "Also ask a keyserver"
+msgstr "同时询问密钥服务器"
+
+msgid "keys.openpgp.org learns who you write to."
+msgstr "keys.openpgp.org 会得知你在给谁写信。"
+
+msgid "Your keys"
+msgstr "你的密钥"
+
+msgid "Import…"
+msgstr "导入…"
+
+msgid "Generate…"
+msgstr "生成…"
+
+msgid "Other people’s keys"
+msgstr "其他人的密钥"
+
+msgid "Fetch by address…"
+msgstr "按地址获取…"
+
+msgid "Search by name, address or key ID"
+msgstr "按姓名、地址或密钥 ID 搜索"
+
+msgid "Unchecked keys you encrypt to"
+msgstr "你向其加密但未核实的密钥"
+
+msgid "Send Anyway stopped the warning for these keys."
+msgstr "“仍然发送”已停止对这些密钥发出警告。"
+
+msgid "S/MIME"
+msgstr "S/MIME"
+
+msgid ""
+"Your certificates, kept by gpgsm. Each account turns on S/MIME signing in "
+"its settings."
+msgstr ""
+
+msgid "No keys from other people yet."
+msgstr "还没有其他人的密钥。"
+
+msgid "GnuPG {version} found."
+msgstr "已找到 GnuPG {version}。"
+
+msgid ""
+"GnuPG was not found. Install the gnupg package to read encrypted mail and "
+"check signatures."
+msgstr "未找到 GnuPG。请安装 gnupg 软件包以阅读加密邮件并验证签名。"
+
+msgid "No key of your own yet. Generate one for your address."
+msgstr "你还没有自己的密钥。请为你的地址生成一个。"
+
+msgid "Your key is ready."
+msgstr "你的密钥已就绪。"
+
+msgid "Could not generate the key: {e}"
+msgstr "无法生成密钥：{e}"
+
+msgid "No key found: {e}"
+msgstr "未找到密钥：{e}"
 
 msgid "Import Key"
 msgstr "导入密钥"
@@ -7707,6 +7913,13 @@ msgstr "显示“新邮件”按钮"
 msgid "Refresh button position"
 msgstr "回复编辑器位置"
 
+#, fuzzy
+msgid "Show folders on long press in rail"
+msgstr "显示发件人徽标"
+
+msgid "Disabled when sidebar is expanded"
+msgstr ""
+
 msgid "Open at startup"
 msgstr "启动时打开"
 
@@ -7799,6 +8012,14 @@ msgstr "折叠已展开的项目"
 
 msgid "The items below start folded up in the rail. Long-press to open one."
 msgstr "下列项目在图标栏中初始为折叠状态。长按可展开其一。"
+
+#, fuzzy
+msgid "Disabled when classic layout is enabled"
+msgstr "仅在启用经典布局时使用。"
+
+#, fuzzy
+msgid "Disabled when standard layout is enabled"
+msgstr "仅在启用经典布局时使用。"
 
 msgid ""
 "Inside the Flatpak sandbox, links open through the desktop’s chooser. With "
@@ -8012,6 +8233,86 @@ msgstr "插入链接"
 
 msgid "Insert"
 msgstr "插入"
+
+#, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "无法添加任务：{e}"
+
+#. Never narrower than All Tasks: the panel is held wide enough for it
+#. and every button beside it, and a longer name shortens instead.
+#, fuzzy
+msgid "All Tasks"
+msgstr "所有密钥"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "{date} 过期"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "任务列表"
+
+#, fuzzy
+msgid "Task moved"
+msgstr "任务列表"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "任务列表"
+
+#, fuzzy
+msgid "Task Lists"
+msgstr "任务列表"
+
+#, fuzzy
+msgid "Show Only This List"
+msgstr "仅显示此类型"
+
+#, fuzzy
+msgid "Task Lists: {n} hidden"
+msgid_plural "Task Lists: {n} hidden"
+msgstr[0] "日历：已隐藏 {n} 个"
+
+#, fuzzy
+msgid "This Week"
+msgstr "周"
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "添加别名"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "任务列表"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"Google 和 Microsoft 365 通过 GNOME 在线账户登录。在那里添加账户并开启“日历”，"
+"其日历就会显示在这里。"
+
+msgid "Every Task List Hidden"
+msgstr ""
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "新建任务"
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "删除“{name}”？"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
 
 msgid "Show or hide favorites"
 msgstr "显示或隐藏收藏"
@@ -8352,8 +8653,9 @@ msgstr "该草稿不是 OpenPGP 邮件。"
 msgid "The draft could not be decrypted."
 msgstr "无法解密该草稿。"
 
+#, fuzzy
 msgid ""
-"no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
+"no OpenPGP key of your own for {addr}; generate one in Settings → Encryption"
 msgstr "{addr} 没有你自己的 OpenPGP 密钥；请在设置 → OpenPGP 中生成一个"
 
 msgid ""
@@ -8769,7 +9071,8 @@ msgstr "添加过滤规则…"
 msgid "Run every filter over the mail already in your inboxes"
 msgstr "对所有收件箱中已有的邮件运行每条规则"
 
-msgid "Keys are managed under OpenPGP in the sidebar."
+#, fuzzy
+msgid "Keys are managed under Encryption in the sidebar."
 msgstr "密钥在侧边栏的 OpenPGP 下管理。"
 
 msgid "Automatic uses the key whose address matches."
@@ -8800,11 +9103,9 @@ msgstr "默认加密"
 msgid "Mail to people who ask for the same is encrypted."
 msgstr "发给要求加密的人的邮件会被加密。"
 
-msgid "S/MIME"
-msgstr "S/MIME"
-
-msgid "Certificates are managed with gpgsm."
-msgstr "证书由 gpgsm 管理。"
+#, fuzzy
+msgid "Certificates are listed under Encryption in the sidebar."
+msgstr "密钥在侧边栏的 OpenPGP 下管理。"
 
 msgid "The Send menu turns it off for one message."
 msgstr "“发送”菜单可以针对单封邮件关闭它。"
@@ -9110,6 +9411,13 @@ msgstr "在 Evolution 中设置"
 msgid "Evolution Data Server keeps it; its sign-in is changed in Evolution."
 msgstr "由 Evolution Data Server 保存；其登录信息在 Evolution 中更改。"
 
+#, fuzzy
+msgid "Kept on this computer"
+msgstr "保存在本机。"
+
+msgid "Switched off, a calendar is gone from the calendar's list too."
+msgstr ""
+
 msgid "Add Account"
 msgstr "添加账户"
 
@@ -9152,6 +9460,10 @@ msgid "Their calendars are not added yet."
 msgstr "它们的日历尚未添加。"
 
 msgid "Show its calendars"
+msgstr "显示其日历"
+
+#, fuzzy
+msgid "Show its calendars and task lists"
 msgstr "显示其日历"
 
 msgid "A CardDAV account in Settings → Contacts"
@@ -10341,6 +10653,27 @@ msgid ""
 "New messages start end-to-end encrypted. Recipients outside Tuta then need a "
 "password."
 msgstr ""
+
+#, fuzzy
+#~ msgid ""
+#~ "Evolution Data Server keeps it. Its switch under On This Computer in "
+#~ "Settings leaves it out here instead."
+#~ msgstr "由 Evolution Data Server 保存；其登录信息在 Evolution 中更改。"
+
+#~ msgid ""
+#~ "Your key signs what you send and opens what is encrypted to you. Share "
+#~ "its public half with people who write to you."
+#~ msgstr ""
+#~ "你的密钥会为你发送的内容签名，并解密发送给你的加密内容。请把它的公钥部分分"
+#~ "享给给你写信的人。"
+
+#~ msgid ""
+#~ "Keys you encrypt to and check signatures with. Check a fingerprint with "
+#~ "its owner before trusting it."
+#~ msgstr "你用于加密和验证签名的密钥。信任之前，请与密钥所有者核对指纹。"
+
+#~ msgid "Certificates are managed with gpgsm."
+#~ msgstr "证书由 gpgsm 管理。"
 
 #~ msgid "{account}: {count} message"
 #~ msgid_plural "{account}: {count} messages"

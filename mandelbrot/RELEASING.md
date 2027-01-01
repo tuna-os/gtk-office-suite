@@ -29,8 +29,9 @@ It pushes nothing to GHCR, because `ghcr.io/tuna-os/mandelbrot` does not yet gra
 write access (`docs/CUTOVER-LIFAFA-MANDELBROT.md`, step 3). The images' only consumer was the
 `tuna-os` remote (`oci+https://tunaos.org/flatpak`), which is retired (#2819).
 
-Mandelbrot is not on FlatPark yet (#2820), so no remote delivers a release through
-`flatpak update`; users install the `.flatpak` file from the release, as `README.md` says.
+FlatPark's `org.tunaos.mandelbrot` entry delivers a release through `flatpak update`, once a
+FlatPark tester has passed the pull request that moves its pin; users can
+also install the `.flatpak` file from the release, as `README.md` says.
 
 The `github-release` job writes the GitHub Release for the tag:
 
@@ -153,15 +154,26 @@ Mandelbrot journeys yet.
     --notes-file notes.md --latest=false
   ```
 
-  The notes tell users to download the `.flatpak` files from the release, so attach them too.
+  The notes send users to FlatPark, which packages only a release carrying both
+  `mandelbrot-<arch>.tar.gz` files, and offer the `.flatpak` files, so attach all four.
+  FlatPark takes the most recently published release, not the highest version: when a newer
+  release exists, add `--prerelease` to the command above, or FlatPark goes back to this one.
 
-* **A release is broken and users must go back**: mark the broken GitHub Release as a pre-release
-  (or delete it), so the newest `mandelbrot-v*` release that is not one is the last good version,
-  and fix forward with a new tag. Users who installed the broken bundle run
-  `flatpak uninstall org.tunaos.mandelbrot` (their data stays) and install the good release's
-  `.flatpak`. Do not re-run the publish workflow on an older tag to roll back: it moves no
-  installed copy and replaces that release's downloads with a fresh build. Never move or re-push
-  an existing tag.
+* **A release is broken and users must go back**: mark the broken GitHub Release as a pre-release,
+  so the newest `mandelbrot-v*` release that is not one is the last good version, and fix forward
+  with a new tag. Do not delete the broken release or re-run the publish workflow on its tag or an
+  older one: FlatPark downloads its pinned release's tarball at install time and checks its
+  sha256, and a re-run moves no installed copy.
+  * **Installed from FlatPark**: FlatPark's resolver skips pre-releases, so its next update run
+    (twice daily) proposes the last good release, in a pull request that waits for a tester.
+    Ask on [flatpark/flatpark](https://github.com/flatpark/flatpark) for it to be tested and
+    merged; after that `flatpak update` moves users back. If the broken release's own pin update
+    is still unmerged, ask for that pull request to be closed instead. Users who cannot wait run
+    `flatpak uninstall org.tunaos.mandelbrot` (their data stays) and install the good release's
+    `.flatpak`, which does not update itself: once the fix is on FlatPark, they uninstall it and
+    install from FlatPark again.
+  * **Installed from the `.flatpak` file**: run `flatpak uninstall org.tunaos.mandelbrot` (their
+    data stays) and install the good release's `.flatpak`.
 
 ## Translations
 

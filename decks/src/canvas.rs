@@ -1186,6 +1186,7 @@ fn draw_chart_object(
         let label_offsets: Vec<Option<(f64, f64)>> = chart.label_offsets.iter().map(|o| o.map(|[x, y]| (x * w, y * h))).collect();
         let opts = suite_common::charts::Options {
             stacked: chart.stacked,
+            percent_stacked: chart.percent_stacked,
             labels: chart.labels,
             hide_value_axis: chart.hide_value_axis,
             hole: chart.hole as f64 / 100.0,
@@ -2650,7 +2651,7 @@ mod font_tests {
         // quarters as tall, seven, with room for ten over its foot inset.
         let body = |autofit| TextBody {
             insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 2.5 * LINE }),
-            columns: Some(Columns { count: 2, gap: 0.0, grows: false }),
+            columns: Some(Columns { count: 2, gap: 0.0 }),
             text_factor: FileTextFactor { type_size: None, stretch: Some(1333) },
             autofit,
             ..Default::default()
@@ -2695,7 +2696,7 @@ mod font_tests {
                         text: text.clone(),
                         body: TextBody {
                             anchor,
-                            columns: Some(Columns { count: 2, gap: 0.0, grows: false }),
+                            columns: Some(Columns { count: 2, gap: 0.0 }),
                             text_factor: FileTextFactor { type_size: None, stretch: Some(1333) },
                             autofit,
                             ..Default::default()

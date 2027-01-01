@@ -306,6 +306,10 @@ msgstr "Okuma Bölmesi"
 msgid "Day Panel"
 msgstr ""
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "Görev listesi"
+
 msgid "Focus Mode"
 msgstr "Odak Modu"
 
@@ -2176,18 +2180,21 @@ msgstr "{name} aboneliğinden çıkıldı."
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr "Listenin abonelikten çıkma sayfası tarayıcınızda açık."
 
-msgid "Hylki {new} is available. You have {old}."
+msgid "Hylki {version} Is Available"
 msgstr ""
+
+msgid "You have {old}."
+msgstr ""
+
+#, fuzzy
+msgid "Update Available"
+msgstr "Önizleme kullanılamıyor"
 
 msgid "A newer version of Hylki is available."
 msgstr ""
 
 msgid "Install it with Software, or in a terminal:"
 msgstr ""
-
-#, fuzzy
-msgid "Update Available"
-msgstr "Önizleme kullanılamıyor"
 
 msgid "Skip This Version"
 msgstr ""
@@ -2200,14 +2207,27 @@ msgid "Update"
 msgstr "Güncelle"
 
 #, fuzzy
+msgid "Updating to {version}"
+msgstr "OpenPGP anahtarları"
+
+#, fuzzy
 msgid "Updating Hylki"
 msgstr "Hylki Yeniden Başlatılıyor"
 
 msgid "Hide"
 msgstr ""
 
-msgid "Hylki {new} is installed. Restart to use it."
-msgstr ""
+#, fuzzy
+msgid "Updated to {version}"
+msgstr "OpenPGP anahtarları"
+
+#, fuzzy
+msgid "Restart to use it."
+msgstr "Şimdi Yeniden Başlat"
+
+#, fuzzy
+msgid "Restart to Update"
+msgstr "Şimdi Yeniden Başlat"
 
 msgid "A newer version of Hylki is installed. Restart to use it."
 msgstr ""
@@ -2215,10 +2235,6 @@ msgstr ""
 #, fuzzy
 msgid "Close the messages you are writing first."
 msgstr "Yazdığın iletiyi gönder"
-
-#, fuzzy
-msgid "Restart to Update"
-msgstr "Şimdi Yeniden Başlat"
 
 msgid "Hylki Is Up to Date"
 msgstr ""
@@ -2305,6 +2321,10 @@ msgstr "İletilerde ara (Ctrl+F)"
 
 msgid "Search, filters and sort"
 msgstr "Arama, filtreler ve sıralama"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Yazdırma Önizlemesi (Ctrl+Shift+P)"
 
 #, fuzzy
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -2481,6 +2501,35 @@ msgid "The file has no rows below its first."
 msgstr "Dosyada ilk satırın altında başka satır yok."
 
 msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot start its agent and your secret keys cannot be used. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot start its agent "
+"and your secret keys cannot be used. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid "certifies"
+msgstr ""
+
+msgid "signs"
+msgstr ""
+
+#, fuzzy
+msgid "encrypts"
+msgstr "Şifrele"
+
+msgid "authenticates"
+msgstr ""
+
+#, fuzzy
+msgid "No usage set"
+msgstr "İleti seçilmedi"
+
+msgid ""
 "The signing key is not for {addr}, the address this message is from, so the "
 "signature does not show who sent it."
 msgstr ""
@@ -2528,6 +2577,10 @@ msgstr "Güvenilir"
 
 msgid "Your own key"
 msgstr "Kendi Anahtarınız"
+
+#, fuzzy
+msgid "OpenPGP v{version}"
+msgstr "OpenPGP anahtarları"
 
 msgid "{uid} ({id}, Sequoia)"
 msgstr ""
@@ -3911,8 +3964,8 @@ msgstr "Anahtar içe aktarıldı"
 
 #, fuzzy
 msgid ""
-"The key is in your keyring now. Trust it under Settings → OpenPGP, once you "
-"have checked its fingerprint with its owner."
+"The key is in your keyring now. Trust it under Settings → Encryption, once "
+"you have checked its fingerprint with its owner."
 msgstr ""
 "Anahtar artık anahtarlığınızda. Parmak izini sahibiyle doğruladıktan sonra "
 "Ayarlar → OpenPGP bölümünden bu anahtarı güvenilir olarak işaretleyin."
@@ -4260,6 +4313,10 @@ msgstr "Postalar Şifrelenmeden Saklansın mı?"
 msgid "Store Unencrypted"
 msgstr "Şifrelemeden Sakla"
 
+#, fuzzy
+msgid "Edit Task"
+msgstr "Etiketi Düzenle"
+
 msgid "New Event"
 msgstr "Yeni Etkinlik"
 
@@ -4428,6 +4485,17 @@ msgstr "yarın"
 
 msgid "Repeats"
 msgstr "Tekrarlanma"
+
+#, fuzzy
+msgid "Mark as Not Completed"
+msgstr "Posta Önbelleği Dönüştürülemedi"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "Okundu Olarak İşaretle"
+
+msgid "Overdue"
+msgstr ""
 
 #, fuzzy
 msgid "Loading the calendar list"
@@ -4694,6 +4762,22 @@ msgid "The calendar and every event in it are deleted from this computer."
 msgstr ""
 
 #, fuzzy
+msgid "{name} Cannot Be Deleted"
+msgstr "Posta Önbelleğinin Kilidi Açılamıyor"
+
+#, fuzzy
+msgid ""
+"Evolution Data Server will not allow this to be deleted. You can instead "
+"switch it off in Settings."
+msgstr ""
+"Bu ileti dizisindeki ileti silinecek. Bu uyarıyı Ayarlar bölümünden "
+"kapatabilirsiniz."
+
+#, fuzzy
+msgid "Open Settings"
+msgstr "Ayarlar"
+
+#, fuzzy
 msgid "Could not read the file: {e}"
 msgstr "Klasör oluşturulamadı: {e}"
 
@@ -4919,6 +5003,33 @@ msgstr "Yenile"
 msgid "Delete Calendar…"
 msgstr "Klasörü Sil…"
 
+#, fuzzy
+msgid "Overdue since {date}"
+msgstr "{date} tarihinden itibaren"
+
+#, fuzzy
+msgid "Due {date}"
+msgstr "Tarih: {date}"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "Bugün"
+
+#, fuzzy
+msgid "Due Tomorrow"
+msgstr "yarın"
+
+msgid "Due in a Week"
+msgstr ""
+
+#, fuzzy
+msgid "No Due Date"
+msgstr "Son Tarih"
+
+#, fuzzy
+msgid "New Task Here"
+msgstr "Yeni Görev"
+
 msgid "Go to today (T)"
 msgstr ""
 
@@ -4985,6 +5096,27 @@ msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] "{n} dakika önce"
 msgstr[1] "{n} dakika önce"
+
+#, fuzzy
+msgid "Tasks"
+msgstr "Yeni Görev"
+
+#, fuzzy
+msgid "Show tasks in the calendar"
+msgstr "Takvim"
+
+msgid "Each task with a due date, on its day beside the events."
+msgstr ""
+
+#, fuzzy
+msgid "Show completed tasks"
+msgstr "Alıntılanan metni göster"
+
+msgid "Show overdue tasks on today"
+msgstr ""
+
+msgid "Disabled when tasks are not shown in the calendar"
+msgstr ""
 
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
@@ -5675,7 +5807,7 @@ msgstr "Bir CSV Dosyası Seç…"
 #, fuzzy
 msgid ""
 "There is no OpenPGP key of your own for {addr}. Generate one under Settings "
-"→ OpenPGP, or choose a key in the account’s settings."
+"→ Encryption, or choose a key in the account’s settings."
 msgstr ""
 "{addr} adresi için size ait bir OpenPGP anahtarı bulunmuyor. Ayarlar > "
 "OpenPGP bölümünden bir anahtar oluşturun veya hesap ayarlarından bir anahtar "
@@ -5684,7 +5816,7 @@ msgstr ""
 #, fuzzy
 msgid ""
 "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch "
-"it under Settings → OpenPGP."
+"it under Settings → Encryption."
 msgstr ""
 "{addr} adresi için bir OpenPGP anahtarı bulunmuyor. Karşı taraftan açık "
 "anahtarını isteyin veya Ayarlar > OpenPGP bölümünden anahtarı alın."
@@ -5697,7 +5829,7 @@ msgid ""
 "Nothing confirms that the keys for {addresses} belong to them. If one is "
 "someone else’s, that person can read this message and the recipient cannot. "
 "To check a key, compare its fingerprint with its owner and trust it under "
-"Settings → OpenPGP. Send Anyway does not ask about these keys again."
+"Settings → Encryption. Send Anyway does not ask about these keys again."
 msgstr ""
 "{addresses} adresleri için kullanılan anahtarların gerçekten bu kişilere ait "
 "olduğunu doğrulayan bir bilgi yok. Anahtarlardan biri başka birine aitse bu "
@@ -5709,6 +5841,9 @@ msgstr ""
 #, fuzzy
 msgid "OpenPGP Key"
 msgstr "OpenPGP anahtarları"
+
+msgid "In Sequoia’s key store"
+msgstr ""
 
 msgid "Send later"
 msgstr "Daha Sonra Gönder"
@@ -7331,8 +7466,8 @@ msgstr "Anahtara güvenildi."
 
 #, fuzzy
 msgid ""
-"Generate a key of your own first (Settings → OpenPGP): trusting a key means "
-"signing it with yours."
+"Generate a key of your own first (Settings → Encryption): trusting a key "
+"means signing it with yours."
 msgstr ""
 "Önce kendinize ait bir anahtar oluşturun (Ayarlar, OpenPGP). Bir anahtara "
 "güvenmek, onu kendi anahtarınızla imzalamak anlamına gelir."
@@ -7518,17 +7653,15 @@ msgstr "Dosya boş."
 msgid "The fingerprints do not match. Do not trust this key."
 msgstr ""
 
-msgid "Ask Again"
-msgstr "Tekrar Sor"
+msgid "Primary key"
+msgstr ""
 
-msgid "All keys"
-msgstr "Tüm Anahtarlar"
+msgid "Subkey"
+msgstr ""
 
-msgid "Not trusted"
-msgstr "Güvenilmeyen"
-
-msgid "Expired or revoked"
-msgstr "Süresi Dolmuş veya İptal Edilmiş"
+#, fuzzy
+msgid "created {date}"
+msgstr "Tarih: {date}"
 
 msgid "expires {date}"
 msgstr "{date} tarihinde süresi doluyor"
@@ -7536,31 +7669,62 @@ msgstr "{date} tarihinde süresi doluyor"
 msgid "expired {date}"
 msgstr "{date} tarihinde süresi doldu"
 
-msgid "signs and encrypts"
-msgstr "İmzalar ve şifreler"
+#, fuzzy
+msgid "Not valid"
+msgstr "Kurulu değil"
 
-msgid "signs only: no encryption subkey"
-msgstr "Yalnızca imzalar: şifreleme alt anahtarı yok"
+#, fuzzy
+msgid "secret key available"
+msgstr "Önizleme kullanılamıyor"
 
-msgid "in Sequoia’s key store"
+msgid "Fingerprint"
 msgstr ""
 
-msgid "{n} more address"
-msgid_plural "{n} more addresses"
-msgstr[0] "{n} adres daha"
-msgstr[1] "{n} adres daha"
+msgid "Copy Fingerprint"
+msgstr ""
 
-msgid "Export public key…"
-msgstr "Genel anahtarı dışa aktar…"
+msgid "Version"
+msgstr ""
 
-msgid "Delete this key"
-msgstr "Bu anahtarı sil"
+msgid "Sequoia’s key store"
+msgstr ""
 
-msgid "Trust…"
-msgstr "Güven…"
+msgid "Sequoia’s certificate store"
+msgstr ""
 
-msgid "Remove this key"
-msgstr "Bu anahtarı kaldır"
+msgid "GnuPG"
+msgstr "GnuPG"
+
+msgid "Kept by"
+msgstr ""
+
+msgid "User IDs"
+msgstr ""
+
+msgid "Keys"
+msgstr ""
+
+#, fuzzy
+msgid "Key Details"
+msgstr "Ayrıntılar"
+
+#, fuzzy
+msgid "issued by {issuer}"
+msgstr "{signer} tarafından imzalanmış"
+
+#, fuzzy
+msgid "gpgsm {version} found."
+msgstr "GnuPG {version} bulundu."
+
+msgid "gpgsm was not found. Install it to sign mail with S/MIME."
+msgstr ""
+
+#, fuzzy
+msgid "No certificate of your own"
+msgstr "Bildirim Düğmeleri"
+
+msgid "Import one with gpgsm --import."
+msgstr ""
 
 msgid "2 years"
 msgstr "2 yıl"
@@ -7570,92 +7734,6 @@ msgstr "1 yıl"
 
 msgid "5 years"
 msgstr "5 yıl"
-
-msgid "GnuPG"
-msgstr "GnuPG"
-
-msgid "Look up recipients’ keys"
-msgstr "Alıcıların anahtarlarını ara"
-
-msgid "Each recipient’s domain (WKD) learns that you write to them."
-msgstr "Her alıcının etki alanı (WKD), kendisine e-posta yazdığınızı öğrenir."
-
-msgid "Also ask a keyserver"
-msgstr "Bir anahtar sunucusuna da sor"
-
-msgid "keys.openpgp.org learns who you write to."
-msgstr "keys.openpgp.org, kime e-posta yazdığınızı öğrenir."
-
-msgid "Finding keys"
-msgstr "Anahtarları bulma"
-
-msgid "Keys found here are kept apart from your keyring."
-msgstr "Burada bulunan anahtarlar anahtarlığınızdan ayrı tutulur."
-
-msgid "Your keys"
-msgstr "Anahtarlarınız"
-
-msgid ""
-"Your key signs what you send and opens what is encrypted to you. Share its "
-"public half with people who write to you."
-msgstr ""
-"Anahtarınız gönderdiklerinizi imzalar ve size gönderilen şifreli iletilerin "
-"şifresini çözer. Açık anahtarınızı size e-posta gönderen kişilerle paylaşın."
-
-msgid "Import…"
-msgstr "İçe Aktar…"
-
-msgid "Generate…"
-msgstr "Oluştur…"
-
-msgid "Search by name, address or key ID"
-msgstr "Ada, adrese veya anahtar kimliğine göre ara"
-
-msgid "Other people’s keys"
-msgstr "Başkalarının anahtarları"
-
-msgid ""
-"Keys you encrypt to and check signatures with. Check a fingerprint with its "
-"owner before trusting it."
-msgstr ""
-"İletileri şifrelemek ve imzaları doğrulamak için kullandığınız anahtarlar. "
-"Güvenmeden önce anahtarın parmak izini sahibiyle karşılaştırın."
-
-msgid "Fetch by address…"
-msgstr "Adrese göre al…"
-
-msgid "Unchecked keys you encrypt to"
-msgstr "Şifreleme için kullandığınız doğrulanmamış anahtarlar"
-
-msgid "Send Anyway stopped the warning for these keys."
-msgstr "Yine de Gönder seçeneği bu anahtarlar için uyarıyı devre dışı bıraktı."
-
-msgid "No keys from other people yet."
-msgstr "Henüz başkalarına ait bir anahtar yok."
-
-msgid "GnuPG {version} found."
-msgstr "GnuPG {version} bulundu."
-
-msgid ""
-"GnuPG was not found. Install the gnupg package to read encrypted mail and "
-"check signatures."
-msgstr ""
-"GnuPG bulunamadı. Şifrelenmiş e-postaları okumak ve imzaları doğrulamak için "
-"gnupg paketini yükleyin."
-
-msgid "No key of your own yet. Generate one for your address."
-msgstr ""
-"Henüz kendinize ait bir anahtarınız yok. Adresiniz için bir anahtar "
-"oluşturun."
-
-msgid "Your key is ready."
-msgstr "Anahtarınız hazır."
-
-msgid "Could not generate the key: {e}"
-msgstr "Anahtar oluşturulamadı: {e}"
-
-msgid "No key found: {e}"
-msgstr "Anahtar bulunamadı: {e}"
 
 msgid "Generate a Key"
 msgstr "Anahtar Oluştur"
@@ -7687,6 +7765,125 @@ msgstr "Aynı parolayı iki kez girin."
 
 msgid "Generating the key…"
 msgstr "Anahtar oluşturuluyor…"
+
+msgid "Ask Again"
+msgstr "Tekrar Sor"
+
+msgid "All keys"
+msgstr "Tüm Anahtarlar"
+
+msgid "Not trusted"
+msgstr "Güvenilmeyen"
+
+msgid "Expired or revoked"
+msgstr "Süresi Dolmuş veya İptal Edilmiş"
+
+msgid "signs and encrypts"
+msgstr "İmzalar ve şifreler"
+
+msgid "signs only: no encryption subkey"
+msgstr "Yalnızca imzalar: şifreleme alt anahtarı yok"
+
+msgid "in Sequoia’s key store"
+msgstr ""
+
+msgid "{n} more address"
+msgid_plural "{n} more addresses"
+msgstr[0] "{n} adres daha"
+msgstr[1] "{n} adres daha"
+
+msgid "Export public key…"
+msgstr "Genel anahtarı dışa aktar…"
+
+msgid "Delete this key"
+msgstr "Bu anahtarı sil"
+
+msgid "Trust…"
+msgstr "Güven…"
+
+msgid "Remove this key"
+msgstr "Bu anahtarı kaldır"
+
+msgid ""
+"Each account chooses its key and whether it signs and encrypts by default."
+msgstr ""
+
+msgid "Look up recipients’ keys"
+msgstr "Alıcıların anahtarlarını ara"
+
+msgid "Each recipient’s domain (WKD) learns that you write to them."
+msgstr "Her alıcının etki alanı (WKD), kendisine e-posta yazdığınızı öğrenir."
+
+msgid "Also ask a keyserver"
+msgstr "Bir anahtar sunucusuna da sor"
+
+msgid "keys.openpgp.org learns who you write to."
+msgstr "keys.openpgp.org, kime e-posta yazdığınızı öğrenir."
+
+msgid "Finding keys"
+msgstr "Anahtarları bulma"
+
+msgid "Keys found here are kept apart from your keyring."
+msgstr "Burada bulunan anahtarlar anahtarlığınızdan ayrı tutulur."
+
+msgid "Your keys"
+msgstr "Anahtarlarınız"
+
+msgid "Import…"
+msgstr "İçe Aktar…"
+
+msgid "Generate…"
+msgstr "Oluştur…"
+
+msgid "Search by name, address or key ID"
+msgstr "Ada, adrese veya anahtar kimliğine göre ara"
+
+msgid "Other people’s keys"
+msgstr "Başkalarının anahtarları"
+
+msgid "Fetch by address…"
+msgstr "Adrese göre al…"
+
+msgid "Unchecked keys you encrypt to"
+msgstr "Şifreleme için kullandığınız doğrulanmamış anahtarlar"
+
+msgid "Send Anyway stopped the warning for these keys."
+msgstr "Yine de Gönder seçeneği bu anahtarlar için uyarıyı devre dışı bıraktı."
+
+msgid "S/MIME"
+msgstr ""
+
+msgid ""
+"Your certificates, kept by gpgsm. Each account turns on S/MIME signing in "
+"its settings."
+msgstr ""
+
+msgid "No keys from other people yet."
+msgstr "Henüz başkalarına ait bir anahtar yok."
+
+msgid "GnuPG {version} found."
+msgstr "GnuPG {version} bulundu."
+
+msgid ""
+"GnuPG was not found. Install the gnupg package to read encrypted mail and "
+"check signatures."
+msgstr ""
+"GnuPG bulunamadı. Şifrelenmiş e-postaları okumak ve imzaları doğrulamak için "
+"gnupg paketini yükleyin."
+
+msgid "No key of your own yet. Generate one for your address."
+msgstr ""
+"Henüz kendinize ait bir anahtarınız yok. Adresiniz için bir anahtar "
+"oluşturun."
+
+msgid "Your key is ready."
+msgstr "Anahtarınız hazır."
+
+msgid "Could not generate the key: {e}"
+msgstr "Anahtar oluşturulamadı: {e}"
+
+msgid "No key found: {e}"
+msgstr "Anahtar bulunamadı: {e}"
 
 msgid "Import Key"
 msgstr "Anahtarı İçe Aktar"
@@ -8709,6 +8906,13 @@ msgstr "İletiyi Göster"
 msgid "Refresh button position"
 msgstr "Yanıt düzenleyici konumu"
 
+#, fuzzy
+msgid "Show folders on long press in rail"
+msgstr "Gönderen logolarını göster"
+
+msgid "Disabled when sidebar is expanded"
+msgstr ""
+
 msgid "Open at startup"
 msgstr "Başlangıçta aç"
 
@@ -8809,6 +9013,12 @@ msgstr "Genişletilmiş öğeleri yukarı katla"
 
 msgid "The items below start folded up in the rail. Long-press to open one."
 msgstr "Aşağıdaki öğeler şeritte katlanmış başlar. Açmak için uzun basın."
+
+msgid "Disabled when classic layout is enabled"
+msgstr ""
+
+msgid "Disabled when standard layout is enabled"
+msgstr ""
 
 #, fuzzy
 msgid ""
@@ -9031,6 +9241,89 @@ msgstr "Bağlantı Ekle"
 
 msgid "Insert"
 msgstr "Ekle"
+
+#, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "Görev eklenemedi: {e}"
+
+#. Never narrower than All Tasks: the panel is held wide enough for it
+#. and every button beside it, and a longer name shortens instead.
+#, fuzzy
+msgid "All Tasks"
+msgstr "Tüm Anahtarlar"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "{date} tarihinde süresi doluyor"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "Görev listesi"
+
+#, fuzzy
+msgid "Task moved"
+msgstr "Görev listesi"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "Görev listesi"
+
+#, fuzzy
+msgid "Task Lists"
+msgstr "Görev listesi"
+
+#, fuzzy
+msgid "Show Only This List"
+msgstr "Yalnızca bu türü göster"
+
+#, fuzzy
+msgid "Task Lists: {n} hidden"
+msgid_plural "Task Lists: {n} hidden"
+msgstr[0] "Takvim"
+msgstr[1] "Takvim"
+
+#, fuzzy
+msgid "This Week"
+msgstr "Bu Klasör"
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "Takma Ad Ekle"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "Görev listesi"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"Google ve Microsoft 365 hesaplarında oturum açma işlemi GNOME Çevrimiçi "
+"Hesaplar üzerinden yapılır. Hesabınızı oradan ekleyip Kişiler seçeneğini "
+"etkinleştirdiğinizde burada listelenir."
+
+msgid "Every Task List Hidden"
+msgstr ""
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "Yeni Görev"
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "“{name}” silinsin mi?"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
 
 #, fuzzy
 msgid "Show or hide favorites"
@@ -9413,7 +9706,7 @@ msgstr "Taslağın şifresi çözülemedi."
 
 #, fuzzy
 msgid ""
-"no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
+"no OpenPGP key of your own for {addr}; generate one in Settings → Encryption"
 msgstr ""
 "{addr} için size ait OpenPGP anahtarı yok; Ayarlar, OpenPGP altında bir tane "
 "oluşturun"
@@ -10170,7 +10463,8 @@ msgstr "Süzgeç Ekle…"
 msgid "Run every filter over the mail already in your inboxes"
 msgstr "Her kuralı gelen kutularınızdaki mevcut postalar üzerinde çalıştır"
 
-msgid "Keys are managed under OpenPGP in the sidebar."
+#, fuzzy
+msgid "Keys are managed under Encryption in the sidebar."
 msgstr "Anahtarlar kenar çubuğundaki OpenPGP altından yönetilir."
 
 msgid "Automatic uses the key whose address matches."
@@ -10202,11 +10496,9 @@ msgstr "Varsayılan olarak şifrele"
 msgid "Mail to people who ask for the same is encrypted."
 msgstr "Aynısını isteyen kişilere gönderilen postalar şifrelenir."
 
-msgid "S/MIME"
-msgstr ""
-
-msgid "Certificates are managed with gpgsm."
-msgstr ""
+#, fuzzy
+msgid "Certificates are listed under Encryption in the sidebar."
+msgstr "Anahtarlar kenar çubuğundaki OpenPGP altından yönetilir."
 
 msgid "The Send menu turns it off for one message."
 msgstr ""
@@ -10569,6 +10861,13 @@ msgid "Evolution Data Server keeps it; its sign-in is changed in Evolution."
 msgstr ""
 
 #, fuzzy
+msgid "Kept on this computer"
+msgstr "Bu bilgisayardaki klasörler"
+
+msgid "Switched off, a calendar is gone from the calendar's list too."
+msgstr ""
+
+#, fuzzy
 msgid "Add Account"
 msgstr "Hesap ekle"
 
@@ -10625,6 +10924,10 @@ msgstr "İleti henüz yüklenmedi."
 
 #, fuzzy
 msgid "Show its calendars"
+msgstr "Takvim"
+
+#, fuzzy
+msgid "Show its calendars and task lists"
 msgstr "Takvim"
 
 #, fuzzy
@@ -11277,6 +11580,22 @@ msgstr "Açık kipte birleşik gelen kutusu"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#~ msgid ""
+#~ "Your key signs what you send and opens what is encrypted to you. Share "
+#~ "its public half with people who write to you."
+#~ msgstr ""
+#~ "Anahtarınız gönderdiklerinizi imzalar ve size gönderilen şifreli "
+#~ "iletilerin şifresini çözer. Açık anahtarınızı size e-posta gönderen "
+#~ "kişilerle paylaşın."
+
+#~ msgid ""
+#~ "Keys you encrypt to and check signatures with. Check a fingerprint with "
+#~ "its owner before trusting it."
+#~ msgstr ""
+#~ "İletileri şifrelemek ve imzaları doğrulamak için kullandığınız "
+#~ "anahtarlar. Güvenmeden önce anahtarın parmak izini sahibiyle "
+#~ "karşılaştırın."
 
 #~ msgid "{account}: {count} message"
 #~ msgid_plural "{account}: {count} messages"

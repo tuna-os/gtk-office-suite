@@ -19,6 +19,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 pub(crate) mod autocrypt;
+mod blocked;
+mod details;
 pub(crate) mod discovery;
 mod inbound;
 mod keys;
@@ -28,6 +30,8 @@ mod status;
 mod tests;
 mod v6;
 
+pub(crate) use blocked::agent_blocked;
+pub(crate) use details::{key_details, KeyDetails, KeyPart, PartState};
 #[cfg(test)]
 pub(crate) use inbound::Shape;
 pub(crate) use inbound::{detect, is_encrypted, legacy_display_part, unwrap_message};
@@ -35,6 +39,7 @@ pub(crate) use keys::{
     delete_key, export_public, fetch_key, generate_key, import_keys, key_by_fingerprint,
     fingerprint_markup, key_display, list_keys, public_key_for, same_fingerprint,
     secret_key_by_fingerprint, secret_key_for, still_unchecked, trust_key, ImportSummary, KeyInfo,
+    KeyValidity,
 };
 pub(crate) use outbound::{encrypt, sign_detached, Recipient};
 
@@ -162,6 +167,11 @@ fn agent_listening(c: &Command) -> bool {
         .get_envs()
         .find(|(k, _)| *k == "GNUPGHOME")
         .and_then(|(_, v)| v.map(PathBuf::from));
+    agent_answers(home)
+}
+
+/// Whether a gpg-agent answers for a `GNUPGHOME` (`None` = the default).
+fn agent_answers(home: Option<PathBuf>) -> bool {
     agent_socket(home).is_some_and(|s| std::os::unix::net::UnixStream::connect(s).is_ok())
 }
 

@@ -629,6 +629,12 @@ pub struct TextBody {
     /// out of it on the side its alignment leaves open.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_wrap: bool,
+    /// The box grows to hold its text (`a:spAutoFit`). Set in columns,
+    /// its columns are as tall as the text needs where the box as saved
+    /// would not hold it; a table after it on the slide fills its frame
+    /// (`TableData::fills_frame`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grows: bool,
 }
 
 /// A text body's columns.
@@ -639,11 +645,6 @@ pub struct Columns {
     pub count: u8,
     /// The gap between two columns, in model units.
     pub gap: f64,
-    /// The box grows to hold its text (`a:spAutoFit`): its columns are
-    /// as tall as the text needs, where the box as saved would not hold
-    /// it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub grows: bool,
 }
 
 /// A text box's own shape: its preset and how it is painted.

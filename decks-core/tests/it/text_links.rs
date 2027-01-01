@@ -71,6 +71,7 @@ fn deck_with_links() -> Deck {
                 first_row: false,
                 band_row: false,
                 first_col: false,
+                fills_frame: false,
                 accent: None,
                 cell_margins: None,
                 style_id: None,
