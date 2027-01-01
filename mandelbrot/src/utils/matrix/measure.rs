@@ -1,16 +1,17 @@
 //! Off-by-default switches to measure what the app's per-room requests cost
 //! (#3505). Each is on only when its environment variable is `1`. They are for
 //! A/B runs on a test account (`tests/e2e/run-gui-request-count.sh`), not for
-//! daily use: direct chats may lose their avatar, and rooms their encryption
-//! badge.
+//! daily use: direct chats may lose their avatar, and rooms may lack their
+//! encryption badge until sync tells the state.
 
 use std::{ffi::OsString, sync::LazyLock};
 
 /// Skip the background preload of room timelines.
 const NO_PRELOAD_ENV: &str = "MANDELBROT_MEASURE_NO_PRELOAD";
 /// Do not have the app itself ask the homeserver whether a room is encrypted.
-/// The SDK still does, when it builds a room's timeline, so to measure without
-/// these requests `request_counter.py` has to refuse them too.
+/// The SDK still does, when it builds the timeline of a room whose state is
+/// still unknown, so to measure without these requests `request_counter.py` has
+/// to refuse them too.
 const NO_ENCRYPTION_REQUEST_ENV: &str = "MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST";
 /// Do not request the members of direct chats.
 const NO_MEMBERS_REQUEST_ENV: &str = "MANDELBROT_MEASURE_NO_MEMBERS_REQUEST";

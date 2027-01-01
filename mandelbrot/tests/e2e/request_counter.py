@@ -10,8 +10,9 @@ and tokens are not printed. For measurements on a test account only.
 With --refuse-encryption-state, requests for a room's encryption state are
 answered here with a 403, at once, and counted as "refused". With --check it
 does not proxy: it reads the counts of the two phases of
-run-gui-request-count.sh and fails if the MANDELBROT_MEASURE_* switches set in
-the environment did not have their effect.
+run-gui-request-count.sh and fails if they contradict the MANDELBROT_MEASURE_*
+switches set in the environment. With --summary it also appends to that file
+which switch these counts can show nothing about.
 """
 
 import argparse
@@ -35,10 +36,13 @@ KINDS = {
     "sync": r"/client/(r0|v3)/sync$",
 }
 
+# The app asks for this only while sync has not yet told the SDK the state, so
+# even with its switch off there may be no such request.
+ENCRYPTION_STATE = "/state/m.room.encryption"
 # The kind of request each switch of the app is to remove.
 SWITCHES = {
     "MANDELBROT_MEASURE_NO_PRELOAD": "/messages",
-    "MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST": "/state/m.room.encryption",
+    "MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST": ENCRYPTION_STATE,
     "MANDELBROT_MEASURE_NO_MEMBERS_REQUEST": "/members",
 }
 # seed_rooms.py makes a tenth of the rooms direct chats, and only those have
@@ -60,26 +64,43 @@ def kind(path):
     return next((name for name, regex in KINDS.items() if re.search(regex, path)), "other")
 
 
+def count(counts, name):
+    """The requests of one kind that reached the homeserver."""
+    return sum(n for key, n in counts.items() if key.startswith(name))
+
+
 def switch_problems(first, restart, env, rooms):
     """How the counts contradict the switches.
 
     A kind that is switched off must not be counted at all: the script opens no
     room, so nothing else asks for it. A kind left on must be counted at first
-    login, or a zero with the switch on would show nothing.
+    login, or a zero with the switch on would show nothing. Not the encryption
+    state, whose count depends on timing (see switch_notes).
     """
-
-    def count(counts, name):
-        return sum(n for key, n in counts.items() if key.startswith(name))
-
     problems = []
     for switch, name in SWITCHES.items():
         if env.get(switch) == "1":
             for phase, counts in (("first login", first), ("restart", restart)):
                 if found := count(counts, name):
                     problems.append(f"{switch}=1, but {phase} counted {found} {name}")
-        elif rooms >= MIN_ROOMS_FOR_EVERY_KIND and not count(first, name):
+        elif (
+            name != ENCRYPTION_STATE
+            and rooms >= MIN_ROOMS_FOR_EVERY_KIND
+            and not count(first, name)
+        ):
             problems.append(f"{switch} is off, but first login counted no {name}")
     return problems
+
+
+def switch_notes(first, env):
+    """Which switch the counts can show nothing about, for the summary."""
+    switch = "MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST"
+    if env.get(switch) == "1" or count(first, ENCRYPTION_STATE):
+        return []
+    return [
+        f"{switch} is off, but first login counted no {ENCRYPTION_STATE}: "
+        "a leg with it on shows nothing at this size."
+    ]
 
 
 def without_well_known(data):
@@ -182,6 +203,7 @@ def main():
     parser.add_argument("--refuse-encryption-state", action="store_true")
     parser.add_argument("--check", nargs=2, metavar=("FIRST", "RESTART"), help="counts files")
     parser.add_argument("--rooms", type=int, default=0, help="rooms seeded, for --check")
+    parser.add_argument("--summary", metavar="FILE", help="gets the notes of --check")
     args = parser.parse_args()
 
     if args.check:
@@ -189,6 +211,10 @@ def main():
         for path in args.check:
             with open(path) as file:
                 counts.append(json.load(file))
+        notes = switch_notes(counts[0], os.environ)
+        if args.summary and notes:
+            with open(args.summary, "a") as file:
+                file.write("".join(f"\n{note}\n" for note in notes))
         problems = switch_problems(*counts, os.environ, args.rooms)
         print("\n".join(problems), end="\n" if problems else "")
         sys.exit(1 if problems else 0)

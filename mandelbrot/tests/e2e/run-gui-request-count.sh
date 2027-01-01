@@ -9,7 +9,7 @@
 # phases, the time to the first sync and the app's CPU time go to the log
 # directory and, in CI, to the job summary. How many requests there are does
 # not gate. The run fails if login or sync fails, if nothing was counted, or if
-# a switch did not have its effect (request_counter.py --check).
+# the counts contradict a switch (request_counter.py --check).
 #
 # Environment:
 #   ROOMS          rooms to seed (default 30)
@@ -18,9 +18,9 @@
 #   MANDELBROT_MEASURE_NO_PRELOAD, MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST,
 #   MANDELBROT_MEASURE_NO_MEMBERS_REQUEST   passed to the app; "1" is on
 #
-# The SDK also asks for each room's encryption state, whatever the app does, so
-# with MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST=1 the proxy refuses those
-# requests and the homeserver never gets one.
+# The SDK also asks for a room's encryption state, whatever the app does, while
+# that state is still unknown. So with MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST=1
+# the proxy refuses those requests and the homeserver never gets one.
 #
 # Usage: ./run-gui-request-count.sh path/to/Mandelbrot.flatpak
 # Host:  as for run-gui-handoff.sh.
@@ -226,10 +226,12 @@ run_phase first
 run_phase restart
 
 write_summary >"$LOG_DIR/summary.md"
+# The check may add a note to the summary.
+checked=0
+problems=$(./request_counter.py --rooms "$ROOMS" --summary "$LOG_DIR/summary.md" \
+    --check "$LOG_DIR/counts-first.json" "$LOG_DIR/counts-restart.json") || checked=$?
 cat "$LOG_DIR/summary.md"
 [ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$LOG_DIR/summary.md" >>"$GITHUB_STEP_SUMMARY"
 # After the summary, so that the counts of a failed check can be read.
-problems=$(./request_counter.py --rooms "$ROOMS" \
-    --check "$LOG_DIR/counts-first.json" "$LOG_DIR/counts-restart.json") ||
-    fail switches "${problems//$'\n'/; }"
+[ "$checked" -eq 0 ] || fail switches "${problems//$'\n'/; }"
 summary

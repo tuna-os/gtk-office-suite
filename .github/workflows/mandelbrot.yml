@@ -667,8 +667,9 @@ jobs:
 
   # What the app requests after login and restart (#3505), on an account
   # seeded with many rooms (tests/e2e/run-gui-request-count.sh). The smoke run
-  # proves the script and that each switch has its effect, with the switches
-  # off and then all on; how many requests there are does not gate. Not one of the gate's `needs`.
+  # proves the script, with the switches off and then all on, and fails if the
+  # counts contradict a switch; how many requests there are does not gate. Not
+  # one of the gate's `needs`.
   request-count-smoke:
     needs: [changes, flatpak]
     if: github.event_name == 'pull_request' && needs.changes.outputs.requests == 'true'

@@ -181,12 +181,19 @@ class SwitchCheck(unittest.TestCase):
                 paths.append(os.path.join(directory, name))
                 with open(paths[-1], "w") as file:
                     json.dump(counts, file)
-            return subprocess.run(
-                [sys.executable, COUNTER, "--rooms", str(rooms), "--check", *paths],
+            summary = os.path.join(directory, "summary.md")
+            with open(summary, "w") as file:
+                file.write("counts\n")
+            result = subprocess.run(
+                [sys.executable, COUNTER, "--rooms", str(rooms), "--summary", summary,
+                 "--check", *paths],
                 env=env,
                 capture_output=True,
                 text=True,
             )
+            with open(summary) as file:
+                result.summary = file.read()
+            return result
 
     def test_passes_when_every_switch_did_what_it_says(self):
         all_on = dict.fromkeys(self.SWITCHES, "1")
@@ -205,11 +212,28 @@ class SwitchCheck(unittest.TestCase):
 
     def test_fails_when_the_first_login_counts_none_of_a_kind_left_on(self):
         for switch, key in zip(self.SWITCHES, self.OFF):
+            if "encryption" in key:
+                continue
             first = {k: v for k, v in self.OFF.items() if k != key}
             with self.subTest(switch=switch):
                 result = self.check(first, self.OFF, {})
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(switch, result.stdout)
+
+    def test_only_notes_a_first_login_without_an_encryption_state_request(self):
+        # The SDK asks only while sync has not yet told it the state.
+        first = {k: v for k, v in self.OFF.items() if "encryption" not in k}
+        result = self.check(first, self.OFF, {})
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+        self.assertTrue(result.summary.startswith("counts\n"), result.summary)
+        self.assertIn("no /state/m.room.encryption", result.summary)
+        self.assertIn("shows nothing at this size", result.summary)
+
+    def test_notes_nothing_when_the_counts_can_be_compared(self):
+        all_on = dict.fromkeys(self.SWITCHES, "1")
+        for first, env in ((self.OFF, {}), (self.ON, all_on)):
+            with self.subTest(env=env):
+                self.assertEqual(self.check(first, first, env).summary, "counts\n")
 
     def test_expects_no_kind_of_an_account_too_small_for_a_direct_chat(self):
         self.assertEqual(self.check({}, {}, {}, rooms=5).returncode, 0)
