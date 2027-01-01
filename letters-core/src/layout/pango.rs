@@ -220,6 +220,7 @@ impl PangoShaper {
         if let Some((r, g, b)) = heading_color {
             attrs.insert(pango::AttrColor::new_foreground(r, g, b));
         }
+        let mut decorations = 0;
         for run in req.runs {
             let start = text.len() as u32;
             if super::is_object(run) {
@@ -278,6 +279,14 @@ impl PangoShaper {
                 a.set_end_index(end);
                 attrs.insert(a);
             };
+            // Underline, strike and colours, which Pango applies line by
+            // line from the whole list (`MAX_DECORATIONS`).
+            let mut decorate = |a: pango::Attribute| {
+                if decorations < MAX_DECORATIONS {
+                    decorations += 1;
+                    add(a);
+                }
+            };
             let st = &run.style;
             if st.bold {
                 add(pango::AttrInt::new_weight(pango::Weight::Bold).into());
@@ -299,10 +308,10 @@ impl PangoShaper {
             // Marked, not drawn by Pango: `show_line` draws it where
             // Writer does (see `writer_underline`).
             if st.underline || st.link.is_some() {
-                add(underline_marker());
+                decorate(underline_marker());
             }
             if st.strikethrough {
-                add(pango::AttrInt::new_strikethrough(true).into());
+                decorate(pango::AttrInt::new_strikethrough(true).into());
             }
             if let Some(family) = &st.font_family {
                 add(pango::AttrString::new_family(&with_fallback(family)).into());
@@ -331,7 +340,8 @@ impl PangoShaper {
                     desc.set_weight(pango::Weight::Normal);
                 }
                 let space = to_pt(self.label(" ", &desc, run_size).extents().1.width());
-                for (at, _) in run.text.match_indices(' ') {
+                let room = MAX_SHRUNK_SPACES.saturating_sub(shrunk.len());
+                for (at, _) in run.text.match_indices(' ').take(room) {
                     let at = start + at as u32;
                     shrunk.push((at, at + 1, space * JUSTIFY_SHRINK));
                 }
@@ -341,12 +351,12 @@ impl PangoShaper {
                 add(pango::AttrInt::new_rise(to_units(self.shift_pt(st, &base))).into());
             }
             if let Some((r, g, b)) = st.color.as_deref().and_then(parse_hex) {
-                add(pango::AttrColor::new_foreground(r, g, b).into());
+                decorate(pango::AttrColor::new_foreground(r, g, b).into());
             } else if st.link.is_some() {
-                add(pango::AttrColor::new_foreground(0x1a1a, 0x5f5f, 0xb4b4).into());
+                decorate(pango::AttrColor::new_foreground(0x1a1a, 0x5f5f, 0xb4b4).into());
             }
             if st.highlight {
-                add(pango::AttrColor::new_background(0xffff, 0xffff, 0x0000).into());
+                decorate(pango::AttrColor::new_background(0xffff, 0xffff, 0x0000).into());
             }
             match st.vert_align {
                 // 58% size, raised a third / lowered a sixth of the line,
@@ -366,10 +376,10 @@ impl PangoShaper {
             // through. Last, so it wins over the run's own colour.
             if let Some(rev) = &st.revision {
                 let (r, g, b) = crate::track::author_color(&rev.author);
-                add(pango::AttrColor::new_foreground(r, g, b).into());
+                decorate(pango::AttrColor::new_foreground(r, g, b).into());
                 match rev.kind {
-                    crate::model::RevisionKind::Insert => add(underline_marker()),
-                    crate::model::RevisionKind::Delete => add(pango::AttrInt::new_strikethrough(true).into()),
+                    crate::model::RevisionKind::Insert => decorate(underline_marker()),
+                    crate::model::RevisionKind::Delete => decorate(pango::AttrInt::new_strikethrough(true).into()),
                 }
             }
         }
@@ -469,6 +479,11 @@ fn set_indent_and_tabs(layout: &pango::Layout, req: &ShapeRequest<'_>, scale: f6
 /// (`JustifyLinesWithShrinking`; #2526).
 const JUSTIFY_SHRINK: f64 = 0.25;
 
+/// The most spaces in one paragraph shaped narrower. Each is an attribute
+/// Pango reads for every line (see `MAX_DECORATIONS`); later ones keep
+/// their width.
+const MAX_SHRUNK_SPACES: usize = 8192;
+
 /// `layout` with the spaces in `shrunk` narrower, so its lines break as a
 /// justified line that may shrink its spaces does. Its last line is not
 /// justified, so it keeps whole spaces where it still fits with them, as
@@ -515,6 +530,15 @@ fn shrink_spaces(layout: &pango::Layout, attrs: &pango::AttrList, shrunk: &[(u32
 /// its length (#3655); the `/` past these may end a line.
 const MAX_UNBROKEN_SLASHES: usize = 2048;
 
+/// The most underline, strike and colour attributes in one paragraph. Pango
+/// reads the whole list of them for every line, so they cost their number
+/// times the lines (#3655); the runs past these are drawn without.
+const MAX_DECORATIONS: usize = 4096;
+
+/// The text `carry_line_end_tabs` may lay out again over all its passes:
+/// 64 of them on 8 KiB, a paragraph of some four pages.
+const TAB_CARRY_BYTES: usize = 64 * 8 * 1024;
+
 /// A tab that would reach past the margin starts the next line, as Writer
 /// and Word lay one out: the text after it then starts at the next line's
 /// first stop. Pango never breaks before a tab (a tab only allows a break
@@ -526,7 +550,10 @@ const MAX_UNBROKEN_SLASHES: usize = 2048;
 /// "appointed on 1 <tab>February" wrapped each line after it a word late.
 fn carry_line_end_tabs(layout: &pango::Layout, attrs: &pango::AttrList) {
     const SEP: char = '\u{2028}';
-    for _ in 0..64 {
+    // Each pass lays the whole paragraph out again, so a long one gets
+    // fewer: all 64 up to `TAB_CARRY_BYTES / 64` bytes of text (#3655).
+    let passes = (TAB_CARRY_BYTES / layout.text().len().max(1)).clamp(1, 64);
+    for _ in 0..passes {
         let text = layout.text().to_string();
         let lines = layout.lines_readonly();
         let space = lines.iter().take(lines.len().saturating_sub(1)).find_map(|line| {
@@ -559,12 +586,43 @@ fn hang_pt(req: &ShapeRequest<'_>) -> f64 {
     (-req.first_line_indent_pt).max(0.0)
 }
 
+/// Where each of `line`'s glyph runs starts reading, by byte index: its
+/// left edge, or its right one where it runs right to left. An inline object
+/// is a run of its own, so this is its `index_to_x`, which counts the
+/// paragraph's chars from the start at every call (#3655).
+fn run_edges(line: &pango::LayoutLine) -> Vec<(i32, i32)> {
+    let mut x = 0;
+    let mut out: Vec<(i32, i32)> = line
+        .runs()
+        .iter()
+        .map(|run| {
+            let item = run.item();
+            let width = run.glyph_string().width();
+            let edge = if item.analysis().level() % 2 == 0 { x } else { x + width };
+            x += width;
+            (item.offset(), edge)
+        })
+        .collect();
+    out.sort_unstable_by_key(|&(at, _)| at);
+    out
+}
+
 /// The lines of `layout`, placed relative to the text box: `hang` is what
 /// `layout` widened it by for a hanging first line (`hang_pt`), `scale`
 /// how much its text is drawn stretched across (`super::text_scale`).
 fn line_boxes(layout: &pango::Layout, hang: f64, scale: f64) -> Vec<LineBox> {
     let text = layout.text();
-    let char_at = |byte: i32| text[..(byte.max(0) as usize).min(text.len())].chars().count();
+    // Lines come in order, so each count goes on from the last: counted from
+    // the start each time, they cost the lines times the text (#3655).
+    let mut counted = (0, 0);
+    let mut char_at = |byte: i32| {
+        let byte = (byte.max(0) as usize).min(text.len());
+        if byte < counted.0 {
+            counted = (0, 0);
+        }
+        counted = (byte, counted.1 + text[counted.0..byte].chars().count());
+        counted.1
+    };
     // Inline objects: (char index, byte index).
     let objects: Vec<(usize, i32)> = text
         .char_indices()
@@ -580,11 +638,16 @@ fn line_boxes(layout: &pango::Layout, hang: f64, scale: f64) -> Vec<LineBox> {
         if let Some(line) = iter.line_readonly() {
             let start = line.start_index();
             let (cs, ce) = (char_at(start), char_at(start + line.length()));
+            let on = &objects[objects.partition_point(|&(ci, _)| ci < cs)..];
+            let on = &on[..on.partition_point(|&(ci, _)| ci < ce)];
+            let lefts = if on.is_empty() { Vec::new() } else { run_edges(&line) };
             out.push(LineBox {
-                objects: objects
+                objects: on
                     .iter()
-                    .filter(|(ci, _)| (cs..ce).contains(ci))
-                    .map(|&(ci, bi)| (ci, to_pt(layout.index_to_pos(bi).x()) * scale - hang))
+                    .map(|&(ci, bi)| {
+                        let x = lefts.binary_search_by_key(&bi, |&(at, _)| at).map_or_else(|_| line.index_to_x(bi, false), |i| lefts[i].1);
+                        (ci, to_pt(logical.x() + x) * scale - hang)
+                    })
                     .collect(),
                 start: cs,
                 end: ce,
@@ -626,13 +689,15 @@ impl Shaper for PangoShaper {
                     desc.set_size(to_units(f64::from(hp) / 2.0));
                 }
             }
+            let objects = super::object_runs(req.runs);
+            let picture = |ch| super::object_at(req.runs, &objects, ch).is_some_and(|r| r.style.image.is_some() && r.style.image_anchor.is_none());
             let m = self.context.metrics(Some(&desc), None);
             let gap = to_pt(m.height() - m.ascent() - m.descent()).max(0.0);
             for l in &mut lines {
                 l.descent_pt += gap;
                 // A line holding an inline picture: its text's own height,
                 // which proportional spacing scales (`LineBox::text_height`).
-                if l.objects.iter().any(|&(ch, _)| super::run_at(req.runs, ch).is_some_and(|r| r.style.image.is_some() && r.style.image_anchor.is_none())) {
+                if l.objects.iter().any(|&(ch, _)| picture(ch)) {
                     l.text_pt = Some(to_pt(m.height()));
                 }
             }
@@ -653,7 +718,9 @@ impl Shaper for PangoShaper {
             .filter(|&(_, _, pt)| pt != 0.0)
             .collect();
         for l in &mut lines {
-            let on = shifts.iter().filter(|&&(s, e, _)| s < l.end.max(l.start + 1) && e > l.start);
+            // In run order: only those on this line are read.
+            let from = shifts.partition_point(|&(_, e, _)| e <= l.start);
+            let on = shifts[from..].iter().take_while(|&&(s, _, _)| s < l.end.max(l.start + 1));
             let (up, down) = on.fold((0.0f64, 0.0f64), |(u, d), &(_, _, pt)| (u.max(pt), d.max(-pt)));
             l.ascent_pt += up;
             l.descent_pt += down;
@@ -1837,6 +1904,39 @@ fn header_footer_request<'a>(runs: &'a [crate::model::Run], line: Option<&crate:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `line_boxes` places inline objects from the line's runs (#3655):
+    /// where `index_to_pos` puts them, in every alignment and direction.
+    #[test]
+    fn inline_objects_are_placed_where_pango_puts_them() {
+        use crate::model::Run;
+        let mut object = Run::plain("");
+        object.style.image = Some("/nonexistent".into());
+        object.style.image_extent_emu = Some((127_000, 127_000));
+        let mut doc = Document::from_plain_text("x");
+        doc.paragraphs[0].runs = ["some words ", "\u{5e9}\u{5dc}\u{5d5}\u{5dd} ", "more\tand "]
+            .iter()
+            .cycle()
+            .take(60)
+            .flat_map(|text| [Run::plain(*text), object.clone(), Run::plain("\u{5d0}\u{5d1}"), object.clone()])
+            .collect();
+        let opts = LayoutOptions::default();
+        for alignment in [Alignment::Left, Alignment::Center, Alignment::Right, Alignment::Justify] {
+            doc.paragraphs[0].style.alignment = alignment;
+            let layout = PangoShaper::new().layout(&paragraph_request(&doc.paragraphs[0], 300.0, &opts));
+            let text = layout.text();
+            let mut placed = 0;
+            for line in line_boxes(&layout, 0.0, 1.0) {
+                for (ch, x) in line.objects {
+                    let byte = text.char_indices().nth(ch).expect("the object's char").0;
+                    let pango = to_pt(layout.index_to_pos(byte as i32).x());
+                    assert!((x - pango).abs() < 1e-6, "{alignment:?}, char {ch}: {x} and {pango}");
+                    placed += 1;
+                }
+            }
+            assert_eq!(placed, 120, "{alignment:?}");
+        }
+    }
 
 
     /// A header's line is drawn with the tab stops it was measured with

@@ -601,6 +601,29 @@ fn run_at(runs: &[Run], index: usize) -> Option<&Run> {
     None
 }
 
+/// Each inline object of a paragraph, in order: its char index in the layout
+/// text and its run. Made once and searched (`object_at`), as `run_at` for
+/// each object costs the objects times the runs (#3655).
+fn object_runs(runs: &[Run]) -> Vec<(usize, usize)> {
+    let mut at = 0;
+    let mut out = Vec::new();
+    for (i, r) in runs.iter().enumerate() {
+        if is_object(r) {
+            out.push((at, i));
+            at += 1;
+        } else {
+            at += r.text.chars().count();
+        }
+    }
+    out
+}
+
+/// The object run at char `ch`, from `runs`' `object_runs`.
+fn object_at<'r>(runs: &'r [Run], objects: &[(usize, usize)], ch: usize) -> Option<&'r Run> {
+    let found = objects.binary_search_by_key(&ch, |&(at, _)| at).ok()?;
+    runs.get(objects[found].1)
+}
+
 /// Cell padding left and right, in points (Word's and LibreOffice's
 /// default for a table: 0.08in).
 pub const CELL_PADDING_PT: f64 = 5.4;
@@ -680,8 +703,8 @@ struct NotePiece {
 }
 
 /// The footnotes referenced on line `lb` of `para`.
-fn line_notes(para: &Paragraph, lb: &LineBox) -> Vec<usize> {
-    lb.objects.iter().filter_map(|&(ch, _)| run_at(&para.runs, ch)?.style.footnote).collect()
+fn line_notes(para: &Paragraph, shaped: &Shaped, lb: &LineBox) -> Vec<usize> {
+    lb.objects.iter().filter_map(|&(ch, _)| object_at(&para.runs, &shaped.objects, ch)?.style.footnote).collect()
 }
 
 pub fn layout(doc: &Document, opts: &LayoutOptions, shaper: &mut dyn Shaper) -> RenderTree {
@@ -901,6 +924,10 @@ const MAX_INDENT_PT: f64 = MAX_GRID_STOPS as f64 * DEFAULT_TAB_PT;
 /// A paragraph broken into lines, with the horizontal box it was shaped in.
 struct Shaped {
     lines: Vec<LineBox>,
+    /// The paragraph's layout text and inline objects (`object_runs`), made
+    /// once: made for each line, they cost the lines times the runs (#3655).
+    text: Vec<char>,
+    objects: Vec<(usize, usize)>,
     /// Text box left edge, relative to the column's left edge.
     box_x: f64,
     box_w: f64,
@@ -1207,7 +1234,7 @@ fn shape_paragraph(p: &Paragraph, avail_w: f64, opts: &LayoutOptions, shaper: &m
             first.descent_pt = first.descent_pt.max(label.descent_pt);
         }
     }
-    Shaped { lines, box_x, box_w, marker_x: box_x - p.style.list_hanging_pt.unwrap_or(lists::HANGING_PT).max(0.0).min(box_x), ordinal, marker_drop_pt }
+    Shaped { lines, text: layout_text(&p.runs).chars().collect(), objects: object_runs(&p.runs), box_x, box_w, marker_x: box_x - p.style.list_hanging_pt.unwrap_or(lists::HANGING_PT).max(0.0).min(box_x), ordinal, marker_drop_pt }
 }
 
 /// The line a list item's label makes on its own when its list draws it
@@ -1346,7 +1373,6 @@ fn place_paragraph(flow: &mut Flow, idx: usize, para: &Paragraph, shaped: &Shape
         }
     }
 
-    let text: Vec<char> = layout_text(&para.runs).chars().collect();
     let mut line = 0;
     while line < n {
         // How many lines fit here, each with room for its footnotes? A line
@@ -1358,7 +1384,7 @@ fn place_paragraph(flow: &mut Flow, idx: usize, para: &Paragraph, shaped: &Shape
         let mut split: Option<(usize, Vec<NotePiece>)> = None;
         while line + fit < n {
             let mut with = notes.clone();
-            with.extend(line_notes(para, &shaped.lines[line + fit]));
+            with.extend(line_notes(para, shaped, &shaped.lines[line + fit]));
             let Some(carry) = flow.plan(y + heights[line + fit] - hang(line + fit), &with) else { break };
             y += heights[line + fit];
             fit += 1;
@@ -1406,11 +1432,11 @@ fn place_paragraph(flow: &mut Flow, idx: usize, para: &Paragraph, shaped: &Shape
                     flow.push(Item::Marker { para: idx, text, x_pt: x0 + shaped.marker_x, baseline_pt: baseline + shaped.marker_drop_pt });
                 }
             }
-            emit_line(flow, idx, para, &text, k, lb, x0 + shaped.box_x, shaped.box_w, top, height);
+            emit_line(flow, idx, para, shaped, k, lb, x0 + shaped.box_x, shaped.box_w, top, height);
             match split.take_if(|(at, _)| *at == k) {
                 // What fits of the line's notes here, the rest next page.
-                Some((_, carry)) => flow.add_notes_split(line_notes(para, lb), carry),
-                None => flow.add_notes(line_notes(para, lb)),
+                Some((_, carry)) => flow.add_notes_split(line_notes(para, shaped, lb), carry),
+                None => flow.add_notes(line_notes(para, shaped, lb)),
             }
             flow.y += height;
         }
@@ -1461,7 +1487,7 @@ fn place_paragraph(flow: &mut Flow, idx: usize, para: &Paragraph, shaped: &Shape
 /// Emit line `k` of paragraph `idx` with its text box's left edge at
 /// `box_x` and top at `top`, and the images on it.
 #[allow(clippy::too_many_arguments)]
-fn emit_line(flow: &mut Flow, idx: usize, para: &Paragraph, text: &[char], k: usize, lb: &LineBox, box_x: f64, box_w: f64, top: f64, height: f64) {
+fn emit_line(flow: &mut Flow, idx: usize, para: &Paragraph, shaped: &Shaped, k: usize, lb: &LineBox, box_x: f64, box_w: f64, top: f64, height: f64) {
     let baseline = top + line_ascent(para, lb, height);
     // A paragraph's floating images are placed from its first line's top:
     // those behind the text before the line, the rest after it.
@@ -1476,7 +1502,7 @@ fn emit_line(flow: &mut Flow, idx: usize, para: &Paragraph, text: &[char], k: us
         line: k,
         start: lb.start,
         end: lb.end,
-        text: text[lb.start.min(text.len())..lb.end.min(text.len())].iter().collect(),
+        text: shaped.text[lb.start.min(shaped.text.len())..lb.end.min(shaped.text.len())].iter().collect(),
         box_x_pt: box_x,
         box_width_pt: box_w,
         x_pt: box_x + lb.x_pt,
@@ -1486,7 +1512,7 @@ fn emit_line(flow: &mut Flow, idx: usize, para: &Paragraph, text: &[char], k: us
         story_line: None,
     });
     for &(ch, x) in &lb.objects {
-        let Some(run) = run_at(&para.runs, ch) else { continue };
+        let Some(run) = object_at(&para.runs, &shaped.objects, ch) else { continue };
         if run.style.chip.is_some() {
             flow.push(Item::Chip { para: idx, ch, x_pt: box_x + x, baseline_pt: baseline });
             continue;
@@ -1988,7 +2014,7 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
                 .iter()
                 .zip(&slices)
                 .zip(&row_cells)
-                .all(|(((n, _), c), (_, _, paras))| *n == c.len() || cell_rest_is_blank(doc, paras, c, *n));
+                .all(|(((n, _), c), (_, _, paras))| *n == c.len() || cell_rest_is_blank(paras, c, *n));
             let placed_any = if slices.iter().any(|c| c.iter().any(|s| matches!(s, Slice::Line(..)))) {
                 slices
                     .iter()
@@ -2035,7 +2061,7 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
                 .iter()
                 .zip(&slices)
                 .zip(&row_cells)
-                .all(|(((n, _), c), (_, _, paras))| *n == c.len() || cell_rest_is_blank(doc, paras, c, *n));
+                .all(|(((n, _), c), (_, _, paras))| *n == c.len() || cell_rest_is_blank(paras, c, *n));
             let content = takes.iter().zip(&leads).map(|((_, h), lead)| h + lead).fold(0.0, f64::max) + rule_pt;
             // Merged cells that ran past the foot of an earlier page go on
             // here, at this piece's top; the last row they span holds them.
@@ -2074,7 +2100,7 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
             // On a text area under `MIN_PIECE_PT`, a piece counts as that
             // much of the height the file states for the row: on a 1pt one,
             // thousands of pages a row (#3655). Lines break where they did.
-            min_left -= if flow.foot() - flow.top() < MIN_PIECE_PT { MIN_PIECE_PT } else { height };
+            min_left -= if flow.foot() - flow.top() < MIN_PIECE_PT { height.max(MIN_PIECE_PT) } else { height };
             flow.y = top + height;
             if done && min_left <= 0.5 {
                 break;
@@ -2369,14 +2395,14 @@ fn drop_first_space(cells: &mut [Vec<Slice>]) {
 /// paragraph that closes its cell does not open a bordered row on the
 /// next one (#1616). A cell of nothing but empty paragraphs is not
 /// blank in this sense: its lines are all it has, and they still place.
-fn cell_rest_is_blank(doc: &Document, paras: &[CellParagraph], cell: &[Slice], from: usize) -> bool {
+fn cell_rest_is_blank(paras: &[CellParagraph], cell: &[Slice], from: usize) -> bool {
     let has_text = cell.iter().any(|s| {
-        matches!(s, Slice::Line(k, _, _) if !layout_text(&doc.paragraphs[paras[*k].0].runs).is_empty())
+        matches!(s, Slice::Line(k, _, _) if !paras[*k].1.text.is_empty())
     });
     has_text
         && cell[from..].iter().all(|s| match s {
             Slice::Gap(_) => true,
-            Slice::Line(k, _, _) => layout_text(&doc.paragraphs[paras[*k].0].runs).is_empty(),
+            Slice::Line(k, _, _) => paras[*k].1.text.is_empty(),
         })
 }
 
@@ -2456,17 +2482,16 @@ fn place_slices(flow: &mut Flow, doc: &Document, paras: &[CellParagraph], slices
         if let Slice::Line(k, l, h) = *slice {
             let (i, s, _) = &paras[k];
             let p = &doc.paragraphs[*i];
-            let text: Vec<char> = layout_text(&p.runs).chars().collect();
             // A list item in a cell has its marker, as in the body.
             if l == 0 && p.style.list != ListKind::None {
                 if let Some(marker) = lists::marker_for(&p.style, s.ordinal) {
                     flow.push(Item::Marker { para: *i, text: marker, x_pt: text_x + s.marker_x, baseline_pt: y + line_ascent(p, &s.lines[l], h) + s.marker_drop_pt });
                 }
             }
-            emit_line(flow, *i, p, &text, l, &s.lines[l], text_x + s.box_x, s.box_w, y, h);
+            emit_line(flow, *i, p, s, l, &s.lines[l], text_x + s.box_x, s.box_w, y, h);
             // A footnote referenced in a cell goes to the foot of the page
             // the line is on, as one in the body does.
-            flow.add_notes(line_notes(p, &s.lines[l]));
+            flow.add_notes(line_notes(p, s, &s.lines[l]));
         }
         y += slice.height();
     }
@@ -2479,7 +2504,7 @@ fn slice_notes(doc: &Document, paras: &[CellParagraph], slices: &[Slice]) -> Vec
         .filter_map(|slice| match *slice {
             Slice::Line(k, l, _) => {
                 let (i, s, _) = &paras[k];
-                Some(line_notes(&doc.paragraphs[*i], &s.lines[l]))
+                Some(line_notes(&doc.paragraphs[*i], s, &s.lines[l]))
             }
             Slice::Gap(_) => None,
         })
