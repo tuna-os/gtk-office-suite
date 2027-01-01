@@ -324,7 +324,6 @@ class SameGlyphsTest(unittest.TestCase):
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
-@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
 class CropReadKernelTest(unittest.TestCase):
     def test_a_crop_is_read_with_the_same_maths_kernel_on_every_cpu(self):
         """As observation.run_tesseract's page reads do (#3570)."""
@@ -338,6 +337,7 @@ class CropReadKernelTest(unittest.TestCase):
             self.assertIn("dotproduct=generic", call.args[0])
 
 
+@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
 class LettersTableOcrRegressionTest(unittest.TestCase):
     """letters/table is the tracked amber fixture
     (docs/RENDER-PARITY-ROADMAP.md, "Known metric artifacts"): its pixels and
