@@ -98,7 +98,7 @@ class BaseGUITestCase(unittest.TestCase):
     # tearDown regardless of pass/fail — subclasses using these don't need
     # their own tearDown just to remove a temp dir.
 
-    def temp_dir(self, prefix="gtk-office-test-"):
+    def temp_dir(self, prefix="gtk-office-test-", dir=None):
         """A fresh temp directory, auto-removed after the test.
 
         Also recorded, so a failure can retain whatever the journey wrote
@@ -112,7 +112,7 @@ class BaseGUITestCase(unittest.TestCase):
         """
         import tempfile
         import shutil
-        d = tempfile.mkdtemp(prefix=prefix)
+        d = tempfile.mkdtemp(prefix=prefix, dir=dir)
         if not hasattr(self, "_owned_temp_dirs"):
             self._owned_temp_dirs = []
         self._owned_temp_dirs.append(d)
