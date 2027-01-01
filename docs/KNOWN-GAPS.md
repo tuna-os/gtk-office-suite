@@ -52,6 +52,9 @@ a release has confirmed it yet; the row goes once one has.
 | Merged blocks bordered cell by cell; fills on half pixels | Inner borders drawn through merged text; grey seams between filled rows after a fractional-height row (ewco-claim-form) | Fixed on main (#2391) |
 | Rich text in a cell (xlsx runs) | Every run in the cell's one font: a bold title's small italic version line, bold labels in a notes box | Fixed on main for xlsx (#2392: read, drawn, saved); ODS `text:span` styles not read |
 | Hyperlinked cells | Drawn in the cell style's blue where Calc draws a cell's link navy (otsi-annual-review, record-of-non-lethal-actions) | Fixed on main (#2415, the port of #2393, which had merged into its stacked base after that branch had merged); a cell typed over after load stays navy until the file is reopened |
+| Wrapped Calibri text in the Flatpak | The GNOME runtime's Carlito keeps part of its line height in a line gap, which Pango leaves out: wrapped lines sat 1.0 em apart where Calc puts them 1.22 em apart (fiscal-risks, june-2026 forecast) | Fixed on main: a line gap over a tenth of the line is put back |
+| Rows Calc sizes to wrapped text | A row without a set height was up to a line shorter or taller than Calc's (competition-in-uk-electricity-markets, supervising-panel) | Fixed on main: Calc's row height and line count, measured on LibreOffice 24.2.7. Still open: `wrap-wide-default-font`, and fruit-and-vegetable's text about 1px off in rows that now match |
+| Bordered or filled cells with no text, past the data | Left out of the printout and the PDF export; Calc prints them | Fixed on main |
 
 Render-lab note: the Tables `scale` metric compared our grid with a
 printout shrunk by the file's print scale; open PR #2384 compares against
