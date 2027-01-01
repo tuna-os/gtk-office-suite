@@ -821,9 +821,14 @@ fn content_width(g: &PageGeometry) -> f64 {
     (g.width_pt - g.margin_left_pt - g.margin_right_pt).max(1.0)
 }
 
+/// The least height a page's text area is laid out with. A file states its
+/// page's size and margins, and a tall table row splits into a piece for
+/// every body's height of it: on a 1pt body, thousands of pages a row (#3655).
+const MIN_BODY_PT: f64 = 36.0;
+
 /// The foot of a page's text area, above its bottom margin.
 fn foot_of(g: &PageGeometry) -> f64 {
-    (g.height_pt - g.margin_bottom_pt).max(g.margin_top_pt + 1.0)
+    (g.height_pt - g.margin_bottom_pt).max(g.margin_top_pt + MIN_BODY_PT)
 }
 
 /// Line-height multiplier of a paragraph (1.0 when unset or nonsensical).

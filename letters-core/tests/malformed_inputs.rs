@@ -783,3 +783,52 @@ fn a_hostile_table_grid_does_not_multiply_the_boxes_the_layout_places() {
     // The full grid would be (n + 1) x n = 90,300.
     assert!(boxes <= 9 * held, "{boxes} cell boxes for {held} cells");
 }
+
+/// #3655: a file states its page's size, and a table row splits into as
+/// many pieces as the body of that page goes into it: five 600cm rows on a
+/// 1pt page made 85,000 pages. The case counts the pages. It times nothing.
+#[test]
+fn a_hostile_page_size_does_not_multiply_the_pages_a_tall_row_splits_into() {
+    use letters_core::layout::{layout, LayoutOptions, MonoShaper};
+    let row = "<table:table><table:table-row table:style-name=\"R\"><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row></table:table>";
+    let content = format!(
+        "<office:document-content xmlns:office=\"o\" xmlns:text=\"t\" xmlns:table=\"ta\" xmlns:style=\"s\">\
+         <office:automatic-styles><style:style style:name=\"R\" style:family=\"table-row\">\
+         <style:table-row-properties style:min-row-height=\"600cm\"/></style:style></office:automatic-styles>\
+         <office:body><office:text>{}</office:text></office:body></office:document-content>",
+        row.repeat(5)
+    );
+    let mut file = tempfile::Builder::new().suffix(".odt").tempfile().unwrap();
+    file.write_all(&package(&content)).unwrap();
+    file.flush().unwrap();
+    let mut doc = letters_core::odt::read(file.path().to_str().unwrap()).expect("the file reads");
+    // The reader takes the page from styles.xml; state it on the model.
+    doc.page = Some(letters_core::model::PageGeometry { height_pt: 1.0, ..Default::default() });
+
+    let pages = layout(&doc, &LayoutOptions::default(), &mut MonoShaper).pages.len();
+    // Five rows of 17,008pt in bodies of at least 36pt.
+    assert!(pages <= 2_500, "{pages} pages for five rows");
+}
+
+/// #3655: Pango walks its attribute list to place an attribute that starts
+/// before the last one in it, so the break rule at each `/`, added after the
+/// runs' own attributes, cost the slashes times the runs: half a minute for
+/// this paragraph, which the same text without `/` shapes in well under one.
+#[cfg(feature = "render")]
+#[test]
+fn a_paragraph_of_very_many_runs_is_shaped_in_time() {
+    use letters_core::layout::{layout, pango::PangoShaper, LayoutOptions};
+    let mut doc = letters_core::Document::from_plain_text("x");
+    doc.paragraphs[0].runs = (0..64_000)
+        .map(|i| {
+            let mut run = letters_core::model::Run::plain("a/");
+            run.style.bold = i % 2 == 0;
+            run
+        })
+        .collect();
+
+    let started = std::time::Instant::now();
+    layout(&doc, &LayoutOptions::default(), &mut PangoShaper::new());
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(12), "64,000 runs took {took:?}");
+}

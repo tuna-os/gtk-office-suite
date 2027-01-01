@@ -394,7 +394,7 @@ impl PangoShaper {
         // cells (the social housing dictionary's Notes column). Keep the
         // original bytes for carets and selection; hyphens and emergency
         // character wrapping still provide breaks in long paths.
-        for (at, _) in text.match_indices('/') {
+        for (at, _) in text.match_indices('/').take(MAX_UNBROKEN_SLASHES) {
             if let Some(next) = text[at + 1..].chars().next() {
                 let mut a: pango::Attribute = pango::AttrInt::new_allow_breaks(false).into();
                 a.set_start_index(at as u32);
@@ -498,6 +498,11 @@ fn shrink_spaces(layout: &pango::Layout, attrs: &pango::AttrList, shrunk: &[(u32
         all
     }
 }
+
+/// The most `/` in one paragraph kept with what follows. Pango counts from
+/// the start of the text to each such range, so they cost their number times
+/// its length (#3655); the `/` past these may end a line.
+const MAX_UNBROKEN_SLASHES: usize = 2048;
 
 /// A tab that would reach past the margin starts the next line, as Writer
 /// and Word lay one out: the text after it then starts at the next line's
