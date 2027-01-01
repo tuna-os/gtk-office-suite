@@ -298,6 +298,23 @@ class MandelbrotSkipsADraft(unittest.TestCase):
         self.assertIn("'full-ci'", step["env"]["FULL_CI"])
 
 
+class MandelbrotRequestCountWatch(unittest.TestCase):
+    """The dispatch's watch has to outlast the preloads of the 2400-room
+    account it is for, or a leg is cut off and its counts are wrong (#3505)."""
+
+    def test_every_leg_can_preload_every_room_within_its_watch(self):
+        with open(REPO_ROOT / ".github" / "workflows" / "mandelbrot.yml", encoding="utf-8") as handle:
+            job = yaml.safe_load(handle)["jobs"]["request-count"]
+        step = next(step for step in job["steps"] if step.get("name") == "Count requests")
+        watch = int(step["env"]["WATCH_SECONDS"])
+        delay = max(int(leg["delay"]) for leg in job["strategy"]["matrix"]["include"]) / 1000
+        # One at a time: the app's 400 ms gap, the added latency and an
+        # allowance for the request itself; then the login.
+        self.assertGreater(watch, 2400 * (0.4 + delay + 0.1) + 120)
+        # Both watches leave the setup and seeding their 30 minutes.
+        self.assertLessEqual(2 * watch / 60 + 30, job["timeout-minutes"])
+
+
 class ANewerPushToMainSupersedesTheOlderOne(unittest.TestCase):
     """A superseded main push is cancelled (#3135). That loses no coverage
     only while the newer push runs everything the cancelled one would have,

@@ -233,8 +233,14 @@ login without an encryption-state request does not fail: the summary notes that 
 shows nothing at this size.
 
 ```sh
-ROOMS=2400 WATCH_SECONDS=1260 DELAY_MS=100 ./run-gui-request-count.sh /path/to/Mandelbrot.flatpak
+ROOMS=2400 WATCH_SECONDS=1800 DELAY_MS=100 ./run-gui-request-count.sh /path/to/Mandelbrot.flatpak
 ```
+
+The app preloads one room at a time, 400 ms apart, so make `WATCH_SECONDS` more than
+`ROOMS × (0.4 s + DELAY_MS + the time of a request)` plus the login. A shorter watch cuts the first
+login off: its counts and CPU time are too low, and the remaining requests land in the restart. The
+summary notes a phase in which `/messages`, `/members` or encryption-state requests were still
+arriving in the last 10 s, or were still unanswered. Do not compare such a leg.
 
 For A/B runs, these variables, off unless `1`, remove one kind of request. They are for
 measurements only:

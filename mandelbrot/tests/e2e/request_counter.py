@@ -8,10 +8,12 @@ reached or drops a request, the app gets a 502, which is counted. Paths, headers
 and tokens are not printed. For measurements on a test account only.
 
 With --refuse-encryption-state, requests for a room's encryption state are
-answered here with a 403, at once, and counted as "refused". With --check it
+answered here with a 403, at once, and counted as "refused". With --summary, a
+kind of per-room request that is still arriving when the proxy is stopped is
+noted in that file: the app was cut off before it was done. With --check it
 does not proxy: it reads the counts of the two phases of
 run-gui-request-count.sh and fails if they contradict the MANDELBROT_MEASURE_*
-switches set in the environment. With --summary it also appends to that file
+switches set in the environment. With --summary it appends to that file
 which switch these counts can show nothing about.
 """
 
@@ -45,6 +47,10 @@ SWITCHES = {
     "MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST": ENCRYPTION_STATE,
     "MANDELBROT_MEASURE_NO_MEMBERS_REQUEST": "/members",
 }
+# The requests the app makes once per room, one room after another. Preloads
+# are 400 ms apart, so a gap of SETTLED_SECONDS means they are over.
+PER_ROOM = ("/messages", "/members", ENCRYPTION_STATE)
+SETTLED_SECONDS = 10
 # seed_rooms.py makes a tenth of the rooms direct chats, and only those have
 # their members requested.
 MIN_ROOMS_FOR_EVERY_KIND = 10
@@ -103,6 +109,27 @@ def switch_notes(first, env):
     ]
 
 
+def late_notes(last, unanswered, now, settled, label):
+    """Which per-room requests were still arriving at `now`, for the summary.
+
+    `last` has the time each kind last arrived, `unanswered` how many of each
+    still wait for their answer.
+    """
+    return [
+        f"{label}: {name} requests were still arriving when the watch ended (the last one "
+        f"{now - last[name]:.0f} s before), so its counts and CPU time are incomplete. "
+        "Use a longer WATCH_SECONDS."
+        for name in PER_ROOM
+        if name in last and (unanswered[name] > 0 or now - last[name] < settled)
+    ]
+
+
+def append_notes(path, notes):
+    if path and notes:
+        with open(path, "a") as file:
+            file.write("".join(f"\n{note}\n" for note in notes))
+
+
 def without_well_known(data):
     """The login response without `well_known`, or as it is if it has none."""
     try:
@@ -123,6 +150,9 @@ class Proxy(BaseHTTPRequestHandler):
     def forward(self):
         server = self.server
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        with server.lock:
+            server.last[kind(self.path)] = time.monotonic()
+            server.unanswered[kind(self.path)] += 1
         if (
             server.refuse_encryption_state
             and self.command == "GET"
@@ -155,6 +185,7 @@ class Proxy(BaseHTTPRequestHandler):
     def answer(self, counted_as, status, response_headers, data):
         with self.server.lock:
             self.server.counts[f"{counted_as} {status}"] += 1
+            self.server.unanswered[kind(self.path)] -= 1
 
         # The login response can name the homeserver's public address, which
         # the client would then use instead of this proxy.
@@ -203,7 +234,9 @@ def main():
     parser.add_argument("--refuse-encryption-state", action="store_true")
     parser.add_argument("--check", nargs=2, metavar=("FIRST", "RESTART"), help="counts files")
     parser.add_argument("--rooms", type=int, default=0, help="rooms seeded, for --check")
-    parser.add_argument("--summary", metavar="FILE", help="gets the notes of --check")
+    parser.add_argument("--summary", metavar="FILE", help="gets the notes")
+    parser.add_argument("--label", default="this run", help="names the run in a note")
+    parser.add_argument("--settled-seconds", type=float, default=SETTLED_SECONDS)
     args = parser.parse_args()
 
     if args.check:
@@ -211,10 +244,7 @@ def main():
         for path in args.check:
             with open(path) as file:
                 counts.append(json.load(file))
-        notes = switch_notes(counts[0], os.environ)
-        if args.summary and notes:
-            with open(args.summary, "a") as file:
-                file.write("".join(f"\n{note}\n" for note in notes))
+        append_notes(args.summary, switch_notes(counts[0], os.environ))
         problems = switch_problems(*counts, os.environ, args.rooms)
         print("\n".join(problems), end="\n" if problems else "")
         sys.exit(1 if problems else 0)
@@ -225,6 +255,8 @@ def main():
     server.refuse_encryption_state = args.refuse_encryption_state
     server.counts = collections.Counter()
     server.lock = threading.Lock()
+    server.last = {}
+    server.unanswered = collections.Counter()
 
     signal.signal(signal.SIGTERM, stop)
     print("listening on %s:%d" % server.server_address, flush=True)
@@ -232,6 +264,14 @@ def main():
         server.serve_forever()
     except KeyboardInterrupt:
         with server.lock:
+            notes = late_notes(
+                server.last,
+                server.unanswered,
+                time.monotonic(),
+                args.settled_seconds,
+                args.label,
+            )
+            append_notes(args.summary, notes)
             print(json.dumps(server.counts, indent=2, sort_keys=True), flush=True)
 
 

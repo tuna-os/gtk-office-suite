@@ -726,7 +726,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.request_count_rooms != ''
     name: Mandelbrot request count (${{ matrix.leg }})
     runs-on: ubuntu-26.04
-    # Setup and seeding 2400 rooms (under 30 min), then two watches of 21 min
+    # Setup and seeding 2400 rooms (under 30 min), then two watches of 30 min
     # each; not yet measured on a runner.
     timeout-minutes: 120
     permissions:
@@ -763,7 +763,9 @@ jobs:
         env:
           COMPOSE: docker compose
           ROOMS: ${{ inputs.request_count_rooms }}
-          WATCH_SECONDS: '1260'
+          # Preloads go one at a time: 2400 rooms at 400 ms apart and 100 ms
+          # added latency take over 20 min before any server time.
+          WATCH_SECONDS: '1800'
           DELAY_MS: ${{ matrix.delay }}
           MANDELBROT_MEASURE_NO_PRELOAD: ${{ matrix.preload }}
           MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST: ${{ matrix.encryption }}

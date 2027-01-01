@@ -158,6 +158,43 @@ class RequestCounter(unittest.TestCase):
             {"refused /state/m.room.encryption 403": 1, "/state/m.room.encryption 404": 1},
         )
 
+    def notes_after(self, *requests, settled="60", delay_ms=0, wait=0.0):
+        """What the proxy adds to the summary when stopped after `requests`."""
+        with tempfile.TemporaryDirectory() as directory:
+            summary = os.path.join(directory, "notes.md")
+            self.start_proxy(self.server.server_port, delay_ms, "--summary", summary,
+                             "--label", "first login", "--settled-seconds", settled)
+            for path in requests:
+                if delay_ms:
+                    # Still unanswered when the proxy is stopped.
+                    self.client.request("GET", path)
+                else:
+                    self.request("GET", path)
+            time.sleep(wait)
+            self.stop_proxy()
+            if not os.path.exists(summary):
+                return ""
+            with open(summary) as file:
+                return file.read()
+
+    def test_notes_per_room_requests_still_arriving_when_stopped(self):
+        for suffix, name in (("/messages", "/messages"), ("/members", "/members"),
+                             ("/state/m.room.encryption/", "/state/m.room.encryption")):
+            with self.subTest(name=name):
+                notes = self.notes_after(ROOM + suffix)
+                self.assertIn(f"first login: {name} requests were still arriving", notes)
+                self.assertIn("WATCH_SECONDS", notes)
+
+    def test_notes_a_per_room_request_still_unanswered_when_stopped(self):
+        notes = self.notes_after(ROOM + "/messages", settled="0", delay_ms=30000, wait=0.5)
+        self.assertIn("/messages requests were still arriving", notes)
+
+    def test_notes_nothing_once_the_per_room_requests_have_stopped(self):
+        self.assertEqual(self.notes_after(ROOM + "/messages", settled="0.2", wait=0.4), "")
+
+    def test_notes_nothing_for_requests_that_are_not_per_room(self):
+        self.assertEqual(self.notes_after("/_matrix/client/v3/sync"), "")
+
 
 class SwitchCheck(unittest.TestCase):
     """Whether the counts show that each switch did what it says."""

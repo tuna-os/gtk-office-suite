@@ -13,7 +13,9 @@
 #
 # Environment:
 #   ROOMS          rooms to seed (default 30)
-#   WATCH_SECONDS  how long each phase is watched from app start (default 60)
+#   WATCH_SECONDS  how long each phase is watched from app start (default 60);
+#                  for a large account see the README, "Counting the app's
+#                  requests"
 #   DELAY_MS       latency the proxy adds to each request (default 0)
 #   MANDELBROT_MEASURE_NO_PRELOAD, MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST,
 #   MANDELBROT_MEASURE_NO_MEMBERS_REQUEST   passed to the app; "1" is on
@@ -136,9 +138,12 @@ drive() { # phase step args…
 # One phase: the proxy and the app from their start, for WATCH_SECONDS.
 run_phase() { # first|restart
     local phase=$1 app_log=$LOG_DIR/app-$1.log proxy_log=$LOG_DIR/proxy-$1.log
-    local name env=() started ready_file=$LOG_DIR/ready-$1 ready cpu left
+    local name env=() started ready_file=$LOG_DIR/ready-$1 ready cpu left watched
+    local label="first login"
+    [ "$phase" = first ] || label=restart
 
-    local proxy_args=(--listen "$PROXY" --delay-ms "$DELAY_MS")
+    local proxy_args=(--listen "$PROXY" --delay-ms "$DELAY_MS"
+        --summary "$LOG_DIR/notes-$phase.md" --label "$label")
     [ "${MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST:-0}" != 1 ] ||
         proxy_args+=(--refuse-encryption-state)
     ./request_counter.py "${proxy_args[@]}" >"$proxy_log" 2>"$LOG_DIR/proxy-$phase-errors.log" &
@@ -172,6 +177,8 @@ run_phase() { # first|restart
         'BEGIN { l = w - (now - s); print (l > 0 ? l : 0) }')
     sleep "$left" # pacing: the fixed time the app is watched
     kill -0 "$APP_PID" 2>/dev/null || fail "$phase-app" "the app exited while watched"
+    # Longer than WATCH_SECONDS if the room list showed only after that.
+    watched=$(awk -v s="$started" -v now="$(date +%s.%N)" 'BEGIN { printf "%.0f", now - s }')
     # The app's own processes, not the sandbox's helpers.
     cpu=$(ps -C fractal -o cputimes= | awk '{ s += $1 } END { if (NR) print s }')
 
@@ -194,8 +201,8 @@ run_phase() { # first|restart
         grep -q 'Could not load room encryption state' "$app_log"; then
         fail "$phase-switch" "the app still asked for an encryption state; see app-$phase.log"
     fi
-    jq -n --arg ready "$ready" --arg cpu "${cpu:-unknown}" \
-        '{ready_s: $ready, cpu_s: $cpu}' >"$LOG_DIR/times-$phase.json"
+    jq -n --arg ready "$ready" --arg cpu "${cpu:-unknown}" --arg watched "$watched" \
+        '{ready_s: $ready, cpu_s: $cpu, watched_s: $watched}' >"$LOG_DIR/times-$phase.json"
     result PASS "$phase-measured" "ready after $ready s, ${cpu:-unknown} CPU s"
 }
 
@@ -211,13 +218,19 @@ write_summary() {
     jq -rn --slurpfile first "$LOG_DIR/times-first.json" \
         --slurpfile restart "$LOG_DIR/times-restart.json" '
         "| time to first sync, s | \($first[0].ready_s) | \($restart[0].ready_s) |",
-        "| app CPU time, s | \($first[0].cpu_s) | \($restart[0].cpu_s) |"'
+        "| app CPU time, s | \($first[0].cpu_s) | \($restart[0].cpu_s) |",
+        "| watched, s | \($first[0].watched_s) | \($restart[0].watched_s) |"'
     jq -rn --slurpfile first "$LOG_DIR/counts-first.json" \
         --slurpfile restart "$LOG_DIR/counts-restart.json" '
         ($first[0] + $restart[0] | keys[]) as $key |
         "| \($key) | \($first[0][$key] // 0) | \($restart[0][$key] // 0) |"'
     # The first login's time includes the driver typing the credentials.
     printf '\nTime to first sync is from app start; at first login it includes typing.\n'
+    # The proxy's notes on a phase that was cut off.
+    local notes
+    for notes in "$LOG_DIR"/notes-first.md "$LOG_DIR"/notes-restart.md; do
+        [ ! -f "$notes" ] || cat "$notes"
+    done
 }
 
 start_compositor "$LOG_DIR/mutter.log"
