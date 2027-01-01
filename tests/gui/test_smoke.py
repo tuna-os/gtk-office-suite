@@ -12868,6 +12868,26 @@ class LettersLocalAgentShareSmoke(BaseGUITestCase):
         self._toggle_sharing(True)
 
         env = {**os.environ, **self.launch_env}
+        sdk_path = os.environ.get("GUI_MCP_SDK_PATH")
+        if sdk_path:
+            import sys
+
+            sdk_env = dict(env)
+            sdk_env["PYTHONPATH"] = os.pathsep.join(
+                filter(None, (sdk_path, sdk_env.get("PYTHONPATH", ""))))
+            sdk_result = subprocess.run(
+                [sys.executable, os.path.join(os.path.dirname(__file__), "mcp_sdk_client.py"),
+                 self.bin_path],
+                env=sdk_env, capture_output=True, text=True, timeout=15)
+            self.assertEqual(
+                sdk_result.returncode, 0,
+                f"SDK client failed: {sdk_result.stderr}\n{sdk_result.stdout}")
+            sdk_output = json.loads(sdk_result.stdout)
+            self.assertTrue(sdk_output["protocolVersion"])
+            self.assertEqual(
+                set(sdk_output["tools"]), {"office_get_metadata", "office_get_context"})
+            self.assertEqual(sdk_output["structuredContent"]["text"], self._shown_text())
+
         client = _RelayClient(self.bin_path, env)
         self.addCleanup(client.close)
         hello = client.request("initialize", {
