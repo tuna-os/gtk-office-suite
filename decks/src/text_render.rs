@@ -824,9 +824,9 @@ fn place_inner(
         layout.set_font_description(Some(desc));
         // Impress breaks lines as its 600 dpi reference device measures the
         // type, a little wider or narrower than it draws it: wrapping at the
-        // width that measure leaves breaks where Impress does. Pango
-        // stretches a justified line to that width, so those keep the box's.
-        let ratio = if matches!(st.align, ParaAlign::Justify) { 1.0 } else { measure_ratio(para, font_k, body.text_factor.get()) };
+        // width that measure leaves breaks where Impress does, a justified
+        // paragraph's too.
+        let ratio = measure_ratio(para, font_k, body.text_factor.get());
         layout.set_width((g.text_width / ratio * pango::SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
         set_indent_and_tabs(&layout, st, body.text_factor, scale.x, &g, g.first_indent);
@@ -2461,11 +2461,37 @@ mod tests {
         assert!(first_line(26, -0.001).ends_with("robust"), "13 pt fits");
     }
 
+    /// A justified paragraph breaks where Impress measures its lines, as a
+    /// left-aligned one does: "from" fits 14 pt Arial's line in the
+    /// future-delivery deck's 986 px box as Pango measures it, and wraps
+    /// as LibreOffice measures it, 0.29% wider. Left whole, every line
+    /// after took a word from the next and the slide's text ran four
+    /// lines short.
+    #[test]
+    fn a_justified_line_breaks_where_impress_measures_it() {
+        let line = "enterprise deployment of this scale and magnitude requires a robust";
+        let text = format!("{line} next words after it");
+        let style = RunStyle { font_size_hp: Some(28), font_family: Some("Liberation Sans".into()), ..Default::default() };
+        let body = |align| TextBody { paras: vec![ParaStyle { align, ..Default::default() }], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let wide = place_inner(&ctx(), line, &[Run { text: line.into(), style: style.clone() }], &body(ParaAlign::Left), (0.0, 0.0, 4000.0, 400.0), 1.0, &desc(), None, Pitch::Slide).0;
+        let w = f64::from(wide[0].layout.line_readonly(0).unwrap().extents().1.width()) / f64::from(pango::SCALE);
+        for align in [ParaAlign::Left, ParaAlign::Justify] {
+            let placed = place_inner(&ctx(), &text, &[Run { text: text.clone(), style: style.clone() }], &body(align), (0.0, 0.0, w * 1.0015, 400.0), 1.0, &desc(), None, Pitch::Slide).0;
+            let first = placed[0].layout.line_readonly(0).unwrap();
+            let first = text[..(first.start_index() + first.length()) as usize].trim_end().to_string();
+            assert!(!first.ends_with("robust"), "{align:?} wraps its last word: {first:?}");
+        }
+    }
+
     /// A justified paragraph's wrapped lines run to the right margin, its
     /// spaced lines after the first included: Pango justified a line that
     /// broke where their line heights changed as if its dropped trailing
     /// space still took room, and each ended a space short (#1392). The
-    /// lines keep the baselines they had.
+    /// lines keep the baselines they had. The margin is where Impress's
+    /// measure puts it (`measured_pt`): 14 pt measured as 14.04 justifies
+    /// to 299.1 px of a 300 px box, as LibreOffice ends its lines short of
+    /// the box (at 1007 px where the future-delivery deck's box ends at
+    /// 1010.7).
     #[test]
     fn justified_lines_reach_the_margin_and_keep_their_baselines() {
         use decks_core::engine::Spacing;
@@ -2482,7 +2508,8 @@ mod tests {
         assert!(lines.len() >= 3, "wraps: {}", lines.len());
         for line in &lines[..lines.len() - 1] {
             let drawn: i32 = line.runs().iter().map(|r| r.glyph_string().width()).sum();
-            assert!((f64::from(drawn) / f64::from(pango::SCALE) - 300.0).abs() < 0.1, "a line {drawn} of 300 px");
+            let margin = 300.0 / (measured_pt(14.0) / 14.0);
+            assert!((f64::from(drawn) / f64::from(pango::SCALE) - margin).abs() < 0.1, "a line {drawn} of {margin} px");
         }
         let baselines = |l: &pango::Layout| {
             let mut iter = l.iter();
