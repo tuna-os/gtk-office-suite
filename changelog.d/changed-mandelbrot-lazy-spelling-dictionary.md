@@ -1,0 +1,1 @@
+- Mandelbrot: the spelling dictionary is loaded when you first have text in the message composer, not at startup, so an idle session uses less memory (#3507).
