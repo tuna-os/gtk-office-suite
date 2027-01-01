@@ -336,6 +336,10 @@ msgstr "Olvasás"
 msgid "Day Panel"
 msgstr ""
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "Ez a lista"
+
 msgid "Focus Mode"
 msgstr "Fókusz mód"
 
@@ -2307,18 +2311,21 @@ msgstr "Leiratkozva innen: {name}."
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr "A lista leiratkozási oldala megnyílik a böngészőben."
 
-msgid "Hylki {new} is available. You have {old}."
+msgid "Hylki {version} Is Available"
 msgstr ""
+
+msgid "You have {old}."
+msgstr ""
+
+#, fuzzy
+msgid "Update Available"
+msgstr "Nem érhető el a(z) {v1} mappa"
 
 msgid "A newer version of Hylki is available."
 msgstr ""
 
 msgid "Install it with Software, or in a terminal:"
 msgstr ""
-
-#, fuzzy
-msgid "Update Available"
-msgstr "Nem érhető el a(z) {v1} mappa"
 
 msgid "Skip This Version"
 msgstr ""
@@ -2331,14 +2338,27 @@ msgid "Update"
 msgstr "Frissítés"
 
 #, fuzzy
+msgid "Updating to {version}"
+msgstr "OpenPGP-kulcsok"
+
+#, fuzzy
 msgid "Updating Hylki"
 msgstr "A Hylki újraindítása"
 
 msgid "Hide"
 msgstr ""
 
-msgid "Hylki {new} is installed. Restart to use it."
-msgstr ""
+#, fuzzy
+msgid "Updated to {version}"
+msgstr "OpenPGP-kulcsok"
+
+#, fuzzy
+msgid "Restart to use it."
+msgstr "Újraindítás most"
+
+#, fuzzy
+msgid "Restart to Update"
+msgstr "Újraindítás most"
 
 msgid "A newer version of Hylki is installed. Restart to use it."
 msgstr ""
@@ -2346,10 +2366,6 @@ msgstr ""
 #, fuzzy
 msgid "Close the messages you are writing first."
 msgstr "Küldd el az éppen írt üzenetet"
-
-#, fuzzy
-msgid "Restart to Update"
-msgstr "Újraindítás most"
 
 msgid "Hylki Is Up to Date"
 msgstr ""
@@ -2427,6 +2443,10 @@ msgstr "Üzenetek keresése (Ctrl+F)"
 
 msgid "Search, filters and sort"
 msgstr "Keresés, szűrők és rendezés"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Nyomtatási előnézet (Ctrl+Shift+P)"
 
 #, fuzzy
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -2618,6 +2638,35 @@ msgid "The file has no rows below its first."
 msgstr "A mappa nincs a kiszolgálón"
 
 msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot start its agent and your secret keys cannot be used. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot start its agent "
+"and your secret keys cannot be used. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid "certifies"
+msgstr ""
+
+msgid "signs"
+msgstr ""
+
+#, fuzzy
+msgid "encrypts"
+msgstr "Titkosítva"
+
+msgid "authenticates"
+msgstr ""
+
+#, fuzzy
+msgid "No usage set"
+msgstr "Nincs kijelölt üzenet"
+
+msgid ""
 "The signing key is not for {addr}, the address this message is from, so the "
 "signature does not show who sent it."
 msgstr ""
@@ -2667,6 +2716,10 @@ msgstr "Megbízható"
 #, fuzzy
 msgid "Your own key"
 msgstr "Saját kulcsok"
+
+#, fuzzy
+msgid "OpenPGP v{version}"
+msgstr "OpenPGP-kulcsok"
 
 msgid "{uid} ({id}, Sequoia)"
 msgstr ""
@@ -4091,8 +4144,8 @@ msgstr "Kulcs importálva"
 
 #, fuzzy
 msgid ""
-"The key is in your keyring now. Trust it under Settings → OpenPGP, once you "
-"have checked its fingerprint with its owner."
+"The key is in your keyring now. Trust it under Settings → Encryption, once "
+"you have checked its fingerprint with its owner."
 msgstr ""
 "A kulcs most a kulcstartóján van. Miután ellenőrizte az ujjlenyomatát a "
 "tulajdonosával, tegye megbízhatóvá a Beállítások → OpenPGP alatt."
@@ -4429,6 +4482,10 @@ msgid "Store Unencrypted"
 msgstr "Nincs dekódolva"
 
 #, fuzzy
+msgid "Edit Task"
+msgstr "Címke szerkesztése"
+
+#, fuzzy
 msgid "New Event"
 msgstr "Új névjegy"
 
@@ -4606,6 +4663,17 @@ msgstr ""
 
 msgid "Repeats"
 msgstr "Ismétlődik"
+
+#, fuzzy
+msgid "Mark as Not Completed"
+msgstr "Megjelölés olvasatlanként"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "Megjelölés olvasottként"
+
+msgid "Overdue"
+msgstr ""
 
 #, fuzzy
 msgid "Loading the calendar list"
@@ -4871,6 +4939,18 @@ msgstr "Kiüríti ezt: „{name}”?"
 msgid "The calendar and every event in it are deleted from this computer."
 msgstr ""
 
+msgid "{name} Cannot Be Deleted"
+msgstr ""
+
+msgid ""
+"Evolution Data Server will not allow this to be deleted. You can instead "
+"switch it off in Settings."
+msgstr ""
+
+#, fuzzy
+msgid "Open Settings"
+msgstr "Beállítások"
+
 #, fuzzy
 msgid "Could not read the file: {e}"
 msgstr "A mappa nem hozható létre: {e}"
@@ -5100,6 +5180,31 @@ msgstr "Frissítés"
 msgid "Delete Calendar…"
 msgstr "Mappa törlése…"
 
+#, fuzzy
+msgid "Overdue since {date}"
+msgstr "lejár: {date}"
+
+#, fuzzy
+msgid "Due {date}"
+msgstr "lejár: {date}"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "Hozzáadás a névjegyekhez"
+
+msgid "Due Tomorrow"
+msgstr ""
+
+msgid "Due in a Week"
+msgstr ""
+
+msgid "No Due Date"
+msgstr ""
+
+#, fuzzy
+msgid "New Task Here"
+msgstr "Nincs új címke"
+
 msgid "Go to today (T)"
 msgstr ""
 
@@ -5166,6 +5271,27 @@ msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] "{n} órája"
 msgstr[1] "{n} órája"
+
+#, fuzzy
+msgid "Tasks"
+msgstr "Nincs új címke"
+
+#, fuzzy
+msgid "Show tasks in the calendar"
+msgstr "Hozzáadás a naptárhoz"
+
+msgid "Each task with a due date, on its day beside the events."
+msgstr ""
+
+#, fuzzy
+msgid "Show completed tasks"
+msgstr "Távoli tartalom megjelenítése"
+
+msgid "Show overdue tasks on today"
+msgstr ""
+
+msgid "Disabled when tasks are not shown in the calendar"
+msgstr ""
 
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
@@ -5883,7 +6009,7 @@ msgstr "Mentés PDF-ként…"
 #, fuzzy
 msgid ""
 "There is no OpenPGP key of your own for {addr}. Generate one under Settings "
-"→ OpenPGP, or choose a key in the account’s settings."
+"→ Encryption, or choose a key in the account’s settings."
 msgstr ""
 "Nincs saját OpenPGP-kulcsa ehhez: {addr}. Hozzon létre egyet a Beállítások → "
 "OpenPGP alatt, vagy válasszon kulcsot a fiók beállításaiban."
@@ -5891,7 +6017,7 @@ msgstr ""
 #, fuzzy
 msgid ""
 "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch "
-"it under Settings → OpenPGP."
+"it under Settings → Encryption."
 msgstr ""
 "Nincs OpenPGP-kulcs ehhez: {addr}. Kérje el a nyilvános kulcsukat, vagy "
 "kérje le a Beállítások → OpenPGP alatt."
@@ -5903,12 +6029,15 @@ msgid ""
 "Nothing confirms that the keys for {addresses} belong to them. If one is "
 "someone else’s, that person can read this message and the recipient cannot. "
 "To check a key, compare its fingerprint with its owner and trust it under "
-"Settings → OpenPGP. Send Anyway does not ask about these keys again."
+"Settings → Encryption. Send Anyway does not ask about these keys again."
 msgstr ""
 
 #, fuzzy
 msgid "OpenPGP Key"
 msgstr "OpenPGP-kulcsok"
+
+msgid "In Sequoia’s key store"
+msgstr ""
 
 msgid "Send later"
 msgstr "Küldés később"
@@ -7595,8 +7724,8 @@ msgstr "A kulcs hitelesítve."
 
 #, fuzzy
 msgid ""
-"Generate a key of your own first (Settings → OpenPGP): trusting a key means "
-"signing it with yours."
+"Generate a key of your own first (Settings → Encryption): trusting a key "
+"means signing it with yours."
 msgstr ""
 "Először hozz létre egy saját kulcsot (Beállítások, OpenPGP): egy kulcs "
 "megbízhatóságának elismerése azt jelenti, hogy aláírod a saját kulcsoddal."
@@ -7790,21 +7919,15 @@ msgstr "A mappa nincs a kiszolgálón"
 msgid "The fingerprints do not match. Do not trust this key."
 msgstr ""
 
-#, fuzzy
-msgid "Ask Again"
-msgstr "Próbáld újra"
+msgid "Primary key"
+msgstr ""
+
+msgid "Subkey"
+msgstr ""
 
 #, fuzzy
-msgid "All keys"
-msgstr "Minden típus"
-
-#, fuzzy
-msgid "Not trusted"
-msgstr "Fordította"
-
-#, fuzzy
-msgid "Expired or revoked"
-msgstr "Aláírva, visszavont kulcs"
+msgid "created {date}"
+msgstr "lejár: {date}"
 
 msgid "expires {date}"
 msgstr "lejár: {date}"
@@ -7812,31 +7935,61 @@ msgstr "lejár: {date}"
 msgid "expired {date}"
 msgstr "lejárt: {date}"
 
-msgid "signs and encrypts"
-msgstr "aláír és titkosít"
+#, fuzzy
+msgid "Not valid"
+msgstr "Nincs telepítve"
 
-msgid "signs only: no encryption subkey"
-msgstr "csak aláír: nincs titkosítási alkulcs"
+#, fuzzy
+msgid "secret key available"
+msgstr "Nem érhető el a(z) {v1} mappa"
 
-msgid "in Sequoia’s key store"
+msgid "Fingerprint"
 msgstr ""
 
-msgid "{n} more address"
-msgid_plural "{n} more addresses"
-msgstr[0] "még {n} cím"
-msgstr[1] "még {n} cím"
+msgid "Copy Fingerprint"
+msgstr ""
 
-msgid "Export public key…"
-msgstr "Nyilvános kulcs exportálása…"
+msgid "Version"
+msgstr ""
 
-msgid "Delete this key"
-msgstr "Kulcs törlése"
+msgid "Sequoia’s key store"
+msgstr ""
 
-msgid "Trust…"
-msgstr "Megbízhatóvá tétel…"
+msgid "Sequoia’s certificate store"
+msgstr ""
 
-msgid "Remove this key"
-msgstr "Kulcs eltávolítása"
+msgid "GnuPG"
+msgstr "GnuPG"
+
+msgid "Kept by"
+msgstr ""
+
+msgid "User IDs"
+msgstr ""
+
+msgid "Keys"
+msgstr ""
+
+#, fuzzy
+msgid "Key Details"
+msgstr "Kiszolgáló adatai"
+
+#, fuzzy
+msgid "issued by {issuer}"
+msgstr "Aláírta: {signer}"
+
+msgid "gpgsm {version} found."
+msgstr ""
+
+msgid "gpgsm was not found. Install it to sign mail with S/MIME."
+msgstr ""
+
+#, fuzzy
+msgid "No certificate of your own"
+msgstr "Értesítési gombok"
+
+msgid "Import one with gpgsm --import."
+msgstr ""
 
 msgid "2 years"
 msgstr "2 év"
@@ -7846,97 +7999,6 @@ msgstr "1 év"
 
 msgid "5 years"
 msgstr "5 év"
-
-msgid "GnuPG"
-msgstr "GnuPG"
-
-#, fuzzy
-msgid "Look up recipients’ keys"
-msgstr "Címzettek keresése ebben a címjegyzékben"
-
-msgid "Each recipient’s domain (WKD) learns that you write to them."
-msgstr ""
-
-msgid "Also ask a keyserver"
-msgstr ""
-
-msgid "keys.openpgp.org learns who you write to."
-msgstr ""
-
-#, fuzzy
-msgid "Finding keys"
-msgstr "Keresés az üzenetben"
-
-msgid "Keys found here are kept apart from your keyring."
-msgstr ""
-
-msgid "Your keys"
-msgstr "Saját kulcsok"
-
-#, fuzzy
-msgid ""
-"Your key signs what you send and opens what is encrypted to you. Share its "
-"public half with people who write to you."
-msgstr ""
-"A saját kulcsod jelzi, mit küldesz, és feloldja a számodra titkosított "
-"üzeneteket. A nyilvános kulcsfeledet küldd el azoknak, akik titkosított "
-"üzeneteket szeretnének neked írni."
-
-msgid "Import…"
-msgstr "Importálás…"
-
-msgid "Generate…"
-msgstr "Létrehozás…"
-
-msgid "Search by name, address or key ID"
-msgstr ""
-
-msgid "Other people’s keys"
-msgstr "Mások kulcsai"
-
-#, fuzzy
-msgid ""
-"Keys you encrypt to and check signatures with. Check a fingerprint with its "
-"owner before trusting it."
-msgstr ""
-"Azok a kulcsok, amelyekkel titkosítasz és amelyekkel az aláírásokat "
-"ellenőrzöd. Egy kulcs akkor minősül megbízhatónak, ha már igazoltad; először "
-"ellenőrizd az ujjlenyomatát a tulajdonosával."
-
-msgid "Fetch by address…"
-msgstr "Lekérés cím alapján…"
-
-msgid "Unchecked keys you encrypt to"
-msgstr ""
-
-msgid "Send Anyway stopped the warning for these keys."
-msgstr ""
-
-msgid "No keys from other people yet."
-msgstr "Még nincsenek másoktól származó kulcsok."
-
-msgid "GnuPG {version} found."
-msgstr ""
-
-#, fuzzy
-msgid ""
-"GnuPG was not found. Install the gnupg package to read encrypted mail and "
-"check signatures."
-msgstr ""
-"A GnuPG nem található. A titkosított e-mailek olvasásához és az aláírások "
-"ellenőrzéséhez telepítse a gnupg csomagot; a Flatpak-verzió már tartalmazza."
-
-msgid "No key of your own yet. Generate one for your address."
-msgstr "Még nincs saját kulcsa. Hozzon létre egyet a címéhez."
-
-msgid "Your key is ready."
-msgstr "A kulcsa elkészült."
-
-msgid "Could not generate the key: {e}"
-msgstr "A kulcs nem hozható létre: {e}"
-
-msgid "No key found: {e}"
-msgstr "Nem található kulcs: {e}"
 
 msgid "Generate a Key"
 msgstr "Kulcs létrehozása"
@@ -7970,6 +8032,130 @@ msgstr "Írja be kétszer ugyanazt a jelmondatot."
 
 msgid "Generating the key…"
 msgstr "Kulcs létrehozása…"
+
+#, fuzzy
+msgid "Ask Again"
+msgstr "Próbáld újra"
+
+#, fuzzy
+msgid "All keys"
+msgstr "Minden típus"
+
+#, fuzzy
+msgid "Not trusted"
+msgstr "Fordította"
+
+#, fuzzy
+msgid "Expired or revoked"
+msgstr "Aláírva, visszavont kulcs"
+
+msgid "signs and encrypts"
+msgstr "aláír és titkosít"
+
+msgid "signs only: no encryption subkey"
+msgstr "csak aláír: nincs titkosítási alkulcs"
+
+msgid "in Sequoia’s key store"
+msgstr ""
+
+msgid "{n} more address"
+msgid_plural "{n} more addresses"
+msgstr[0] "még {n} cím"
+msgstr[1] "még {n} cím"
+
+msgid "Export public key…"
+msgstr "Nyilvános kulcs exportálása…"
+
+msgid "Delete this key"
+msgstr "Kulcs törlése"
+
+msgid "Trust…"
+msgstr "Megbízhatóvá tétel…"
+
+msgid "Remove this key"
+msgstr "Kulcs eltávolítása"
+
+msgid ""
+"Each account chooses its key and whether it signs and encrypts by default."
+msgstr ""
+
+#, fuzzy
+msgid "Look up recipients’ keys"
+msgstr "Címzettek keresése ebben a címjegyzékben"
+
+msgid "Each recipient’s domain (WKD) learns that you write to them."
+msgstr ""
+
+msgid "Also ask a keyserver"
+msgstr ""
+
+msgid "keys.openpgp.org learns who you write to."
+msgstr ""
+
+#, fuzzy
+msgid "Finding keys"
+msgstr "Keresés az üzenetben"
+
+msgid "Keys found here are kept apart from your keyring."
+msgstr ""
+
+msgid "Your keys"
+msgstr "Saját kulcsok"
+
+msgid "Import…"
+msgstr "Importálás…"
+
+msgid "Generate…"
+msgstr "Létrehozás…"
+
+msgid "Search by name, address or key ID"
+msgstr ""
+
+msgid "Other people’s keys"
+msgstr "Mások kulcsai"
+
+msgid "Fetch by address…"
+msgstr "Lekérés cím alapján…"
+
+msgid "Unchecked keys you encrypt to"
+msgstr ""
+
+msgid "Send Anyway stopped the warning for these keys."
+msgstr ""
+
+msgid "S/MIME"
+msgstr ""
+
+msgid ""
+"Your certificates, kept by gpgsm. Each account turns on S/MIME signing in "
+"its settings."
+msgstr ""
+
+msgid "No keys from other people yet."
+msgstr "Még nincsenek másoktól származó kulcsok."
+
+msgid "GnuPG {version} found."
+msgstr ""
+
+#, fuzzy
+msgid ""
+"GnuPG was not found. Install the gnupg package to read encrypted mail and "
+"check signatures."
+msgstr ""
+"A GnuPG nem található. A titkosított e-mailek olvasásához és az aláírások "
+"ellenőrzéséhez telepítse a gnupg csomagot; a Flatpak-verzió már tartalmazza."
+
+msgid "No key of your own yet. Generate one for your address."
+msgstr "Még nincs saját kulcsa. Hozzon létre egyet a címéhez."
+
+msgid "Your key is ready."
+msgstr "A kulcsa elkészült."
+
+msgid "Could not generate the key: {e}"
+msgstr "A kulcs nem hozható létre: {e}"
+
+msgid "No key found: {e}"
+msgstr "Nem található kulcs: {e}"
 
 msgid "Import Key"
 msgstr "Kulcs importálása"
@@ -9042,6 +9228,13 @@ msgstr "Megjelenítés az üzenetben"
 msgid "Refresh button position"
 msgstr "Válasz szerkesztő"
 
+#, fuzzy
+msgid "Show folders on long press in rail"
+msgstr "Feladói logók megjelenítése"
+
+msgid "Disabled when sidebar is expanded"
+msgstr ""
+
 msgid "Open at startup"
 msgstr "Automatikus indítás rendszerindításkor"
 
@@ -9138,6 +9331,12 @@ msgid "Fold up expanded items"
 msgstr "A kibontott elemek összecsukása"
 
 msgid "The items below start folded up in the rail. Long-press to open one."
+msgstr ""
+
+msgid "Disabled when classic layout is enabled"
+msgstr ""
+
+msgid "Disabled when standard layout is enabled"
 msgstr ""
 
 msgid ""
@@ -9376,6 +9575,89 @@ msgstr "Hivatkozás Beszúrása"
 
 msgid "Insert"
 msgstr "Beszúrás"
+
+#, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "Nem sikerült a csillagozás: {e}"
+
+#. Never narrower than All Tasks: the panel is held wide enough for it
+#. and every button beside it, and a longer name shortens instead.
+#, fuzzy
+msgid "All Tasks"
+msgstr "Minden típus"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "lejár: {date}"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "Ez a lista"
+
+#, fuzzy
+msgid "Task moved"
+msgstr "Ez a lista"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "Ez a lista"
+
+#, fuzzy
+msgid "Task Lists"
+msgstr "Ez a lista"
+
+#, fuzzy
+msgid "Show Only This List"
+msgstr "Csak ennek a típusnak a megjelenítése"
+
+#, fuzzy
+msgid "Task Lists: {n} hidden"
+msgid_plural "Task Lists: {n} hidden"
+msgstr[0] "Hozzáadás a naptárhoz"
+msgstr[1] "Hozzáadás a naptárhoz"
+
+#, fuzzy
+msgid "This Week"
+msgstr "Ez a mappa"
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "Álnév (alias) hozzáadása…"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "Ez a lista"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"Még nincs Microsoft 365-fiók a GNOME Internetes Fiókok között. Adjon hozzá "
+"egyet a Beállítások → Internetes Fiókok alatt; a OneDrive ezután azon "
+"keresztül jelentkezik be, és itt nincs több teendő."
+
+msgid "Every Task List Hidden"
+msgstr ""
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "Nincs új címke"
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "Kiüríti ezt: „{name}”?"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
 
 #, fuzzy
 msgid "Show or hide favorites"
@@ -9762,7 +10044,7 @@ msgstr "A fájl nem megnyitható"
 
 #, fuzzy
 msgid ""
-"no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
+"no OpenPGP key of your own for {addr}; generate one in Settings → Encryption"
 msgstr ""
 "nincs saját OpenPGP-kulcs ehhez: {addr}; hozzon létre egyet a Beállítások → "
 "OpenPGP alatt"
@@ -10527,7 +10809,7 @@ msgstr "Szűrő hozzáadása…"
 msgid "Run every filter over the mail already in your inboxes"
 msgstr "Futtasson minden szabályt a beérkező levelekben már meglévő leveleken"
 
-msgid "Keys are managed under OpenPGP in the sidebar."
+msgid "Keys are managed under Encryption in the sidebar."
 msgstr ""
 
 msgid "Automatic uses the key whose address matches."
@@ -10561,10 +10843,7 @@ msgstr "Beszélgetések kibontása alapértelmezés szerint"
 msgid "Mail to people who ask for the same is encrypted."
 msgstr ""
 
-msgid "S/MIME"
-msgstr ""
-
-msgid "Certificates are managed with gpgsm."
+msgid "Certificates are listed under Encryption in the sidebar."
 msgstr ""
 
 #, fuzzy
@@ -10960,6 +11239,13 @@ msgstr ""
 "nem érhető el."
 
 #, fuzzy
+msgid "Kept on this computer"
+msgstr "Ezen a számítógépen"
+
+msgid "Switched off, a calendar is gone from the calendar's list too."
+msgstr ""
+
+#, fuzzy
 msgid "Add Account"
 msgstr "Fiók hozzáadása"
 
@@ -11016,6 +11302,10 @@ msgstr "Ezt az üzenetet még nem ellenőrizték."
 
 #, fuzzy
 msgid "Show its calendars"
+msgstr "Hozzáadás a naptárhoz"
+
+#, fuzzy
+msgid "Show its calendars and task lists"
 msgstr "Hozzáadás a naptárhoz"
 
 #, fuzzy
@@ -11700,6 +11990,32 @@ msgstr "Az egységes beérkező levelek mappa világos üzemmódban"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#, fuzzy
+#~ msgid ""
+#~ "Evolution Data Server keeps it. Its switch under On This Computer in "
+#~ "Settings leaves it out here instead."
+#~ msgstr ""
+#~ "Az Evolution Data Server, amely a könyvtárakat tárolja, ezen a rendszeren "
+#~ "nem érhető el."
+
+#, fuzzy
+#~ msgid ""
+#~ "Your key signs what you send and opens what is encrypted to you. Share "
+#~ "its public half with people who write to you."
+#~ msgstr ""
+#~ "A saját kulcsod jelzi, mit küldesz, és feloldja a számodra titkosított "
+#~ "üzeneteket. A nyilvános kulcsfeledet küldd el azoknak, akik titkosított "
+#~ "üzeneteket szeretnének neked írni."
+
+#, fuzzy
+#~ msgid ""
+#~ "Keys you encrypt to and check signatures with. Check a fingerprint with "
+#~ "its owner before trusting it."
+#~ msgstr ""
+#~ "Azok a kulcsok, amelyekkel titkosítasz és amelyekkel az aláírásokat "
+#~ "ellenőrzöd. Egy kulcs akkor minősül megbízhatónak, ha már igazoltad; "
+#~ "először ellenőrizd az ujjlenyomatát a tulajdonosával."
 
 #, fuzzy
 #~ msgid "{account}: {count} message"

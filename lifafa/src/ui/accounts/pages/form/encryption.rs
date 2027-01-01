@@ -26,7 +26,7 @@ impl Encryption {
         let openpgp_group = adw::PreferencesGroup::default();
         openpgp_group.set_title(&i18n("OpenPGP"));
         openpgp_group.set_description(Some(
-            i18n("Keys are managed under OpenPGP in the sidebar.").as_str(),
+            i18n("Keys are managed under Encryption in the sidebar.").as_str(),
         ));
         let pgp_key_row = adw::ComboRow::default();
         pgp_key_row.set_title(&i18n("Key"));
@@ -73,7 +73,7 @@ impl Encryption {
         let smime_group = adw::PreferencesGroup::default();
         smime_group.set_title(&i18n("S/MIME"));
         smime_group.set_description(Some(
-            i18n("Certificates are managed with gpgsm.").as_str(),
+            i18n("Certificates are listed under Encryption in the sidebar.").as_str(),
         ));
         let smime_sign_row = adw::SwitchRow::default();
         smime_sign_row.set_title(&i18n("Sign messages by default"));

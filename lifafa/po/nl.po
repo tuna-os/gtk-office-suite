@@ -305,6 +305,10 @@ msgstr "Leesvenster"
 msgid "Day Panel"
 msgstr ""
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "Takenlijst"
+
 msgid "Focus Mode"
 msgstr "Focusmodus"
 
@@ -2181,18 +2185,21 @@ msgstr "Afgemeld bij {name}."
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr "De afmeldpagina van de lijst is geopend in je browser."
 
-msgid "Hylki {new} is available. You have {old}."
+msgid "Hylki {version} Is Available"
 msgstr ""
+
+msgid "You have {old}."
+msgstr ""
+
+#, fuzzy
+msgid "Update Available"
+msgstr "Geen voorbeeld beschikbaar"
 
 msgid "A newer version of Hylki is available."
 msgstr ""
 
 msgid "Install it with Software, or in a terminal:"
 msgstr ""
-
-#, fuzzy
-msgid "Update Available"
-msgstr "Geen voorbeeld beschikbaar"
 
 msgid "Skip This Version"
 msgstr ""
@@ -2205,14 +2212,27 @@ msgid "Update"
 msgstr "Bijwerken"
 
 #, fuzzy
+msgid "Updating to {version}"
+msgstr "OpenPGP-sleutels"
+
+#, fuzzy
 msgid "Updating Hylki"
 msgstr "Hylki opnieuw opstarten"
 
 msgid "Hide"
 msgstr ""
 
-msgid "Hylki {new} is installed. Restart to use it."
-msgstr ""
+#, fuzzy
+msgid "Updated to {version}"
+msgstr "OpenPGP-sleutels"
+
+#, fuzzy
+msgid "Restart to use it."
+msgstr "Start nu opnieuw op"
+
+#, fuzzy
+msgid "Restart to Update"
+msgstr "Start nu opnieuw op"
 
 msgid "A newer version of Hylki is installed. Restart to use it."
 msgstr ""
@@ -2220,10 +2240,6 @@ msgstr ""
 #, fuzzy
 msgid "Close the messages you are writing first."
 msgstr "Verzend het bericht dat je schrijft"
-
-#, fuzzy
-msgid "Restart to Update"
-msgstr "Start nu opnieuw op"
 
 msgid "Hylki Is Up to Date"
 msgstr ""
@@ -2310,6 +2326,10 @@ msgstr "Berichten zoeken (Ctrl+F)"
 
 msgid "Search, filters and sort"
 msgstr "Zoeken, filteren en sorteren"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Afdrukvoorbeeld (Ctrl+Shift+P)"
 
 #, fuzzy
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -2486,6 +2506,35 @@ msgid "The file has no rows below its first."
 msgstr "Het bestand heeft geen rijen onder de eerste."
 
 msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot start its agent and your secret keys cannot be used. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot start its agent "
+"and your secret keys cannot be used. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid "certifies"
+msgstr ""
+
+msgid "signs"
+msgstr ""
+
+#, fuzzy
+msgid "encrypts"
+msgstr "Versleutelen"
+
+msgid "authenticates"
+msgstr ""
+
+#, fuzzy
+msgid "No usage set"
+msgstr "Geen bericht geselecteerd"
+
+msgid ""
 "The signing key is not for {addr}, the address this message is from, so the "
 "signature does not show who sent it."
 msgstr ""
@@ -2534,6 +2583,10 @@ msgstr "Vertrouwd"
 
 msgid "Your own key"
 msgstr "Je eigen sleutel"
+
+#, fuzzy
+msgid "OpenPGP v{version}"
+msgstr "OpenPGP-sleutels"
 
 msgid "{uid} ({id}, Sequoia)"
 msgstr ""
@@ -3912,8 +3965,8 @@ msgstr "Sleutel geïmporteerd"
 
 #, fuzzy
 msgid ""
-"The key is in your keyring now. Trust it under Settings → OpenPGP, once you "
-"have checked its fingerprint with its owner."
+"The key is in your keyring now. Trust it under Settings → Encryption, once "
+"you have checked its fingerprint with its owner."
 msgstr ""
 "De sleutel zit nu in je sleutelhanger. Vertrouw het onder Instellingen, "
 "OpenPGP, nadat je de vingerafdruk bij de eigenaar hebt gecontroleerd."
@@ -4263,6 +4316,10 @@ msgstr "E-mail niet-versleuteld opslaan?"
 msgid "Store Unencrypted"
 msgstr "Onversleuteld opslaan"
 
+#, fuzzy
+msgid "Edit Task"
+msgstr "Tag bewerken"
+
 msgid "New Event"
 msgstr "Nieuw evenement"
 
@@ -4431,6 +4488,17 @@ msgstr "morgen"
 
 msgid "Repeats"
 msgstr "Herhalingen"
+
+#, fuzzy
+msgid "Mark as Not Completed"
+msgstr "E-mailcache niet geconverteerd"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "Markeren als gelezen"
+
+msgid "Overdue"
+msgstr ""
 
 #, fuzzy
 msgid "Loading the calendar list"
@@ -4697,6 +4765,22 @@ msgid "The calendar and every event in it are deleted from this computer."
 msgstr ""
 
 #, fuzzy
+msgid "{name} Cannot Be Deleted"
+msgstr "E-mailcache kan niet worden ontgrendeld"
+
+#, fuzzy
+msgid ""
+"Evolution Data Server will not allow this to be deleted. You can instead "
+"switch it off in Settings."
+msgstr ""
+"Het bericht in dit gesprek wordt verwijderd. Je kunt deze waarschuwing "
+"uitschakelen in Instellingen."
+
+#, fuzzy
+msgid "Open Settings"
+msgstr "Instellingen"
+
+#, fuzzy
 msgid "Could not read the file: {e}"
 msgstr "Kan map niet maken: {e}"
 
@@ -4922,6 +5006,33 @@ msgstr "Vernieuwen"
 msgid "Delete Calendar…"
 msgstr "Map verwijderen…"
 
+#, fuzzy
+msgid "Overdue since {date}"
+msgstr "Sinds {date}"
+
+#, fuzzy
+msgid "Due {date}"
+msgstr "Datum: {date}"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "Vandaag"
+
+#, fuzzy
+msgid "Due Tomorrow"
+msgstr "morgen"
+
+msgid "Due in a Week"
+msgstr ""
+
+#, fuzzy
+msgid "No Due Date"
+msgstr "Vervaldatum"
+
+#, fuzzy
+msgid "New Task Here"
+msgstr "Nieuwe taak"
+
 msgid "Go to today (T)"
 msgstr ""
 
@@ -4988,6 +5099,27 @@ msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] "{n} minuten geleden"
 msgstr[1] "{n} minuten geleden"
+
+#, fuzzy
+msgid "Tasks"
+msgstr "Nieuwe taak"
+
+#, fuzzy
+msgid "Show tasks in the calendar"
+msgstr "Kalender"
+
+msgid "Each task with a due date, on its day beside the events."
+msgstr ""
+
+#, fuzzy
+msgid "Show completed tasks"
+msgstr "Geciteerde tekst tonen"
+
+msgid "Show overdue tasks on today"
+msgstr ""
+
+msgid "Disabled when tasks are not shown in the calendar"
+msgstr ""
 
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
@@ -5674,7 +5806,7 @@ msgstr "Kies een CSV-bestand…"
 #, fuzzy
 msgid ""
 "There is no OpenPGP key of your own for {addr}. Generate one under Settings "
-"→ OpenPGP, or choose a key in the account’s settings."
+"→ Encryption, or choose a key in the account’s settings."
 msgstr ""
 "Er is geen eigen OpenPGP-sleutel voor {addr}. Genereer er een onder "
 "Instellingen, OpenPGP, of kies een sleutel in de accountinstellingen."
@@ -5682,7 +5814,7 @@ msgstr ""
 #, fuzzy
 msgid ""
 "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch "
-"it under Settings → OpenPGP."
+"it under Settings → Encryption."
 msgstr ""
 "Er is geen OpenPGP-sleutel voor {addr}. Vraag hen om hun publieke sleutel, "
 "of haal deze op onder Instellingen, OpenPGP."
@@ -5695,7 +5827,7 @@ msgid ""
 "Nothing confirms that the keys for {addresses} belong to them. If one is "
 "someone else’s, that person can read this message and the recipient cannot. "
 "To check a key, compare its fingerprint with its owner and trust it under "
-"Settings → OpenPGP. Send Anyway does not ask about these keys again."
+"Settings → Encryption. Send Anyway does not ask about these keys again."
 msgstr ""
 "Niets bevestigt dat de sleutels voor {addresses} van hen zijn. Als het "
 "bericht van iemand anders is, kan die persoon dit bericht lezen en de "
@@ -5706,6 +5838,9 @@ msgstr ""
 #, fuzzy
 msgid "OpenPGP Key"
 msgstr "OpenPGP-sleutels"
+
+msgid "In Sequoia’s key store"
+msgstr ""
 
 msgid "Send later"
 msgstr "Later versturen"
@@ -7329,8 +7464,8 @@ msgstr "Sleutel vertrouwd."
 
 #, fuzzy
 msgid ""
-"Generate a key of your own first (Settings → OpenPGP): trusting a key means "
-"signing it with yours."
+"Generate a key of your own first (Settings → Encryption): trusting a key "
+"means signing it with yours."
 msgstr ""
 "Genereer eerst een eigen sleutel (Instellingen, OpenPGP): een sleutel "
 "vertrouwen betekent dat je deze met je eigen sleutel ondertekent."
@@ -7518,17 +7653,15 @@ msgstr "Het bestand is leeg."
 msgid "The fingerprints do not match. Do not trust this key."
 msgstr ""
 
-msgid "Ask Again"
-msgstr "Vraag het opnieuw"
+msgid "Primary key"
+msgstr ""
 
-msgid "All keys"
-msgstr "Alle sleutels"
+msgid "Subkey"
+msgstr ""
 
-msgid "Not trusted"
-msgstr "Niet vertrouwd"
-
-msgid "Expired or revoked"
-msgstr "Verlopen of ingetrokken"
+#, fuzzy
+msgid "created {date}"
+msgstr "Datum: {date}"
 
 msgid "expires {date}"
 msgstr "vervalt {date}"
@@ -7536,31 +7669,62 @@ msgstr "vervalt {date}"
 msgid "expired {date}"
 msgstr "verlopen {date}"
 
-msgid "signs and encrypts"
-msgstr "tekent en codeert"
+#, fuzzy
+msgid "Not valid"
+msgstr "Niet geïnstalleerd"
 
-msgid "signs only: no encryption subkey"
-msgstr "alleen tekenen: geen coderingssubsleutel"
+#, fuzzy
+msgid "secret key available"
+msgstr "Geen voorbeeld beschikbaar"
 
-msgid "in Sequoia’s key store"
+msgid "Fingerprint"
 msgstr ""
 
-msgid "{n} more address"
-msgid_plural "{n} more addresses"
-msgstr[0] "nog {n} adres"
-msgstr[1] "nog {n} adressen"
+msgid "Copy Fingerprint"
+msgstr ""
 
-msgid "Export public key…"
-msgstr "Openbare sleutel exporteren…"
+msgid "Version"
+msgstr ""
 
-msgid "Delete this key"
-msgstr "Verwijder deze sleutel"
+msgid "Sequoia’s key store"
+msgstr ""
 
-msgid "Trust…"
-msgstr "Vertrouw…"
+msgid "Sequoia’s certificate store"
+msgstr ""
 
-msgid "Remove this key"
-msgstr "Verwijder deze sleutel"
+msgid "GnuPG"
+msgstr "GnuPG"
+
+msgid "Kept by"
+msgstr ""
+
+msgid "User IDs"
+msgstr ""
+
+msgid "Keys"
+msgstr ""
+
+#, fuzzy
+msgid "Key Details"
+msgstr "Details"
+
+#, fuzzy
+msgid "issued by {issuer}"
+msgstr "Gesigneerd door {signer}"
+
+#, fuzzy
+msgid "gpgsm {version} found."
+msgstr "GnuPG {version} gevonden."
+
+msgid "gpgsm was not found. Install it to sign mail with S/MIME."
+msgstr ""
+
+#, fuzzy
+msgid "No certificate of your own"
+msgstr "Meldingsknoppen"
+
+msgid "Import one with gpgsm --import."
+msgstr ""
 
 msgid "2 years"
 msgstr "2 jaar"
@@ -7570,90 +7734,6 @@ msgstr "1 jaar"
 
 msgid "5 years"
 msgstr "5 jaar"
-
-msgid "GnuPG"
-msgstr "GnuPG"
-
-msgid "Look up recipients’ keys"
-msgstr "Zoek de sleutels van de ontvangers op"
-
-msgid "Each recipient’s domain (WKD) learns that you write to them."
-msgstr "Het domein van elke ontvanger (WKD) leert dat je naar hen schrijft."
-
-msgid "Also ask a keyserver"
-msgstr "Vraag het ook aan een sleutelserver"
-
-msgid "keys.openpgp.org learns who you write to."
-msgstr "keys.openpgp.org leert naar wie je schrijft."
-
-msgid "Finding keys"
-msgstr "Sleutels vinden"
-
-msgid "Keys found here are kept apart from your keyring."
-msgstr "Sleutels die je hier vindt, worden apart van je sleutelhanger bewaard."
-
-msgid "Your keys"
-msgstr "Jouw sleutels"
-
-msgid ""
-"Your key signs what you send and opens what is encrypted to you. Share its "
-"public half with people who write to you."
-msgstr ""
-"Je sleutel ondertekent wat je verzendt en opent wat voor je gecodeerd is. "
-"Deel de openbare helft met mensen die je schrijven."
-
-msgid "Import…"
-msgstr "Importeren…"
-
-msgid "Generate…"
-msgstr "Genereer…"
-
-msgid "Search by name, address or key ID"
-msgstr "Zoek op naam, adres of sleutel-ID"
-
-msgid "Other people’s keys"
-msgstr "Sleutels van anderen"
-
-msgid ""
-"Keys you encrypt to and check signatures with. Check a fingerprint with its "
-"owner before trusting it."
-msgstr ""
-"Sleutels waarnaar je codeert en handtekeningen controleert. Controleer een "
-"vingerafdruk bij de eigenaar voordat je deze vertrouwt."
-
-msgid "Fetch by address…"
-msgstr "Ophalen op adres…"
-
-msgid "Unchecked keys you encrypt to"
-msgstr "Niet-aangevinkte sleutels waarnaar je codeert"
-
-msgid "Send Anyway stopped the warning for these keys."
-msgstr "Send Anyway stopte de waarschuwing voor deze sleutels."
-
-msgid "No keys from other people yet."
-msgstr "Nog geen sleutels van andere mensen."
-
-msgid "GnuPG {version} found."
-msgstr "GnuPG {version} gevonden."
-
-msgid ""
-"GnuPG was not found. Install the gnupg package to read encrypted mail and "
-"check signatures."
-msgstr ""
-"GnuPG is niet gevonden. Installeer het gnupg-pakket om gecodeerde e-mail te "
-"lezen en handtekeningen te controleren."
-
-msgid "No key of your own yet. Generate one for your address."
-msgstr "Nog geen eigen sleutel. Genereer er een voor je adres."
-
-msgid "Your key is ready."
-msgstr "Je sleutel is klaar."
-
-msgid "Could not generate the key: {e}"
-msgstr "Kon de sleutel niet genereren: {e}"
-
-msgid "No key found: {e}"
-msgstr "Geen sleutel gevonden: {e}"
 
 msgid "Generate a Key"
 msgstr "Genereer een sleutel"
@@ -7685,6 +7765,123 @@ msgstr "Typ twee keer dezelfde wachtwoordzin."
 
 msgid "Generating the key…"
 msgstr "De sleutel genereren…"
+
+msgid "Ask Again"
+msgstr "Vraag het opnieuw"
+
+msgid "All keys"
+msgstr "Alle sleutels"
+
+msgid "Not trusted"
+msgstr "Niet vertrouwd"
+
+msgid "Expired or revoked"
+msgstr "Verlopen of ingetrokken"
+
+msgid "signs and encrypts"
+msgstr "tekent en codeert"
+
+msgid "signs only: no encryption subkey"
+msgstr "alleen tekenen: geen coderingssubsleutel"
+
+msgid "in Sequoia’s key store"
+msgstr ""
+
+msgid "{n} more address"
+msgid_plural "{n} more addresses"
+msgstr[0] "nog {n} adres"
+msgstr[1] "nog {n} adressen"
+
+msgid "Export public key…"
+msgstr "Openbare sleutel exporteren…"
+
+msgid "Delete this key"
+msgstr "Verwijder deze sleutel"
+
+msgid "Trust…"
+msgstr "Vertrouw…"
+
+msgid "Remove this key"
+msgstr "Verwijder deze sleutel"
+
+msgid ""
+"Each account chooses its key and whether it signs and encrypts by default."
+msgstr ""
+
+msgid "Look up recipients’ keys"
+msgstr "Zoek de sleutels van de ontvangers op"
+
+msgid "Each recipient’s domain (WKD) learns that you write to them."
+msgstr "Het domein van elke ontvanger (WKD) leert dat je naar hen schrijft."
+
+msgid "Also ask a keyserver"
+msgstr "Vraag het ook aan een sleutelserver"
+
+msgid "keys.openpgp.org learns who you write to."
+msgstr "keys.openpgp.org leert naar wie je schrijft."
+
+msgid "Finding keys"
+msgstr "Sleutels vinden"
+
+msgid "Keys found here are kept apart from your keyring."
+msgstr "Sleutels die je hier vindt, worden apart van je sleutelhanger bewaard."
+
+msgid "Your keys"
+msgstr "Jouw sleutels"
+
+msgid "Import…"
+msgstr "Importeren…"
+
+msgid "Generate…"
+msgstr "Genereer…"
+
+msgid "Search by name, address or key ID"
+msgstr "Zoek op naam, adres of sleutel-ID"
+
+msgid "Other people’s keys"
+msgstr "Sleutels van anderen"
+
+msgid "Fetch by address…"
+msgstr "Ophalen op adres…"
+
+msgid "Unchecked keys you encrypt to"
+msgstr "Niet-aangevinkte sleutels waarnaar je codeert"
+
+msgid "Send Anyway stopped the warning for these keys."
+msgstr "Send Anyway stopte de waarschuwing voor deze sleutels."
+
+msgid "S/MIME"
+msgstr ""
+
+msgid ""
+"Your certificates, kept by gpgsm. Each account turns on S/MIME signing in "
+"its settings."
+msgstr ""
+
+msgid "No keys from other people yet."
+msgstr "Nog geen sleutels van andere mensen."
+
+msgid "GnuPG {version} found."
+msgstr "GnuPG {version} gevonden."
+
+msgid ""
+"GnuPG was not found. Install the gnupg package to read encrypted mail and "
+"check signatures."
+msgstr ""
+"GnuPG is niet gevonden. Installeer het gnupg-pakket om gecodeerde e-mail te "
+"lezen en handtekeningen te controleren."
+
+msgid "No key of your own yet. Generate one for your address."
+msgstr "Nog geen eigen sleutel. Genereer er een voor je adres."
+
+msgid "Your key is ready."
+msgstr "Je sleutel is klaar."
+
+msgid "Could not generate the key: {e}"
+msgstr "Kon de sleutel niet genereren: {e}"
+
+msgid "No key found: {e}"
+msgstr "Geen sleutel gevonden: {e}"
 
 msgid "Import Key"
 msgstr "Sleutel importeren"
@@ -8722,6 +8919,13 @@ msgstr "Toon bericht"
 msgid "Refresh button position"
 msgstr "Positie van antwoordredacteur"
 
+#, fuzzy
+msgid "Show folders on long press in rail"
+msgstr "Toon afzenderlogo's"
+
+msgid "Disabled when sidebar is expanded"
+msgstr ""
+
 msgid "Open at startup"
 msgstr "Openen bij opstarten"
 
@@ -8825,6 +9029,12 @@ msgid "The items below start folded up in the rail. Long-press to open one."
 msgstr ""
 "De onderstaande items beginnen opgevouwen in de rail. Druk lang om er een te "
 "openen."
+
+msgid "Disabled when classic layout is enabled"
+msgstr ""
+
+msgid "Disabled when standard layout is enabled"
+msgstr ""
 
 #, fuzzy
 msgid ""
@@ -9047,6 +9257,88 @@ msgstr "Link invoegen"
 
 msgid "Insert"
 msgstr "Invoegen"
+
+#, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "Kan de taak niet toevoegen: {e}"
+
+#. Never narrower than All Tasks: the panel is held wide enough for it
+#. and every button beside it, and a longer name shortens instead.
+#, fuzzy
+msgid "All Tasks"
+msgstr "Alle sleutels"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "vervalt {date}"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "Takenlijst"
+
+#, fuzzy
+msgid "Task moved"
+msgstr "Takenlijst"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "Takenlijst"
+
+#, fuzzy
+msgid "Task Lists"
+msgstr "Takenlijst"
+
+#, fuzzy
+msgid "Show Only This List"
+msgstr "Toon alleen dit type"
+
+#, fuzzy
+msgid "Task Lists: {n} hidden"
+msgid_plural "Task Lists: {n} hidden"
+msgstr[0] "Kalender"
+msgstr[1] "Kalender"
+
+#, fuzzy
+msgid "This Week"
+msgstr "Deze map"
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "Alias toevoegen"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "Takenlijst"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"Google en Microsoft 365 loggen in via GNOME Online Accounts. Voeg daar het "
+"account toe met Contacten ingeschakeld en het wordt hier vermeld."
+
+msgid "Every Task List Hidden"
+msgstr ""
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "Nieuwe taak"
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "“{name}” verwijderen?"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
 
 #, fuzzy
 msgid "Show or hide favorites"
@@ -9431,7 +9723,7 @@ msgstr "Het concept kon niet worden gedecodeerd."
 
 #, fuzzy
 msgid ""
-"no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
+"no OpenPGP key of your own for {addr}; generate one in Settings → Encryption"
 msgstr ""
 "geen eigen OpenPGP-sleutel voor {addr}; genereer er een onder Instellingen, "
 "OpenPGP"
@@ -10200,7 +10492,8 @@ msgstr "Filter toevoegen…"
 msgid "Run every filter over the mail already in your inboxes"
 msgstr "Voer elke regel uit over de e-mail die al in je inbox staat"
 
-msgid "Keys are managed under OpenPGP in the sidebar."
+#, fuzzy
+msgid "Keys are managed under Encryption in the sidebar."
 msgstr "Sleutels worden beheerd onder OpenPGP in de zijbalk."
 
 msgid "Automatic uses the key whose address matches."
@@ -10233,11 +10526,9 @@ msgstr "Standaard versleutelen"
 msgid "Mail to people who ask for the same is encrypted."
 msgstr "Mail naar mensen die erom vragen, wordt gecodeerd."
 
-msgid "S/MIME"
-msgstr ""
-
-msgid "Certificates are managed with gpgsm."
-msgstr ""
+#, fuzzy
+msgid "Certificates are listed under Encryption in the sidebar."
+msgstr "Sleutels worden beheerd onder OpenPGP in de zijbalk."
 
 #, fuzzy
 msgid "The Send menu turns it off for one message."
@@ -10607,6 +10898,13 @@ msgid "Evolution Data Server keeps it; its sign-in is changed in Evolution."
 msgstr ""
 
 #, fuzzy
+msgid "Kept on this computer"
+msgstr "Mappen op deze computer"
+
+msgid "Switched off, a calendar is gone from the calendar's list too."
+msgstr ""
+
+#, fuzzy
 msgid "Add Account"
 msgstr "Account toevoegen"
 
@@ -10662,6 +10960,10 @@ msgstr "Het bericht is nog niet geladen."
 
 #, fuzzy
 msgid "Show its calendars"
+msgstr "Kalender"
+
+#, fuzzy
+msgid "Show its calendars and task lists"
 msgstr "Kalender"
 
 #, fuzzy
@@ -11326,6 +11628,20 @@ msgstr "De uniforme inbox in lichte modus"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#~ msgid ""
+#~ "Your key signs what you send and opens what is encrypted to you. Share "
+#~ "its public half with people who write to you."
+#~ msgstr ""
+#~ "Je sleutel ondertekent wat je verzendt en opent wat voor je gecodeerd is. "
+#~ "Deel de openbare helft met mensen die je schrijven."
+
+#~ msgid ""
+#~ "Keys you encrypt to and check signatures with. Check a fingerprint with "
+#~ "its owner before trusting it."
+#~ msgstr ""
+#~ "Sleutels waarnaar je codeert en handtekeningen controleert. Controleer "
+#~ "een vingerafdruk bij de eigenaar voordat je deze vertrouwt."
 
 #~ msgid "{account}: {count} message"
 #~ msgid_plural "{account}: {count} messages"
