@@ -10,12 +10,17 @@ on:
       - '.github/workflows/print-flatpak.yml'
       - 'tests/flatpak/print_portal.py'
       - 'suite-common/src/print_file.rs'
+      - 'suite-common/src/charts.rs'
+      - 'suite-common-core/src/print.rs'
       - 'suite-export/src/**'
       - 'tables/src/print_ui.rs'
       - 'tables-core/src/export.rs'
       - 'tables-core/src/paginate.rs'
+      - 'tables-core/src/header_footer.rs'
       - 'decks/src/export_ui.rs'
       - 'decks/src/export.rs'
+      - 'decks/src/canvas.rs'
+      - 'decks/src/text_render.rs'
       - 'flatpak/org.tunaos.tables.json'
       - 'flatpak/org.tunaos.decks.json'
   push:
@@ -24,12 +29,17 @@ on:
       - '.github/workflows/print-flatpak.yml'
       - 'tests/flatpak/print_portal.py'
       - 'suite-common/src/print_file.rs'
+      - 'suite-common/src/charts.rs'
+      - 'suite-common-core/src/print.rs'
       - 'suite-export/src/**'
       - 'tables/src/print_ui.rs'
       - 'tables-core/src/export.rs'
       - 'tables-core/src/paginate.rs'
+      - 'tables-core/src/header_footer.rs'
       - 'decks/src/export_ui.rs'
       - 'decks/src/export.rs'
+      - 'decks/src/canvas.rs'
+      - 'decks/src/text_render.rs'
       - 'flatpak/org.tunaos.tables.json'
       - 'flatpak/org.tunaos.decks.json'
   workflow_dispatch:
@@ -106,7 +116,10 @@ jobs:
         run: |
           dnf install -y --setopt=install_weak_deps=False flatpak xdg-desktop-portal xdg-desktop-portal-gtk \
             dbus-daemon dbus-tools fuse3 glib2 python3 python3-gobject python3-pyatspi at-spi2-core \
-            xorg-x11-server-Xvfb xorg-x11-xauth poppler-utils
+            gobject-introspection xorg-x11-server-Xvfb xorg-x11-xauth poppler-utils
+          # AT-SPI's typelib needs gobject-introspection's DBus one, which no
+          # package above depends on: fail here, not after the apps started.
+          python3 -c 'import pyatspi'
 
       - name: Install the runtime and the two bundles
         run: |

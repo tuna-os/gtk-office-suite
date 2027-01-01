@@ -181,11 +181,24 @@ class TheWorkflowRunsIt(unittest.TestCase):
             paths = self.workflow[True][event]["paths"]
             for path in [".github/workflows/print-flatpak.yml", "tests/flatpak/print_portal.py",
                          "suite-common/src/print_file.rs", "tables/src/print_ui.rs",
-                         "tables-core/src/export.rs", "decks/src/export_ui.rs", "decks/src/export.rs",
+                         "tables-core/src/export.rs", "tables-core/src/paginate.rs",
+                         "tables-core/src/header_footer.rs", "suite-common-core/src/print.rs",
+                         "suite-common/src/charts.rs", "decks/src/export_ui.rs", "decks/src/export.rs",
+                         "decks/src/canvas.rs", "decks/src/text_render.rs",
                          "flatpak/org.tunaos.tables.json", "flatpak/org.tunaos.decks.json"]:
                 self.assertIn(path, paths, event)
             for path in paths:
                 self.assertTrue(any(REPO_ROOT.glob(path)), f"{path} matches nothing")
+
+    def test_pyatspi_loads_before_anything_is_installed_or_started(self):
+        # Atspi's typelib needs DBus-1.0.typelib, which on Fedora only
+        # gobject-introspection has, and nothing here depends on it.
+        steps = self.workflow["jobs"]["print"]["steps"]
+        script = next(s["run"] for s in steps if s.get("name", "").startswith("Install Flatpak"))
+        lines = script.replace("\\\n", " ").splitlines()
+        install = next(line for line in lines if line.startswith("dnf install"))
+        self.assertIn("gobject-introspection", install.split())
+        self.assertEqual(lines[-1], "python3 -c 'import pyatspi'")
 
     def test_a_driver_that_dies_without_an_exception_is_annotated(self):
         # A segfault, or xvfb-run or dbus-run-session failing, raises nothing.
