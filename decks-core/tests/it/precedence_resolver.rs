@@ -38,7 +38,7 @@ fn master(id: u64, theme_id: Option<u64>) -> MasterSlide {
         default_font: String::new(),
         shapes: vec![],
         theme_id,
-        color_map: Default::default(),
+        color_map: Default::default(), background_paint: Default::default(),
         layouts: vec![],
     }
 }
@@ -57,7 +57,7 @@ fn slide(master_id: u64, layout_id: Option<u64>, background: &str, objects: Vec<
         hidden: false,
         title: "S".into(),
         background: background.into(),
-        background_picture: None,
+        background_picture: None, background_gradient: None,
         objects,
         notes: String::new(),
         master_id: Some(master_id),

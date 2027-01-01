@@ -1881,6 +1881,9 @@ pub fn write_pptx_bytes(deck: &Deck) -> Result<Vec<u8>, String> {
             if slide.hidden {
                 sld.push_attribute(("show", "0"));
             }
+            if slide.fields.hide_master_objects {
+                sld.push_attribute(("showMasterSp", "0"));
+            }
             writer.write_event(Event::Start(sld)).map_err(|e| e.to_string())?;
 
             // The slide's name, which is what `Slide::title` is. The master
@@ -2246,7 +2249,7 @@ mod emu_rounding_tests {
             slides: vec![Slide { hidden: false, fields: Default::default(),
                 title: String::new(),
                 background: String::new(),
-                background_picture: None,
+                background_picture: None, background_gradient: None,
                 notes: String::new(),
                 master_id: None,
                 objects: vec![SlideObject::TextBox {

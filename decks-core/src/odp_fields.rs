@@ -105,10 +105,7 @@ impl FieldDefs {
                         "style:style" => style = attr(e, "style:name"),
                         "style:drawing-page-properties" => {
                             if let Some(name) = style.clone() {
-                                // A slide that hides its master's objects hides
-                                // the fields, which are the master's, too.
-                                let hidden = attr(e, "presentation:background-objects-visible").as_deref() == Some("false");
-                                let shows = |field: &str, unstated: bool| !hidden && attr(e, field).map_or(unstated, |v| v == "true");
+                                let shows = |field: &str, unstated: bool| attr(e, field).map_or(unstated, |v| v == "true");
                                 defs.shows.insert(
                                     name,
                                     Shows {
@@ -192,6 +189,7 @@ impl FieldDefs {
             footer: uses.footer.as_ref().and_then(|n| self.footers.get(n)).cloned().unwrap_or_default(),
             show_date: shows.date,
             date,
+            hide_master_objects: false,
         }
     }
 }
@@ -238,7 +236,8 @@ pub(crate) fn language_attrs(slides: &[Slide]) -> String {
 /// are stated, since what is left out is not off (`UNSTATED`).
 pub(crate) fn display_attrs(fields: &PageFields) -> String {
     format!(
-        " presentation:display-footer=\"{}\" presentation:display-page-number=\"{}\" presentation:display-date-time=\"{}\"",
+        "{} presentation:display-footer=\"{}\" presentation:display-page-number=\"{}\" presentation:display-date-time=\"{}\"",
+        if fields.hide_master_objects { " presentation:background-objects-visible=\"false\"" } else { "" },
         fields.show_footer, fields.show_number, fields.show_date
     )
 }

@@ -113,6 +113,14 @@
     "B": "green",
     "C": "green"
   },
+  "decks/odp-backgrounds": {
+    "A": "green",
+    "B": "green"
+  },
+  "decks/odp-impress-styles": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/odp-master-prompts": {
     "A": "green",
     "B": "green"

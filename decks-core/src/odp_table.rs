@@ -22,6 +22,7 @@ use crate::engine::shape::Color;
 use crate::engine::table::{CellEdge, TableCell, TableData};
 use crate::engine::text_body::{Anchor, ParaAlign, ParaStyle};
 use crate::odp::{attr_of as attr, parse_length_pt};
+use crate::odp_looks::TextProps;
 use quick_xml::events::{BytesStart, Event};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -47,62 +48,6 @@ const PADDING_PT: (f64, f64) = (0.25 / 2.54 * 72.0, 0.125 / 2.54 * 72.0);
 const BORDER_DRAWN: f64 = 2540.0 / 1440.0;
 
 // ── Styles ───────────────────────────────────────────────────────────
-
-/// What a style says of text, each only where stated.
-#[derive(Clone, Debug, Default)]
-struct TextProps {
-    size_hp: Option<u16>,
-    size_cpt: Option<u32>,
-    color: Option<String>,
-    font: Option<String>,
-    bold: Option<bool>,
-    italic: Option<bool>,
-    underline: Option<bool>,
-}
-
-impl TextProps {
-    fn read(&mut self, e: &BytesStart) {
-        if let Some(pt) = attr(e, "fo:font-size").and_then(|v| parse_length_pt(&v)).filter(|pt| *pt > 0.0) {
-            self.size_hp = Some((pt * 2.0).round() as u16);
-            let cpt = (pt * 100.0).round() as u32;
-            self.size_cpt = (!cpt.is_multiple_of(50)).then_some(cpt);
-        }
-        if let Some(c) = attr(e, "fo:color").as_deref().and_then(crate::odp_graphics::color) {
-            self.color = Some(c.to_hex().to_lowercase());
-        }
-        let font = attr(e, "fo:font-family").or_else(|| attr(e, "style:font-name"));
-        if let Some(f) = font.map(|f| f.trim().trim_matches('\'').to_string()).filter(|f| !f.is_empty()) {
-            self.font = Some(f);
-        }
-        self.bold = attr(e, "fo:font-weight").map(|v| v == "bold").or(self.bold);
-        self.italic = attr(e, "fo:font-style").map(|v| v == "italic").or(self.italic);
-        self.underline = attr(e, "style:text-underline-style").map(|v| v != "none").or(self.underline);
-    }
-
-    fn over(&mut self, base: &TextProps) {
-        if self.size_hp.is_none() {
-            (self.size_hp, self.size_cpt) = (base.size_hp, base.size_cpt);
-        }
-        self.color = self.color.take().or_else(|| base.color.clone());
-        self.font = self.font.take().or_else(|| base.font.clone());
-        self.bold = self.bold.or(base.bold);
-        self.italic = self.italic.or(base.italic);
-        self.underline = self.underline.or(base.underline);
-    }
-
-    /// Put these under a run's own `style`. `said` is what its span states:
-    /// a span may say "not bold", which `RunStyle` can't tell from silence.
-    fn under(&self, style: &mut RunStyle, said: Option<&TextProps>) {
-        if style.font_size_hp.is_none() {
-            (style.font_size_hp, style.font_size_cpt) = (self.size_hp, self.size_cpt);
-        }
-        style.color = style.color.take().or_else(|| self.color.clone());
-        style.font_family = style.font_family.take().or_else(|| self.font.clone());
-        style.bold = said.and_then(|s| s.bold).or(self.bold).unwrap_or(style.bold);
-        style.italic = said.and_then(|s| s.italic).or(self.italic).unwrap_or(style.italic);
-        style.underline = said.and_then(|s| s.underline).or(self.underline).unwrap_or(style.underline);
-    }
-}
 
 /// A cell, graphic, paragraph or text style, as far as a cell needs it.
 /// Lengths are in points.
