@@ -182,9 +182,14 @@ impl ToDeviceKeyTransport {
         {
             let mut statistics = self.statistics.lock().unwrap();
             statistics.encryption_keys_received += 1;
-            let age = i64::try_from(now).unwrap_or(i64::MAX)
-                - i64::try_from(content.sent_ts.unwrap_or(now)).unwrap_or(i64::MAX);
-            statistics.encryption_keys_received_total_age += age;
+            // `sent_ts` is chosen by the sender: saturate, so that extreme values
+            // cannot overflow and panic while the lock is held.
+            let age = i64::try_from(now)
+                .unwrap_or(i64::MAX)
+                .saturating_sub(i64::try_from(content.sent_ts.unwrap_or(now)).unwrap_or(i64::MAX));
+            statistics.encryption_keys_received_total_age = statistics
+                .encryption_keys_received_total_age
+                .saturating_add(age);
         }
 
         let hardcoded_member_id_alternative = format!("{from_user}:{}", content.claimed_device_id);

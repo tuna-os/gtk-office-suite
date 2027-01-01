@@ -96,6 +96,23 @@ pub struct KeyRingEntry {
     pub rtc_backend_identity: String,
 }
 
+/// Maximum number of received keys kept while no RTC membership matches their
+/// sender.
+///
+/// Keys from unknown senders are held back until a matching membership shows
+/// up. Any room member can send such keys, so the list is capped. When it is
+/// full, the oldest pending key is dropped (with a warning) to make room for
+/// the new one.
+pub const MAX_KEYS_WITHOUT_MATCHING_RTC_MEMBERSHIP: usize = 256;
+
+/// Maximum number of keys kept for one participant device.
+///
+/// A key replaces the previous one of the same member ID and index. Both are
+/// chosen by the sender, so the total per user and device is capped as well;
+/// when it is reached, the key received first is dropped. Key indexes wrap at
+/// 256, so this holds a full ring of a well-behaved sender.
+pub const MAX_KEYS_PER_PARTICIPANT_DEVICE: usize = 256;
+
 /// The current per-sender outbound media key of this device.
 #[derive(Clone, Debug)]
 struct OutboundEncryptionSession {
@@ -122,8 +139,10 @@ struct State {
     /// If a new key distribution is requested while one is going on, this is
     /// set so that a new round is started after the current one.
     need_to_ensure_key_again: bool,
-    participant_key_rings: HashMap<String, Vec<KeyRingEntry>>,
-    keys_without_matching_rtc_membership: Vec<(Vec<u8>, u32, CallMembershipIdentity)>,
+    /// The accepted keys by (user ID, device ID), in the order they were
+    /// received. At most [`MAX_KEYS_PER_PARTICIPANT_DEVICE`] each.
+    participant_keys: HashMap<(String, String), Vec<KeyRingEntry>>,
+    keys_without_matching_rtc_membership: Vec<InboundEncryptionSession>,
     key_buffer: OutdatedKeyFilter,
 }
 
@@ -193,7 +212,7 @@ impl RtcEncryptionManager {
                     outbound_session: None,
                     rollout_in_progress: false,
                     need_to_ensure_key_again: false,
-                    participant_key_rings: HashMap::new(),
+                    participant_keys: HashMap::new(),
                     keys_without_matching_rtc_membership: Vec::new(),
                     key_buffer: OutdatedKeyFilter::new(),
                 }),
@@ -222,24 +241,26 @@ impl RtcEncryptionManager {
     /// Leave: stop the transport and clean up the stored keys.
     pub fn leave(&self) {
         self.inner.transport.stop();
-        self.inner
-            .state
-            .lock()
-            .unwrap()
-            .participant_key_rings
-            .clear();
+        let mut state = self.inner.state.lock().unwrap();
+        state.participant_keys.clear();
+        // Do not carry key material of this call over into the next join.
+        state.keys_without_matching_rtc_membership.clear();
+        state.key_buffer = OutdatedKeyFilter::new();
     }
 
     /// The encryption keys currently known to the manager, by participant
     /// map key (see
     /// [`encryption_key_map_key`](crate::key_transport::encryption_key_map_key)).
     pub fn get_encryption_keys(&self) -> HashMap<String, Vec<KeyRingEntry>> {
-        self.inner
-            .state
-            .lock()
-            .unwrap()
-            .participant_key_rings
-            .clone()
+        let state = self.inner.state.lock().unwrap();
+        let mut rings: HashMap<String, Vec<KeyRingEntry>> = HashMap::new();
+        for entry in state.participant_keys.values().flatten() {
+            rings
+                .entry(encryption_key_map_key(&entry.membership))
+                .or_default()
+                .push(entry.clone());
+        }
+        rings
     }
 
     /// Call this when the memberships of the session have been updated.
@@ -321,20 +342,10 @@ impl Inner {
             creation_ts: timestamp,
         };
 
-        let outdated = self
-            .state
-            .lock()
-            .unwrap()
-            .key_buffer
-            .is_outdated(&membership, &candidate);
-        if outdated {
-            info!(
-                "Received an out of order key for {}:{}, dropping it",
-                membership.user_id, membership.device_id
-            );
-        } else {
-            self.add_key_to_participant(candidate.key, candidate.key_index, candidate.membership);
-        }
+        // The outdated-key check happens in `add_key_to_participant`, once the
+        // sender is known to be a member. Keys from unknown senders only
+        // reach the capped pending list.
+        self.add_key_to_participant(candidate);
     }
 
     fn check_keys_without_matching_rtc_membership(self: &Arc<Self>) {
@@ -345,17 +356,13 @@ impl Inner {
                 .unwrap()
                 .keys_without_matching_rtc_membership,
         );
-        for (key, key_index, membership) in pending {
-            self.add_key_to_participant(key, key_index, membership);
+        for session in pending {
+            self.add_key_to_participant(session);
         }
     }
 
-    fn add_key_to_participant(
-        self: &Arc<Self>,
-        key: Vec<u8>,
-        key_index: u32,
-        membership: CallMembershipIdentity,
-    ) {
+    fn add_key_to_participant(self: &Arc<Self>, session: InboundEncryptionSession) {
+        let membership = &session.membership;
         let known_rtc_memberships = (self.get_memberships)();
         let full_membership = known_rtc_memberships.iter().find(|member| {
             member.user_id() == membership.user_id && member.device_id() == membership.device_id
@@ -365,18 +372,33 @@ impl Inner {
                 "No matching RTC membership for key from {}:{}, delaying key addition",
                 membership.user_id, membership.device_id
             );
-            self.state
-                .lock()
-                .unwrap()
-                .keys_without_matching_rtc_membership
-                .push((key, key_index, membership));
+            let mut state = self.state.lock().unwrap();
+            let pending = &mut state.keys_without_matching_rtc_membership;
+            if pending.len() >= MAX_KEYS_WITHOUT_MATCHING_RTC_MEMBERSHIP {
+                warn!("Too many keys without a matching RTC membership, dropping the oldest one");
+                pending.remove(0);
+            }
+            pending.push(session);
             return;
         };
+        let outdated = self
+            .state
+            .lock()
+            .unwrap()
+            .key_buffer
+            .is_outdated(membership, &session);
+        if outdated {
+            info!(
+                "Received an out of order key for {}:{}, dropping it",
+                membership.user_id, membership.device_id
+            );
+            return;
+        }
         let rtc_backend_identity = full_membership.rtc_backend_identity();
         self.add_key_to_participant_with_backend_identity(
-            &key,
-            key_index,
-            &membership,
+            &session.key,
+            session.key_index,
+            &session.membership,
             &rtc_backend_identity,
         );
     }
@@ -390,16 +412,26 @@ impl Inner {
     ) {
         {
             let mut state = self.state.lock().unwrap();
-            state
-                .participant_key_rings
-                .entry(encryption_key_map_key(membership))
-                .or_default()
-                .push(KeyRingEntry {
-                    key: key.to_vec(),
-                    key_index,
-                    membership: membership.clone(),
-                    rtc_backend_identity: rtc_backend_identity.to_owned(),
-                });
+            let keys = state
+                .participant_keys
+                .entry((membership.user_id.clone(), membership.device_id.clone()))
+                .or_default();
+            keys.retain(|entry| {
+                entry.key_index != key_index || entry.membership.member_id != membership.member_id
+            });
+            if keys.len() >= MAX_KEYS_PER_PARTICIPANT_DEVICE {
+                debug!(
+                    "Too many keys for {}:{}, dropping the oldest one",
+                    membership.user_id, membership.device_id
+                );
+                keys.remove(0);
+            }
+            keys.push(KeyRingEntry {
+                key: key.to_vec(),
+                key_index,
+                membership: membership.clone(),
+                rtc_backend_identity: rtc_backend_identity.to_owned(),
+            });
         }
         (self.on_encryption_keys_changed)(key, key_index, membership, rtc_backend_identity);
     }

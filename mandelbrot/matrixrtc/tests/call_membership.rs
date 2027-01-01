@@ -314,3 +314,26 @@ fn livekit_transport_roundtrips_through_ruma_focus() {
     };
     assert_eq!(unknown.as_livekit(), None);
 }
+
+/// Found by the `membership_parse` fuzz target: `created_ts + expires` used to
+/// overflow `u64` (a panic in debug builds) for hostile remote values.
+#[test]
+fn absolute_expiry_saturates_on_overflow() {
+    let membership = create_call_membership(
+        0,
+        template_with(json!({ "created_ts": u64::MAX, "expires": u64::MAX })),
+    );
+    assert_eq!(membership.get_absolute_expiry(), u64::MAX);
+    assert!(!membership.is_expired(0));
+    assert!(membership.is_expired(u64::MAX));
+}
+
+/// `get_ms_until_expiry` must not overflow when the expiry is far in the
+/// future and `now` is far in the past (or vice versa).
+#[test]
+fn ms_until_expiry_does_not_overflow() {
+    let membership = create_call_membership(0, template_with(json!({ "created_ts": u64::MAX })));
+    let _ = membership.get_ms_until_expiry(0);
+    let early = create_call_membership(0, template_with(json!({ "expires": 0 })));
+    let _ = early.get_ms_until_expiry(u64::MAX);
+}

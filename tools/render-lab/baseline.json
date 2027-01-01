@@ -720,7 +720,8 @@
   },
   "tables/painted-empty-cells": {
     "A": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "tables/pivot-crosstab": {
     "A": "green",
@@ -820,7 +821,7 @@
   "tables/wrap-merged": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/wrap-text": {
     "A": "green",
