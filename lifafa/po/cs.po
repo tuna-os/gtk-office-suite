@@ -1272,7 +1272,6 @@ msgstr "Otevírání {file}…"
 msgid "Could not open {file}: {e}"
 msgstr "Nepodařilo se otevřít {file}: {e}"
 
-#. Rightmost, beside the window controls, as in the main window.
 msgid "Actions"
 msgstr "Akce"
 
@@ -1293,6 +1292,16 @@ msgstr "Odesílání „{subject}“…"
 
 msgid "Open or fold a conversation in the list"
 msgstr "Rozbalit nebo sbalit konverzaci v seznamu"
+
+msgid "Back to the message read before, or forward again"
+msgstr ""
+
+#, fuzzy
+msgid "Switch to the message read before, and back"
+msgstr "Zobrazuje se v záhlaví zprávy a v editoru zprávy."
+
+msgid "Recently Read"
+msgstr ""
 
 msgid "Add or remove a tag (the first nine, in Settings order)"
 msgstr "Přidat nebo odebrat štítek (prvních devět v pořadí podle Nastavení)"
@@ -1357,6 +1366,10 @@ msgstr "Zapnout nebo vypnout režim soustředění"
 
 msgid "Turn fullscreen on or off"
 msgstr "Zapnout nebo vypnout celou obrazovku"
+
+#, fuzzy
+msgid "Turn conversation grouping on or off"
+msgstr "Zapnout nebo vypnout režim soustředění"
 
 msgid "Reading pane right of the list, below it, or off"
 msgstr "Panel čtení napravo od seznamu, pod ním nebo skrytý"
@@ -1451,6 +1464,14 @@ msgstr "Označit jako přečtené nebo nepřečtené"
 msgid "Move to Folder"
 msgstr "Přesunout do složky"
 
+#, fuzzy
+msgid "Go Back"
+msgstr "Zpět"
+
+#, fuzzy
+msgid "Go Forward"
+msgstr "Přeposlat"
+
 msgid "Redo"
 msgstr "Znovu provést"
 
@@ -1471,6 +1492,13 @@ msgstr "Zobrazit panel čtení pod seznamem"
 
 msgid "Hide Reading Pane"
 msgstr "Skrýt panel čtení"
+
+msgid "Turn Conversation Grouping Off"
+msgstr ""
+
+#, fuzzy
+msgid "Turn Conversation Grouping On"
+msgstr "Přidat konverzaci hvězdičku"
 
 msgid "Mail Accounts"
 msgstr "Poštovní účty"
@@ -1796,18 +1824,6 @@ msgstr "Nejprve otevřete zprávu, poté ji vytiskněte."
 
 msgid "Message Source"
 msgstr "Zdrojový kód zprávy"
-
-msgid "Find in message"
-msgstr "Najít ve zprávě"
-
-msgid "Previous match"
-msgstr "Předchozí výskyt"
-
-msgid "Next match"
-msgstr "Další výskyt"
-
-msgid "Close find"
-msgstr "Zavřít hledání"
 
 msgid "Expand Sidebar"
 msgstr "Rozbalit postranní panel"
@@ -6420,6 +6436,18 @@ msgstr "Žádné výsledky"
 msgid "{sender}, {subject}, {date}"
 msgstr "{sender}, {subject}, {date}"
 
+msgid "Find in message"
+msgstr "Najít ve zprávě"
+
+msgid "Previous match"
+msgstr "Předchozí výskyt"
+
+msgid "Next match"
+msgstr "Další výskyt"
+
+msgid "Close find"
+msgstr "Zavřít hledání"
+
 #, fuzzy
 msgid "Icon"
 msgstr "Lišta ikon"
@@ -6489,6 +6517,14 @@ msgstr "Rozbalit všechny zprávy v konverzaci"
 
 msgid "Collapse every message of the conversation"
 msgstr "Sbalit všechny zprávy v konverzaci"
+
+#, fuzzy
+msgid "Open every conversation in the list"
+msgstr "Rozbalit nebo sbalit konverzaci v seznamu"
+
+#, fuzzy
+msgid "Fold every conversation in the list"
+msgstr "Rozbalit nebo sbalit konverzaci v seznamu"
 
 msgid "Reply to all"
 msgstr "Odpovědět všem"
@@ -6824,6 +6860,14 @@ msgstr "Přeposláno"
 
 msgid "Snoozed until {when}"
 msgstr "Odloženo do {when}"
+
+#, fuzzy
+msgid "Fold replies"
+msgstr "Složky"
+
+#, fuzzy
+msgid "Show replies"
+msgstr "Zobrazit příjemce"
 
 msgid "In {folder}"
 msgstr "Ve složce {folder}"
@@ -7233,6 +7277,13 @@ msgstr "Odhlásit odběr…"
 
 msgid "Opens the list’s unsubscribe page in your browser"
 msgstr "Otevře stránku pro odhlášení odběru v prohlížeči"
+
+#, fuzzy
+msgid "Open Messages"
+msgstr "Otevřít soubor se zprávou"
+
+msgid "Close Others"
+msgstr ""
 
 msgid "Clear All"
 msgstr "Vymazat vše"
@@ -7881,6 +7932,10 @@ msgstr "Nahoře v seznamu"
 msgid "Bottom of the list"
 msgstr "Dole v seznamu"
 
+#, fuzzy
+msgid "Under the text"
+msgstr "Skrýt citovaný text"
+
 msgid "Theme"
 msgstr "Motiv"
 
@@ -8177,6 +8232,13 @@ msgstr "Při vypnutí se zprávy konverzace zobrazují pouze v podokně čtení.
 msgid "Expand conversations by default"
 msgstr "Ve výchozím nastavení rozbalovat konverzace"
 
+#, fuzzy
+msgid "Show replies as a tree"
+msgstr "Zobrazit jako seznam"
+
+msgid "In the one-line list, under the message each one answers."
+msgstr ""
+
 msgid "Show your own replies in the message list"
 msgstr "Zobrazovat vlastní odpovědi v seznamu zpráv"
 
@@ -8435,11 +8497,16 @@ msgstr "Citlivost přejetí na touchpadu"
 msgid "Raise it if swipes stop short. Mouse drags are unaffected."
 msgstr "Zvyšte ji, pokud se přejetí nedokončí. Tažení myší to neovlivní."
 
-msgid "Hover Actions"
-msgstr "Akce po najetí myší"
+#, fuzzy
+msgid "Show actions in the message list"
+msgstr "Zobrazovat vlastní odpovědi v seznamu zpráv"
 
-msgid "Show actions on hover"
-msgstr "Zobrazit akce při najetí myší"
+msgid "Only on hover"
+msgstr ""
+
+#, fuzzy
+msgid "Position"
+msgstr "cíl"
 
 msgid "Columns"
 msgstr "Sloupce"
@@ -8766,6 +8833,10 @@ msgstr "Kontrola gramatiky se nezdařila: {error}"
 
 msgid "No suggestions"
 msgstr "Žádné návrhy"
+
+#, fuzzy
+msgid "Remove Link"
+msgstr "Odebrat akci"
 
 msgid "Spelling Language"
 msgstr "Jazyk kontroly pravopisu"
@@ -10546,6 +10617,13 @@ msgstr "Jednotlivé zprávy jako karty"
 msgid "Off fills the pane edge to edge."
 msgstr "Při vypnutí zpráva vyplní panel od kraje ke kraji."
 
+#, fuzzy
+msgid "Open messages in one window"
+msgstr "Otevírat zprávy v režimu čtení."
+
+msgid "A sidebar switches between them. Off opens a window for each."
+msgstr ""
+
 msgid "Find bar position"
 msgstr "Umístění lišty hledání"
 
@@ -10952,6 +11030,12 @@ msgstr "Sjednocená doručená pošta ve světlém režimu"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#~ msgid "Hover Actions"
+#~ msgstr "Akce po najetí myší"
+
+#~ msgid "Show actions on hover"
+#~ msgstr "Zobrazit akce při najetí myší"
 
 #, fuzzy
 #~ msgid "Plain Emoji"

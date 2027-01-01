@@ -5287,8 +5287,8 @@ msgid ""
 "1. At dropbox.com/developers/apps, press Create app.\n"
 "2. Choose Scoped access, then App folder or Full Dropbox.\n"
 "3. Give it a name no one else has used and press Create app.\n"
-"4. On Permissions, tick account_info.read, files.content.write and sharing."
-"write, then press Submit.\n"
+"4. On Permissions, tick account_info.read, files.content.write and "
+"sharing.write, then press Submit.\n"
 "5. On Settings, under OAuth 2, add the redirect URI {uri} and press Add.\n"
 "6. Copy the App key into the field above.\n"
 "Development status is enough. Leave the field empty to use this build’s own "
@@ -5299,8 +5299,8 @@ msgstr ""
 "2. Kies Toegang per bereik en vervolgens App-map of Volledige Dropbox.\n"
 "3. Geef het een naam die niemand anders heeft gebruikt en druk op Create "
 "app.\n"
-"4. Vink bij Toestemmingen account_info.read, files.content.write en sharing."
-"write aan en druk vervolgens op Submit.\n"
+"4. Vink bij Toestemmingen account_info.read, files.content.write en "
+"sharing.write aan en druk vervolgens op Submit.\n"
 "5. Voeg bij Instellingen onder OAuth 2 de omleidings-URI {uri} toe en druk "
 "op Add.\n"
 "6. Kopieer de app-sleutel naar het bovenstaande veld.\n"
@@ -11949,6 +11949,94 @@ msgstr "De uniforme inbox in lichte modus"
 msgid "Hyprlab"
 msgstr "Hyprlab"
 
+msgid "License (GNU AGPL v3)"
+msgstr "Licentie (GNU AGPL v3)"
+
+msgid "Back to the message read before, or forward again"
+msgstr ""
+
+#, fuzzy
+msgid "Switch to the message read before, and back"
+msgstr "Weergegeven in de berichtkop en de opsteller."
+
+msgid "Recently Read"
+msgstr ""
+
+#, fuzzy
+msgid "Turn conversation grouping on or off"
+msgstr "Focusmodus aan of uit"
+
+#, fuzzy
+msgid "Go Back"
+msgstr "Back-up"
+
+#, fuzzy
+msgid "Go Forward"
+msgstr "Doorsturen"
+
+msgid "Turn Conversation Grouping Off"
+msgstr ""
+
+#, fuzzy
+msgid "Turn Conversation Grouping On"
+msgstr "Gesprek een ster geven"
+
+#, fuzzy
+msgid "Open every conversation in the list"
+msgstr "Open of vouw een gesprek in de lijst"
+
+#, fuzzy
+msgid "Fold every conversation in the list"
+msgstr "Open of vouw een gesprek in de lijst"
+
+#, fuzzy
+msgid "Fold replies"
+msgstr "Mappen"
+
+#, fuzzy
+msgid "Show replies"
+msgstr "Ontvangers tonen"
+
+#, fuzzy
+msgid "Open Messages"
+msgstr "Berichtenbestand openen"
+
+msgid "Close Others"
+msgstr ""
+
+#, fuzzy
+msgid "Under the text"
+msgstr "Geciteerde tekst verbergen"
+
+#, fuzzy
+msgid "Show replies as a tree"
+msgstr "Toon als een lijst"
+
+msgid "In the one-line list, under the message each one answers."
+msgstr ""
+
+#, fuzzy
+msgid "Show actions in the message list"
+msgstr "Toon je eigen antwoorden in de berichtenlijst"
+
+msgid "Only on hover"
+msgstr ""
+
+#, fuzzy
+msgid "Position"
+msgstr "bestemming"
+
+#, fuzzy
+msgid "Remove Link"
+msgstr "Actie verwijderen"
+
+#, fuzzy
+msgid "Open messages in one window"
+msgstr "Open berichten in leesweergave."
+
+msgid "A sidebar switches between them. Off opens a window for each."
+msgstr ""
+
 #, fuzzy
 #~ msgid "Plain Emoji"
 #~ msgstr "Emoji"
@@ -12458,3 +12546,9 @@ msgstr "Hyprlab"
 #~ msgstr ""
 #~ "Waar contacten vandaan komen voor contacten, suggesties, afzenderfoto's "
 #~ "en filters. Als je er één uitschakelt, blijft deze buiten Hylki."
+
+#~ msgid "Protect with a password"
+#~ msgstr "Bescherm met een wachtwoord"
+
+#~ msgid "SMTP Password"
+#~ msgstr "SMTP-wachtwoord"

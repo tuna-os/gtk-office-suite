@@ -114,6 +114,7 @@ mod prefs_reader;
 mod prefs_sidebar;
 pub(crate) mod quick_reply;
 mod quote_selection;
+mod read_history;
 mod reader_select;
 mod reader_toolbar;
 mod reading_pane;
@@ -1135,5 +1136,6 @@ impl SimpleComponent for AppModel {
         self.sync_sidebar_menu_item();
         self.sync_side_panel();
         self.sync_phone_chrome();
+        self.sync_history_button();
     }
 }

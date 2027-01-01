@@ -155,10 +155,10 @@ msgid ""
 "you log in."
 msgstr ""
 "Sicherstellen, dass ein »Secret Service«-Schlüsselbund installiert, aktiv "
-"und entsperrt ist. Beispielsweise »gnome-keyring« und "
-"»seahorse« (»Passwörter und Schlüssel«) installieren, einen "
-"Standardschlüsselbund namens »Anmeldung« anlegen und ihm das Anmeldepasswort "
-"zuweisen, damit er bei der Anmeldung automatisch entsperrt wird."
+"und entsperrt ist. Beispielsweise »gnome-keyring« und »seahorse« "
+"(»Passwörter und Schlüssel«) installieren, einen Standardschlüsselbund "
+"namens »Anmeldung« anlegen und ihm das Anmeldepasswort zuweisen, damit er "
+"bei der Anmeldung automatisch entsperrt wird."
 
 msgid "Got It"
 msgstr "Verstanden"
@@ -5152,8 +5152,8 @@ msgid ""
 "1. At dropbox.com/developers/apps, press Create app.\n"
 "2. Choose Scoped access, then App folder or Full Dropbox.\n"
 "3. Give it a name no one else has used and press Create app.\n"
-"4. On Permissions, tick account_info.read, files.content.write and sharing."
-"write, then press Submit.\n"
+"4. On Permissions, tick account_info.read, files.content.write and "
+"sharing.write, then press Submit.\n"
 "5. On Settings, under OAuth 2, add the redirect URI {uri} and press Add.\n"
 "6. Copy the App key into the field above.\n"
 "Development status is enough. Leave the field empty to use this build’s own "
@@ -11693,6 +11693,94 @@ msgstr "Der gemeinsame Posteingang im hellen Modus."
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+msgid "License (GNU AGPL v3)"
+msgstr "Lizenz (GNU AGPL v3)"
+
+msgid "Back to the message read before, or forward again"
+msgstr ""
+
+#, fuzzy
+msgid "Switch to the message read before, and back"
+msgstr "Anzeige im Nachrichtenkopf und beim Verfassen."
+
+msgid "Recently Read"
+msgstr ""
+
+#, fuzzy
+msgid "Turn conversation grouping on or off"
+msgstr "Fokusmodus ein- oder ausschalten"
+
+#, fuzzy
+msgid "Go Back"
+msgstr "Zurück"
+
+#, fuzzy
+msgid "Go Forward"
+msgstr "Weiterleiten"
+
+msgid "Turn Conversation Grouping Off"
+msgstr ""
+
+#, fuzzy
+msgid "Turn Conversation Grouping On"
+msgstr "Unterhaltung mit Stern markieren"
+
+#, fuzzy
+msgid "Open every conversation in the list"
+msgstr "Unterhaltung in der Liste öffnen oder einklappen"
+
+#, fuzzy
+msgid "Fold every conversation in the list"
+msgstr "Unterhaltung in der Liste öffnen oder einklappen"
+
+#, fuzzy
+msgid "Fold replies"
+msgstr "Ordner"
+
+#, fuzzy
+msgid "Show replies"
+msgstr "Empfänger anzeigen"
+
+#, fuzzy
+msgid "Open Messages"
+msgstr "Nachrichtdatei öffnen"
+
+msgid "Close Others"
+msgstr ""
+
+#, fuzzy
+msgid "Under the text"
+msgstr "Zitierten Text nicht anzeigen"
+
+#, fuzzy
+msgid "Show replies as a tree"
+msgstr "Als Liste anzeigen"
+
+msgid "In the one-line list, under the message each one answers."
+msgstr ""
+
+#, fuzzy
+msgid "Show actions in the message list"
+msgstr "Aktionspalette in der Nachrichtenliste"
+
+msgid "Only on hover"
+msgstr ""
+
+#, fuzzy
+msgid "Position"
+msgstr "Ziel"
+
+#, fuzzy
+msgid "Remove Link"
+msgstr "Aktion entfernen"
+
+#, fuzzy
+msgid "Open messages in one window"
+msgstr "Nachrichten in der Leseansicht öffnen."
+
+msgid "A sidebar switches between them. Off opens a window for each."
+msgstr ""
 
 #~ msgid "Plain Emoji"
 #~ msgstr "Einfarbiges Emoji"
