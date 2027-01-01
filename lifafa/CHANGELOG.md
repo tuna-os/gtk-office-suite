@@ -1,5 +1,136 @@
 # Changelog
 
+## 2.1.3 — 2026-12-13
+
+A patch release with one fix: Outlook and Microsoft 365 accounts after a
+suspend.
+
+- **Fix: Outlook and Microsoft 365 accounts failed to sync after a
+  suspend** (#790, reported by CDrummond). An account signed in through
+  Hylki remembered each access token's expiry on a clock that stops while
+  the machine sleeps, so after waking it kept sending a token that had run
+  out, and Graph answered "401: AuthenticationException" for up to an
+  hour. The expiry now follows the wall clock, and a token Graph turns
+  down is dropped so the next sync asks Microsoft for a new one.
+
+## 2.1.2 — 2026-12-13
+
+A patch release with fixes from the 2.2.0 betas and since: Sequoia's v4
+keys, Microsoft sign-in prompts, passphrases in the Flatpak, previews,
+the keyboard after a sidebar click, month view clicks, Settings pages
+that came back, and the reason a send failed.
+
+- **Fix: v4 keys in Sequoia's stores were not seen** (#759, reported by
+  andrzejczerniak). Hylki took only v6 keys from Sequoia's certificate
+  store and key store, and left every v4 key there to GnuPG. `sq` makes v4
+  keys unless given `--profile rfc9580`, and neither a key it makes nor a
+  certificate `sq cert import` adds reaches GnuPG, so a second key of your
+  own and other people's keys were missing. Every key in the stores that
+  GnuPG does not have is now listed and used from there: your own sign
+  and open mail encrypted to them, and other people's take encrypted mail
+  and have their signatures checked. A key GnuPG has too stays GnuPG's,
+  and the trust root and authorities `sq` keeps in the store for itself
+  are not listed.
+- **Fix: Microsoft accounts asked to sign in again when nothing had
+  expired** (#790, reported by CDrummond). An account added with Hylki's
+  own Microsoft sign-in showed "Microsoft did not accept the saved
+  sign-in" whenever a token renewal failed for any reason, a network not
+  yet up or a keyring still locked at login included. Only a refusal from
+  Microsoft asks for a new sign-in now, with Microsoft's reason (its
+  AADSTS code) in the bar and the full answer in the log; anything else
+  says the renewal is tried again at the next sync, and the bar clears
+  once one gets through. An account's renewals also take turns: mail,
+  calendar and the directory each renewed it at once at startup, and the
+  replacement refresh token kept was whichever came back last.
+- **Fix: the Flatpak could not open encrypted mail when no gpg-agent was
+  running** (#792, reported by BlauerHunger). On a desktop that starts
+  gpg-agent only when something first uses gpg, as Fedora and its
+  derivatives do, the sandbox's gpg started its own agent, which could not
+  show the passphrase prompt: messages failed with "not in your keyring"
+  and your own keys were listed among other people's. The Flatpak may now
+  use GNOME Shell's password prompt (`org.gnome.keyring.SystemPrompter`),
+  and Hylki leaves the sandbox's session bus to an agent it starts itself.
+  On other desktops, enable the host's agent with
+  `systemctl --user enable --now gpg-agent.socket`.
+- **Fix: previews that open with dashes went blank at every start** (PR
+  #799 by inryoku). A startup cleanup meant for previews an old build had
+  cached as a MIME boundary also cleared any preview beginning with two
+  dashes, such as a separator line or a signature, until the folder synced
+  again. Only a preview whose first word holds a boundary's `=_`, or which a
+  MIME header follows, is cleared now.
+- **Fix: the keyboard stayed in the sidebar after a folder click** (PR #797
+  by Peter Hagen). A click or tap on a folder, a tag or another mail view
+  in the sidebar left the keyboard on its row, so Ctrl+A and the
+  single-key shortcuts did not reach the message list. The list takes the
+  keyboard back after such a pick. Moving through the sidebar with the
+  arrow keys keeps it there.
+- **Fix: a click below the messages did nothing** (PR #797 by Peter
+  Hagen). A plain click in the empty space under the last row now clears
+  the selection, as the bulk bar's button does.
+- **Fix: a click on an empty day in a short month row opened its events**
+  (PR #795 by inryoku). In a row too short for event lines, the right half
+  of every day answered as the "N more" link, even with nothing hidden, so
+  a double click there did not make an event. Only the date and the count
+  answer clicks now, the count fits beside or below the date, and it
+  shortens to `+2` where the full text has no room. The weekday header
+  grows with the font.
+- **Fix: Settings → Accounts kept going back to an address book's page**
+  (#801, reported by andreamoro). After an address book's page was left
+  with its back button or a swipe, the next return to the accounts list
+  pushed that page back on top, from any other account's page too, and
+  only another category, such as Tags, got out of it. A page now comes
+  back on a reload only while it is still showing.
+- **Fix: a click on the Settings category already shown did nothing**
+  (#801). With an account, address book, calendar, tag, filter or smart
+  folder page open over a category, a click on that category's own row in
+  the sidebar now goes back to it, asking first about a form, as a click
+  on another category does. In the one-pane layout it opens the category
+  again.
+- **Fix: a smart folder's page stayed open after a click on another
+  category.** It did not ask about its changes and was still there on the
+  next visit to Smart Folders. It now asks first and closes, as a tag's
+  page does.
+- **Fix: a failed send's reason went before it could be read** (#802,
+  reported by frenchy82). The status bar showed why a message was not
+  sent, an attachment over the server's size limit for one, for five
+  seconds and cut to one line, after the composer had already closed. A
+  failed send now keeps the bar down with its whole text until its close
+  button is pressed. A message going out while offline still only says it
+  waits in the Outbox.
+- **Fix: an Outbox message did not say why it was not sent** (#802). The
+  reason was only at the end of the list row's one line. The message now
+  opens with it.
+
+- **Translations:** Japanese (PR #798 by inryoku), 2917 of 2925 strings
+  translated.
+
+## 2.1.1 — 2026-12-11
+
+A patch release: Check for Updates in the Flatpak, calendar text that
+keeps its size with the app's text size, the one-minute mail check
+named in every language, and the Japanese translation.
+
+- **New: Check for Updates in the Flatpak.** The burger menu's Check for
+  Updates… now shows in the Flatpak as well, and looks at the repository
+  at once instead of waiting up to 30 minutes for the Flatpak portal. It
+  compares the running build with the repository's and names the new
+  version.
+- **Fix: month view drew events over the date at larger text sizes**
+  (#787, PR #788 by inryoku). The calendar applied the display's DPI to
+  its text twice, so its text grew faster than the rest of the app's with
+  Settings → Appearance → Text size, and the month grid's rows had a fixed
+  height. Calendar text now has the same size as the app's own in every
+  view, about a quarter smaller than before at the default size, and month
+  rows are measured from it; a row too short for an event puts "N more"
+  beside the date.
+- **Fix: the one-minute mail check showed `{n}` in some languages** (PR
+  #789 by inryoku). "Every minute" is also the calendar's recurrence label,
+  which a language with one plural form translates with the count in it.
+  Settings now fills in the count.
+
+- **Translations:** Japanese (PR #789 by inryoku), new, all 2923
+  strings translated.
+
 ## 2.1.0 — 2026-12-11
 
 Everything from 2.1.0-beta.1 to 2.1.0-beta.6. OpenPGP v6 keys through

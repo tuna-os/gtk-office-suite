@@ -287,8 +287,7 @@ mod imp {
                     .build();
 
                 obj.connect_spell_checking_enabled_notify(|obj| obj.imp().check_spelling());
-                obj.connect_spell_checking_language_notify(|obj| obj.imp().load_dictionary());
-                self.load_dictionary();
+                obj.connect_spell_checking_language_notify(|obj| obj.imp().check_spelling());
             }
 
             // Spelling suggestions and languages.
@@ -792,12 +791,18 @@ mod imp {
             ));
         }
 
-        /// Underline the misspelled words of the message entry.
+        /// Underline the misspelled words of the message entry, loading the
+        /// dictionary first if needed.
         fn check_spelling(&self) {
-            spell_underline::update(
+            let needs_dictionary = spell_underline::update(
                 &self.message_entry.buffer(),
                 self.spell_checking_enabled.get(),
+                &self.spell_checking_language.borrow(),
             );
+
+            if needs_dictionary {
+                self.load_dictionary();
+            }
         }
 
         /// Update the displayed related event for the current state.

@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::config::AccountConfig;
 use crate::i18n::i18n_f;
 use crate::services::graph_api::bearer;
-use crate::worker::auth::fetch_oauth_token;
+use crate::worker::auth::{fetch_oauth_token_checked, TokenError};
 use crate::worker::WorkerEvent;
 
 pub(super) use crate::services::graph_api::GRAPH_BASE;
@@ -64,7 +64,13 @@ fn graph_wire(method: &str, url: &str) {
     tracing::debug!(target: "hylki::graph", "> {method} {}", url.strip_prefix(GRAPH_BASE).unwrap_or(url));
 }
 
-fn graph_wired<T>(method: &str, url: &str, r: &Result<T, String>) {
+/// Logs the verdict, and on a 401 stops the token being handed out again:
+/// the next request asks Microsoft for a new one rather than being turned
+/// down until the remembered token's hour is up (#790).
+fn graph_wired<T>(token: &str, method: &str, url: &str, r: &Result<T, String>) {
+    if matches!(r, Err(e) if e.starts_with("Microsoft Graph returned 401")) {
+        crate::worker::auth::forget_access_token_value(token);
+    }
     let path = url.strip_prefix(GRAPH_BASE).unwrap_or(url);
     match r {
         Ok(_) => tracing::debug!(target: "hylki::graph", "< OK ({method} {path})"),
@@ -111,7 +117,7 @@ fn graph_get(token: &str, url: &str) -> Result<crate::http::Response, String> {
 pub(super) fn graph_get_json(token: &str, url: &str) -> Result<serde_json::Value, String> {
     graph_wire("GET", url);
     let r = graph_get(token, url).and_then(|resp| resp.into_json().map_err(|e| e.to_string()));
-    graph_wired("GET", url, &r);
+    graph_wired(token, "GET", url, &r);
     r
 }
 
@@ -131,7 +137,7 @@ pub(super) fn graph_get_json_opt(
 pub(super) fn graph_get_bytes(token: &str, url: &str) -> Result<Vec<u8>, String> {
     graph_wire("GET", url);
     let resp = graph_get(token, url);
-    graph_wired("GET", url, &resp);
+    graph_wired(token, "GET", url, &resp);
     let resp = resp?;
     let mut out = Vec::new();
     use std::io::Read;
@@ -156,7 +162,7 @@ pub(super) fn graph_send_json(
         .set("Authorization", &bearer(token))
         .send_json(body.clone())
         .map_err(graph_err);
-    graph_wired(method, url, &resp);
+    graph_wired(token, method, url, &resp);
     let text = resp?.into_string().map_err(|e| e.to_string())?;
     if text.trim().is_empty() {
         return Ok(serde_json::Value::Null);
@@ -179,7 +185,7 @@ pub(super) fn graph_post_mime(
         .set("Content-Type", "text/plain")
         .send_string(&b64)
         .map_err(graph_err);
-    graph_wired("POST(mime)", url, &resp);
+    graph_wired(token, "POST(mime)", url, &resp);
     let text = resp?.into_string().map_err(|e| e.to_string())?;
     if text.trim().is_empty() {
         return Ok(serde_json::Value::Null);
@@ -195,7 +201,7 @@ pub(super) fn graph_delete_req(token: &str, url: &str) -> Result<(), String> {
         .call()
         .map_err(graph_err)
         .map(|_| ());
-    graph_wired("DELETE", url, &r);
+    graph_wired(token, "DELETE", url, &r);
     r
 }
 
@@ -244,22 +250,28 @@ pub(super) async fn graph_token(
     if !crate::desktop::power::reaches_internet() {
         return None;
     }
-    match fetch_oauth_token(account).await {
-        Some(t) => Some(t),
-        None => {
-            // Signed in through Hylki's own Microsoft app (#329) rather than
-            // GNOME Online Accounts: it is Hylki's sign-in to renew.
-            let email = [("email", account.email.as_str())];
-            emit(WorkerEvent::net_error(if account.goa_id.is_some() {
-                i18n_f(
+    match fetch_oauth_token_checked(account).await {
+        Ok(t) => Some(t),
+        Err(err) => {
+            let email = account.email.as_str();
+            emit(WorkerEvent::net_error(match err {
+                _ if account.goa_id.is_some() => i18n_f(
                     "GNOME Online Accounts could not provide a sign-in token for {email}. Open Settings → Online Accounts and sign in again.",
-                    &email,
-                )
-            } else {
-                i18n_f(
-                    "Microsoft did not accept the saved sign-in for {email}. Open Hylki’s Settings → Mail Accounts and sign in to it again.",
-                    &email,
-                )
+                    &[("email", email)],
+                ),
+                // Signed in through Hylki's own Microsoft app (#329) rather
+                // than GNOME Online Accounts: it is Hylki's sign-in to renew.
+                TokenError::SignInAgain(reason) => i18n_f(
+                    "Microsoft did not accept the saved sign-in for {email} ({reason}). Open Hylki’s Settings → Mail Accounts and sign in to it again.",
+                    &[("email", email), ("reason", &reason)],
+                ),
+                // Nothing wrong with the sign-in: the network or the keyring
+                // was not ready, at login most often (#790). The bar clears
+                // at the next sync that gets through.
+                TokenError::NotNow(reason) => i18n_f(
+                    "Could not renew the sign-in for {email} ({reason}). Hylki tries again at the next sync.",
+                    &[("email", email), ("reason", &reason)],
+                ),
             }));
             None
         }

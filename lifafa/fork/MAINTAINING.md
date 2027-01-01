@@ -80,6 +80,14 @@ indicator, menu entry or setting. When a sync touches `detect`, keep that
 call; a test in `lifafa.rs` fails without it. If upstream adds a kind of
 install, it stays off until `with_channel` lets it through.
 
+For a Flatpak, only what the portal's update monitor reports is offered: a
+newer build on the remote this copy was installed from. Upstream's **Check for
+Updates…** asks Hylki's repository, which has no Lifafa in it, so `can_check_now`
+in `lifafa.rs` hides the entry while there is nothing to report and keeps
+`check` from going there. When a sync touches `check` or the menu label, keep
+those two calls; tests in `lifafa.rs` and `app/updates/lifafa_tests.rs` fail
+without them.
+
 ## Keeping up with upstream
 
 `lifafa/` was imported into the suite as a snapshot, so git has no shared
