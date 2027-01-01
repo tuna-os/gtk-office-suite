@@ -106,6 +106,11 @@ pub struct RunStyle {
     /// tightens): DrawingML `spc`. None is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub letter_spacing_cpt: Option<i32>,
+    /// A field's text (a slide number, a date): the reader fills it in and
+    /// lays it out as one piece, as Impress draws a field, which no line
+    /// ever breaks inside however narrow its box.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub field: bool,
 }
 
 impl RunStyle {

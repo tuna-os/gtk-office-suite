@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use suite_context_mcp::{ContextSource, DocumentContext, TableSnapshot};
 
 use crate::layout::{is_object, OBJECT};
-use crate::model::{Document, Run};
+use crate::model::{Document, RevisionKind, Run};
 
 /// What the app holds for one open tab at the moment of a call.
 #[derive(Clone, Debug)]
@@ -61,8 +61,15 @@ fn snapshot(open: OpenDocument) -> DocumentContext {
     }
 }
 
+/// A tracked deletion: still in the model, but not part of what is shared.
+/// Paragraph breaks are not tracked, so those are always shared.
+fn is_deleted(run: &Run) -> bool {
+    run.style.revision.as_ref().is_some_and(|r| r.kind == RevisionKind::Delete)
+}
+
 /// The characters in sequence offsets `from..to`. A smart chip is one offset
 /// and reads as its label, as it is drawn; any other object stays [`OBJECT`].
+/// Tracked deletions take up their offsets but are left out.
 fn text_between(doc: &Document, from: usize, to: usize) -> String {
     let mut out = String::new();
     let mut at = 0;
@@ -75,7 +82,9 @@ fn text_between(doc: &Document, from: usize, to: usize) -> String {
             at += 1;
         }
         for run in &paragraph.runs {
-            if is_object(run) {
+            if is_deleted(run) {
+                at += if is_object(run) { 1 } else { run.char_len() };
+            } else if is_object(run) {
                 if inside(at) {
                     push_object(&mut out, run);
                 }
@@ -112,7 +121,7 @@ fn tables(doc: &Document) -> Vec<TableSnapshot> {
             found.len() - 1
         });
         let mut text = String::new();
-        for run in &paragraph.runs {
+        for run in paragraph.runs.iter().filter(|run| !is_deleted(run)) {
             if is_object(run) {
                 push_object(&mut text, run);
             } else {
