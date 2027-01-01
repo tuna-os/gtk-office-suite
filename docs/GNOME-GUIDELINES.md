@@ -21,12 +21,13 @@ AdwApplicationWindow
         ├── top:     AdwTabBar      (Letters, once a second document is open)
         ├── top:     formatting toolbar (.toolbar)
         ├── content: the document (with AdwOverlaySplitView for a sidebar)
-        └── bottom:  status bar / sheet bar
+        └── bottom:  status bar / sheet bar / slide bar
 ```
 
 - The window is an `AdwApplicationWindow`, built by `suite_common::SuiteWindow`.
 - The header bar comes from `suite_common::make_header_bar`. Its title is the
-  document's name, and it is always centred: nothing else is packed so wide that
+  document's name alone: the window's own title, which the shell shows, adds
+  the app ("Budget.xlsx — Tables"). It is always centred: nothing else is packed so wide that
   it pushes the title aside. Labelled buttons belong in the toolbar row.
 - The **main menu** is the last button at the end of the header bar
   (`open-menu-symbolic`, tooltip "Main Menu", `primary`, so F10 opens it). Its
@@ -34,7 +35,20 @@ AdwApplicationWindow
   is the last item.
 - The **formatting toolbar** is a box with the `toolbar` style class, which gives
   it the standard padding above, below and between buttons. Bold, Italic and
-  Underline come first in every app.
+  Underline come first in every app. Its buttons are flat, with a separator
+  between groups (`ToolbarItem::Separator`), never boxed into `linked` blocks.
+- **A button that shows a state is a toggle** (`ToolbarItem::Toggle`) on a
+  stateful action, and follows the caret or selection: Bold is pressed in when
+  the text at the caret is bold.
+- **Editing bars belong to a document.** The toolbar and the bottom bar are
+  added with `add_document_top_bar` and `add_document_bottom_bar`, which hide
+  them on the start page.
+- The **start page** is `make_empty_state`: a status page with New (suggested)
+  and Open File… as pill buttons, filling the window.
+- **Controls never cover the document.** Decks' slide counter is in a
+  bar under the canvas, not floating over the slide.
+- The space around a page or slide is `suite_common::canvas_backdrop`, which
+  follows the light and dark styles. The page itself keeps its own colours.
 - **Toolbar buttons are icons, never labels**, in all three apps. Each has a
   tooltip naming what it does ("Insert Table"), which is also its accessible
   name. Where Adwaita has no clear icon, the suite draws one (§5) rather than
@@ -214,7 +228,8 @@ From the HIG's [writing style](https://developer.gnome.org/hig/guidelines/writin
 - Every command is a `gio` action. A menu item, a button and a shortcut name
   the same action, so they stay in step and are disabled together. A command
   that can't run is disabled rather than offered and then refused. Delete Sheet
-  is disabled on the last sheet.
+  is disabled on the last sheet. A command the app doesn't have is left out of
+  its menu (`hidden-when=action-missing`), not shown permanently disabled.
 - The toolbar holds what is used while working on the content. Commands on the
   selection's rows, columns or objects go in its **context menu**, which a
   right-click, a long press, Shift+F10 or the Menu key opens

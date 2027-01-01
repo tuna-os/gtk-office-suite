@@ -1,0 +1,1 @@
+- Mandelbrot: updated the library that reads stored secrets, so malformed data can no longer use up memory or crash the app (RUSTSEC-2026-0751).

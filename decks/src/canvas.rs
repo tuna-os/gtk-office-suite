@@ -193,15 +193,42 @@ pub fn snap_to_grid(value: f64, grid: f64) -> f64 {
 
 // ── Slide geometry: fit-to-viewport ──────────────────────────────────
 
-/// Slide placement inside the canvas: scale 960x540 to fit the viewport
-/// (whichever axis binds), leave an 8% margin, center. Returns
+thread_local! {
+    /// The deck's page, height over width: 9:16 unless the file says
+    /// otherwise (`Deck::page_size`). The model is 960 by 540 units
+    /// whatever the page, and a page of another shape takes each axis's
+    /// own factor, as an export draws it (`Chrome::Export`).
+    static PAGE_ASPECT: std::cell::Cell<f64> = const { std::cell::Cell::new(540.0 / 960.0) };
+}
+
+/// Show slides on a page `page` EMU (width, height) in size, or 16:9 for
+/// `None`: the editor calls this as it draws, so hit-testing and the show
+/// that follow a draw use the deck's own page.
+pub fn set_page_size(page: Option<(f64, f64)>) {
+    let aspect = page.filter(|&(w, h)| w > 0.0 && h > 0.0).map_or(540.0 / 960.0, |(w, h)| h / w);
+    PAGE_ASPECT.with(|a| a.set(aspect));
+}
+
+/// The slide, the deck's page in shape, fitted into `w` by `h` and
+/// centred: (origin_x, origin_y, slide_w, slide_h) at `k` of the fit.
+fn fit_page(w: f64, h: f64, k: f64, min: f64) -> (f64, f64, f64, f64) {
+    let aspect = PAGE_ASPECT.with(std::cell::Cell::get);
+    let scale = (w / 960.0).min(h / (960.0 * aspect)).max(min) * k;
+    let (slide_w, slide_h) = (960.0 * scale, 960.0 * aspect * scale);
+    ((w - slide_w) / 2.0, (h - slide_h) / 2.0, slide_w, slide_h)
+}
+
+/// Slide placement inside the canvas: scale the deck's page to fit the
+/// viewport (whichever axis binds), leave an 8% margin, center. Returns
 /// (origin_x, origin_y, slide_w, slide_h). Used identically by drawing,
 /// hit-testing, and coordinate conversion so they can never disagree.
+/// A 4:3 deck's slide is 4:3 here, as Impress shows it: at 16:9 its foot
+/// was cut off (#3644).
 pub fn slide_geometry(canvas_w: f64, canvas_h: f64) -> (f64, f64, f64, f64) {
-    let scale = (canvas_w / 960.0).min(canvas_h / 540.0).max(0.05) * 0.92;
-    let slide_w = 960.0 * scale;
-    let slide_h = 540.0 * scale;
-    ((canvas_w - slide_w) / 2.0, (canvas_h - slide_h) / 2.0, slide_w, slide_h)
+    let (ox, oy, slide_w, slide_h) = fit_page(canvas_w, canvas_h, 0.92, 0.05);
+    // A whole-pixel origin: at a fraction, every glyph and line of the slide
+    // is spread over two pixels, and how badly depends on the window's height.
+    (ox.round(), oy.round(), slide_w, slide_h)
 }
 
 // ── Coordinate conversion ────────────────────────────────────────────
@@ -772,15 +799,6 @@ fn hex_rgb16(hex: &str) -> Option<(u16, u16, u16)> {
     Some((c(0)?, c(2)?, c(4)?))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn draw_slide(
-    cr: &cairo::Context, width: f64, height: f64,
-    slides: &[Slide], slide: usize, selected: Option<usize>,
-    masters: &[MasterSlide], accent: (f64, f64, f64),
-) {
-    draw_slide_multi(cr, width, height, slides, slide, &selected.into_iter().collect::<std::collections::HashSet<_>>(), None, masters, accent, None);
-}
-
 /// What surrounds a slide: the editor's (grey, a shadow and a border, a
 /// margin) or a show's (black, the slide as large as fits).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -805,11 +823,7 @@ pub fn slide_frame(width: f64, height: f64, chrome: Chrome) -> (f64, f64, f64, f
         // own factor and sizes the horizontal one, as the importers map a
         // page of another size onto the model (`SlideScale`).
         Chrome::Export => (0.0, 0.0, width, height),
-        Chrome::Show | Chrome::Preview => {
-            let k = (width / 960.0).min(height / 540.0).max(0.01);
-            let (w, h) = (960.0 * k, 540.0 * k);
-            ((width - w) / 2.0, (height - h) / 2.0, w, h)
-        }
+        Chrome::Show | Chrome::Preview => fit_page(width, height, 1.0, 0.01),
     }
 }
 
@@ -915,18 +929,21 @@ pub fn draw_slide_base(
 /// `draw_slide_base` for a [`SlideView`].
 pub fn draw_slide_view_base(cr: &cairo::Context, (width, height): (f64, f64), view: &SlideView, chrome: Chrome) -> SlideFrame {
     let SlideView { slides, index: slide, masters, at } = *view;
-    suite_common::use_ui_font_rendering(cr);
+    use_slide_font_rendering(cr);
     let (ox, oy, slide_w, slide_h) = slide_frame(width, height, chrome);
     if chrome == Chrome::Show {
         cr.set_source_rgb(0.0, 0.0, 0.0);
         cr.paint().unwrap();
     } else if chrome == Chrome::Editor {
-        cr.set_source_rgb(0.86, 0.86, 0.86);
+        let (r, g, b) = suite_common::canvas_backdrop();
+        cr.set_source_rgb(r, g, b);
         cr.paint().unwrap();
-        // Shadow
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.15);
-        cr.rectangle(ox + 3.0, oy + 3.0, slide_w, slide_h);
-        cr.fill().unwrap();
+        // A soft shadow, a little below: rings that add up towards the edge.
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.018);
+        for spread in [1.0, 2.0, 3.0, 4.0, 5.0] {
+            cr.rectangle(ox - spread, oy - spread + 1.5, slide_w + spread * 2.0, slide_h + spread * 2.0);
+            cr.fill().unwrap();
+        }
     }
 
     // Slide background: the slide's own when it states one, else its
@@ -974,8 +991,8 @@ pub fn draw_slide_view_base(cr: &cairo::Context, (width, height): (f64, f64), vi
     }
 
     if chrome == Chrome::Editor || chrome == Chrome::Preview {
-        // Border
-        cr.set_source_rgb(0.7, 0.7, 0.7);
+        // A hairline that reads on a white slide and a coloured one alike.
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.15);
         cr.set_line_width(1.0);
         cr.rectangle(ox, oy, slide_w, slide_h);
         cr.stroke().unwrap();
@@ -1073,7 +1090,7 @@ pub fn draw_slide_multi(
     masters: &[MasterSlide], accent: (f64, f64, f64),
     preview: Option<&TextPreview>,
 ) {
-    suite_common::use_ui_font_rendering(cr);
+    use_slide_font_rendering(cr);
     let (ar, ag, ab) = accent;
     let ((ox, oy, slide_w, slide_h), slide_bg_rgb) = draw_slide_base(cr, width, height, slides, slide, masters, Chrome::Editor);
 
@@ -1385,7 +1402,7 @@ pub fn text_offset_at(obj: &SlideObject, frame: (f64, f64, f64, f64), master: Op
     let point = (mx + dx * cos - dy * sin, my + dx * sin + dy * cos);
     let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).ok()?;
     let cr = cairo::Context::new(&surface).ok()?;
-    suite_common::use_ui_font_rendering(&cr);
+    use_slide_font_rendering(&cr);
     let scale = frame.2 / 960.0;
     let desc = document_font_description(master, 18.0 * scale);
     Some(crate::text_render::offset_at(&cr, text, runs, body, rect, scale, &desc, point))
@@ -1819,6 +1836,18 @@ fn trace_freeform(cr: &cairo::Context, path: &decks_core::engine::freeform::Free
 
 /// Whether lines along the axes can be put on whole pixels: not in a PDF,
 /// which has none, nor under a rotation.
+/// Render a slide's text as the widgets' (`use_ui_font_rendering`), but
+/// unhinted. A slide's lines rest anywhere between two pixels, and Cairo cuts
+/// a hinted glyph moved there to its unmoved box: small capitals lost their
+/// tops ("Uverpayment") at about one window size in four.
+fn use_slide_font_rendering(cr: &cairo::Context) {
+    suite_common::use_ui_font_rendering(cr);
+    if let Ok(mut options) = cr.font_options() {
+        options.set_hint_style(cairo::HintStyle::None);
+        cr.set_font_options(&options);
+    }
+}
+
 fn has_pixel_rows(cr: &cairo::Context) -> bool {
     let m = cr.matrix();
     cr.target().type_() != cairo::SurfaceType::Pdf && m.xy().abs() < 1e-9 && m.yx().abs() < 1e-9
@@ -2107,6 +2136,32 @@ pub fn render_slides_pdf(
     match surface.status() {
         Ok(()) => Ok(()),
         Err(e) => Err(format!("cannot write {}: {e}", path.display())),
+    }
+}
+
+#[cfg(test)]
+mod page_aspect_tests {
+    use super::*;
+
+    /// The editor shows a slide in the deck's own proportions: a 4:3 deck
+    /// (`decks/table-height-sweep-tall-slide`, 12192000 by 9144000 EMU) is
+    /// 4:3 on the canvas and in a show, and a deck with no size is 16:9.
+    /// Model points still map to the same place on the page, each axis by
+    /// its own factor, so a point at the model's foot is at the slide's.
+    #[test]
+    fn the_slide_takes_the_decks_own_proportions() {
+        set_page_size(Some((12_192_000.0, 9_144_000.0)));
+        let (ox, oy, w, h) = slide_geometry(1600.0, 900.0);
+        assert!((w / h - 4.0 / 3.0).abs() < 1e-9, "4:3: {w} by {h}");
+        assert!((h - 900.0 * 0.92).abs() < 1e-9, "the height binds: {h}");
+        assert!((ox - (1600.0 - w) / 2.0).abs() < 1e-9 && (oy - (900.0 - h) / 2.0).abs() < 1e-9, "centred");
+        let (_, foot) = slide_to_canvas(0.0, 540.0, 1600.0, 900.0);
+        assert!((foot - (oy + h)).abs() < 1e-9, "the model's foot is the slide's: {foot}");
+        let (_, _, sw, sh) = slide_frame(1600.0, 900.0, Chrome::Show);
+        assert!((sw / sh - 4.0 / 3.0).abs() < 1e-9 && (sh - 900.0).abs() < 1e-9, "a show fills the height: {sw} by {sh}");
+        set_page_size(None);
+        let (_, _, w, h) = slide_geometry(1600.0, 900.0);
+        assert!((w / h - 16.0 / 9.0).abs() < 1e-9, "16:9 by default: {w} by {h}");
     }
 }
 
@@ -2596,7 +2651,7 @@ mod font_tests {
         // quarters as tall, seven, with room for ten over its foot inset.
         let body = |autofit| TextBody {
             insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 2.5 * LINE }),
-            columns: Some(Columns { count: 2, gap: 0.0 }),
+            columns: Some(Columns { count: 2, gap: 0.0, grows: false }),
             text_factor: FileTextFactor { type_size: None, stretch: Some(1333) },
             autofit,
             ..Default::default()
@@ -2641,7 +2696,7 @@ mod font_tests {
                         text: text.clone(),
                         body: TextBody {
                             anchor,
-                            columns: Some(Columns { count: 2, gap: 0.0 }),
+                            columns: Some(Columns { count: 2, gap: 0.0, grows: false }),
                             text_factor: FileTextFactor { type_size: None, stretch: Some(1333) },
                             autofit,
                             ..Default::default()
@@ -3040,6 +3095,42 @@ mod font_tests {
 
     fn run(text: &str, style: RunStyle) -> Run {
         Run { text: text.to_string(), style }
+    }
+
+    /// Small text keeps its whole letters wherever its lines fall between
+    /// pixels: at some canvas heights an "O" lost its top row.
+    #[test]
+    fn small_letters_are_whole_at_every_canvas_size() {
+        // All the ink of the letters, for a slide of one size.
+        let ink = |half_points: u16, h: i32| {
+            let mut slide = slide(None);
+            slide.objects = vec![SlideObject::TextBox {
+                text: "OOOO".into(), x: 100.0, y: 100.0, w: 300.0, h: 40.0, rotation: 0.0,
+                runs: vec![run("OOOO", RunStyle { font_size_hp: Some(half_points), ..RunStyle::default() })],
+                body: Default::default(),
+            }];
+            let mut surface = cairo::ImageSurface::create(cairo::Format::Rgb24, 1560, h).unwrap();
+            let cr = cairo::Context::new(&surface).unwrap();
+            draw_slide_in(&cr, 1560.0, f64::from(h), std::slice::from_ref(&slide), 0, &[], Chrome::Editor);
+            drop(cr);
+            let (ox, oy, w, sh) = slide_frame(1560.0, f64::from(h), Chrome::Editor);
+            let k = w / 960.0;
+            let stride = surface.stride() as usize;
+            let data = surface.data().unwrap();
+            let mut sum = 0.0;
+            for y in (oy + 0.1 * sh) as usize..(oy + 0.35 * sh) as usize {
+                for x in (ox + 80.0 * k) as usize..(ox + 420.0 * k) as usize {
+                    sum += 255.0 - f64::from(data[y * stride + x * 4]);
+                }
+            }
+            sum / (k * k)
+        };
+        for half_points in [11, 12, 13, 14, 15, 16] {
+            let inks: Vec<f64> = (850..880).map(|h| ink(half_points, h)).collect();
+            let (least, most) = inks.iter().fold((f64::MAX, 0.0_f64), |(a, b), &v| (a.min(v), b.max(v)));
+            assert!(least > 0.0, "the text is drawn");
+            assert!(least > 0.95 * most, "letters lose ink at some sizes: {inks:.0?}");
+        }
     }
 
     /// A box with no runs is plain text, not a styled box that happens to

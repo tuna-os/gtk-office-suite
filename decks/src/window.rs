@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use suite_common::SuiteWindow;
 use crate::sidebar::rebuild_slide_list;
-use crate::toolbar::{find_toolbar_child, build_decks_toolbar};
+use crate::toolbar::build_decks_toolbar;
 use crate::transition::{TransitionState, TransitionType, draw_transition};
 
 use decks_core::engine::{Slide, SlideObject, Deck};
@@ -181,6 +181,7 @@ impl DecksWindow {
             let m = masters.clone();
             let gd = guides.clone();
             canvas.set_draw_func(move |area, cr, width, height| {
+                crate::canvas::set_page_size(ctl.page_size.get());
                 let t = ts.borrow();
                 if draw_transition(cr, &t, width as f64, height as f64) {
                     return; // transition is active, skip normal rendering
@@ -234,12 +235,22 @@ impl DecksWindow {
             });
         }
 
+        {
+            // The backdrop follows the style; the draw function reads it.
+            let canvas = canvas.downgrade();
+            adw::StyleManager::default().connect_dark_notify(move |_| {
+                if let Some(canvas) = canvas.upgrade() {
+                    canvas.queue_draw();
+                }
+            });
+        }
+
         let canvas_scroll = gtk::ScrolledWindow::new();
         canvas_scroll.set_child(Some(&canvas));
         canvas_scroll.set_vexpand(true);
         canvas_scroll.set_hexpand(true);
         canvas_scroll.set_min_content_width(400);
-        canvas_scroll.set_min_content_height(300);
+        canvas_scroll.set_min_content_height(240);
 
         // The Format inspector (right sidebar) is built once the HUD
         // refresh exists; it and the HUD refresh each other.
@@ -250,15 +261,11 @@ impl DecksWindow {
         let status_label = gtk::Label::new(None);
         status_label.add_css_class("caption");
         status_label.add_css_class("dim-label");
+        status_label.add_css_class("numeric");
 
-        // Presenter pill: bottom-center prev / present / next.
-        let pill = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        pill.add_css_class("linked");
-        pill.add_css_class("osd");
-        pill.add_css_class("toolbar");
-        pill.set_halign(gtk::Align::Center);
-        pill.set_valign(gtk::Align::End);
-        pill.set_margin_bottom(12);
+        // The slide bar under the canvas: previous, where you are, next, and
+        // Present at the end. It was an OSD pill floating over the canvas,
+        // where it covered the bottom of the slide being edited.
         let prev_btn = gtk::Button::from_icon_name("go-previous-symbolic");
         prev_btn.set_tooltip_text(Some(&suite_common::i18n("Previous Slide")));
         let present_btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
@@ -266,18 +273,27 @@ impl DecksWindow {
         present_btn.set_action_name(Some("app.present"));
         let next_btn = gtk::Button::from_icon_name("go-next-symbolic");
         next_btn.set_tooltip_text(Some(&suite_common::i18n("Next Slide")));
-        pill.append(&prev_btn);
-        pill.append(&present_btn);
-        pill.append(&next_btn);
-
+        // The toolbar has Present; this one stands in for it in a narrow
+        // window, which hides the toolbar.
+        present_btn.set_visible(false);
+        for btn in [&prev_btn, &present_btn, &next_btn] {
+            btn.add_css_class("flat");
+        }
+        let position = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        position.append(&prev_btn);
+        position.append(&status_label);
+        position.append(&next_btn);
+        let slide_bar = gtk::CenterBox::new();
+        slide_bar.add_css_class("toolbar");
+        slide_bar.set_center_widget(Some(&position));
+        slide_bar.set_end_widget(Some(&present_btn));
+        let slide_view = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        // In-place text editing puts its widgets over the canvas
+        // (canvas_keys.rs).
         let canvas_overlay = gtk::Overlay::new();
         canvas_overlay.set_child(Some(&canvas_scroll));
-        canvas_overlay.add_overlay(&pill);
-        status_label.set_halign(gtk::Align::End);
-        status_label.set_valign(gtk::Align::End);
-        status_label.set_margin_end(12);
-        status_label.set_margin_bottom(12);
-        canvas_overlay.add_overlay(&status_label);
+        slide_view.append(&canvas_overlay);
+        slide_view.append(&slide_bar);
 
         // Speaker notes under the slide (notes_pane.rs), the divider
         // between them dragged to size the pane; extra height goes to the
@@ -286,7 +302,7 @@ impl DecksWindow {
         let notes_buffer = notes.buffer.clone();
         let slide_and_notes = gtk::Paned::builder()
             .orientation(gtk::Orientation::Vertical)
-            .start_child(&canvas_overlay)
+            .start_child(&slide_view)
             .end_child(&notes.widget)
             .resize_end_child(false)
             .shrink_start_child(false)
@@ -366,11 +382,14 @@ impl DecksWindow {
 
         let empty_page = suite_common::make_empty_state(
             "Decks",
-            "Create a new presentation or open an existing one",
+            "Create a presentation or open an existing one",
             "x-office-presentation-symbolic",
-            "Open File\u{2026}",
+            &suite_common::i18n("_New Presentation"),
         );
-        content_stack.add_titled(&empty_page, Some("empty"), "Empty");
+        // The start page takes the whole window, not the place of the slide
+        // beside a strip of slides no deck has yet: `views`, below, follows
+        // this stack, whose own first page is only a stand-in.
+        content_stack.add_named(&adw::Bin::new(), Some("empty"));
 
         // We'll add the canvas to the stack when the user creates/opens a deck
         // For now, it starts with just the empty state
@@ -382,11 +401,8 @@ impl DecksWindow {
         slide_list.set_activate_on_single_click(false); // we handle selection manually
 
 
-        let sidebar_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        sidebar_controls.set_margin_start(6);
-        sidebar_controls.set_margin_end(6);
-        sidebar_controls.set_margin_top(6);
-        sidebar_controls.set_margin_bottom(6);
+        let sidebar_controls = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        sidebar_controls.add_css_class("toolbar");
 
         let add_btn = gtk::Button::builder()
             .icon_name("list-add-symbolic").tooltip_text("Add Slide").build();
@@ -409,8 +425,6 @@ impl DecksWindow {
 
         for btn in [&add_btn, &del_btn, &dup_btn, &up_btn, &down_btn] {
             btn.add_css_class("flat");
-            btn.set_has_frame(true);
-            btn.set_size_request(36, 36);
         }
 
         sidebar_controls.append(&add_btn);
@@ -444,6 +458,7 @@ impl DecksWindow {
         // ── SuiteWindow chrome ────────────────────────────────────────────
         let suite_win = SuiteWindow::new(app, "Decks", vec![], vec![]);
         suite_win.header_bar.pack_end(&format_toggle);
+        suite_common::show_with_document(&content_stack, &format_toggle);
         suite_common::bind_window_geometry(&suite_win.window, &settings);
 
         // ── File Drag and Drop Support ────────────────────────────────────
@@ -599,8 +614,6 @@ impl DecksWindow {
         mbp.add_setter(&editor_split, "collapsed", Some(&t));
         mbp.add_setter(&editor_split, "show-sidebar", Some(&f));
         mbp.add_setter(&canvas_scroll, "min-content-width", Some(&glib::Value::from(&240i32)));
-        // The status caption collides with the centered presenter pill.
-        mbp.add_setter(&status_label, "visible", Some(&f));
 
         // Narrow breakpoint (≤ 500sp): hide sidebars and reduce
         // minimum canvas width further.  The toolbar is hidden below
@@ -611,20 +624,27 @@ impl DecksWindow {
         nbp.add_setter(&editor_split, "collapsed", Some(&t));
         nbp.add_setter(&editor_split, "show-sidebar", Some(&f));
         nbp.add_setter(&canvas_scroll, "min-content-width", Some(&glib::Value::from(&180i32)));
-        nbp.add_setter(&status_label, "visible", Some(&f));
+        nbp.add_setter(&present_btn, "visible", Some(&t));
         // The notes stay: hiding them left a narrow window no way to read
         // or write a slide's notes at all, and the pane is a divider the
         // user drags, so it costs the slide only what they give it.
 
         let main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        main_box.append(&split_view);
+        let views = gtk::Stack::new();
+        views.set_transition_type(gtk::StackTransitionType::Crossfade);
+        views.set_transition_duration(200);
+        views.set_vexpand(true);
+        views.add_named(&empty_page, Some("empty"));
+        views.add_named(&split_view, Some("editor"));
+        content_stack.bind_property("visible-child-name", &views, "visible-child-name").sync_create().build();
+        main_box.append(&views);
         let toast_overlay = adw::ToastOverlay::new();
         toast_overlay.set_child(Some(&main_box));
         suite_win.set_content(&toast_overlay);
         let autosave_notices = suite_common::autosave_notice::AutosaveNotifier::new(&toast_overlay);
 
         let toolbar = build_decks_toolbar();
-        suite_win.add_top_bar(&toolbar);
+        suite_win.add_document_top_bar(&content_stack, &toolbar);
         // Export as PDF, handouts and PNG, and their menu section (export_ui.rs).
         crate::export_ui::register(app, &suite_win.window, &suite_win.header_bar, &controller);
         crate::call_ui::register(app, &suite_win.window, &suite_win.header_bar);
@@ -918,9 +938,6 @@ impl DecksWindow {
                 refresh();
             });
             app.add_action(&act);
-            if let Some(btn) = find_toolbar_child(&toolbar, "insert-text-symbolic") {
-                btn.set_action_name(Some("app.add-text-box"));
-            }
         }
 
         // "Add Shape" — cycles through Rect → Circle
@@ -954,9 +971,6 @@ impl DecksWindow {
                 refresh();
             });
             app.add_action(&act);
-            if let Some(btn) = find_toolbar_child(&toolbar, "insert-object-symbolic") {
-                btn.set_action_name(Some("app.add-shape"));
-            }
         }
 
         // "Add Image"
@@ -994,9 +1008,6 @@ impl DecksWindow {
                 );
             });
             app.add_action(&act);
-            if let Some(btn) = find_toolbar_child(&toolbar, "insert-image-symbolic") {
-                btn.set_action_name(Some("app.add-image"));
-            }
         }
 
         // Present
@@ -1014,9 +1025,6 @@ impl DecksWindow {
                 app.add_action(&act);
             }
             app.set_accels_for_action("app.present", &["F5"]);
-            if let Some(btn) = find_toolbar_child(&toolbar, "view-fullscreen-symbolic") {
-                btn.set_action_name(Some("app.present"));
-            }
         }
 
         // "Go to slide N" (0-based), for the command line and automation:

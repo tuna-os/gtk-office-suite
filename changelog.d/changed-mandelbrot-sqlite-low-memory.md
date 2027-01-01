@@ -1,0 +1,1 @@
+- Mandelbrot: the local databases now have a smaller cache and write-ahead log limit, to use less memory (#3507).

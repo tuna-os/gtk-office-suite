@@ -32,6 +32,11 @@ fn thumbnail(tv: &adw::TabView, index: usize) -> gtk::ListBoxRow {
     let area = gtk::DrawingArea::new();
     area.set_content_width(WIDTH);
     area.set_halign(gtk::Align::Center);
+    // Its height from the start, so the list can scroll to a page's row
+    // before drawing it.
+    if let Some((pw, ph)) = active_pages(tv).and_then(|v| v.page_size_pt(index)) {
+        area.set_content_height((ph * f64::from(WIDTH) / pw).round() as i32);
+    }
     let tv = tv.clone();
     area.set_draw_func(move |area, cr, w, _| {
         let Some(view) = active_pages(&tv) else { return };
@@ -115,7 +120,10 @@ pub fn build(tv: &adw::TabView) -> gtk::Widget {
             if let Some(buf) = view.buffer() {
                 let caret = buf.iter_at_mark(&buf.get_insert()).offset().max(0) as usize;
                 let current = view.page_of_offset(caret).and_then(|p| list.row_at_index(p as i32));
-                list.select_row(current.as_ref());
+                if list.selected_row() != current {
+                    list.select_row(current.as_ref());
+                    crate::outline::reveal_selected(&list);
+                }
             }
         })
     };
@@ -154,6 +162,7 @@ pub fn build(tv: &adw::TabView) -> gtk::Widget {
         let tv = tv.clone();
         list.connect_row_activated(move |_, row| {
             if let Some(view) = active_pages(&tv) {
+                crate::outline::close_overlay(row);
                 // Focus first: the viewport scrolls to a newly focused
                 // child, which would undo the jump.
                 view.grab_focus();

@@ -1,0 +1,5 @@
+- Letters, Tables: Bold, Italic, Underline and Letters' alignment buttons show the formatting at the caret or selected cell.
+- Letters: Ctrl+L, Ctrl+E, Ctrl+R and Ctrl+J align the paragraph, as the tooltips said they did.
+- Letters, Tables, Decks: the start page's Open button opens the file chooser. It did nothing before.
+- Tables: the formula bar shows the active cell as soon as a file opens.
+- Decks: Present is visible in the light style.

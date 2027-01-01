@@ -1,0 +1,1 @@
+- Tables: the mouse wheel and the touchpad scroll the grid, sideways with Shift. Only the scrollbars, the keyboard and the name box could before.

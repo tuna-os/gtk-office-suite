@@ -323,6 +323,61 @@ pub fn toggle_list(tv: &adw::TabView, kind: &str) {
 /// Register formatting actions, accelerators, and palette labels.
 type FormatHandler = fn(&adw::TabView);
 
+/// A formatting action whose state is whether the format is on at the
+/// caret, for the toolbar's toggles and the menus' check marks. Its
+/// activate handler edits the document; [`sync_toggles`] sets the state.
+fn toggle_action(name: &str) -> gtk::gio::SimpleAction {
+    gtk::gio::SimpleAction::new_stateful(name, None, &false.to_variant())
+}
+
+/// Each toggle's action and whether it is on: the character formats typing
+/// at the caret would get (or the selection's first character has), and the
+/// caret's paragraph's list and alignment.
+fn toggles_at_caret(buf: &gtk::TextBuffer) -> Option<Vec<(&'static str, bool)>> {
+    use letters_core::{Alignment, ListKind};
+    let live = crate::live::of(buf)?;
+    let (from, to) = caret_or_selection(buf);
+    let (mut style, para) = {
+        // Mid-edit: the change being made schedules another sync.
+        let mut m = live.try_borrow_mut().ok()?;
+        let at = m.sequence_offset(from) + usize::from(to > from);
+        let style = letters_core::edit::typing_style(m.document(), at);
+        (style, m.paragraph_style_at(from)?)
+    };
+    if from == to {
+        // SAFETY: only toggle_pending sets this key, with this type.
+        let pending = unsafe { buf.data::<PendingFormat>(PENDING_KEY).map(|p| p.as_ref().clone()) };
+        for (name, on) in pending.filter(|p| p.at as usize == from).map(|p| p.marks).unwrap_or_default() {
+            if let Some(flag) = style_flag(&mut style, &name) {
+                *flag = on;
+            }
+        }
+    }
+    Some(vec![
+        ("bold", style.bold),
+        ("italic", style.italic),
+        ("underline", style.underline),
+        ("strikethrough", style.strikethrough),
+        ("highlight", style.highlight),
+        ("bullet-list", para.list == ListKind::Bullet),
+        ("numbered-list", para.list == ListKind::Numbered),
+        ("align-left", para.alignment == Alignment::Left),
+        ("align-center", para.alignment == Alignment::Center),
+        ("align-right", para.alignment == Alignment::Right),
+        ("align-justify", para.alignment == Alignment::Justify),
+    ])
+}
+
+/// Set the formatting actions' states from `buf`'s caret.
+pub(crate) fn sync_toggles(buf: &gtk::TextBuffer) {
+    let Some(app) = gtk::gio::Application::default().and_downcast::<gtk::Application>() else { return };
+    for (name, on) in toggles_at_caret(buf).unwrap_or_default() {
+        if let Some(action) = app.lookup_action(name).and_downcast::<gtk::gio::SimpleAction>() {
+            action.set_state(&on.to_variant());
+        }
+    }
+}
+
 pub fn register_formatting_actions(tv: &adw::TabView, app: &adw::Application) {
     let pairs: &[(&str, FormatHandler)] = &[
         ("bold", |tv| toggle_tag(tv, "bold")),
@@ -333,10 +388,22 @@ pub fn register_formatting_actions(tv: &adw::TabView, app: &adw::Application) {
     ];
     for (name, handler) in pairs {
         let tv = tv.clone();
-        let a = gtk::gio::SimpleAction::new(name, None);
-        a.connect_activate(move |_, _| handler(&tv));
+        let a = toggle_action(name);
+        a.connect_activate(move |_, _| {
+            handler(&tv);
+            // With nothing selected the toggle only waits for typing, and
+            // no buffer signal says so.
+            if let Some(buf) = active_buffer(&tv) {
+                sync_toggles(&buf);
+            }
+        });
         app.add_action(&a);
     }
+    tv.connect_selected_page_notify(|tv| {
+        if let Some(buf) = active_buffer(tv) {
+            sync_toggles(&buf);
+        }
+    });
 
     app.set_accels_for_action("app.bold", &["<Primary>b"]);
     app.set_accels_for_action("app.italic", &["<Primary>i"]);
@@ -345,13 +412,13 @@ pub fn register_formatting_actions(tv: &adw::TabView, app: &adw::Application) {
     // Lists
     {
         let tv = tv.clone();
-        let a = gtk::gio::SimpleAction::new("bullet-list", None);
+        let a = toggle_action("bullet-list");
         a.connect_activate(move |_, _| { toggle_list(&tv, "bullet"); });
         app.add_action(&a);
     }
     {
         let tv = tv.clone();
-        let a = gtk::gio::SimpleAction::new("numbered-list", None);
+        let a = toggle_action("numbered-list");
         a.connect_activate(move |_, _| { toggle_list(&tv, "numbered"); });
         app.add_action(&a);
     }
@@ -362,15 +429,22 @@ pub fn register_formatting_actions(tv: &adw::TabView, app: &adw::Application) {
     let align_names: &[&str] = &["align-left", "align-center", "align-right", "align-justify"];
     for name in align_names {
         let tv = tv.clone();
-        let a = gtk::gio::SimpleAction::new(name, None);
+        let a = toggle_action(name);
         let name = *name;
         a.connect_activate(move |_, _| {
             if let Some(buf) = active_buffer(&tv) {
                 align_in(&buf, name);
+                sync_toggles(&buf);
             }
         });
         app.add_action(&a);
     }
+
+    // The toolbar's tooltips named these keys, and nothing bound them.
+    app.set_accels_for_action("app.align-left", &["<Primary>l"]);
+    app.set_accels_for_action("app.align-center", &["<Primary>e"]);
+    app.set_accels_for_action("app.align-right", &["<Primary>r"]);
+    app.set_accels_for_action("app.align-justify", &["<Primary>j"]);
 
     // Paragraph styles: the style picker's model ops (style_picker.rs).
     let styles: &[(&str, &str)] = &[

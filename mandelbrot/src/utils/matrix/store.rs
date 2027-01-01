@@ -6,6 +6,9 @@
 //! [`MEDIA_SYNC_NORMAL_ENV`] to `1` opens the media database, and only that
 //! one, with `synchronous=NORMAL`: a power cut can then lose the most recent
 //! cache entries.
+//!
+//! Every database also gets a smaller page cache and write-ahead log limit than
+//! the SDK's defaults, to use less memory (#3507).
 
 use std::path::Path;
 
@@ -23,6 +26,14 @@ pub(crate) const MEDIA_SYNC_NORMAL_ENV: &str = "MANDELBROT_MEDIA_SYNC_NORMAL";
 /// own default.
 const LOCK_HOLDER_NAME: &str = "main";
 
+/// The page cache of each database connection, in bytes. The SDK's default is
+/// 2 000 000.
+const CACHE_SIZE: u32 = 500_000;
+
+/// The size to truncate a write-ahead log to, in bytes. The SDK's default is
+/// 10 000 000.
+const JOURNAL_SIZE_LIMIT: u32 = 2_000_000;
+
 /// The configurations to open the stores of a session with.
 struct StoreConfigs {
     /// For the state and crypto databases.
@@ -35,7 +46,12 @@ struct StoreConfigs {
 
 impl StoreConfigs {
     fn new(data_path: &Path, cache_path: &Path, passphrase: &str, media_sync_normal: bool) -> Self {
-        let data = SqliteStoreConfig::new(data_path).passphrase(Some(passphrase));
+        // Not `with_low_memory_config`: it also shrinks the connection pool,
+        // on which the rooms queue when they all load at startup.
+        let data = SqliteStoreConfig::new(data_path)
+            .passphrase(Some(passphrase))
+            .cache_size(CACHE_SIZE)
+            .journal_size_limit(JOURNAL_SIZE_LIMIT);
         let event_cache = data.clone().path(cache_path);
         let media = event_cache.clone().synchronous(if media_sync_normal {
             Synchronous::Normal
@@ -60,13 +76,14 @@ pub(crate) async fn set_up_stores(
     passphrase: &str,
     media_sync_normal: bool,
 ) -> Result<ClientBuilder, ClientBuildError> {
+    let configs = StoreConfigs::new(data_path, cache_path, passphrase, media_sync_normal);
+
     if !media_sync_normal {
-        return Ok(builder.sqlite_store_with_cache_path(data_path, cache_path, Some(passphrase)));
+        return Ok(builder.sqlite_store_with_config_and_cache_path(configs.data, Some(cache_path)));
     }
 
     // The SDK's helper shares one configuration between the event cache and the
     // media stores, so open them one by one.
-    let configs = StoreConfigs::new(data_path, cache_path, passphrase, media_sync_normal);
     let (state, event_cache, media, crypto) = tokio::try_join!(
         SqliteStateStore::open_with_config(&configs.data),
         SqliteEventCacheStore::open_with_config(&configs.event_cache),
@@ -172,6 +189,32 @@ mod tests {
             assert!(synchronous(&configs.data, "Full"));
             assert!(synchronous(&configs.event_cache, "Full"));
             assert!(synchronous(&configs.media, media), "{:?}", configs.media);
+        }
+    }
+
+    #[test]
+    fn every_database_uses_less_memory_with_the_default_pool() {
+        for media_sync_normal in [false, true] {
+            let configs = StoreConfigs::new(
+                Path::new("data"),
+                Path::new("cache"),
+                PASSPHRASE,
+                media_sync_normal,
+            );
+            let pool = |config: &SqliteStoreConfig| {
+                let debug = format!("{config:?}");
+                let start = debug.find("pool_config").expect("pool configuration");
+                let end = debug.find("runtime_config").expect("runtime configuration");
+                debug[start..end].to_owned()
+            };
+            let default_pool = pool(&SqliteStoreConfig::new("data"));
+
+            for config in [&configs.data, &configs.event_cache, &configs.media] {
+                let debug = format!("{config:?}");
+                assert!(debug.contains("cache_size: 500000,"), "{debug}");
+                assert!(debug.contains("journal_size_limit: 2000000,"), "{debug}");
+                assert_eq!(pool(config), default_pool);
+            }
         }
     }
 
