@@ -515,6 +515,9 @@ def align(app, lo_path, ours_path, page_window=False):
     box = lo_cell_box(ref)
     ox, oy = our_cell_origin(ours)
     found = page = None
+    # Set where ours is cut at the paper's edge by the rows' scale, which,
+    # as a page window's words do, can leave it a pixel or two off the page.
+    paper_cut = False
     if box and unheaded_grid(ref) and 0 < ox < ours.width and 0 < oy < ours.height:
         # Neither side has headings to cut but ours. Only for a capture of
         # the one page; a longer capture keeps the path below.
@@ -591,6 +594,25 @@ def align(app, lo_path, ours_path, page_window=False):
                 page.paste(ref, (0, 0))
                 ref, scale = page, None
                 page_window = False  # already cut to the page
+        elif headed and ref_h_clipped and not ours_h_clipped and len(long_lines(dark, axis=1)) >= 3:
+            # A headed page the paper cuts shows only the left part of a
+            # column wider than the page, and has no right frame for
+            # lo_cell_box; our screen shows the column whole
+            # (wrap-wide-default-font: an Arial 12 column 892.5 px wide in
+            # Calc and in ours, printed cut 683 px in). Resampled whole onto
+            # the page, headings and all, ours read as 1.16 times Calc's
+            # size. So cells are compared with cells, as under a box: the
+            # page's inside its heading frame, to the paper's edge, ours
+            # from our header bands; the rows give the scale, and ours is
+            # cut where that scale puts the paper's edge.
+            rows, cols = long_lines(dark, axis=1), long_lines(dark, axis=0)
+            page = ref.crop((cols[1][1] + 1, rows[1][1] + 1, ref.width, rows[-1][0]))
+            if page.width > 0 and page.height > 0:
+                k = cells.height / page.height
+                cut = int(round(page.width * k))
+                if cut < cells.width:
+                    ref, ours, scale = page, cells.crop((0, 0, cut, cells.height)), k
+                    paper_cut = True
         elif complete and not ruled:
             ours = cells.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
             scale = (ours.width / ref.width + ours.height / ref.height) / 2
@@ -643,7 +665,10 @@ def align(app, lo_path, ours_path, page_window=False):
     # background is read from the page and not from a cell's fill or
     # border at the crop's edge.
     ref, ours = (ImageOps.expand(im, border=8, fill=(255, 255, 255)) for im in (ref, ours))
-    if windowed and scale is not None and abs(scale - 1.0) <= WINDOW_REFINE_MAX_SCALE:
+    # A cut's scale comes from a few rows' whole pixels (68 against Calc's
+    # 67 in wrap-wide-default-font), so it is held only to GREEN_SCALE.
+    bound = GREEN_SCALE if paper_cut else WINDOW_REFINE_MAX_SCALE
+    if (windowed or paper_cut) and scale is not None and abs(scale - 1.0) <= bound:
         ours = register(ref, ours)
     return ref, ours, scale
 
