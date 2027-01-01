@@ -1435,7 +1435,7 @@ mod tests {
     /// A field stands on one line however narrow its box, as Impress lays
     /// out a slide number: "13" in a box narrower than it runs past the
     /// box, where the same text as a plain run breaks between its digits
-    /// (LibreOffice 26.2, boxes from 8 to 20.3 px wide).
+    /// (LibreOffice 24.2.7.2, boxes from 8 to 20.3 px wide).
     #[test]
     fn a_field_breaks_nowhere() {
         let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
