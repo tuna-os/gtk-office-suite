@@ -24,7 +24,7 @@ if printf '%s\n' "$changed" | grep -qE '^(suite-common|suite-common-core|suite-e
 fi
 
 apps=""
-printf '%s\n' "$changed" | grep -qE '^letters(-core)?/' && apps="$apps Letters"
+printf '%s\n' "$changed" | grep -qE '^(letters(-core)?|suite-context-mcp)/' && apps="$apps Letters"
 printf '%s\n' "$changed" | grep -qE '^tables(-core)?/' && apps="$apps Tables"
 printf '%s\n' "$changed" | grep -qE '^decks(-core)?/' && apps="$apps Decks"
 

@@ -54,6 +54,10 @@ Three ideas carry over; one does not.
 - Letters' source shares only the selected characters when there is a
   selection (no tables). Footnote texts, text boxes, headers and footers are
   not shared.
+- Letters' source returns text marked as a tracked deletion as ordinary text,
+  in the text, the selection and the table cells, so an agent cannot tell it
+  from live text, while the window shows it struck through. This must be
+  settled before an app serves the adapter.
 - Letters' edit counter restarts at 0 when a document is loaded into a tab, so
   the app wiring must revoke the grant then; otherwise an old
   `expected_revision` could match the reloaded document.
