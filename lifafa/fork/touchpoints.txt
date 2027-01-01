@@ -217,14 +217,12 @@ src/mail/pgp/v6.rs
 src/mail/pgp/v6/store.rs
 src/mail/pgp/v6/tests.rs
 src/mail/pgp/v6/verify.rs
-src/mail/preview_text.rs
 src/mail/reader/tests.rs
 src/mail/receipt.rs
 src/mail/sensitivity.rs
 src/mail/smime.rs
 src/mail/unsubscribe.rs
 src/mail/unsubscribe/action.rs
-src/mail/verification_code.rs
 src/mail/verify.rs
 src/main.rs
 src/mcp/server.rs
@@ -430,3 +428,11 @@ tools/local-manifest.sh
 # Hylki 2.2 (#3387): signal_subscribe is deprecated at the gio the fork is on,
 # and the ratchet counts #[allow], so the exception is an #[expect].
 src/calendar/store.rs
+# Hylki 2.2 (#3387). worker_events.rs: upstream moved the worker event
+# mapping here, so the fork's EditQueued and HelperSession arms move with it,
+# and a rotated helper session outlives its replaced worker. plain_emoji.rs
+# and symbol_chooser.rs: new upstream files written for gtk4 0.9, ported to
+# the fork's 0.11 (PaintableFlags names, a typed set_popover None).
+src/app/worker_events.rs
+src/ui/plain_emoji.rs
+src/ui/symbol_chooser.rs

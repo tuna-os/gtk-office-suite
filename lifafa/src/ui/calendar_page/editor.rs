@@ -3,6 +3,7 @@
 //! this is for the rest (how it repeats, its alarms, who is invited).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -49,7 +50,7 @@ pub(crate) fn open(
     calendar: &str,
     existing: bool,
     writable: bool,
-    me: Option<InvitePerson>,
+    organizers: HashMap<String, InvitePerson>,
     done: impl Fn(Outcome) + 'static,
 ) {
     let dialog = adw::Dialog::new();
@@ -413,7 +414,14 @@ pub(crate) fn open(
     notes.set_bottom_margin(10);
     notes.set_left_margin(12);
     notes.set_right_margin(12);
-    notes.buffer().set_text(&draft.description);
+    // HTML notes (Google's) are edited as their text; left untouched, the
+    // original HTML is what gets saved.
+    let shown_notes = if crate::mail::markdown::looks_like_html(&draft.description) {
+        crate::mail::markdown::plain_text(&draft.description)
+    } else {
+        draft.description.clone()
+    };
+    notes.buffer().set_text(&shown_notes);
     let notes_scroll = gtk::ScrolledWindow::new();
     notes_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
     notes_scroll.set_min_content_height(120);
@@ -482,7 +490,10 @@ pub(crate) fn open(
         out.location = place.text().trim().to_string();
         out.url = url.text().trim().to_string();
         let b = notes.buffer();
-        out.description = b.text(&b.start_iter(), &b.end_iter(), false).trim().to_string();
+        let text = b.text(&b.start_iter(), &b.end_iter(), false).trim().to_string();
+        if text != shown_notes.trim() {
+            out.description = text;
+        }
         let s = starts.at().map(|t| t.naive_local()).unwrap_or(start_wall);
         let e = ends.at().map(|t| t.naive_local()).unwrap_or(end_wall).max(s);
         out.span = if all_day.is_active() {
@@ -544,7 +555,13 @@ pub(crate) fn open(
         out.private = private.is_active();
         out.color = color_row.color();
         out.attendees = invitees.borrow().clone();
+        let calendar = cal_uids
+            .get(cal_row.selected() as usize)
+            .cloned()
+            .unwrap_or_default();
+        // The calendar chosen last decides who organizes (#814).
         if !out.attendees.is_empty() && out.organizer.is_none() {
+            let me = organizers.get(&calendar).cloned();
             out.organizer = me.clone();
             if let Some(me) = &me {
                 if !out.attendees.iter().any(|a| a.email.eq_ignore_ascii_case(&me.email)) {
@@ -559,10 +576,6 @@ pub(crate) fn open(
                 }
             }
         }
-        let calendar = cal_uids
-            .get(cal_row.selected() as usize)
-            .cloned()
-            .unwrap_or_default();
         d.close();
         done(Outcome::Save {
             draft: Box::new(out),

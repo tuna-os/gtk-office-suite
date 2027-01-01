@@ -16,6 +16,11 @@ impl AppModel {
     /// Hand `msg` to the module that handles it.
     pub(super) fn route(&mut self, msg: AppMsg, sender: ComponentSender<Self>) {
         match msg {
+            AppMsg::FromWorker { generation, msg } => {
+                if generation == self.worker_generation || super::worker_events::outlives_worker(&msg) {
+                    self.route(*msg, sender);
+                }
+            }
             // Building a composer holds the window a moment, longest the
             // first time in a session: the pointer turns busy, and that is
             // drawn before the build starts, so the key or click is seen to
@@ -82,7 +87,7 @@ impl AppModel {
             | AppMsg::ToggleNotifications
             | AppMsg::StatusBarShown(..)) => self.on_notifications(msg, sender),
             msg @ (AppMsg::ShowCalendar
-            | AppMsg::ImportCalendarFile(..)
+            | AppMsg::ImportCalendar(..)
             | AppMsg::NewEventWith(..)
             | AppMsg::Calendar(..)) => self.on_calendar(msg, sender),
             msg @ (AppMsg::ToggleDayPanel
@@ -342,6 +347,7 @@ impl AppModel {
             | AppMsg::DeleteDraft { .. }
             | AppMsg::DraftSaved { .. }) => self.on_drafts(msg, sender),
             msg @ (AppMsg::ShowSettingsPage(..)
+            | AppMsg::CustomizeShortcuts
             | AppMsg::AddCalendarAccount
             | AppMsg::ShowLocalCalendars
             | AppMsg::OpenSettings
@@ -361,9 +367,11 @@ impl AppModel {
             | AppMsg::FileListClosed(..)
             | AppMsg::FileListCopyAll { .. }
             | AppMsg::CopyFilesTo { .. }) => self.on_message_files(msg, sender),
-            msg @ (AppMsg::SaveAsFileCurrent | AppMsg::OpenMid(..) | AppMsg::MidLocated { .. }) => {
-                self.on_uri_queue(msg, sender)
-            }
+            msg @ (AppMsg::SaveAsFileCurrent
+            | AppMsg::SaveSlow(..)
+            | AppMsg::StopSave(..)
+            | AppMsg::OpenMid(..)
+            | AppMsg::MidLocated { .. }) => self.on_uri_queue(msg, sender),
             AppMsg::PlainText { message, entry } => self.show_plain_text(*message, entry),
             AppMsg::PlainBodiesDropped => self.reload_for_prefer_plain(),
             msg @ (AppMsg::FindTags
@@ -427,6 +435,7 @@ impl AppModel {
             | AppMsg::CountSmartFolders
             | AppMsg::SmartCounts(..)
             | AppMsg::SetSmartFolders(..)) => self.on_smart(msg, sender),
+            AppMsg::ReplyTimesLoaded(times) => self.on_reply_times_loaded(times, &sender),
             msg @ (AppMsg::RefreshUnifiedStarred | AppMsg::UnifiedStarredLoaded { .. }) => {
                 self.on_unified_starred(msg, sender)
             }
@@ -546,6 +555,7 @@ impl AppModel {
             | PrefOutput::SetStartFullscreen(..)
             | PrefOutput::SetKeepDownloads(..)
             | PrefOutput::SetGmailKeys(..)
+            | PrefOutput::KeysChanged
             | PrefOutput::SetDesktopIcons(..)
             | PrefOutput::SetReadMark(..)
             | PrefOutput::SetStatusBarTop(..)
@@ -594,6 +604,7 @@ impl AppModel {
             | PrefOutput::SetPlainFont(..)
             | PrefOutput::SetOverrideColors(..)) => self.on_prefs_reader_pref(pref),
             PrefOutput::SetPreferPlain(on) => self.set_prefer_plain(on, &sender),
+            PrefOutput::SetThreadSortReplies(on) => self.set_thread_sort_replies(on, &sender),
             pref @ (PrefOutput::SetListLayout(..)
             | PrefOutput::SetListHeadings(..)
             | PrefOutput::SetListColumnScroll(..)

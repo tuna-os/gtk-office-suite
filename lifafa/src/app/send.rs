@@ -560,14 +560,31 @@ impl AppModel {
             }
 
             AppMsg::Unsent {
-                account_id,
+                account_email,
                 message,
             } => {
+                let Some(account_email) = account_email else {
+                    tracing::warn!(
+                        "cannot reopen an unsent message without its originating account"
+                    );
+                    return;
+                };
+                let Some(account_id) = super::worker_events::account_id_for_email(
+                    self.config.iter().map(|account| account.email.as_str()),
+                    &account_email,
+                ) else {
+                    tracing::warn!(
+                        "cannot reopen an unsent message: its originating account was removed"
+                    );
+                    return;
+                };
+                let mut message = *message;
+                message.from_account_id = account_id;
                 if self.take_refused_auto_forward(account_id, &message) {
                     return;
                 }
                 self.drop_provisional(&message.in_reply_to);
-                self.compose_unsent(account_id, *message, &sender);
+                self.compose_unsent(account_id, message, &sender);
             }
             _ => unreachable!("not routed to on_send"),
         }
