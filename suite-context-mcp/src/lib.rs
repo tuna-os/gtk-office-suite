@@ -6,7 +6,7 @@
 //!
 //! - Disabled by default ([`Config::default`]); [`serve`] refuses to read a byte
 //!   while disabled. No network, no discovery: [`serve`] reads only the stream
-//!   the app hands in, and this crate listens on nothing.
+//!   handed in, and the one listener is [`Share`]'s local socket.
 //! - An external client spawns its own stdio server, so that process is only a
 //!   [`relay`] to the Unix socket the app listens on while a document is shared.
 //! - The adapter never opens a document file. Content comes from the app's live
@@ -35,6 +35,11 @@ use std::sync::mpsc;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
+
+#[cfg(unix)]
+mod host;
+#[cfg(unix)]
+pub use host::Share;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 
@@ -102,8 +107,12 @@ impl Grant {
         self.revoked.store(true, Ordering::SeqCst);
     }
 
+    pub fn is_revoked(&self) -> bool {
+        self.revoked.load(Ordering::SeqCst)
+    }
+
     fn check(&self, open_path: Option<&Path>) -> Result<(), &'static str> {
-        if self.revoked.load(Ordering::SeqCst) {
+        if self.is_revoked() {
             return Err("selection_revoked");
         }
         // Re-validate: the file may have been swapped for a link since the grant.
