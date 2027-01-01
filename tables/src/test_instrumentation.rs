@@ -83,6 +83,11 @@ pub fn attach(
                     .as_ref()
                     .map_or_else(Vec::new, |f| tables_core::io::hidden_sheets(&f.to_string_lossy()));
                 let st = state.borrow();
+                // At 100%, as the reference prints (lo_render.py's
+                // unscaled_copy); the pages are cut and drawn alike.
+                for sheet in &st.sheets {
+                    tables_core::paginate::print_unscaled(&mut sheet.borrow_mut());
+                }
                 let sheets: Vec<_> = st.sheets.iter().map(|s| s.borrow()).collect();
                 tables_core::paginate::workbook_pages(sheets.iter().map(|s| &**s), &hidden)
             } else {
