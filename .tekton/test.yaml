@@ -146,6 +146,7 @@ spec:
               - {name: REPO, value: $(params.repo_url)}
               - {name: REV, value: $(params.revision)}
               - {name: CACHE, value: /workspace/cache}
+              - {name: TMPDIR, value: /tmp}
           steps:
             - name: clone
               image: mirror.gcr.io/library/buildpack-deps:noble-scm
