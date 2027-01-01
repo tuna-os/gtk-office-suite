@@ -38,7 +38,7 @@ use super::Room;
 use crate::{
     prelude::*,
     spawn, spawn_tokio,
-    utils::{LoadingState, SingleItemListModel},
+    utils::{LoadingState, SingleItemListModel, matrix::measure::REQUESTS},
 };
 
 /// The number of events to request when loading more history.
@@ -533,7 +533,7 @@ mod imp {
 
         /// Preload the timeline, if there are not enough items.
         async fn preload(&self) {
-            if self.filtered_sdk_items.n_items() >= u32::from(MAX_BATCH_SIZE) {
+            if !REQUESTS.preload || self.filtered_sdk_items.n_items() >= u32::from(MAX_BATCH_SIZE) {
                 return;
             }
             let Ok(_permit) = PRELOADS.acquire().await else {

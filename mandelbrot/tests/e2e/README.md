@@ -36,6 +36,7 @@ sessions (MSC4143 memberships, MSC4140 delayed leave, MSC4195 SFU auth,
 | `run-gui-open-file.sh`  | Real Flatpak app and a stub default app on the host: received office files and a script, from an unencrypted and an encrypted room, opened through the portal; the script warns first, and the decrypted copies are removed on quit |
 | `upload_proxy.py`       | Proxy between the app and the homeserver for `run-gui-launcher-entry.sh`: slows uploads down, or cuts them |
 | `request_counter.py`    | Proxy between the app and the homeserver that counts its requests by kind and status, and can add latency (see below) |
+| `run-gui-request-count.sh`, `seed_rooms.py` | Real Flatpak app on an account with many rooms: its requests after login and after a restart (see below) |
 
 The configs are adapted from element-call's `docker-compose-dev.yml` +
 `backend/` dev fixtures, minimized to a single site.
@@ -221,3 +222,24 @@ the reference client, modeled on element-call's Playwright setup:
 Log in to a test account with `http://127.0.0.1:8009` as the homeserver URL (Auto-Discovery off).
 When the app is quiet, press Ctrl-C to print the counts. For a restart, start the proxy again
 before the app. It does not create rooms: the account must already have them.
+
+`run-gui-request-count.sh` does all of that by itself: it seeds an account with `ROOMS` rooms
+(about a tenth two-person direct chats, three encrypted), logs in through the proxy, watches for
+`WATCH_SECONDS`, restarts the proxy and the app and watches again. It writes the counts, the time to
+the first sync and the app's CPU time to its log directory. It needs the same as the hand-off test.
+
+```sh
+ROOMS=2400 WATCH_SECONDS=1260 DELAY_MS=100 ./run-gui-request-count.sh /path/to/Mandelbrot.flatpak
+```
+
+For A/B runs, these variables, off unless `1`, stop the app from making one kind of request. They
+are for measurements only:
+
+| Variable | What the app no longer does |
+| -------- | --------------------------- |
+| `MANDELBROT_MEASURE_NO_PRELOAD` | preload room timelines in the background (opened rooms still load) |
+| `MANDELBROT_MEASURE_NO_ENCRYPTION_REQUEST` | ask for a room's unknown encryption state (it stays unknown; sending still asks) |
+| `MANDELBROT_MEASURE_NO_MEMBERS_REQUEST` | request the members of direct chats (it uses those it knows) |
+
+In CI, the `Mandelbrot request count smoke` job of `mandelbrot.yml` runs it with 30 rooms. For the
+measurement, run that workflow by hand with `request_count_rooms` set (for example 2400).
