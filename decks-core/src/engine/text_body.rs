@@ -809,6 +809,20 @@ impl Anchor {
 /// 31 times. At 1,024 pieces a layout takes about a hundredth of a second.
 pub const MAX_UNDERLINE_SPANS: usize = 1024;
 
+/// The most runs of one paragraph that get attributes of their own in its
+/// layout. Pango's layout takes time that grows with the square of the
+/// styled runs: 32,000, each with a size and a colour, took 3.5 s to lay
+/// out once, and a box that shrinks to fit is laid out up to 31 times
+/// (#2999). At 4,096 a layout takes about a twentieth of a second.
+pub const MAX_STYLED_RUNS: usize = 4096;
+
+/// How many of a paragraph's `runs`, from its first, get attributes of
+/// their own in its layout. The text of the runs after them is laid out
+/// too, in the layout's base style.
+pub fn styled_runs(runs: &[Run]) -> usize {
+    runs.len().min(MAX_STYLED_RUNS)
+}
+
 /// The byte ranges of an underlined run's `text` to underline: the text
 /// between its tabs, empty ranges left out, as Impress underlines no tab.
 /// `left` is how many ranges the layout may still take, and this run's are
@@ -1455,6 +1469,17 @@ mod tests {
         assert_eq!(spans("\t\t"), []);
         assert_eq!(spans(""), []);
         assert_eq!(spans("a  b"), [(0, 4)], "spaces are underlined");
+    }
+
+    /// A layout styles a bounded count of a paragraph's runs, whatever the
+    /// file holds (#2999).
+    #[test]
+    fn a_layout_styles_a_bounded_count_of_a_paragraphs_runs() {
+        let runs = |n: usize| vec![Run::plain("a"); n];
+        assert_eq!(styled_runs(&runs(0)), 0);
+        assert_eq!(styled_runs(&runs(3)), 3);
+        assert_eq!(styled_runs(&runs(MAX_STYLED_RUNS)), MAX_STYLED_RUNS);
+        assert_eq!(styled_runs(&runs(MAX_STYLED_RUNS + 1)), MAX_STYLED_RUNS);
     }
 
     /// One layout's underlines are cut into a bounded count of pieces,

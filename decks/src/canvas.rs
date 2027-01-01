@@ -528,9 +528,15 @@ pub fn set_styled_text(
     let mut links: Vec<(u32, u32)> = Vec::new();
     // How many pieces this layout's underlines may still be cut into.
     let mut spans_left = decks_core::engine::text_body::MAX_UNDERLINE_SPANS;
-    for run in runs {
+    // How many of the runs get attributes of their own: Pango's layout
+    // slows with the square of the styled runs it holds (#2999).
+    let styled = decks_core::engine::text_body::styled_runs(runs);
+    for (n, run) in runs.iter().enumerate() {
         let start = buf.len() as u32;
         buf.push_str(&run.text);
+        if n >= styled {
+            continue;
+        }
         let end = buf.len() as u32;
         let add = |mut a: pango::Attribute| {
             a.set_start_index(start);
@@ -2388,6 +2394,26 @@ mod underline_tests {
             .map(|a| (a.start_index(), a.end_index()))
             .collect();
         assert_eq!(underlined, [(0, 1), (2, 3), (3, 3 + many.len() as u32)]);
+    }
+
+    /// One layout styles a bounded count of a paragraph's runs: the runs
+    /// past it keep their text, in the layout's base style.
+    #[test]
+    fn a_layout_keeps_the_text_of_runs_past_its_styled_count() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let bound = decks_core::engine::text_body::MAX_STYLED_RUNS;
+        let style = RunStyle { underline: true, color: Some("FF0000".into()), link: Some("https://example.org".into()), ..Default::default() };
+        let runs = vec![Run { text: "a".into(), style }; bound + 100];
+        let text = "a".repeat(runs.len());
+        super::set_styled_text(&layout, &text, &runs, 1.0);
+        assert_eq!(layout.text(), text);
+        let attrs = layout.attributes().unwrap().attributes();
+        for kind in [pango::AttrType::Foreground, pango::AttrType::Underline, pango::AttrType::AllowBreaks] {
+            let ends = attrs.iter().filter(|a| a.type_() == kind).map(|a| a.end_index()).max();
+            assert_eq!(ends, Some(bound as u32), "{kind:?}");
+        }
     }
 }
 

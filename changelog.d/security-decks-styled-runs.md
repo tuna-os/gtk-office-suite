@@ -1,0 +1,1 @@
+- Decks: a deck no longer stalls Decks through one paragraph cut into very many styled runs. One layout styles the first 4,096 runs of a paragraph, and draws the text after them in the box's base style; no text is lost and the file is saved as it was (#2999).

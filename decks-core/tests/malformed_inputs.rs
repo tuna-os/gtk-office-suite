@@ -933,3 +933,39 @@ fn a_hostile_indent_and_tab_size_do_not_multiply_the_stops_a_line_crosses() {
         assert!(crossed <= 4100.0, "{properties}: a line can cross {crossed} stops");
     }
 }
+
+/// #2999: Pango's layout slows with the square of the styled runs it holds,
+/// and the file states how many runs a paragraph has. The case reads one
+/// paragraph of far more than a layout styles and holds the renderer's
+/// share of them to the bound, with all the text kept.
+#[test]
+fn a_paragraph_of_very_many_runs_styles_a_bounded_count_of_them() {
+    const RUNS: usize = 20_000;
+    let runs: String = (0..RUNS)
+        .map(|i| format!("<a:r><a:rPr sz=\"{}\"/><a:t>x</a:t></a:r>", 1000 + (i % 2) * 100))
+        .collect();
+    let slide = format!(
+        "<p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+         xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:cSld><p:spTree>\
+         <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"s\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/>\
+         <p:txBody><a:bodyPr/><a:p>{runs}</a:p></p:txBody></p:sp>\
+         </p:spTree></p:cSld></p:sld>"
+    );
+    let deck = read_pptx_bytes(&pptx_with_slide(&slide));
+    let runs = deck
+        .slides
+        .iter()
+        .flat_map(|s| &s.objects)
+        .find_map(|o| match o {
+            decks_core::SlideObject::TextBox { runs, .. } => Some(runs),
+            _ => None,
+        })
+        .expect("a text box");
+    let paragraphs = decks_core::engine::text_body::paragraphs(runs);
+    assert_eq!(paragraphs.len(), 1);
+    let paragraph = &paragraphs[0];
+    assert_eq!(paragraph.iter().map(|r| r.text.len()).sum::<usize>(), RUNS, "no text is lost");
+    let bound = decks_core::engine::text_body::MAX_STYLED_RUNS;
+    assert!(paragraph.len() > bound, "the file states what the case is about: {} runs", paragraph.len());
+    assert_eq!(decks_core::engine::text_body::styled_runs(paragraph), bound);
+}
