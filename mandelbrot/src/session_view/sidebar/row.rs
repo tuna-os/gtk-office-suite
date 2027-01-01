@@ -5,21 +5,22 @@ use ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use tracing::error;
 
 use super::{
-    Sidebar, SidebarIconItemRow, SidebarRoomRow, SidebarSectionRow, SidebarVerificationRow,
+    Sidebar, SidebarIconItemRow, SidebarPinGrid, SidebarPinTile, SidebarRoomRow, SidebarSectionRow,
+    SidebarVerificationRow,
 };
 use crate::{
     components::{ContextMenuBin, confirm_leave_room_dialog},
     prelude::*,
     session::{
         IdentityVerification, ReceiptPosition, Room, RoomCategory, SidebarIconItem,
-        SidebarIconItemType, SidebarSection, TargetRoomCategory, User,
+        SidebarIconItemType, SidebarPins, SidebarSection, TargetRoomCategory, User, can_pin_more,
     },
     spawn, spawn_tokio, toast,
     utils::BoundObjectWeakRef,
 };
 
 mod imp {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use super::*;
 
@@ -35,6 +36,8 @@ mod imp {
         room_handler: RefCell<Option<glib::SignalHandlerId>>,
         room_join_rule_handler: RefCell<Option<glib::SignalHandlerId>>,
         room_is_read_handler: RefCell<Option<glib::SignalHandlerId>>,
+        /// Whether this row shows a room as a tile in the grid of pins.
+        pub(super) is_tile: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -153,6 +156,14 @@ mod imp {
                 return;
             }
             let obj = self.obj();
+            // The tiles of the grid take the focus, not the rows around them.
+            let is_pins = item.as_ref().is_some_and(glib::Object::is::<SidebarPins>);
+            obj.set_focusable(!is_pins && !self.is_tile.get());
+            if is_pins {
+                obj.add_css_class("pins");
+            } else {
+                obj.remove_css_class("pins");
+            }
 
             if let Some(room) = self.room() {
                 if let Some(handler) = self.room_handler.take() {
@@ -180,9 +191,10 @@ mod imp {
                         child
                     });
                     child.set_section(Some(section.clone()));
+                } else if let Some(pins) = item.downcast_ref::<SidebarPins>() {
+                    let child = obj.child_or_default::<SidebarPinGrid>();
+                    child.set_pins(self.sidebar.obj(), Some(pins.clone()));
                 } else if let Some(room) = item.downcast_ref::<Room>() {
-                    let child = obj.child_or_default::<SidebarRoomRow>();
-
                     let room_is_direct_handler = room.connect_is_direct_notify(clone!(
                         #[weak(rename_to = imp)]
                         self,
@@ -212,7 +224,13 @@ mod imp {
                     self.room_is_read_handler
                         .replace(Some(room_is_read_handler));
 
-                    child.set_room(Some(room.clone()));
+                    if self.is_tile.get() {
+                        let child = obj.child_or_default::<SidebarPinTile>();
+                        child.set_room(Some(room.clone()));
+                    } else {
+                        let child = obj.child_or_default::<SidebarRoomRow>();
+                        child.set_room(Some(room.clone()));
+                    }
                 } else if let Some(icon_item) = item.downcast_ref::<SidebarIconItem>() {
                     let child = obj.child_or_default::<SidebarIconItemRow>();
                     child.set_icon_item(Some(icon_item.clone()));
@@ -245,6 +263,9 @@ mod imp {
 
             if let Some(room) = item.downcast_ref::<Room>() {
                 Some(room.category())
+            } else if item.is::<SidebarPins>() {
+                // Dropping a room on the grid pins it.
+                Some(RoomCategory::Favorite)
             } else {
                 item.downcast_ref::<SidebarSection>()
                     .and_then(|section| section.name().into_room_category())
@@ -362,7 +383,12 @@ mod imp {
                 | RoomCategory::Bridges
                 | RoomCategory::LowPriority => {
                     if matches!(category, RoomCategory::Favorite | RoomCategory::LowPriority) {
-                        action_group.add_action_entries([gio::ActionEntry::builder("set-normal")
+                        let name = if category == RoomCategory::Favorite {
+                            "unpin"
+                        } else {
+                            "set-normal"
+                        };
+                        action_group.add_action_entries([gio::ActionEntry::builder(name)
                             .activate(clone!(
                                 #[weak(rename_to = imp)]
                                 self,
@@ -702,6 +728,14 @@ mod imp {
         async fn set_room_category(&self, room: &Room, category: TargetRoomCategory) {
             let obj = self.obj();
 
+            if category == TargetRoomCategory::Favorite
+                && room.category() != RoomCategory::Favorite
+                && !can_pin_more(pinned_count(room))
+            {
+                toast!(obj, gettext("You can pin up to 6 conversations"));
+                return;
+            }
+
             let ignored_inviter = if category == TargetRoomCategory::Left {
                 let Some(response) = confirm_leave_room_dialog(room, &*obj).await else {
                     return;
@@ -818,6 +852,18 @@ mod imp {
     }
 }
 
+/// The number of pinned rooms of the session of the given room.
+fn pinned_count(room: &Room) -> usize {
+    room.session().map_or(0, |session| {
+        session
+            .room_list()
+            .snapshot()
+            .iter()
+            .filter(|room| room.category() == RoomCategory::Favorite)
+            .count()
+    })
+}
+
 glib::wrapper! {
     /// A row of the sidebar.
     pub struct SidebarRow(ObjectSubclass<imp::SidebarRow>)
@@ -828,6 +874,18 @@ glib::wrapper! {
 impl SidebarRow {
     pub fn new(sidebar: &Sidebar) -> Self {
         glib::Object::builder().property("sidebar", sidebar).build()
+    }
+
+    /// Construct a row that shows a room as a tile in the grid of pins.
+    pub(super) fn new_tile(sidebar: &Sidebar) -> Self {
+        let obj: Self = glib::Object::builder()
+            .property("accessible-role", gtk::AccessibleRole::Group)
+            .property("sidebar", sidebar)
+            .build();
+        obj.imp().is_tile.set(true);
+        obj.set_focusable(false);
+        obj.add_css_class("tile");
+        obj
     }
 }
 

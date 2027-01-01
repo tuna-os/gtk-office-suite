@@ -982,7 +982,8 @@ mod imp {
                 RoomState::Joined => {
                     if matrix_room.is_space() {
                         RoomCategory::Space
-                    } else if matrix_room.is_favourite() {
+                    } else if matrix_room.is_favourite() && !self.is_inbox_done() {
+                        // An archived chat is not pinned.
                         RoomCategory::Favorite
                     } else if matrix_room.is_low_priority() || self.is_inbox_done() {
                         // Beeper's archive works like low priority: out of

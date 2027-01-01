@@ -40,7 +40,7 @@ use crate::{
     prelude::*,
     session::{
         IdentityVerification, Room, RoomCategory, RoomList, Session, SidebarItemList,
-        SidebarListModel, VerificationKey,
+        SidebarListModel, SidebarPins, VerificationKey,
     },
     utils::matrix::{MatrixEventIdUri, MatrixIdUri, MatrixRoomIdUri, VisualMediaMessage},
 };
@@ -476,12 +476,30 @@ mod imp {
             };
 
             let selection_list = sidebar_list_model.selection_model();
-            let len = selection_list.n_items();
-            let current_index = selection_list.selected().min(len);
+            // The rooms in the order that the sidebar shows them: the pins are
+            // one item of the list that holds several rooms.
+            let mut rooms = Vec::new();
+            for item in (0..selection_list.n_items()).filter_map(|i| selection_list.item(i)) {
+                if let Some(pins) = item.downcast_ref::<SidebarPins>() {
+                    let pinned = pins.rooms();
+                    rooms.extend(
+                        (0..pinned.n_items()).filter_map(|i| pinned.item(i).and_downcast::<Room>()),
+                    );
+                } else if let Ok(room) = item.downcast::<Room>() {
+                    rooms.push(room);
+                }
+            }
 
-            let search_order: Box<dyn Iterator<Item = u32>> = {
-                // Iterate over every item except the current one.
-                let order = ((current_index + 1)..len).chain(0..current_index);
+            let len = rooms.len();
+            let selected = self.selected_room();
+            let current_index = rooms
+                .iter()
+                .position(|room| Some(room) == selected.as_ref());
+
+            let search_order: Box<dyn Iterator<Item = usize>> = {
+                // Iterate over every room except the current one.
+                let after = current_index.map_or(0, |index| index + 1);
+                let order = (after..len).chain(0..current_index.unwrap_or(0));
                 match direction {
                     Direction::Up => Box::new(order.rev()),
                     Direction::Down => Box::new(order),
@@ -489,15 +507,9 @@ mod imp {
             };
 
             for index in search_order {
-                let Some(item) = selection_list.item(index) else {
-                    // The list of rooms was mutated: let's give up responding to the key binding.
-                    return;
-                };
-
-                if let Ok(room) = item.downcast::<Room>()
-                    && (read_state == ReadState::Any || !room.is_read())
-                {
-                    self.select_room(room);
+                let room = &rooms[index];
+                if read_state == ReadState::Any || !room.is_read() {
+                    self.select_room(room.clone());
                     return;
                 }
             }
