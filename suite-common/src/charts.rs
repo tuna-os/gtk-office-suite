@@ -121,6 +121,8 @@ pub struct Options<'a> {
     /// The chart's text size in the drawing's units, where the file sets
     /// one; `CHART_TEXT_PX` otherwise.
     pub text_px: Option<f64>,
+    /// The chart's text is bold, as the file sets it.
+    pub text_bold: bool,
     /// A colour per series, the first included, as the file colours them;
     /// `None` keeps the accent.
     pub series_colors: &'a [Option<(f64, f64, f64)>],
@@ -188,7 +190,8 @@ pub fn draw_chart_with(cr: &Context, categories: &[String], series: &[Series], k
     }
     // Chart text is Calibri 10 pt (Carlito where Calibri isn't
     // installed), as Excel and Calc draw a chart that names no font.
-    cr.select_font_face("Calibri", gtk4::cairo::FontSlant::Normal, gtk4::cairo::FontWeight::Normal);
+    let weight = if opts.text_bold { gtk4::cairo::FontWeight::Bold } else { gtk4::cairo::FontWeight::Normal };
+    cr.select_font_face("Calibri", gtk4::cairo::FontSlant::Normal, weight);
     cr.set_font_size(opts.text_px.unwrap_or(CHART_TEXT_PX));
     TEXT.with(|t| t.set(opts.text_color.unwrap_or(CHART_TEXT)));
     LEGEND_TEXT.with(|t| t.set(opts.legend_color));
