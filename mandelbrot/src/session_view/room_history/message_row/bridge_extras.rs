@@ -22,7 +22,7 @@ use mandelbrot_bridges::{
 use ruma::{
     OwnedEventId,
     api::client::media::get_content_thumbnail::v3::Method,
-    events::room::{ImageInfo, MediaSource as CommonMediaSource, message::MessageType},
+    events::room::{ImageInfo, MediaSource as CommonMediaSource},
 };
 use tracing::error;
 
@@ -37,6 +37,7 @@ use crate::{
     spawn, toast,
     utils::{
         BoundObjectWeakRef,
+        matrix::MediaMessage,
         media::{
             FrameDimensions,
             image::{ImageRequestPriority, ImageSource, ThumbnailDownloader, ThumbnailSettings},
@@ -212,10 +213,7 @@ mod imp {
                 return;
             };
 
-            let is_video = matches!(
-                event.message().map(|m| m.msgtype().clone()),
-                Some(MessageType::Video(_))
-            );
+            let is_video = matches!(event.media_message(), Some(MediaMessage::Video(_)));
             self.view_once_title.set_label(&if is_video {
                 gettext("View-once video")
             } else {

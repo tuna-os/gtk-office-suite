@@ -81,7 +81,15 @@ APPS = {
         "cargo": "mandelbrot/Cargo.toml",
         "metainfo": "mandelbrot/data/org.tunaos.mandelbrot.metainfo.xml.in.in",
         "ci": "mandelbrot.yml",
-        "ci_paths": ["mandelbrot/", ".github/workflows/mandelbrot.yml"],
+        # mandelbrot.yml's `on.push.paths`, as pathspecs.
+        "ci_paths": [
+            "mandelbrot/",
+            "suite-common/",
+            "suite-common-core/",
+            "Cargo.toml",
+            "flatpak/*.metainfo.xml",
+            ".github/workflows/mandelbrot.yml",
+        ],
     },
 }
 

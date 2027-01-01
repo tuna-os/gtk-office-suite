@@ -9,6 +9,7 @@ mod drag_overlay;
 mod label_with_widgets;
 mod loading;
 mod media;
+mod network_badge;
 mod offline_banner;
 mod pill;
 mod power_level_selection;
@@ -28,6 +29,7 @@ pub(crate) use self::{
     label_with_widgets::LabelWithWidgets,
     loading::*,
     media::*,
+    network_badge::{NetworkBadge, SETTINGS_KEY_SHOW_NETWORK_BADGES},
     offline_banner::OfflineBanner,
     pill::*,
     power_level_selection::*,

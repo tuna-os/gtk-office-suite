@@ -54,7 +54,9 @@ template $ContentRoomHistory: Adw.Bin {
   Adw.ToolbarView {
     [top]
     Adw.HeaderBar header_bar {
-      centering-policy: strict;
+      // Not "strict": that doubles the width of the buttons and window controls
+      // at the end, to keep the title centred, and the hidden pages of the
+      // content count for the minimum width of the whole window.
 
       [title]
       $RoomHistoryTitle room_title {

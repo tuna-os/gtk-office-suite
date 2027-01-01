@@ -5,7 +5,7 @@ use mandelbrot_bridges::{
     provisioning::{LoginFlow, Whoami},
     state::{BridgeState, Health},
 };
-use ruma::{OwnedMxcUri, OwnedRoomId, OwnedUserId};
+use ruma::{OwnedMxcUri, OwnedRoomId, OwnedUserId, UserId};
 
 use crate::{
     components::{AvatarData, AvatarImage, AvatarUriSource},
@@ -58,6 +58,10 @@ impl BridgeHealth {
         }
     }
 }
+
+/// The server of the stand-in bot of a bridge whose bot is not known.
+/// `.invalid` names no server.
+const PLACEHOLDER_SERVER: &str = "unavailable.invalid";
 
 mod login_imp {
     use std::cell::{Cell, RefCell};
@@ -268,7 +272,8 @@ mod imp {
         }
 
         fn is_managed(&self) -> bool {
-            self.provisioning_url.borrow().is_some() || self.beeper_name.borrow().is_some()
+            !self.obj().is_placeholder()
+                && (self.provisioning_url.borrow().is_some() || self.beeper_name.borrow().is_some())
         }
 
         pub(super) fn set_network(&self, session: &Session, name: &str, icon: Option<OwnedMxcUri>) {
@@ -318,9 +323,26 @@ impl Bridge {
         obj
     }
 
+    /// A Beeper bridge called `name` whose bot was never learned, so that it
+    /// can be listed while it doesn't answer.
+    pub(crate) fn placeholder(name: &str) -> Option<Self> {
+        let bot_id = UserId::parse(format!("@{name}:{PLACEHOLDER_SERVER}")).ok()?;
+        Some(Self::new(bot_id))
+    }
+
+    /// Whether this stands for a bridge whose bot is not known.
+    pub(crate) fn is_placeholder(&self) -> bool {
+        self.bot_id().server_name() == PLACEHOLDER_SERVER
+    }
+
     /// The bridge bot.
     pub(crate) fn bot_id(&self) -> &OwnedUserId {
         self.imp().bot_id.get().expect("bot ID is set")
+    }
+
+    /// Forget the logins.
+    pub(crate) fn clear_logins(&self) {
+        self.logins().remove_all();
     }
 
     /// Set the network name and icon.

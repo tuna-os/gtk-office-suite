@@ -13,11 +13,11 @@ use tokio::task::AbortHandle;
 use tracing::{error, warn};
 use url::Url;
 
-use super::Login;
+use super::{Login, online_account};
 use crate::{APP_NAME, prelude::*, spawn_tokio, toast};
 
 mod imp {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use glib::subclass::InitializingObject;
 
@@ -38,6 +38,8 @@ mod imp {
         data: RefCell<Option<LoginInBrowserData>>,
         /// The abort handle for the ongoing task.
         abort_handle: RefCell<Option<AbortHandle>>,
+        /// Changes when the page is reset.
+        generation: Cell<u32>,
     }
 
     #[glib::object_subclass]
@@ -95,12 +97,25 @@ mod imp {
                 return;
             };
 
-            if let Err(error) = gtk::UriLauncher::new(data.url().as_str())
-                .launch_future(self.obj().root().and_downcast_ref::<gtk::Window>())
-                .await
+            let generation = self.generation.get();
+            let opened = self.open_with_online_account(&data).await;
+
+            // The page was left while we were waiting, the URL is stale.
+            if self.generation.get() != generation {
+                return;
+            }
+
+            if !opened
+                && let Err(error) = gtk::UriLauncher::new(data.url().as_str())
+                    .launch_future(self.obj().root().and_downcast_ref::<gtk::Window>())
+                    .await
             {
                 error!("Could not launch URI: {error}");
                 toast!(self.obj(), gettext("Could not open URL"));
+                return;
+            }
+
+            if self.generation.get() != generation {
                 return;
             }
 
@@ -135,6 +150,31 @@ mod imp {
                 LoginInBrowserData::Oauth(_) => self.finish_oauth_login(query_string).await,
                 LoginInBrowserData::Matrix(_) => {
                     self.finish_matrix_login(query_string).await;
+                }
+            }
+        }
+
+        /// Have the accounts portal open the OAuth 2.0 authorization URL with
+        /// the user of the online account filled in.
+        ///
+        /// Returns whether it did. If not, the URL must be opened as usual.
+        async fn open_with_online_account(&self, data: &LoginInBrowserData) -> bool {
+            let LoginInBrowserData::Oauth(authorization_data) = data else {
+                return false;
+            };
+            let Some(user_id) = self
+                .login
+                .upgrade()
+                .and_then(|login| login.online_user_id())
+            else {
+                return false;
+            };
+
+            match online_account::sign_in(&authorization_data.url, &user_id).await {
+                Ok(()) => true,
+                Err(error) => {
+                    warn!("Could not sign in with the accounts portal: {error}");
+                    false
                 }
             }
         }
@@ -229,6 +269,8 @@ mod imp {
 
         /// Reset this page.
         fn clean(&self) {
+            self.generation.set(self.generation.get().wrapping_add(1));
+
             if let Some(handle) = self.abort_handle.take() {
                 handle.abort();
             }

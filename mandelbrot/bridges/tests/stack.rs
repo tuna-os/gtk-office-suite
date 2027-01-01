@@ -22,6 +22,10 @@ fn enabled() -> bool {
 
 /// Log in as the stack's test user; returns (user ID, access token).
 async fn matrix_login(http: &reqwest::Client) -> (String, String) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the homeserver is the test stack's own, on loopback"
+    )]
     let response: serde_json::Value = http
         .post(format!("{HOMESERVER}/_matrix/client/v3/login"))
         .json(&serde_json::json!({
@@ -143,6 +147,10 @@ async fn put_json(
         .await
         .expect("homeserver reachable");
     let status = response.status();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the server is the test's own homeserver"
+    )]
     let text = response.text().await.unwrap_or_default();
     assert!(status.is_success(), "PUT {path}: {status} {text}");
     serde_json::from_str(&text).unwrap_or_default()
@@ -156,6 +164,10 @@ async fn get_json(http: &reqwest::Client, token: &str, path: &str) -> serde_json
         .await
         .expect("homeserver reachable");
     let status = response.status();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the server is the test's own homeserver"
+    )]
     let text = response.text().await.unwrap_or_default();
     assert!(status.is_success(), "GET {path}: {status} {text}");
     serde_json::from_str(&text).expect("JSON body")
@@ -172,7 +184,12 @@ async fn try_get_json(
     if !response.status().is_success() {
         return None;
     }
-    serde_json::from_str(&response.text().await.ok()?).ok()
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the server is the test's own homeserver"
+    )]
+    let text = response.text().await.ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 /// Poll until `check` returns `Some`, for at most `secs` seconds.
@@ -359,7 +376,7 @@ async fn inbox_actions_against_dummybridge() {
             .await;
             assert!(tags["tags"].get("m.lowpriority").is_some(), "{tags}");
 
-            let done = serde_json::json!({"updated_ts": 1_000, "at_ts": 1_000});
+            let done = serde_json::json!({"updated_ts": 1_700_000_000_000_i64, "at_ts": 1_700_000_000_000_i64});
             put_json(&http, &token, &account_data(INBOX_DONE_TYPE), &done).await;
             let read = get_json(&http, &token, &account_data(INBOX_DONE_TYPE)).await;
             assert_eq!(read, done);

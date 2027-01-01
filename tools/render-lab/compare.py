@@ -279,6 +279,41 @@ def snap_window_to_ink(ref, ours, found):
     return left, top, right, bottom, k
 
 
+# Word boxes place a page window to within a pixel or two: tesseract's
+# boxes follow each side's own glyph hinting (fruit-and-vegetable's page 1
+# came out 1.8 px left and 1.4 px down of where its rules meet ours, the
+# grid and text otherwise the same pixel for pixel: SSIM 0.90 registered,
+# 0.73 as placed). So a windowed capture the words found the same size as the
+# page (WINDOW_REFINE_MAX_SCALE) moves at most WINDOW_REFINE_PX whole
+# pixels on each axis to where it is most like the page (ssim, on the
+# padded images it scores, whose 4x binning moves with them):
+# registration, which removes the words' placement error and no
+# difference in what either side drew. Matching rules or dark pixels
+# instead moved some windows off the words (unheaded-bordered-musts 0.98
+# to 0.93): our rules need not sit where Calc's do against text.
+WINDOW_REFINE_PX = 3
+WINDOW_REFINE_MAX_SCALE = 0.01
+
+
+def register(ref, ours):
+    """`ours` (the size of `ref`) shifted by whole pixels, at most
+    WINDOW_REFINE_PX on each axis, to where it is most like `ref` by
+    `ssim`; unmoved unless a shift gains."""
+    r = WINDOW_REFINE_PX
+
+    def shifted(dx, dy):
+        out = Image.new(ours.mode, ours.size, "white")
+        out.paste(ours, (dx, dy))
+        return out
+
+    best = (ssim(ref, ours), 0, 0, 0)
+    for dx in range(-r, r + 1):
+        for dy in range(-r, r + 1):
+            if dx or dy:
+                best = max(best, (ssim(ref, shifted(dx, dy)), -abs(dx) - abs(dy), dx, dy))
+    return shifted(best[2], best[3]) if best[2] or best[3] else ours
+
+
 def text_past_window(ours, right, bottom):
     """Whether our capture shows a whole line (column) of cell text right
     of or below a page window: cells the printed page does not show.
@@ -559,17 +594,21 @@ def align(app, lo_path, ours_path, page_window=False):
             if cut < ours_ink.width:
                 ours = ours_ink.crop((0, 0, cut, ours_ink.height))
                 scale = k
+    windowed = False
     if page_window:
         before = ours.size
         ref, ours, scale = window_to_page(ref, ours, scale, found)
-        if ours.size == before:
+        windowed = ours.size != before
+        if not windowed:
             ours, scale = trim_to_page_rows(ref, ours, scale)
     ours = ours.resize(ref.size, Image.LANCZOS)
     # A white margin, wider than background()'s 4 px inset, so the
     # background is read from the page and not from a cell's fill or
     # border at the crop's edge.
-    pad = lambda im: ImageOps.expand(im, border=8, fill=(255, 255, 255))
-    return pad(ref), pad(ours), scale
+    ref, ours = (ImageOps.expand(im, border=8, fill=(255, 255, 255)) for im in (ref, ours))
+    if windowed and scale is not None and abs(scale - 1.0) <= WINDOW_REFINE_MAX_SCALE:
+        ours = register(ref, ours)
+    return ref, ours, scale
 
 
 def trim_to_page_rows(ref, ours, scale):

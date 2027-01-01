@@ -1,4 +1,5 @@
 use gtk::{glib, prelude::*, subclass::prelude::*};
+use mandelbrot_bridges::floe::with_floe_hashes;
 use matrix_sdk::deserialized_responses::TimelineEvent;
 use ruma::{
     OwnedEventId,
@@ -94,7 +95,10 @@ impl HistoryViewerEvent {
     pub fn try_new(room: &Room, event: &TimelineEvent) -> Option<Self> {
         let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
             SyncMessageLikeEvent::Original(mut message_event),
-        ))) = event.raw().deserialize()
+        ))) = event.raw().deserialize().or_else(|error| {
+            // A bridge's FLOE file without its hash.
+            with_floe_hashes(event.raw()).map_or(Err(error), |raw| raw.deserialize())
+        })
         else {
             return None;
         };

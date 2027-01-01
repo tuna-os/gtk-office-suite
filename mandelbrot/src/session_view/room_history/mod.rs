@@ -194,7 +194,7 @@ mod imp {
         grouping_model: OnceCell<GroupingListModel>,
         scroll_timeout: RefCell<Option<glib::SourceId>>,
         read_timeout: RefCell<Option<glib::SourceId>>,
-        room_handler: RefCell<Option<glib::SignalHandlerId>>,
+        room_handlers: RefCell<Vec<glib::SignalHandlerId>>,
         /// The signal of the live locations that we share.
         live_location_handlers: RefCell<Option<(LiveLocationManager, [glib::SignalHandlerId; 2])>>,
         permissions_handlers: RefCell<Vec<glib::SignalHandlerId>>,
@@ -631,7 +631,7 @@ mod imp {
             }
 
             if let Some(room) = self.room() {
-                if let Some(handler) = self.room_handler.take() {
+                for handler in self.room_handlers.take() {
                     room.disconnect(handler);
                 }
 
@@ -758,10 +758,30 @@ mod imp {
                     self,
                     move |_| {
                         imp.update_invite_action();
+                        imp.update_call_ui();
+                    }
+                ));
+                // Whether a call would reach anyone follows the room's bridge.
+                let is_bridged_handler = room.connect_is_bridged_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_call_ui();
+                    }
+                ));
+                let direct_member_handler = room.connect_direct_member_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_call_ui();
                     }
                 ));
 
-                self.room_handler.replace(Some(is_direct_handler));
+                self.room_handlers.replace(vec![
+                    is_direct_handler,
+                    is_bridged_handler,
+                    direct_member_handler,
+                ]);
 
                 if let Some(session) = room.session() {
                     let call_manager = session.call_manager();
@@ -941,10 +961,13 @@ mod imp {
 
             let call_manager = session.call_manager();
             // Show the call button whenever there is a call to join, or the user
-            // is allowed to start one — otherwise there is no way to begin a call.
+            // is allowed to start one that someone would hear — otherwise there
+            // is no way to begin a call.
             let can_call = room.is_call()
                 || call_manager.is_call_active(room.room_id())
-                || (room.is_joined() && room.permissions().can_start_call());
+                || (room.is_joined()
+                    && room.permissions().can_start_call()
+                    && room.call_reaches_anyone());
             self.call_button.set_visible(can_call);
             self.call_bar
                 .set_state(call_manager.get_or_create_call_state(room.room_id()));
@@ -2130,10 +2153,14 @@ fn set_virtual_item_child(list_item: &gtk::ListItem, virtual_item: &VirtualItem)
 
 #[cfg(test)]
 mod tests {
+    use gtk::gio;
     use ruma::event_id;
 
     use super::*;
-    use crate::session::pinned_events_tests::{Server, event_ids, session_and_room, wait_until};
+    use crate::{
+        config::tests::BUILD_DIR,
+        session::pinned_events_tests::{Server, event_ids, session_and_room, wait_until},
+    };
 
     #[gtk::test]
     async fn history_around_a_pinned_message() {
@@ -2175,5 +2202,34 @@ mod tests {
             timeline.state() == LoadingState::Error
         })
         .await;
+    }
+
+    /// The history is in the content of the window even while another page is
+    /// shown, so its minimum width is part of the minimum width of the window.
+    /// With more than that, the window controls end up outside of the window.
+    #[gtk::test]
+    fn the_history_fits_a_narrow_window_with_all_window_controls() {
+        adw::init().expect("libadwaita should initialize");
+        for file in [
+            "data/resources/resources.gresource",
+            "src/ui-resources.gresource",
+        ] {
+            let resource = gio::Resource::load(format!("{BUILD_DIR}/{file}"))
+                .expect("gresource file should load");
+            gio::resources_register(&resource);
+        }
+
+        let settings = gtk::Settings::default().expect("there should be a display");
+        let layout = settings.gtk_decoration_layout();
+        settings.set_gtk_decoration_layout(Some(":minimize,maximize,close"));
+        let history = super::RoomHistory::new();
+        let window = adw::Window::builder().content(&history).build();
+
+        let (min_width, ..) = history.measure(gtk::Orientation::Horizontal, -1);
+        window.destroy();
+        settings.set_gtk_decoration_layout(layout.as_deref());
+
+        // The `width-request` of the main window.
+        assert!(min_width <= 360, "minimum width is {min_width}px");
     }
 }

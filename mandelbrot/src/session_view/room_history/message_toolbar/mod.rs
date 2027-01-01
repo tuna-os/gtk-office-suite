@@ -61,7 +61,7 @@ use crate::{
             FileInfo,
             audio_recorder::{AudioRecorder, AudioRecorderError, MAX_RECORDING_DURATION},
             filename_for_mime,
-            image::ImageInfoLoader,
+            image::{ImageInfoLoader, spawn_blocking},
         },
         spell::{DICTIONARY_DIRS, installed_dictionaries},
     },
@@ -1871,7 +1871,9 @@ mod imp {
                 return;
             }
 
-            let bytes = image.save_to_png_bytes();
+            // Encoding a big image takes a while, do not block the UI.
+            let texture = image.clone();
+            let bytes = spawn_blocking(move || texture.save_to_png_bytes()).await;
             let filesize = bytes.len().try_into().ok();
 
             let (mut base_info, thumbnail) = ImageInfoLoader::from(image)

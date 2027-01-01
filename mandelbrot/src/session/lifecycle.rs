@@ -10,7 +10,9 @@ use tokio_stream::wrappers::BroadcastStream;
 use tracing::{debug, error, info};
 
 use super::{SessionState, imp::Session};
-use crate::{Application, session_list::SessionInfoExt, spawn, spawn_tokio};
+use crate::{
+    Application, session_list::SessionInfoExt, spawn, spawn_tokio, utils::media::image::IMAGE_QUEUE,
+};
 
 impl Session {
     /// The homeserver URL as a `GNetworkAddress`.
@@ -308,6 +310,8 @@ impl Session {
         obj.info().clone().delete().await;
 
         self.notifications.clear();
+        // Do not keep the decoded images of this account.
+        IMAGE_QUEUE.clear_cache();
         Application::default()
             .launcher_entry()
             .remove_session(obj.session_id());

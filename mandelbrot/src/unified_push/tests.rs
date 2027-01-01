@@ -22,7 +22,7 @@ use matrix_sdk::{
 use ruma::{owned_device_id, owned_user_id};
 use serde_json::{Value as JsonValue, json};
 
-use super::{lifecycle::*, setup::*, *};
+use super::{lifecycle::*, settings::InvalidGateway, setup::*, *};
 use crate::{session::SessionBus, spawn_tokio};
 
 const ROOM: &str = "!room:example.org";
@@ -69,6 +69,23 @@ fn only_an_https_gateway_is_accepted_and_none_is_the_default() {
     for input in ["http://push.example.org", "push.example.org", "https://"] {
         assert_eq!(gateway_url(input), Err(InvalidGateway), "{input}");
     }
+}
+
+#[test]
+fn enabling_push_requires_a_distributor_and_an_https_gateway() {
+    assert!(!can_enable_push(None, "https://gateway.example.org"));
+    assert!(!can_enable_push(
+        Some("org.unifiedpush.Distributor.test"),
+        ""
+    ));
+    assert!(!can_enable_push(
+        Some("org.unifiedpush.Distributor.test"),
+        "http://gateway.example.org"
+    ));
+    assert!(can_enable_push(
+        Some("org.unifiedpush.Distributor.test"),
+        "https://gateway.example.org"
+    ));
 }
 
 #[test]
@@ -477,6 +494,26 @@ async fn enable_named(f: &Fixture, client: &Client, data: &Path, id: &str) -> St
     .await
     .unwrap();
     f.registrations.borrow().of_session(id).unwrap().token
+}
+
+#[test]
+fn saved_push_settings_are_available_to_account_settings() {
+    run(async |f| {
+        let data = tempfile::tempdir().unwrap();
+        let (client, _) = homeserver().await;
+        enable_session(&f, &client, data.path()).await;
+
+        let mut restored = Registrations::default();
+        restored.load(data.path());
+        assert_eq!(
+            restored.settings_for_session("session"),
+            Some(PushSettings {
+                enabled: true,
+                distributor: DISTRIBUTOR.to_owned(),
+                gateway: GATEWAY.to_owned(),
+            })
+        );
+    });
 }
 
 /// Forget what is in memory, as when the application starts again.

@@ -41,6 +41,12 @@ for the exact crate/module list. Most of the tree is still upstream's Rust
 GTK4/libadwaita client; treat unfamiliar code as inherited unless
 `docs/UPSTREAM.md` names it as a Mandelbrot addition.
 
+## The Rune port
+
+Mandelbrot is being ported to Rune; the GTK app stays the daily app until then.
+Read [`docs/RUNE_PORT.md`](docs/RUNE_PORT.md). `core/` is GTK-free and shared;
+`rune/` is the new front end, its own workspace (Rust 1.99; `cargo test` there).
+
 ## Build and check
 
 Run these from `mandelbrot/`; it is outside the suite's Cargo workspace.
