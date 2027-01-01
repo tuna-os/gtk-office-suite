@@ -2845,6 +2845,7 @@ dependencies = [
  "suite-collab",
  "suite-common",
  "suite-common-core",
+ "suite-context-mcp",
  "suite-export",
  "tempfile",
  "zspell",
