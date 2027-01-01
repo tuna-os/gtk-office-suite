@@ -1762,6 +1762,7 @@ dependencies = [
  "serde",
  "serde_json",
  "suite-common-core",
+ "suite-context-mcp",
  "tempfile",
  "zip",
 ]
@@ -3163,6 +3164,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "zip",
+]
+
+[[package]]
+name = "suite-context-mcp"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

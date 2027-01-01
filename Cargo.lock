@@ -2870,6 +2870,7 @@ dependencies = [
  "serde_json",
  "suite-collab",
  "suite-common-core",
+ "suite-context-mcp",
  "suite-export",
  "tempfile",
  "zip",
