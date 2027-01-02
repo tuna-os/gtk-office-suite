@@ -157,7 +157,9 @@ pub async fn server_event(syn: &Synapse, as_: &MatrixStore, doc: &str, event_id:
     let token = as_.client().access_token().expect("access token");
     let r = reqwest::Client::new().get(url).bearer_auth(token).send().await.expect("GET event");
     if r.status().is_success() {
-        Ok(r.json().await.expect("event json"))
+        #[expect(clippy::disallowed_methods, reason = "the test's own Synapse")]
+        let event = r.json().await.expect("event json");
+        Ok(event)
     } else {
         Err(r.status().as_u16())
     }

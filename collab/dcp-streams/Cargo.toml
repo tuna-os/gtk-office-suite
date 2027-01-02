@@ -31,6 +31,7 @@ zeroize = "1"
 
 [dev-dependencies]
 dcp-conformance = { path = "../dcp-conformance" }
+tempfile = "3"
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "io-util", "macros", "time", "sync", "process"] }
 # The transport tests speak TLS and HTTP/2 themselves (handshake timing, the server's SETTINGS,
 # a request cut off mid-body); the same versions reqwest resolves, no other TLS stack.

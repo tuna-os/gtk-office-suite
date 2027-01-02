@@ -2,7 +2,6 @@
 //! (so they need `node` and the installed `scripts/streams-server`) and are
 //! the evidence for "behaviour on server restart" in the results document.
 
-use std::path::PathBuf;
 use std::time::Instant;
 
 use dcp_conformance::{new_file, standard_meta, ALGORITHM, BASE_FILE, DOC_MODEL};
@@ -14,13 +13,6 @@ use crate::common::*;
 use crate::require_streams;
 use crate::server::*;
 
-fn scratch(name: &str, port: u16) -> PathBuf {
-    // One directory per server: two servers on one data directory corrupt it.
-    let d = std::env::temp_dir().join(format!("dcp-streams-{name}-{}-{port}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    d
-}
-
 #[derive(Clone, Copy)]
 enum Stop {
     Sigterm,
@@ -29,8 +21,10 @@ enum Stop {
 
 async fn file_backed_restart(stop: Stop) {
     let port = free_port();
-    let dir = scratch("restart", port);
-    let mut s1 = ServerProc::start(port, Some(dir.clone())).await;
+    // One directory per server: two servers on one data directory corrupt it.
+    let dir = tempfile::tempdir().expect("create server data directory");
+    let data_dir = dir.path().to_path_buf();
+    let mut s1 = ServerProc::start(port, Some(data_dir.clone())).await;
     let base = s1.base();
     println!(
         "RESTART({}) first start ready in {:?}",
@@ -100,7 +94,7 @@ async fn file_backed_restart(stop: Stop) {
     let down = owner.updates(&doc).await;
     assert!(matches!(down, Err(StoreError::Transport(_))), "{down:?}");
     let t0 = Instant::now();
-    let mut s2 = ServerProc::start(port, Some(dir.clone())).await;
+    let mut s2 = ServerProc::start(port, Some(data_dir)).await;
     println!(
         "RESTART second start ready in {:?} (process start to READY), {:?} wall incl. spawn",
         s2.started_in,
@@ -161,7 +155,6 @@ async fn file_backed_restart(stop: Stop) {
     assert_eq!(fresh.versions(&doc).await.unwrap().len(), 4);
 
     s2.stop().await;
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
