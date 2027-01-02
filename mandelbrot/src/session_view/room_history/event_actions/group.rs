@@ -30,7 +30,9 @@ use crate::{
 fn can_be_marked_unread_from(room: &Room, event: &Event) -> bool {
     event.is_message_like()
         && room.is_joined()
-        && event.timeline() == room.live_timeline()
+        && room
+            .live_timeline_if_initialized()
+            .is_some_and(|timeline| event.timeline() == timeline)
         && event
             .event_id()
             .is_some_and(|event_id| room.previous_event_id(&event_id).is_some())

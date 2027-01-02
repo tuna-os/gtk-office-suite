@@ -37,6 +37,7 @@ pub(crate) use self::{
 use super::Room;
 use crate::{
     prelude::*,
+    session::room::lazy_timelines_opt_in,
     spawn, spawn_tokio,
     utils::{LoadingState, SingleItemListModel},
 };
@@ -1139,7 +1140,7 @@ impl Timeline {
             .property("focus-event-id-string", event_id.as_str())
             .build();
 
-        obj.start_matrix_timeline(false);
+        obj.start_matrix_timeline(lazy_timelines_opt_in());
 
         obj
     }
@@ -1154,7 +1155,7 @@ impl Timeline {
             .property("is-pinned-events", true)
             .build();
 
-        obj.start_matrix_timeline(false);
+        obj.start_matrix_timeline(lazy_timelines_opt_in());
 
         obj
     }
@@ -1173,7 +1174,7 @@ impl Timeline {
     /// thread if the event is in one. So it uses the live timeline instead.
     pub(crate) fn composer_timeline(&self) -> Self {
         if self.is_focused() {
-            self.room().live_timeline()
+            self.room().live_timeline_or_init()
         } else {
             self.clone()
         }
@@ -1195,7 +1196,7 @@ impl Timeline {
             .property("thread-root-id-string", thread_root_id.as_str())
             .build();
 
-        obj.start_matrix_timeline(false);
+        obj.start_matrix_timeline(lazy_timelines_opt_in());
 
         obj
     }
@@ -1230,6 +1231,15 @@ impl Timeline {
             if ready.changed().await.is_err() {
                 return Err(());
             }
+        }
+    }
+
+    /// Wait for this timeline to be usable when lazy timelines are enabled.
+    pub(crate) async fn wait_until_ready_for_use(&self) -> Result<(), ()> {
+        if self.imp().matrix_timeline_ready.get().is_some() {
+            self.wait_until_matrix_timeline_ready().await
+        } else {
+            Ok(())
         }
     }
 

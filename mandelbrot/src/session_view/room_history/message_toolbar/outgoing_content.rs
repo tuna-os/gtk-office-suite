@@ -52,6 +52,15 @@ pub(super) async fn send_message(
     content: RoomMessageEventContentWithoutRelation,
     relation: Option<RelationInfo>,
 ) -> Result<(), SendFailure> {
+    if timeline.wait_until_ready_for_use().await.is_err() {
+        error!("Could not initialize the timeline before sending a message");
+        let failure = match &relation {
+            Some(RelationInfo::Reply(_)) => SendFailure::Reply,
+            Some(RelationInfo::Edit(_)) => SendFailure::Edit,
+            None => SendFailure::Message,
+        };
+        return Err(failure);
+    }
     let matrix_timeline = timeline.matrix_timeline();
 
     match relation {
@@ -113,6 +122,10 @@ pub(super) async fn send_sticker(
     mut content: StickerEventContent,
     reply_to: Option<OwnedEventId>,
 ) -> Result<(), ()> {
+    if timeline.wait_until_ready_for_use().await.is_err() {
+        error!("Could not initialize the timeline before sending a sticker");
+        return Err(());
+    }
     let matrix_timeline = timeline.matrix_timeline();
     let matrix_room = timeline.room().matrix_room().clone();
     let enforce_thread = if timeline.is_thread() {
@@ -184,6 +197,11 @@ pub(super) async fn send_attachment(
     thumbnail: Option<Thumbnail>,
     caption: Option<Caption>,
 ) -> Result<(), ()> {
+    if timeline.wait_until_ready_for_use().await.is_err() {
+        error!("Could not initialize the timeline before sending an attachment");
+        return Err(());
+    }
+
     // Like for text messages, always set the mentions with a caption, to avoid
     // triggering legacy push rules.
     let (caption, mentions) = caption

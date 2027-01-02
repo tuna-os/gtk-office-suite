@@ -1495,6 +1495,12 @@ mod imp {
             }
 
             let room = timeline.room();
+            let key = TimelineEventItemId::EventId(event_id.clone());
+            if timeline.find_event_position(&key).is_some() {
+                self.show_event_with_live_timeline(timeline.clone(), event_id, timeline);
+                return;
+            }
+
             if crate::session::room::lazy_timelines_opt_in() {
                 let obj_weak = self.obj().downgrade();
                 spawn!(async move {
@@ -1523,6 +1529,7 @@ mod imp {
             event_id: OwnedEventId,
             live_timeline: Timeline,
         ) {
+            let room = timeline.room();
             let key = TimelineEventItemId::EventId(event_id.clone());
 
             let target = if timeline.find_event_position(&key).is_some() {

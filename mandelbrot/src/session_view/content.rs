@@ -272,35 +272,8 @@ mod imp {
                     }
                     _ => {
                         self.set_visible_page(ContentPage::RoomHistory);
-                        if !crate::session::room::lazy_timelines_opt_in()
-                            && let Some(timeline) = room.live_timeline_if_initialized()
-                        {
-                            self.room_history.set_timeline(Some(timeline));
-                        } else {
-                            self.room_history.set_timeline(None);
-                            let room = room.clone();
-                            spawn!(clone!(
-                                #[weak(rename_to = imp)]
-                                self,
-                                async move {
-                                    let Ok(timeline) = room.live_timeline_for_use().await else {
-                                        return;
-                                    };
-                                    let is_still_selected = imp.item.obj().is_some_and(|item| {
-                                        item.downcast_ref::<Room>() == Some(&room)
-                                            && !matches!(
-                                                room.category(),
-                                                RoomCategory::Knocked
-                                                    | RoomCategory::Invited
-                                                    | RoomCategory::Space
-                                            )
-                                    });
-                                    if is_still_selected {
-                                        imp.room_history.set_timeline(Some(timeline));
-                                    }
-                                }
-                            ));
-                        }
+                        let timeline = room.live_timeline_or_init();
+                        self.room_history.set_timeline(Some(timeline));
                     }
                 }
             } else if item

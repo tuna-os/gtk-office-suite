@@ -99,9 +99,10 @@ impl Room {
     /// The ID of the event just before the given one in the live timeline, if
     /// it is loaded.
     pub(crate) fn previous_event_id(&self, event_id: &EventId) -> Option<OwnedEventId> {
+        let timeline = self.live_timeline_if_initialized()?;
         let mut previous = None;
 
-        for item in self.live_timeline().items().iter::<glib::Object>() {
+        for item in timeline.items().iter::<glib::Object>() {
             let Some(id) = item
                 .ok()
                 .and_downcast::<Event>()
