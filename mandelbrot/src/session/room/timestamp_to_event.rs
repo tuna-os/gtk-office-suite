@@ -16,7 +16,7 @@ pub(crate) enum TimestampToEventError {
     /// The homeserver does not implement the timestamp lookup endpoint.
     Unsupported,
     /// The lookup failed for another reason.
-    Request(matrix_sdk::Error),
+    Request(matrix_sdk::HttpError),
 }
 
 impl Room {
@@ -35,10 +35,10 @@ impl Room {
             .expect("task was not aborted")
             .map(|response| response.event_id)
             .map_err(|error| match &error {
-                matrix_sdk::Error::Http(http_error) if http_error.is_endpoint_not_implemented() => {
+                http_error if http_error.is_endpoint_not_implemented() => {
                     TimestampToEventError::Unsupported
                 }
-                matrix_sdk::Error::Http(http_error)
+                http_error
                     if matches!(
                         http_error.client_api_error_kind(),
                         Some(ErrorKind::NotFound)
@@ -46,7 +46,7 @@ impl Room {
                 {
                     TimestampToEventError::NotFound
                 }
-                matrix_sdk::Error::Http(http_error)
+                http_error
                     if http_error
                         .as_client_api_error()
                         .is_some_and(|api_error| api_error.status_code.as_u16() == 404) =>

@@ -314,7 +314,7 @@ async fn date_jump_does_not_open_an_event_in_a_room_selected_after_request() {
     settle().await;
 
     assert_eq!(history.timeline(), Some(other_timeline));
-    assert_eq!(history.room().unwrap().room_id(), other.room_id());
+    assert_eq!(history.imp().room().unwrap().room_id(), other.room_id());
 }
 
 #[test]
