@@ -65,6 +65,8 @@ pub struct Series<'a> {
     pub values: &'a [f64],
 }
 
+type MovedLabel = (f64, f64, String, Option<(f64, f64, f64)>);
+
 impl Series<'_> {
     fn at(&self, i: usize) -> Option<f64> {
         self.values.get(i).copied().filter(|v| v.is_finite())
@@ -722,7 +724,7 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
     let n = if opts.stacked { 1.0 } else { series.len() as f64 };
     let bar_w = slot / (n + opts.gap.unwrap_or(150.0) / 100.0);
     // Labels moved off their columns, drawn over every column.
-    let mut moved: Vec<(f64, f64, String, Option<(f64, f64, f64)>)> = Vec::new();
+    let mut moved: Vec<MovedLabel> = Vec::new();
     for (i, cat) in categories.iter().enumerate() {
         let at = if opts.reversed { categories.len() - 1 - i } else { i };
         let start = left + at as f64 * slot + (slot - n * bar_w) / 2.0;
@@ -856,7 +858,7 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
     let n = if opts.stacked { 1.0 } else { series.len() as f64 };
     let bar_h = slot / (n + opts.gap.unwrap_or(150.0) / 100.0);
     // Labels moved off their bars, drawn over every bar.
-    let mut moved: Vec<(f64, f64, String, Option<(f64, f64, f64)>)> = Vec::new();
+    let mut moved: Vec<MovedLabel> = Vec::new();
     for (i, lines) in wrapped.iter().enumerate() {
         let row = if opts.reversed { i } else { count - 1 - i };
         let start = top_y + row as f64 * slot + (slot - n * bar_h) / 2.0;
