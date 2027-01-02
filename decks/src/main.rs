@@ -3,6 +3,7 @@ use gtk4::gio;
 use std::cell::RefCell;
 use std::rc::Rc;
 mod window;
+mod context_share;
 mod persistence;
 mod export;
 mod export_ui;
@@ -32,6 +33,9 @@ mod markdown;
 mod preferences;
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--mcp-relay") {
+        context_share::run_relay();
+    }
     let suite = suite_common::SuiteApp::new("org.tunaos.decks");
 
     // Shell search (INTEGRATION-PLAN B1); path matches the ini in flatpak/.

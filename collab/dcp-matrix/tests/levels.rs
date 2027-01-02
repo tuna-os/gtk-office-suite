@@ -292,6 +292,7 @@ async fn listing_30_versions() {
 async fn get_json(http: &reqwest::Client, token: &str, url: reqwest::Url) -> (u16, Value, usize) {
     let r = http.get(url).bearer_auth(token).send().await.expect("GET");
     let status = r.status().as_u16();
+    #[expect(clippy::disallowed_methods, reason = "the test's own Synapse")]
     let body = r.bytes().await.expect("body");
     let n = body.len();
     (status, serde_json::from_slice(&body).unwrap_or(Value::Null), n)
