@@ -2,6 +2,18 @@ use super::*;
 use crate::doc_tab::{make_doc_widget, tab_data_set, TabData};
 use suite_common::gtk_test::run as gtk_test;
 
+const CONTEXT_SOCKET_SUFFIX: &str = "run/app/org.tunaos.letters/context-mcp/context.sock";
+// Keep paths below both Linux's 108-byte and macOS's 104-byte sun_path limits.
+const MAX_CONTEXT_SOCKET_PATH_LEN: usize = 100;
+
+fn context_socket_tempdir(dir: tempfile::TempDir) -> tempfile::TempDir {
+    if dir.path().join(CONTEXT_SOCKET_SUFFIX).as_os_str().len() < MAX_CONTEXT_SOCKET_PATH_LEN {
+        return dir;
+    }
+    drop(dir);
+    tempfile::tempdir_in("/tmp").unwrap()
+}
+
 /// Add the current tab to `tabs`: `text`, backed by `dir/name` if named.
 fn add_tab(tabs: &adw::TabView, dir: &std::path::Path, text: &str, name: Option<&str>) -> (adw::TabPage, gtk::TextBuffer) {
     let (container, buf) = make_doc_widget(None);
@@ -30,7 +42,7 @@ pub(crate) struct Fixture {
 
 impl Fixture {
     pub(crate) fn new() -> Fixture {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = context_socket_tempdir(tempfile::tempdir().unwrap());
         let runtime = dir.path().canonicalize().unwrap().join("run");
         let socket = letters_core::context::socket_path(Some(runtime.clone().into())).unwrap();
         let (tabs, actions, window) = (adw::TabView::new(), gio::SimpleActionGroup::new(), gtk::Window::new());
@@ -91,6 +103,17 @@ impl Fixture {
         let reply: serde_json::Value = serde_json::from_slice(&client.join().unwrap()).unwrap();
         reply["result"]["structuredContent"].clone()
     }
+}
+
+#[test]
+fn long_tempdir_uses_a_bindable_context_socket_path() {
+    let base = tempfile::tempdir_in("/tmp").unwrap();
+    let long_root = base.path().join("x".repeat(90));
+    std::fs::create_dir(&long_root).unwrap();
+    let dir = context_socket_tempdir(tempfile::tempdir_in(&long_root).unwrap());
+    let socket = dir.path().join(CONTEXT_SOCKET_SUFFIX);
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
 }
 
 #[test]
@@ -317,7 +340,7 @@ fn a_call_the_main_loop_never_answers_times_out() {
 fn install_adds_the_menu_item_and_quitting_ends_the_share() {
     gtk_test(|| {
         let app = adw::Application::builder().flags(gio::ApplicationFlags::NON_UNIQUE).build();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = context_socket_tempdir(tempfile::tempdir().unwrap());
         let root = dir.path().canonicalize().unwrap();
         let runtime = root.join("run");
         let socket = letters_core::context::socket_path(Some(runtime.clone().into())).unwrap();
