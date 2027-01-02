@@ -274,6 +274,8 @@ impl AttachmentsGalleryWidgets {
         self.status_spinner.set_spinning(busy);
         self.status_label
             .set_label(&scan_text(model.loading_more, model.scan_remaining));
+        self.status_label
+            .set_tooltip_text(Some(&scan_text(model.loading_more, model.scan_remaining)));
         self.size_scale
             .set_visible(!model.view_table && !model.phone);
 
@@ -664,6 +666,7 @@ fn build_widgets(
     let status_label = gtk::Label::new(None);
     status_label.add_css_class("dim-label");
     status_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    status_label.set_xalign(0.0);
     status_box.append(&status_spinner);
     status_box.append(&status_label);
     footer.pack_end(&status_box);

@@ -338,6 +338,11 @@ src/ui/message_row/faces.rs
 src/ui/message_row/name_fit.rs
 src/ui/message_row/shared.rs
 src/ui/message_row/swipe.rs
+# Upstream's glib::wrapper! lists only @extends gtk::Widget, but gtk4 0.11
+# here also needs @implements gtk::Accessible, gtk::Buildable,
+# gtk::ConstraintTarget. Drop these once upstream is on gtk4 0.11.
+src/ui/message_row/height_lock.rs
+src/ui/message_row/strip_bin.rs
 src/ui/message_view/component.rs
 src/ui/message_view/faces.rs
 src/ui/message_view/menu.rs
