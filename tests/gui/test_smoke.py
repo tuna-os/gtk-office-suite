@@ -13091,3 +13091,128 @@ class TablesLocalAgentShareSmoke(OpenPathsMixin, BaseGUITestCase):
         self.assertEqual(client.read_line(), b"", "content after Save As revoked the grant")
         client.process.wait(timeout=client.TIMEOUT)
         self.assertIsNone(self.process.poll(), "tables exited")
+
+
+class DecksLocalAgentShareSmoke(OpenPathsMixin, BaseGUITestCase):
+    """What the local MCP client reads through Decks' share switch is the
+    live presentation, including notes, and replacement or Save As revokes it."""
+
+    app_name = "decks"
+    aid = "org.tunaos.decks"
+    SHARE_ITEM = 6
+
+    def setUp(self):
+        directory = self.temp_dir(prefix="decks-agent-")
+        document = os.path.join(directory, "talk.pptx")
+        self._other = os.path.join(directory, "next.pptx")
+        with open(document, "wb") as f:
+            f.write(minimal_pptx_bytes("Visible text box"))
+        with open(self._other, "wb") as f:
+            f.write(minimal_pptx_bytes("Replacement text"))
+        runtime = self.temp_dir(prefix="dmcp-", dir="/tmp")
+        self.socket = os.path.join(runtime, "app/org.tunaos.decks/context-mcp/context.sock")
+        self._capture_excluded = [runtime]
+        self.launch_env = {"XDG_RUNTIME_DIR": runtime}
+        self.launch_args = [document]
+        super().setUp()
+
+    def _menu_items(self):
+        items = self.app.findChildren(
+            lambda node: node.roleName in ("menu item", "check menu item") and node.showing)
+        return sorted(items, key=lambda node: node.position[1])
+
+    def _toggle_sharing(self, shared):
+        import pyatspi
+        from dogtail import rawinput
+
+        self.app.child(name="Main Menu", roleName="toggle button").do_action(0)
+        item = self.wait_until(
+            self._menu_items,
+            lambda items: len(items) > self.SHARE_ITEM
+            and items[self.SHARE_ITEM].getState().contains(pyatspi.STATE_SENSITIVE),
+            description="the share item of the main menu")[self.SHARE_ITEM]
+        item.do_action(0)
+        self.wait_until(lambda: os.path.exists(self.socket), lambda present: present == shared,
+                        description=f"the socket to {'appear' if shared else 'go'}")
+        if self._menu_items():
+            rawinput.keyCombo("Escape")
+        self.wait_until(self._menu_items, lambda items: not items, description="the menu to close")
+
+    def _revoke_relay(self, client, reason):
+        try:
+            client.send("tools/call", {"name": "office_get_context", "arguments": {}})
+        except OSError:
+            pass
+        self.assertEqual(client.read_line(), b"", reason)
+        client.process.wait(timeout=client.TIMEOUT)
+
+    def test_local_agent_reads_live_deck_and_file_changes_revoke_share(self):
+        from dogtail import rawinput
+
+        text_box = self.wait_until(
+            lambda: self.app.findChild(
+                lambda node: node.name == "Text box: Visible text box" and node.showing,
+                retry=False, requireResult=False),
+            bool, description="the opening slide's text box")
+        self.assertIsNotNone(text_box)
+        notes = self.wait_until(
+            lambda: self.app.findChild(
+                lambda node: node.name == "Speaker notes" and node.showing,
+                retry=False, requireResult=False),
+            bool, description="the Speaker Notes pane")
+        self.assertFalse(os.path.exists(self.socket), "sharing is off by default")
+        self._toggle_sharing(True)
+
+        env = {**os.environ, **self.launch_env}
+        client = _RelayClient(self.bin_path, env)
+        self.addCleanup(client.close)
+        hello = client.request("initialize", {
+            "protocolVersion": "2024-11-05", "capabilities": {},
+            "clientInfo": {"name": "decks-smoke", "version": "1"}})
+        self.assertEqual(hello["protocolVersion"], "2024-11-05")
+        client.send("notifications/initialized", notification=True)
+        tools = client.request("tools/list")["tools"]
+        self.assertEqual({tool["name"] for tool in tools},
+                         {"office_get_metadata", "office_get_context"})
+
+        before = client.context()
+        self.assertEqual(before["title"], "talk.pptx")
+        self.assertIn("Text box: Visible text box", before["text"])
+        self.assertEqual(notes.queryText().getText(0, -1), "")
+        self.assertFalse(before["dirty"])
+
+        self.gapplication_action(self.aid, "focus-notes")
+        self.wait_until(lambda: notes.focused, bool, description="the Speaker Notes pane to take focus")
+        rawinput.typeText("remember the demo")
+        self.wait_until(lambda: notes.queryText().getText(0, -1),
+                        lambda value: value == "remember the demo",
+                        description="the unsaved speaker notes")
+        after = client.context()
+        self.assertIn("Speaker notes: remember the demo", after["text"])
+        self.assertGreater(after["revision"], before["revision"])
+        self.assertTrue(after["dirty"])
+        self.assertIn("remember the demo", notes.queryText().getText(0, -1))
+
+        save_as = os.path.join(self.temp_dir(prefix="decks-agent-save-as-"), "copy.pptx")
+        self.gapplication_action(self.aid, "save-file-as")
+        name_entry = self.wait_until(
+            lambda: self.app.findChild(
+                lambda node: node.roleName == "text" and node.name == "Name:" and node.showing,
+                retry=False, requireResult=False),
+            bool, description="the Save As name field")
+        name_entry.text = save_as
+        self.wait_for_node(name="Save", roleName="push button").do_action(0)
+        self.wait_until(lambda: os.path.exists(save_as), bool,
+                        description="Save As to write the new presentation")
+        self.wait_until(lambda: os.path.exists(self.socket), lambda present: not present,
+                        description="Save As to revoke the previous grant")
+        self._revoke_relay(client, "content after Save As revoked the grant")
+
+        self._toggle_sharing(True)
+        replacement_client = _RelayClient(self.bin_path, env)
+        self.addCleanup(replacement_client.close)
+        replacement_client.context()
+        self._open_through_dialog(self._other)
+        self.assertFalse(os.path.exists(self.socket), "opening another presentation revokes the share")
+        self._revoke_relay(replacement_client, "content after replacement revoked the grant")
+        self.assertIsNone(self.process.poll(), "decks exited while sharing")

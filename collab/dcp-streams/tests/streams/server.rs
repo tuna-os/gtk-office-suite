@@ -17,6 +17,7 @@ pub struct ServerProc {
     child: Option<Child>,
     /// TLS mode: the pid file of the stack.
     pidfile: Option<PathBuf>,
+    _scratch: Option<tempfile::TempDir>,
     pub port: u16,
     pub started_in: Duration,
 }
@@ -87,6 +88,7 @@ impl ServerProc {
         ServerProc {
             child: Some(child),
             pidfile: None,
+            _scratch: None,
             port,
             started_in: t0.elapsed(),
         }
@@ -96,9 +98,14 @@ impl ServerProc {
         let kind = std::env::var("DCP_STREAMS_KIND").unwrap_or_else(|_| "node".into());
         let pki = std::env::var("DCP_STREAMS_TLS_DIR")
             .expect("DCP_STREAMS_TLS_DIR (the PKI directory of this run) is not set");
-        let dir = data_dir.clone().unwrap_or_else(|| {
-            std::env::temp_dir().join(format!("dcp-streams-mem-{}-{port}", std::process::id()))
-        });
+        let scratch = if data_dir.is_none() {
+            Some(tempfile::tempdir().expect("create in-memory server work directory"))
+        } else {
+            None
+        };
+        let dir = data_dir
+            .clone()
+            .unwrap_or_else(|| scratch.as_ref().expect("scratch directory").path().to_path_buf());
         let script = scripts_dir().join("streams-tls-up.sh");
         let mut cmd = Command::new("bash");
         cmd.arg(&script)
@@ -131,6 +138,7 @@ impl ServerProc {
         ServerProc {
             child: None,
             pidfile: Some(PathBuf::from(pidfile)),
+            _scratch: scratch,
             port,
             started_in: t0.elapsed(),
         }

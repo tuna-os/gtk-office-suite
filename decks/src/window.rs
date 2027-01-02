@@ -648,6 +648,14 @@ impl DecksWindow {
         // Export as PDF, handouts and PNG, and their menu section (export_ui.rs).
         crate::export_ui::register(app, &suite_win.window, &suite_win.header_bar, &controller);
         crate::call_ui::register(app, &suite_win.window, &suite_win.header_bar);
+        crate::context_share::install(
+            app,
+            &suite_win.window,
+            &controller,
+            &file_path,
+            &toast_overlay,
+            &suite_win.header_bar,
+        );
         let handles = crate::canvas_keys::EditorHandles {
             window: &suite_win.window,
             canvas: &canvas,
@@ -1114,6 +1122,7 @@ impl DecksWindow {
                 );
                 let dirty = dirty.clone();
                 suite_common::confirm_discarding(&w, dirty.get(), "presentation", move || {
+                crate::context_share::replaced(&ctl);
                 if cs.child_by_name("editor").is_none() {
                     cs.add_titled(&cs_scroll, Some("editor"), "Editor");
                 }
@@ -1127,6 +1136,7 @@ impl DecksWindow {
                 decks_core::ops::ensure_all_ids(&mut ss.borrow_mut(), &mut masters.borrow_mut());
                 *path_ref.borrow_mut() = None;
                 ctl.mark_saved();
+                crate::context_share::saved(&ctl);
                 if let Some(id) = ctl.slide_id_at(0) {
                     ctl.select_slide(id);
                 }
@@ -1161,6 +1171,7 @@ impl DecksWindow {
                         (cs_scroll.clone(), path_ref.clone(), refresh.clone(), dirty.clone());
                     suite_common::confirm_discarding(&w2, dirty.get(), "presentation", move || {
                     let ctl = ctl.clone();
+                    crate::context_share::replaced(&ctl);
                     if cs.child_by_name("editor").is_none() {
                         cs.add_titled(&cs_scroll, Some("editor"), "Editor");
                     }
@@ -1171,6 +1182,7 @@ impl DecksWindow {
                     // A template is a new document: no source, no provenance.
                     ctl.clear_source_context();
                     ctl.mark_saved();
+                    crate::context_share::saved(&ctl);
                     if let Some(id) = ctl.slide_id_at(0) {
                         ctl.select_slide(id);
                     }
@@ -1223,6 +1235,7 @@ impl DecksWindow {
                                 let path_str = path.to_string_lossy().to_string();
                                 match read_deck_with_context(&path_str) {
                                     Ok((deck, context)) => {
+                                        crate::context_share::replaced(&ctl);
                                         // Model, report and provenance land as
                                         // one session, only after a
                                         // successful import (DCK-002). The
@@ -1234,6 +1247,7 @@ impl DecksWindow {
                                         suite_common::push_recent_file(&gio::Settings::new("org.tunaos.decks"), &path_str);
                                         *path_ref.borrow_mut() = Some(path_str);
                                         ctl.mark_saved();
+                                        crate::context_share::saved(&ctl);
                                         if cs.child_by_name("editor").is_none() {
                                             cs.add_titled(&cs_scroll, Some("editor"), "Editor");
                                         }
@@ -1286,6 +1300,7 @@ impl DecksWindow {
                             let settings = gio::Settings::new("org.tunaos.decks");
                             suite_common::push_recent_file(&settings, &path_str);
                             m_write.acknowledge_save(checkpoint);
+                            crate::context_share::saved(&m_write);
                             slot_save.clear_or_report();
                         }
                         Err(e) => {
@@ -1342,6 +1357,7 @@ impl DecksWindow {
                                         suite_common::push_recent_file(&settings, &path_str);
                                         *path_ref.borrow_mut() = Some(path_str);
                                         m_write.acknowledge_save(checkpoint);
+                                        crate::context_share::saved(&m_write);
                                         slot_as.clear_or_report();
                                     }
                                     Err(e) => {
@@ -1498,6 +1514,7 @@ impl DecksWindow {
                     suite_common::dialogs::show_message(Some(&self.window), &suite_common::i18n("Could Not Reassociate Recovered Document"), &suite_common::i18n("The recovered document's original location has a name Decks cannot reuse. It is kept as an unsaved document: save it to a destination you choose."));
                 }
             }
+            crate::context_share::saved(&self.controller);
             // Names the original when it has one the session can hold;
             // a rejected non-UTF-8 identity shows as Untitled rather than
             // mojibake claiming to be the file's name.
@@ -1557,6 +1574,7 @@ impl DecksWindow {
 
     pub fn open_path(&self, path: &str) -> Result<(), String> {
         let (deck, context) = read_deck_with_context(path)?;
+        crate::context_share::replaced(&self.controller);
         // The deck on screen becomes the file just read — model, report
         // and provenance together, only after a successful import.
         // (Recovery marks it dirty again afterwards: recovered work is
@@ -1569,6 +1587,7 @@ impl DecksWindow {
             self.controller.select_slide(id);
         }
         *self.file_path.borrow_mut() = Some(path.to_string());
+        crate::context_share::saved(&self.controller);
         self.show_editor();
         if let Some(name) = std::path::Path::new(path).file_name() {
             self.window
