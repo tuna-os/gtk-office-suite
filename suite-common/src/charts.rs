@@ -65,6 +65,8 @@ pub struct Series<'a> {
     pub values: &'a [f64],
 }
 
+type MovedLabel = (f64, f64, String, Option<(f64, f64, f64)>);
+
 impl Series<'_> {
     fn at(&self, i: usize) -> Option<f64> {
         self.values.get(i).copied().filter(|v| v.is_finite())
@@ -145,6 +147,8 @@ pub struct Options<'a> {
     /// A data label's own text by category, for the first series' points,
     /// where the file writes one in place of the value.
     pub label_texts: &'a [Option<String>],
+    /// A data label's own text colour by series, where the file sets one.
+    pub series_label_colors: &'a [Option<(f64, f64, f64)>],
     /// The legend's own text colour; the chart's text colour otherwise.
     pub legend_color: Option<(f64, f64, f64)>,
     /// A pie's legend sits below it, its entries in rows, and the pie
@@ -669,6 +673,14 @@ fn series_color(opts: &Options, k: usize) -> (f64, f64, f64) {
     opts.series_colors.get(k).copied().flatten().unwrap_or_else(|| accent(k))
 }
 
+fn series_label_color(opts: &Options, k: usize) -> Option<(f64, f64, f64)> {
+    opts.series_label_colors.get(k).copied().flatten()
+}
+
+fn contrasting_text_color((r, g, b): (f64, f64, f64)) -> (f64, f64, f64) {
+    if 0.299 * r + 0.587 * g + 0.114 * b > 0.5 { (0.0, 0.0, 0.0) } else { (1.0, 1.0, 1.0) }
+}
+
 /// The largest value of any series.
 fn max_of(series: &[Series]) -> f64 {
     series.iter().map(Series::max).fold(0.0, f64::max)
@@ -712,7 +724,7 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
     let n = if opts.stacked { 1.0 } else { series.len() as f64 };
     let bar_w = slot / (n + opts.gap.unwrap_or(150.0) / 100.0);
     // Labels moved off their columns, drawn over every column.
-    let mut moved: Vec<(f64, f64, String)> = Vec::new();
+    let mut moved: Vec<MovedLabel> = Vec::new();
     for (i, cat) in categories.iter().enumerate() {
         let at = if opts.reversed { categories.len() - 1 - i } else { i };
         let start = left + at as f64 * slot + (slot - n * bar_w) / 2.0;
@@ -736,11 +748,12 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
                     // Its usual place, the segment's middle or over the
                     // column, moved as the file says.
                     let y = if opts.stacked { (y_of(from) + y_of(to)) / 2.0 + CHART_TEXT_PX * 0.35 } else { y_of(to) - 3.0 };
-                    moved.push((x + (bar_w - tw) / 2.0 + dx, y + dy, t));
+                    moved.push((x + (bar_w - tw) / 2.0 + dx, y + dy, t, series_label_color(opts, k)));
                 } else if opts.stacked {
-                    // In the segment, white on the accent, as PowerPoint's
-                    // default centred label reads.
-                    show_in(cr, (1.0, 1.0, 1.0), x + (bar_w - tw) / 2.0, (y_of(from) + y_of(to)) / 2.0 + CHART_TEXT_PX * 0.35, &t);
+                    let color = series_label_color(opts, k).unwrap_or_else(|| contrasting_text_color(bar_color(series, opts, k, i)));
+                    show_in(cr, color, x + (bar_w - tw) / 2.0, (y_of(from) + y_of(to)) / 2.0 + CHART_TEXT_PX * 0.35, &t);
+                } else if let Some(color) = series_label_color(opts, k) {
+                    show_in(cr, color, x + (bar_w - tw) / 2.0, y_of(to) - 3.0, &t);
                 } else {
                     show(cr, x + (bar_w - tw) / 2.0, y_of(to) - 3.0, &t);
                 }
@@ -751,8 +764,8 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
         }
     }
 
-    for (x, y, t) in &moved {
-        show(cr, *x, *y, t);
+    for (x, y, t, color) in &moved {
+        if let Some(color) = color { show_in(cr, *color, *x, *y, t) } else { show(cr, *x, *y, t) }
     }
     draw_legend(cr, right + 12.0, (top_y + bottom) / 2.0, &legend, Key::Square);
 }
@@ -845,7 +858,7 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
     let n = if opts.stacked { 1.0 } else { series.len() as f64 };
     let bar_h = slot / (n + opts.gap.unwrap_or(150.0) / 100.0);
     // Labels moved off their bars, drawn over every bar.
-    let mut moved: Vec<(f64, f64, String)> = Vec::new();
+    let mut moved: Vec<MovedLabel> = Vec::new();
     for (i, lines) in wrapped.iter().enumerate() {
         let row = if opts.reversed { i } else { count - 1 - i };
         let start = top_y + row as f64 * slot + (slot - n * bar_h) / 2.0;
@@ -871,19 +884,21 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
                 let ty = y + bar_h / 2.0 + CHART_TEXT_PX * 0.35;
                 if let Some((dx, dy)) = label_offset(opts, k, i) {
                     let x = if opts.stacked { (x_of(from) + x_of(to) - text_w(cr, &t)) / 2.0 } else { x_of(to) + 4.0 };
-                    moved.push((x + dx, ty + dy, t));
+                    moved.push((x + dx, ty + dy, t, series_label_color(opts, k)));
                 } else if opts.stacked {
                     let tw = text_w(cr, &t);
-                    show_in(cr, (1.0, 1.0, 1.0), (x_of(from) + x_of(to) - tw) / 2.0, ty, &t);
+                    let color = series_label_color(opts, k).unwrap_or_else(|| contrasting_text_color(bar_color(series, opts, k, i)));
+                    show_in(cr, color, (x_of(from) + x_of(to) - tw) / 2.0, ty, &t);
                 } else {
                     // A plot placed by hand may leave no room past a long
                     // bar: its label then sits inside the bar's end, in
                     // white or black, whichever reads on the bar.
                     let (past, inside) = (x_of(to) + 4.0, x_of(to) - 4.0 - text_w(cr, &t));
                     if rect.is_some() && past + text_w(cr, &t) > w && inside >= x_of(from) {
-                        let (r, g, b) = bar_color(series, opts, k, i);
-                        let light = 0.299 * r + 0.587 * g + 0.114 * b > 0.5;
-                        show_in(cr, if light { (0.0, 0.0, 0.0) } else { (1.0, 1.0, 1.0) }, inside, ty, &t);
+                        let color = series_label_color(opts, k).unwrap_or_else(|| contrasting_text_color(bar_color(series, opts, k, i)));
+                        show_in(cr, color, inside, ty, &t);
+                    } else if let Some(color) = series_label_color(opts, k) {
+                        show_in(cr, color, past, ty, &t);
                     } else {
                         show(cr, past, ty, &t);
                     }
@@ -900,8 +915,8 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
         }
     }
 
-    for (x, y, t) in &moved {
-        show(cr, *x, *y, t);
+    for (x, y, t, color) in &moved {
+        if let Some(color) = color { show_in(cr, *color, *x, *y, t) } else { show(cr, *x, *y, t) }
     }
     draw_legend(cr, w - legend_w + 2.0, (top_y + bottom) / 2.0, &legend, Key::Square);
 }
@@ -1055,7 +1070,13 @@ fn draw_pie(cr: &Context, categories: &[String], series: &Series, w: f64, h: f64
             let rad = (r + inner) / 2.0 + if inner > 0.0 { 0.0 } else { r * 0.15 };
             let t = point_label(0, i, *val, opts);
             let (dx, dy) = label_offset(opts, 0, i).unwrap_or((0.0, 0.0));
-            show(cr, cx + rad * mid.cos() - text_w(cr, &t) / 2.0 + dx, cy + rad * mid.sin() + CHART_TEXT_PX * 0.35 + dy, &t);
+            let x = cx + rad * mid.cos() - text_w(cr, &t) / 2.0 + dx;
+            let y = cy + rad * mid.sin() + CHART_TEXT_PX * 0.35 + dy;
+            if let Some(color) = series_label_color(opts, 0) {
+                show_in(cr, color, x, y, &t);
+            } else {
+                show(cr, x, y, &t);
+            }
         }
         angle += sweep;
     }
@@ -1163,6 +1184,15 @@ mod tests {
         let (w, h, stride) = (s.width() as usize, s.height() as usize, s.stride() as usize);
         let px = s.data().unwrap();
         (0..h).map(|y| (0..w).filter(|x| px[y * stride + x * 4..][..3] == [b, g, r]).count()).sum()
+    }
+
+    fn count_in(s: &mut ImageSurface, rgb: (u8, u8, u8), rect: (usize, usize, usize, usize)) -> usize {
+        let (w, h, stride) = (s.width() as usize, s.height() as usize, s.stride() as usize);
+        let px = s.data().unwrap();
+        let (x0, y0, x1, y1) = rect;
+        (y0.min(h)..y1.min(h))
+            .map(|y| (x0.min(w)..x1.min(w)).filter(|x| px[y * stride + x * 4..][..3] == [rgb.2, rgb.1, rgb.0]).count())
+            .sum()
     }
 
     fn draw(categories: &[String], series: &[Series], kind: ChartKind) -> ImageSurface {
@@ -1406,6 +1436,65 @@ mod tests {
         assert_eq!(count(&mut light, white), 0, "not white on a light bar");
         let mut past = draw_with(&categories, &one, ChartKind::Bar, &Options { label_texts: &texts, ..opts(&ROOM, &[]) });
         assert_eq!(count(&mut past, white), 0, "a label with room stays past its bar");
+    }
+
+    #[test]
+    fn a_stacked_label_contrasts_with_a_light_segment() {
+        let categories = ["Survey".to_string()];
+        let (a, b) = ([0.8], [0.2]);
+        let two = [Series { name: None, values: &a }, Series { name: None, values: &b }];
+        let colors = [Some((0.1, 0.06, 0.1)), Some((0.98, 0.96, 0.95))];
+        let opts = Options {
+            horizontal: true,
+            stacked: true,
+            percent_stacked: true,
+            labels: true,
+            no_legend: true,
+            transparent: true,
+            hide_value_axis: true,
+            hide_category_axis: true,
+            gap: Some(0.0),
+            series_colors: &colors,
+            plot: Some([0.25, 0.25, 0.5, 0.5]),
+            ..Options::default()
+        };
+        let mut surface = draw_with(&categories, &two, ChartKind::Bar, &opts);
+        assert!(count_in(&mut surface, (0, 0, 0), (260, 65, 300, 195)) > 0, "a light segment's label is dark enough to read");
+        let label_colors = [None, Some((0x83 as f64 / 255.0, 0x4F as f64 / 255.0, 0x93 as f64 / 255.0))];
+        let styled = Options { series_label_colors: &label_colors, ..opts };
+        let mut surface = draw_with(&categories, &two, ChartKind::Bar, &styled);
+        assert!(count_in(&mut surface, (0x83, 0x4F, 0x93), (260, 65, 300, 195)) > 0, "a series-specific label color is preserved");
+    }
+
+    #[test]
+    fn a_pie_series_label_color_is_rendered() {
+        let categories = ["Survey".to_string()];
+        let values = [1.0];
+        let one = [Series {
+            name: None,
+            values: &values,
+        }];
+        let label_color = (
+            0x83 as f64 / 255.0,
+            0x4f as f64 / 255.0,
+            0x93 as f64 / 255.0,
+        );
+        let label_colors = [Some(label_color)];
+        for hole in [0.0, 0.55] {
+            let opts = Options {
+                labels: true,
+                no_legend: true,
+                transparent: true,
+                hole,
+                series_label_colors: &label_colors,
+                ..Options::default()
+            };
+            let mut surface = draw_with(&categories, &one, ChartKind::Pie, &opts);
+            assert!(
+                count(&mut surface, (0x83, 0x4f, 0x93)) > 0,
+                "hole={hole}: label uses its series color"
+            );
+        }
     }
 
     /// The nature survey's response bar: 100%-stacked shares that rounding

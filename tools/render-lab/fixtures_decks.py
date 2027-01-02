@@ -719,7 +719,7 @@ def decks(img):
         (
             RGBColor(255, 255, 255),
             RGBColor(255, 255, 255),
-            RGBColor(0x83, 0x4F, 0x93),
+            RGBColor(0x4C, 0x2A, 0x5C),
             RGBColor(255, 255, 255),
             RGBColor(255, 255, 255),
         ),
@@ -759,18 +759,19 @@ def decks(img):
 
     from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN
 
-    for text, x, y, w, h, inset, color in (
-        ("STRONGLY DISAGREE", 444239, 4394575, 1341019, 276999, 144000, RGBColor(255, 255, 255)),
-        ("DISAGREE", 1818949, 4394575, 1245247, 138499, 144000, RGBColor(255, 255, 255)),
-        ("NEITHER AGREE\nNOR DISAGREE", 3070416, 4394575, 1177634, 276999, 0, RGBColor(0x83, 0x4F, 0x93)),
-        ("AGREE", 4254269, 4394575, 3914865, 138499, 0, RGBColor(255, 255, 255)),
-        ("STRONGLY AGREE", 8169133, 4394575, 3587265, 138499, 0, RGBColor(255, 255, 255)),
+    for text, x, y, w, inset, color in (
+        ("STRONGLY DISAGREE", 444239, 4394575, 1341019, 144000, RGBColor(255, 255, 255)),
+        ("DISAGREE", 1818949, 4394575, 1245247, 144000, RGBColor(255, 255, 255)),
+        ("NEITHER AGREE\nNOR DISAGREE", 3070416, 4394575, 1177634, 0, RGBColor(0x4C, 0x2A, 0x5C)),
+        ("AGREE", 4254269, 4394575, 3914865, 0, RGBColor(255, 255, 255)),
+        ("STRONGLY AGREE", 8169133, 4394575, 3587265, 0, RGBColor(255, 255, 255)),
     ):
-        tf = s.shapes.add_textbox(Emu(x), Emu(y), Emu(w), Emu(h)).text_frame
+        tf = s.shapes.add_textbox(Emu(x), Emu(y), Emu(w), Emu(360000)).text_frame
         tf.word_wrap = True
         tf.auto_size = MSO_AUTO_SIZE.SHAPE_TO_FIT_TEXT
         tf.margin_left = tf.margin_right = Emu(inset)
-        tf.margin_top = tf.margin_bottom = Emu(0)
+        tf.margin_top = Emu(18000)
+        tf.margin_bottom = Emu(0)
         paragraph = tf.paragraphs[0]
         paragraph.alignment = PP_ALIGN.CENTER
         for i, line in enumerate(text.split("\n")):
@@ -784,7 +785,7 @@ def decks(img):
     save(
         p,
         "chart-compact-survey-scale-labels",
-        "A 100%-stacked bar with five segments labeled 12%, 11%, 10%, 34%, 31%, and the centered response captions 'Strongly disagree', 'Disagree', 'Neither agree nor disagree', 'Agree', 'Strongly agree'",
+        "A 100%-stacked bar with five legible percentage labels, a high-contrast 10% label, and five fully visible centered response captions",
     )
 
     # DCK-004, reduced from the adults' nature survey: its illustration of
@@ -1243,19 +1244,26 @@ def decks(img):
     # decks/real-infographic-for-the-adults-people-and-nature-sur): its
     # doughnuts use holeSize 87, but LibreOffice 26.2 draws a 50% hole whatever
     # the file says, while Decks follows the file. This fixture uses 50% to
-    # compare ring size, arc and colours. The slices have no labels or legend,
-    # take theme colours (one with a lumMod, bg2 at 85%), and no chart background.
+    # compare ring size, arc and colours. Two percentage labels are purple;
+    # the slices take theme colours (one with a lumMod, bg2 at 85%).
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     data = CategoryChartData()
     data.categories = ["Yes", "No"]
-    data.add_series("Response", (65, 35))
+    data.add_series("Response", (0.65, 0.35))
     chart = s.shapes.add_chart(XL_CHART_TYPE.DOUGHNUT, Inches(4.2), Inches(1.2), Inches(5), Inches(5), data).chart
     chart.has_legend = False
     chart.has_title = False
     plot = chart.plots[0]
-    plot.has_data_labels = False
+    plot.has_data_labels = True
     plot.vary_by_categories = True
+    labels = plot.series[0].data_labels
+    labels.show_value = True
+    labels.show_category_name = False
+    labels.show_series_name = False
+    labels.number_format = "0%"
+    labels.number_format_is_linked = False
+    labels.font.color.rgb = RGBColor(0x83, 0x4F, 0x93)
     pts = plot.series[0].points
     pts[0].format.fill.solid()
     pts[0].format.fill.fore_color.theme_color = MSO_THEME_COLOR.ACCENT_1
@@ -1265,7 +1273,7 @@ def decks(img):
     hole = chart._chartSpace.xpath(".//c:holeSize")[0]
     hole.set("val", "50")
     save(p, "chart-doughnut-thin-theme-colours",
-         "A doughnut ring (hole 50%): a 65% accent-colour arc from 12 o'clock clockwise, the other 35% the theme's background-2 colour darkened 15%, no labels or legend")
+         "A doughnut ring (hole 50%): a 65% accent-colour arc and 35% darkened background-2 arc, labeled 65% and 35% in its series' purple label colour, no legend")
 
     # Deep shrink-to-fit (#1401): slide 12 of a real deck has two side by
     # side normAutofit boxes of long paragraphs stored at fontScale 47.5%,
