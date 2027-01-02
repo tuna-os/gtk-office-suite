@@ -645,6 +645,7 @@ dependencies = [
  "serde",
  "serde_json",
  "suite-common-core",
+ "suite-context-mcp",
  "tempfile",
  "unicode-segmentation",
  "zip",
