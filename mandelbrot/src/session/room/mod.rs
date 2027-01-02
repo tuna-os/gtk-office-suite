@@ -1,5 +1,4 @@
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, HashSet},
     sync::Arc,
 };
@@ -1611,6 +1610,10 @@ mod imp {
             self.live_timeline()
         }
 
+        pub(super) fn live_timeline_if_initialized(&self) -> Option<Timeline> {
+            self.live_timeline.borrow().clone()
+        }
+
         #[cfg(test)]
         pub(super) fn remove_live_timeline_for_tests(&self) {
             self.live_timeline.replace(None);
@@ -2256,7 +2259,7 @@ impl Room {
 
     /// The live timeline, if it has already been created.
     pub(crate) fn live_timeline_if_initialized(&self) -> Option<Timeline> {
-        self.imp().live_timeline.borrow().clone()
+        self.imp().live_timeline_if_initialized()
     }
 
     /// Get the live timeline, creating it if needed without waiting for it to

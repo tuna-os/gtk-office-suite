@@ -466,6 +466,21 @@ mod imp {
             self.matrix_timeline.get().is_some()
         }
 
+        pub(super) fn set_matrix_timeline_ready(
+            &self,
+            ready: watch::Sender<Option<Result<(), ()>>>,
+        ) {
+            self.matrix_timeline_ready
+                .set(ready)
+                .expect("timeline readiness sender is uninitialized");
+        }
+
+        pub(super) fn matrix_timeline_ready(
+            &self,
+        ) -> Option<&watch::Sender<Option<Result<(), ()>>>> {
+            self.matrix_timeline_ready.get()
+        }
+
         #[cfg(test)]
         pub(super) fn set_state_for_tests(&self, state: LoadingState) {
             self.set_state(state);
@@ -1116,9 +1131,7 @@ impl Timeline {
         let imp = self.imp();
         if wait_until_ready {
             let (ready, _) = watch::channel(None);
-            imp.matrix_timeline_ready
-                .set(ready)
-                .expect("timeline readiness sender is uninitialized");
+            imp.set_matrix_timeline_ready(ready);
         }
 
         spawn!(clone!(
@@ -1228,7 +1241,7 @@ impl Timeline {
 
     /// Wait until the SDK timeline has finished initializing.
     pub(crate) async fn wait_until_matrix_timeline_ready(&self) -> Result<(), ()> {
-        let Some(sender) = self.imp().matrix_timeline_ready.get() else {
+        let Some(sender) = self.imp().matrix_timeline_ready() else {
             return Err(());
         };
         let mut ready = sender.subscribe();
@@ -1245,7 +1258,7 @@ impl Timeline {
 
     /// Wait for this timeline to be usable when lazy timelines are enabled.
     pub(crate) async fn wait_until_ready_for_use(&self) -> Result<(), ()> {
-        if self.imp().matrix_timeline_ready.get().is_some() {
+        if self.imp().matrix_timeline_ready().is_some() {
             self.wait_until_matrix_timeline_ready().await
         } else {
             Ok(())

@@ -1501,7 +1501,7 @@ mod imp {
                 return;
             }
 
-            if crate::session::room::lazy_timelines_opt_in() {
+            if crate::session::lazy_timelines_opt_in() {
                 let obj_weak = self.obj().downgrade();
                 spawn!(async move {
                     let Ok(live_timeline) = room.live_timeline_for_use().await else {
@@ -1597,7 +1597,7 @@ mod imp {
         /// Return to the live timeline, creating it lazily if needed.
         fn show_live_timeline_if_current(&self, current: &Timeline) {
             let room = current.room();
-            if !crate::session::room::lazy_timelines_opt_in() {
+            if !crate::session::lazy_timelines_opt_in() {
                 self.obj().set_timeline(Some(room.live_timeline()));
                 return;
             }
