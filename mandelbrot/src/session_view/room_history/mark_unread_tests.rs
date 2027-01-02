@@ -2,7 +2,7 @@
 
 use std::{ops::ControlFlow, time::Duration};
 
-use adw::prelude::*;
+use adw::{prelude::*, subclass::prelude::*};
 use gtk::{gio, glib};
 use ruma::{event_id, room_id};
 use serde_json::json;
@@ -323,7 +323,7 @@ fn date_to_timestamp_uses_start_of_day() {
     let midnight = glib::DateTime::from_local(2026, 12, 31, 0, 0, 0.0).unwrap();
 
     assert_eq!(
-        super::date_to_timestamp(&date).unwrap().get(),
+        u64::from(super::date_to_timestamp(&date).unwrap().get()),
         u64::try_from(midnight.to_unix()).unwrap() * 1000
     );
 }

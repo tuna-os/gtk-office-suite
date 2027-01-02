@@ -994,12 +994,14 @@ mod imp {
                     match result {
                         Ok(event_id) => imp.show_event(event_id),
                         Err(TimestampToEventError::NotFound) => {
-                            toast!(imp.obj(), gettext("No message found on or after this date"))
+                            toast!(imp.obj(), gettext("No message found on or after this date"));
                         }
-                        Err(TimestampToEventError::Unsupported) => toast!(
-                            imp.obj(),
-                            gettext("This server does not support jumping to a date")
-                        ),
+                        Err(TimestampToEventError::Unsupported) => {
+                            toast!(
+                                imp.obj(),
+                                gettext("This server does not support jumping to a date")
+                            );
+                        }
                         Err(TimestampToEventError::Request(error)) => {
                             error!("Could not find room event by timestamp: {error}");
                             toast!(imp.obj(), gettext("Could not jump to that date"));
