@@ -28,7 +28,7 @@ pub use model::{
     filter_rooms, sort_rooms,
 };
 pub use notify::Notice;
-pub use read_state::is_read_from_unread_count;
+pub use read_state::{is_read_from_unread_count, use_timeline_read_state};
 pub use settings::Settings;
 pub use storage::{Paths, SecretStore, StorageError, check_homeserver_url};
 pub use trust::{Emoji, Recovery, Trust, VerificationStep};

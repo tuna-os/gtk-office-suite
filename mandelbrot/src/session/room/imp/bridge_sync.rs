@@ -251,11 +251,12 @@ impl Room {
             .borrow_mut()
             .insert(event_id.clone(), (sender, status));
         let item_id = matrix_sdk_ui::timeline::TimelineEventItemId::EventId(event_id);
-        if let Some(event) = self
+        let event = self
             .live_timeline
-            .get()
-            .and_then(|timeline| timeline.event_by_identifier(&item_id))
-        {
+            .borrow()
+            .clone()
+            .and_then(|timeline| timeline.event_by_identifier(&item_id));
+        if let Some(event) = event {
             event.update_bridge_status();
         }
     }

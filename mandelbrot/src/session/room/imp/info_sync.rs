@@ -62,7 +62,8 @@ impl Room {
         if lazy_timelines
             && self
                 .live_timeline
-                .get()
+                .borrow()
+                .as_ref()
                 .is_none_or(|timeline| !timeline.is_matrix_timeline_ready())
         {
             self.handle_read_change_trigger_with_lazy(lazy_timelines)

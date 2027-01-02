@@ -462,6 +462,15 @@ mod imp {
             self.obj().notify_state();
         }
 
+        pub(super) fn is_matrix_timeline_initialized(&self) -> bool {
+            self.matrix_timeline.get().is_some()
+        }
+
+        #[cfg(test)]
+        pub(super) fn set_state_for_tests(&self, state: LoadingState) {
+            self.set_state(state);
+        }
+
         /// Update the loading state of the timeline.
         fn update_loading_state(&self) {
             let is_loading = self.is_loading_start.get();
@@ -1245,7 +1254,12 @@ impl Timeline {
 
     /// Whether this timeline has finished initializing its SDK timeline.
     pub(crate) fn is_matrix_timeline_ready(&self) -> bool {
-        self.state() == LoadingState::Ready
+        self.imp().is_matrix_timeline_initialized()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_state_for_tests(&self, state: LoadingState) {
+        self.imp().set_state_for_tests(state);
     }
 
     /// Load more events at the start of the timeline until the given function

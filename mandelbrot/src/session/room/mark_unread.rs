@@ -73,7 +73,11 @@ pub(crate) fn mark_unread_opt_in() -> Option<std::ffi::OsString> {
 
 /// Whether live timelines should be created on first use.
 pub(crate) fn lazy_timelines_opt_in() -> bool {
-    std::env::var_os(LAZY_TIMELINES_ENV).is_some_and(|value| is_opted_in(Some(&value)))
+    lazy_timelines_opt_in_from(std::env::var_os(LAZY_TIMELINES_ENV).as_deref())
+}
+
+fn lazy_timelines_opt_in_from(value: Option<&OsStr>) -> bool {
+    is_opted_in(value)
 }
 
 /// Whether to offer "mark unread from here": the user turned it on, and
@@ -114,6 +118,7 @@ impl Room {
             if id == event_id {
                 return previous;
             }
+
             previous = Some(id);
         }
 
@@ -203,5 +208,20 @@ impl Room {
         if !self.holds_read_markers() {
             self.send_receipt(receipt_type, position).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use super::lazy_timelines_opt_in_from;
+
+    #[test]
+    fn lazy_timelines_flag_is_opt_in_only_for_one() {
+        assert!(lazy_timelines_opt_in_from(Some(OsStr::new("1"))));
+        assert!(!lazy_timelines_opt_in_from(None));
+        assert!(!lazy_timelines_opt_in_from(Some(OsStr::new("0"))));
+        assert!(!lazy_timelines_opt_in_from(Some(OsStr::new("true"))));
     }
 }
