@@ -1,4 +1,4 @@
-//! The pop-out reader as a relm4 component: its window, building it, and
+//! The pop-out reader as a relm4 component: its page, building it, and
 //! `update`.
 
 use super::content::title_text;
@@ -6,37 +6,23 @@ use super::keys::key_controller;
 use super::toolbar::{build_toolbar, Toolbar};
 use super::types::{MessageWindowInit, MessageWindowInput, MessageWindowOutput};
 use super::MessageWindow;
+use crate::relm::prelude::*;
 use crate::ui::attachment_drawer::{AttachmentDrawer, DrawerInit, DrawerOutput};
 use crate::ui::lightbox::{Lightbox, LightboxInput};
 use crate::ui::message_list::RowAction;
 use crate::ui::message_view::{MessageView, MessageViewInput, MessageViewOutput};
 use crate::ui::reader_swap::ReaderSwap;
 use adw::prelude::*;
-use crate::relm::prelude::*;
 
-/// The widgets `init` hands back: the two it needs again after the window
-/// is built (the toolbar's header bar and the overlay the reader sits in).
-/// Nothing in the window follows the model after it is built, so there is no
-/// `update_view`; this is what `#[relm4::component]`'s `view!` block used to
-/// generate.
+/// The widgets `init` hands back: the toolbar's header bar and the overlay
+/// the reader sits in.
 pub(crate) struct MessageWindowWidgets {
     header: adw::HeaderBar,
     content: gtk::Overlay,
 }
 
-fn build_widgets(
-    root: &adw::Window,
-    sender: &ComponentSender<MessageWindow>,
-    model: &MessageWindow,
-) -> MessageWindowWidgets {
-    root.set_title(Some(&title_text(&model.msg)));
-    root.set_default_width(720);
-    root.set_default_height(820);
-    let closed = sender.clone();
-    root.connect_close_request(move |_| {
-        let _ = closed.output(MessageWindowOutput::Closed);
-        gtk::glib::Propagation::Proceed
-    });
+fn build_widgets(root: &adw::BreakpointBin, model: &MessageWindow) -> MessageWindowWidgets {
+    root.set_size_request(360, 294);
 
     // The main window's reader toolbar: its buttons are packed in `init`,
     // in the order Settings gives them.
@@ -54,7 +40,7 @@ fn build_widgets(
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&content));
-    root.set_content(Some(&toolbar));
+    root.set_child(Some(&toolbar));
 
     MessageWindowWidgets { header, content }
 }
@@ -64,11 +50,11 @@ impl Component for MessageWindow {
     type Input = MessageWindowInput;
     type Output = MessageWindowOutput;
     type CommandOutput = ();
-    type Root = adw::Window;
+    type Root = adw::BreakpointBin;
     type Widgets = MessageWindowWidgets;
 
     fn init_root() -> Self::Root {
-        adw::Window::new()
+        adw::BreakpointBin::new()
     }
 
     fn init(
@@ -150,7 +136,8 @@ impl Component for MessageWindow {
             snooze: init.snooze,
             collapsed: false,
             fold_right: init.toolbar_fold_right,
-            window: root.clone(),
+            place: init.place,
+            page: root.clone(),
             content: gtk::Overlay::new(),
             bar: Toolbar {
                 header: adw::HeaderBar::new(),
@@ -166,8 +153,8 @@ impl Component for MessageWindow {
             gmail_keys: init.gmail_keys.clone(),
         };
 
-        let widgets = build_widgets(&root, &sender, &model);
-        model.bar = build_toolbar(&widgets.header, &sender);
+        let widgets = build_widgets(&root, &model);
+        model.bar = build_toolbar(&widgets.header, &model.place, &sender);
         let move_to = model.button(crate::config::ToolbarItem::MoveTo);
         if let (Some(label), Some(b)) = (&model.copy_label, move_to) {
             b.set_tooltip_text(Some(label));
@@ -184,16 +171,38 @@ impl Component for MessageWindow {
             });
             root.add_breakpoint(model.bar.breakpoint.clone());
         }
+        model.place.set_title(&title_text(&model.msg));
+        model.place.set_page(&root);
         model.relayout_toolbar();
         model.sync_toolbar();
 
-        root.add_controller(key_controller(
+        model.place.add_keys(key_controller(
             &sender,
-            &root,
+            &model.place,
             init.single_key,
             init.gmail_keys,
         ));
-        root.add_controller(crate::ui::close_key());
+        {
+            let view = model.view.sender().clone();
+            model.place.on_focus(move || {
+                let _ = view.send(MessageViewInput::FocusBody);
+            });
+        }
+        // Behind another message of its window the page is unmapped, and
+        // its reader holds still until it is back.
+        for (aside, when) in [(false, "map"), (true, "unmap")] {
+            let view = model.view.sender().clone();
+            root.connect_local(when, false, move |_| {
+                let _ = view.send(MessageViewInput::SetAside(aside));
+                None
+            });
+        }
+        {
+            let s = sender.input_sender().clone();
+            model.place.on_sidebar(move || {
+                let _ = s.send(MessageWindowInput::FitFold);
+            });
+        }
 
         model.render_body();
         model.sync_attachments();
@@ -201,7 +210,7 @@ impl Component for MessageWindow {
         ComponentParts { model, widgets }
     }
 
-    fn update(&mut self, msg: Self::Input, sender: ComponentSender<Self>, root: &Self::Root) {
+    fn update(&mut self, msg: Self::Input, sender: ComponentSender<Self>, _root: &Self::Root) {
         match msg {
             MessageWindowInput::Ignore => {}
             MessageWindowInput::Seen { account_id, id } => {
@@ -293,7 +302,7 @@ impl Component for MessageWindow {
             MessageWindowInput::SetFindBottom(on) => {
                 self.view.emit(MessageViewInput::SetFindBottom(on))
             }
-            MessageWindowInput::SetSenderCheck(check) => self.on_set_sender_check(check, root),
+            MessageWindowInput::SetSenderCheck(check) => self.on_set_sender_check(check),
             MessageWindowInput::SetBody {
                 account_id,
                 id,
@@ -346,6 +355,7 @@ impl Component for MessageWindow {
             MessageWindowInput::SetAttachedShown(on) => {
                 self.view.emit(MessageViewInput::SetAttachedShown(on));
             }
+            MessageWindowInput::FitFold => self.fit_fold(),
             MessageWindowInput::SetCollapsed(on) => {
                 self.collapsed = on;
                 self.sync_toolbar();
@@ -360,7 +370,7 @@ impl Component for MessageWindow {
                 index,
                 inner,
                 action,
-            } => self.on_card_attachment(account_id, id, (index, inner), action, root),
+            } => self.on_card_attachment(account_id, id, (index, inner), action),
             MessageWindowInput::DeleteAttachment(att) => self.on_delete_attachment(att, &sender),
             MessageWindowInput::ShowAttachment(att) => {
                 if let Some(m) = self.owner(&att) {
@@ -396,19 +406,19 @@ impl Component for MessageWindow {
             // Moving the message away: let the app handle it, then close.
             MessageWindowInput::Delete => {
                 self.emit_action(RowAction::Delete, &sender);
-                root.close();
+                self.place.close();
             }
             MessageWindowInput::Archive => {
                 self.emit_action(RowAction::Archive, &sender);
-                root.close();
+                self.place.close();
             }
-            MessageWindowInput::Spam => self.on_spam(&sender, root),
+            MessageWindowInput::Spam => self.on_spam(&sender),
             MessageWindowInput::MoveToInbox => {
                 self.emit_action(RowAction::MoveToInbox, &sender);
-                root.close();
+                self.place.close();
             }
-            MessageWindowInput::MoveTo => self.on_move_to(&sender, root),
-            MessageWindowInput::Key(action) => self.run_key(action, &sender, root),
+            MessageWindowInput::MoveTo => self.on_move_to(&sender),
+            MessageWindowInput::Key(action) => self.run_key(action, &sender),
             MessageWindowInput::TagMenu => self.show_tag_menu(&sender),
             MessageWindowInput::SnoozeMenu => self.show_snooze_menu(&sender),
             MessageWindowInput::OverflowMenu => self.show_overflow_menu(&sender),

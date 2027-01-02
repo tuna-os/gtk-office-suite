@@ -5451,8 +5451,8 @@ msgid ""
 "1. At dropbox.com/developers/apps, press Create app.\n"
 "2. Choose Scoped access, then App folder or Full Dropbox.\n"
 "3. Give it a name no one else has used and press Create app.\n"
-"4. On Permissions, tick account_info.read, files.content.write and sharing."
-"write, then press Submit.\n"
+"4. On Permissions, tick account_info.read, files.content.write and "
+"sharing.write, then press Submit.\n"
 "5. On Settings, under OAuth 2, add the redirect URI {uri} and press Add.\n"
 "6. Copy the App key into the field above.\n"
 "Development status is enough. Leave the field empty to use this build’s own "
@@ -6414,8 +6414,8 @@ msgstr ""
 
 msgid "Sign in as, such as cn=jane,ou=people,dc=example,dc=com"
 msgstr ""
-"Jelentkezzen be például a következő névvel: cn=jane,ou=people,dc=example,"
-"dc=com"
+"Jelentkezzen be például a következő névvel: "
+"cn=jane,ou=people,dc=example,dc=com"
 
 msgid "Enter the directory’s server."
 msgstr "Lépjen be a könyvtár kiszolgálójára."
@@ -12306,6 +12306,94 @@ msgstr "Az egységes beérkező levelek mappa világos üzemmódban"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+msgid "License (GNU AGPL v3)"
+msgstr "Licenc (GNU AGPL v3)"
+
+msgid "Back to the message read before, or forward again"
+msgstr ""
+
+#, fuzzy
+msgid "Switch to the message read before, and back"
+msgstr "Jelenítsd meg a kapcsolót az üzenet fejlécében, a fióknév mellett."
+
+msgid "Recently Read"
+msgstr ""
+
+#, fuzzy
+msgid "Turn conversation grouping on or off"
+msgstr "Fókuszmód be- vagy kikapcsolása"
+
+#, fuzzy
+msgid "Go Back"
+msgstr "Biztonsági mentés"
+
+#, fuzzy
+msgid "Go Forward"
+msgstr "Továbbítás"
+
+msgid "Turn Conversation Grouping Off"
+msgstr ""
+
+#, fuzzy
+msgid "Turn Conversation Grouping On"
+msgstr "Beszélgetés csillagozása"
+
+#, fuzzy
+msgid "Open every conversation in the list"
+msgstr "A teljes beszélgetés"
+
+#, fuzzy
+msgid "Fold every conversation in the list"
+msgstr "A teljes beszélgetés"
+
+#, fuzzy
+msgid "Fold replies"
+msgstr "Mappák"
+
+#, fuzzy
+msgid "Show replies"
+msgstr "Címzettek megjelenítése"
+
+#, fuzzy
+msgid "Open Messages"
+msgstr "Új üzenet"
+
+msgid "Close Others"
+msgstr ""
+
+#, fuzzy
+msgid "Under the text"
+msgstr "Elrejtés a preview text"
+
+#, fuzzy
+msgid "Show replies as a tree"
+msgstr "Megjelenítés listaként"
+
+msgid "In the one-line list, under the message each one answers."
+msgstr ""
+
+#, fuzzy
+msgid "Show actions in the message list"
+msgstr "Műveletpaletta az üzenetlistában"
+
+msgid "Only on hover"
+msgstr ""
+
+#, fuzzy
+msgid "Position"
+msgstr "Beszélgetések"
+
+#, fuzzy
+msgid "Remove Link"
+msgstr "Feltétel eltávolítása"
+
+#, fuzzy
+msgid "Open messages in one window"
+msgstr "Ezt az üzenetet még nem ellenőrizték."
+
+msgid "A sidebar switches between them. Off opens a window for each."
+msgstr ""
 
 #, fuzzy
 #~ msgid "Plain Emoji"

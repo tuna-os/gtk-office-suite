@@ -4725,8 +4725,8 @@ msgid ""
 "1. At dropbox.com/developers/apps, press Create app.\n"
 "2. Choose Scoped access, then App folder or Full Dropbox.\n"
 "3. Give it a name no one else has used and press Create app.\n"
-"4. On Permissions, tick account_info.read, files.content.write and sharing."
-"write, then press Submit.\n"
+"4. On Permissions, tick account_info.read, files.content.write and "
+"sharing.write, then press Submit.\n"
 "5. On Settings, under OAuth 2, add the redirect URI {uri} and press Add.\n"
 "6. Copy the App key into the field above.\n"
 "Development status is enough. Leave the field empty to use this build’s own "
@@ -10681,4 +10681,76 @@ msgid "The unified inbox in light mode"
 msgstr ""
 
 msgid "Hyprlab"
+msgstr ""
+
+msgid "License (GNU AGPL v3)"
+msgstr ""
+
+msgid "Back to the message read before, or forward again"
+msgstr ""
+
+msgid "Switch to the message read before, and back"
+msgstr ""
+
+msgid "Recently Read"
+msgstr ""
+
+msgid "Turn conversation grouping on or off"
+msgstr ""
+
+msgid "Go Back"
+msgstr ""
+
+msgid "Go Forward"
+msgstr ""
+
+msgid "Turn Conversation Grouping Off"
+msgstr ""
+
+msgid "Turn Conversation Grouping On"
+msgstr ""
+
+msgid "Open every conversation in the list"
+msgstr ""
+
+msgid "Fold every conversation in the list"
+msgstr ""
+
+msgid "Fold replies"
+msgstr ""
+
+msgid "Show replies"
+msgstr ""
+
+msgid "Open Messages"
+msgstr ""
+
+msgid "Close Others"
+msgstr ""
+
+msgid "Under the text"
+msgstr ""
+
+msgid "Show replies as a tree"
+msgstr ""
+
+msgid "In the one-line list, under the message each one answers."
+msgstr ""
+
+msgid "Show actions in the message list"
+msgstr ""
+
+msgid "Only on hover"
+msgstr ""
+
+msgid "Position"
+msgstr ""
+
+msgid "Remove Link"
+msgstr ""
+
+msgid "Open messages in one window"
+msgstr ""
+
+msgid "A sidebar switches between them. Off opens a window for each."
 msgstr ""

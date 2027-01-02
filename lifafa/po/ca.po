@@ -5363,8 +5363,8 @@ msgid ""
 "1. At dropbox.com/developers/apps, press Create app.\n"
 "2. Choose Scoped access, then App folder or Full Dropbox.\n"
 "3. Give it a name no one else has used and press Create app.\n"
-"4. On Permissions, tick account_info.read, files.content.write and sharing."
-"write, then press Submit.\n"
+"4. On Permissions, tick account_info.read, files.content.write and "
+"sharing.write, then press Submit.\n"
 "5. On Settings, under OAuth 2, add the redirect URI {uri} and press Add.\n"
 "6. Copy the App key into the field above.\n"
 "Development status is enough. Leave the field empty to use this build’s own "
@@ -5374,8 +5374,8 @@ msgstr ""
 "1. A dropbox.com/developers/apps, prem Create app.\n"
 "2. Tria Scoped access, i després App folder o Full Dropbox.\n"
 "3. Dona-li un nom que ningú més no hagi fet servir i prem Create app.\n"
-"4. A Permissions, marca account_info.read, files.content.write i sharing."
-"write, i després prem Submit.\n"
+"4. A Permissions, marca account_info.read, files.content.write i "
+"sharing.write, i després prem Submit.\n"
 "5. A Settings, sota OAuth 2, afegeix l'URI de redirecció {uri} i prem Add.\n"
 "6. Copia l'App key al camp de dalt.\n"
 "L'estat Development és suficient. Deixa el camp buit per utilitzar la clau "
@@ -12082,6 +12082,94 @@ msgstr "La bústia d'entrada unificada en mode clar"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+msgid "License (GNU AGPL v3)"
+msgstr "Llicència (GNU AGPL v3)"
+
+msgid "Back to the message read before, or forward again"
+msgstr ""
+
+#, fuzzy
+msgid "Switch to the message read before, and back"
+msgstr "Es mostra a l'encapçalament de cada missatge."
+
+msgid "Recently Read"
+msgstr ""
+
+#, fuzzy
+msgid "Turn conversation grouping on or off"
+msgstr "Activa o desactiva el mode d'enfocament"
+
+#, fuzzy
+msgid "Go Back"
+msgstr "Còpia de seguretat"
+
+#, fuzzy
+msgid "Go Forward"
+msgstr "Reenvia"
+
+msgid "Turn Conversation Grouping Off"
+msgstr ""
+
+#, fuzzy
+msgid "Turn Conversation Grouping On"
+msgstr "Destaca la conversa"
+
+#, fuzzy
+msgid "Open every conversation in the list"
+msgstr "Tanca la conversa i torna a la llista"
+
+#, fuzzy
+msgid "Fold every conversation in the list"
+msgstr "Tanca la conversa i torna a la llista"
+
+#, fuzzy
+msgid "Fold replies"
+msgstr "Carpetes"
+
+#, fuzzy
+msgid "Show replies"
+msgstr "Mostra els destinataris"
+
+#, fuzzy
+msgid "Open Messages"
+msgstr "Obre un fitxer de missatge"
+
+msgid "Close Others"
+msgstr ""
+
+#, fuzzy
+msgid "Under the text"
+msgstr "Amaga el text citat"
+
+#, fuzzy
+msgid "Show replies as a tree"
+msgstr "Mostra com a llista"
+
+msgid "In the one-line list, under the message each one answers."
+msgstr ""
+
+#, fuzzy
+msgid "Show actions in the message list"
+msgstr "Paleta d'accions a la llista de missatges"
+
+msgid "Only on hover"
+msgstr ""
+
+#, fuzzy
+msgid "Position"
+msgstr "Destinació"
+
+#, fuzzy
+msgid "Remove Link"
+msgstr "Elimina la condició"
+
+#, fuzzy
+msgid "Open messages in one window"
+msgstr "Obre els missatges a la vista de lector."
+
+msgid "A sidebar switches between them. Off opens a window for each."
+msgstr ""
 
 #, fuzzy
 #~ msgid "Plain Emoji"

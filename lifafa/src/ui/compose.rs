@@ -1041,6 +1041,7 @@ impl Component for Compose {
                 }
 
                 ComposeInput::Zoom(step) => self.on_zoom(step),
+                ComposeInput::Find => self.editor.toggle_find(),
                 ComposeInput::EditorDark(on) => self.on_editor_dark(on),
                 ComposeInput::SetThemeSwitchShown(on) => self.theme_switch.set_visible(on),
                 ComposeInput::SetEditorTheme(pick) => self.on_set_editor_theme(pick),

@@ -26,6 +26,8 @@ pub struct WorkbookController {
     /// after a successful save. Undoing back to a prior save point does not
     /// re-clean the flag — a conservative simplification (issue #99).
     dirty: bool,
+    /// Monotonic edit counter for consumers that need to reject stale views.
+    revision: u64,
     /// Monotonic feedback token; compare before/after a user operation so a
     /// rejection cannot leak into a later no-op. Trusted replay never changes it.
     pub(super) protection_rejections: u64,
@@ -50,6 +52,7 @@ impl WorkbookController {
             names: (Vec::new(), Vec::new()),
             broadcaster: Rc::new(Broadcaster::new()),
             dirty: false,
+            revision: 0,
             protection_rejections: 0,
             read_only: false,
             file_path: Rc::new(RefCell::new(None)),
@@ -72,6 +75,7 @@ impl WorkbookController {
         self.names.0.push(name);
         self.names.1.clear();
         self.dirty = true;
+        self.revision = self.revision.saturating_add(1);
         self.notify();
     }
 
@@ -92,6 +96,7 @@ impl WorkbookController {
         if did {
             to.extend(from.pop());
             self.dirty = true;
+            self.revision = self.revision.saturating_add(1);
         } else {
             // Nothing to step (no name either), or a step that no longer
             // applied: the history dropped that step alone, and its name
@@ -112,12 +117,17 @@ impl WorkbookController {
         self.dirty
     }
 
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn mark_clean(&mut self) {
         self.dirty = false;
     }
 
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
+        self.revision = self.revision.saturating_add(1);
     }
 
     /// Whether the workbook refuses user edits (a viewer's, see `read_only`).

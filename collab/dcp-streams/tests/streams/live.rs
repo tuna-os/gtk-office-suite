@@ -81,6 +81,7 @@ pub fn follow(
                         Ok(r) if r.status() == 200 => r,
                         Ok(r) => {
                             let s = r.status();
+                            #[expect(clippy::disallowed_methods, reason = "the test's own server")]
                             let body = r.text().await.unwrap_or_default();
                             let _ = tx.send(ev(EvKind::Failed(format!("SSE answered {s}: {body}"))));
                             return;

@@ -52,6 +52,14 @@ pub(super) fn assemble(
         // After Save and Print, before Preferences.
         menu.insert_section(1, None, &crate::sheet_actions::main_menu_section());
     }
+    crate::context_share::install(
+        app,
+        &suite_win.window,
+        &controller,
+        &core.current_path,
+        &toast_overlay,
+        &suite_win.header_bar,
+    );
     crate::sheet_actions::install(
         app,
         &controller,

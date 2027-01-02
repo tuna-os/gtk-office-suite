@@ -3512,6 +3512,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "suite-context-mcp"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "suite-export"
 version = "0.1.0"
 dependencies = [
@@ -3605,6 +3612,7 @@ dependencies = [
  "regex",
  "rust_xlsxwriter",
  "suite-common-core",
+ "suite-context-mcp",
  "suite-export",
  "zip",
 ]

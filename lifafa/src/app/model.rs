@@ -217,6 +217,11 @@ pub(crate) struct AppModel {
     pub(super) reader_tag_btn: gtk::Button,
     /// The toolbar's Snooze button (#527), the anchor its menu pops from.
     pub(super) reader_snooze_btn: gtk::Button,
+    /// The toolbar's Go Back button (#824), the anchor Recently Read
+    /// pops from.
+    pub(super) history_btn: gtk::Button,
+    /// The messages read this session (#824).
+    pub(super) read_history: super::read_history::ReadHistory,
     /// The reader toolbar's Move To… button (#164): the folder picker
     /// anchors to it.
     pub(super) reader_move_btn: gtk::Button,
@@ -675,6 +680,9 @@ pub(crate) struct AppModel {
     pub(super) thread_cache_order: Vec<BodyKey>,
     /// Which conversation `current_thread` is, for storing it back.
     pub(super) thread_key: Option<BodyKey>,
+    /// `current_thread` is a branch of a reply tree (#820), not a whole
+    /// conversation: it is not stored.
+    pub(super) thread_is_branch: bool,
     /// Whether conversation threads start expanded in the message list.
     pub(super) threads_expanded: bool,
     /// Reading pane shows conversations newest-message-first.
@@ -876,6 +884,9 @@ pub(crate) struct AppModel {
     pub(super) reply_times_load: super::reply_times::ReplyTimesLoad,
     /// Whether a conversation's row names everyone who wrote in it (#752).
     pub(super) thread_senders: bool,
+    /// Whether an opened-out conversation in the one-line list is a reply
+    /// tree (#820).
+    pub(super) thread_tree: bool,
     /// Whether deleting a whole selected conversation asks for confirmation.
     pub(super) confirm_thread_delete: bool,
     /// Whether the current `list_selection` came from card clicks in the
@@ -885,10 +896,8 @@ pub(crate) struct AppModel {
     pub(super) selection_from_cards: bool,
     /// Message rows take a sideways swipe to archive / delete (#92).
     pub(super) swipe_enabled: bool,
-    /// Message rows show buttons under their text on hover.
-    pub(super) hover_actions: bool,
-    /// Those buttons, in order.
-    pub(super) hover_action_buttons: Vec<config::HoverAction>,
+    /// The buttons message rows show, where and when.
+    pub(super) row_actions: config::RowActions,
     /// The message list's swipe-gesture sides are swapped (#swipe).
     pub(super) swipe_reversed: bool,
     /// How far a trackpad two-finger swipe has to travel to fire the action
@@ -1061,6 +1070,10 @@ pub(crate) struct AppModel {
     pub(super) gallery_scan_left: HashMap<(u32, String), u32>,
     /// Messages popped out into their own windows, keyed by (account, message).
     pub(super) popouts: HashMap<(u32, u32), PopOut>,
+    /// The window listing the messages opened out of the list, while one is
+    /// open, and whether they open there (#835, Settings).
+    pub(super) message_tabs: Option<std::rc::Rc<crate::ui::message_window::MessageTabs>>,
+    pub(super) message_tabs_on: bool,
     /// Sources asked for and not here yet, with where each goes (#658).
     pub(super) sources_wanted: Vec<((u32, u32), super::source::SourceTarget)>,
     /// The conversation currently shown in the reader (newest first), with bodies
