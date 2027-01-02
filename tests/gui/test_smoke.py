@@ -12803,7 +12803,7 @@ class LettersLocalAgentShareSmoke(BaseGUITestCase):
             f.write(self.TEXT)
         # 0700 (mkdtemp) and short: a Unix socket path has about 100 bytes.
         # The session and accessibility buses are reached by their addresses.
-        runtime = self.temp_dir(prefix="lmcp-")
+        runtime = self.temp_dir(prefix="lmcp-", dir="/tmp")
         self.socket = os.path.join(runtime, "app/org.tunaos.letters/context-mcp/context.sock")
         self._capture_excluded = [runtime]
         self.launch_env = {"XDG_RUNTIME_DIR": runtime}
