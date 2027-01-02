@@ -219,8 +219,8 @@ mod imp {
                 if show_results {
                     let count_label = gtk::Label::builder()
                         .label(ngettext_f(
-                            // Translators: Do NOT translate the content between
-                            // '{' and '}', this is a variable name.
+                            // Translators: Do NOT translate the content between '{' and '}',
+                            // this is a variable name.
                             "{n} vote",
                             "{n} votes",
                             count.try_into().unwrap_or(u32::MAX),
@@ -250,8 +250,8 @@ mod imp {
             let n = total_votes.try_into().unwrap_or(u32::MAX);
             let footer = if is_ended {
                 ngettext_f(
-                    // Translators: Do NOT translate the content between '{' and
-                    // '}', this is a variable name.
+                    // Translators: Do NOT translate the content between '{' and '}', this is a
+                    // variable name.
                     "Final result based on {n} vote",
                     "Final result based on {n} votes",
                     n,
@@ -259,8 +259,8 @@ mod imp {
                 )
             } else if show_results {
                 ngettext_f(
-                    // Translators: Do NOT translate the content between '{' and
-                    // '}', this is a variable name.
+                    // Translators: Do NOT translate the content between '{' and '}', this is a
+                    // variable name.
                     "{n} vote cast",
                     "{n} votes cast",
                     n,

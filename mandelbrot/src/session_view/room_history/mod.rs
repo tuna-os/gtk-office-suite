@@ -1497,7 +1497,7 @@ mod imp {
             let room = timeline.room();
             let key = TimelineEventItemId::EventId(event_id.clone());
             if timeline.find_event_position(&key).is_some() {
-                self.show_event_with_live_timeline(timeline.clone(), event_id, timeline);
+                self.show_event_with_live_timeline(&timeline, event_id, timeline.clone());
                 return;
             }
 
@@ -1514,18 +1514,18 @@ mod imp {
                     if imp.timeline.obj().as_ref() != Some(&timeline) {
                         return;
                     }
-                    imp.show_event_with_live_timeline(timeline, event_id, live_timeline);
+                    imp.show_event_with_live_timeline(&timeline, event_id, live_timeline);
                 });
             } else {
                 let live_timeline = room.live_timeline();
-                self.show_event_with_live_timeline(timeline, event_id, live_timeline);
+                self.show_event_with_live_timeline(&timeline, event_id, live_timeline);
             }
         }
 
         /// Show an event after the room's live timeline is available.
         fn show_event_with_live_timeline(
             &self,
-            timeline: Timeline,
+            timeline: &Timeline,
             event_id: OwnedEventId,
             live_timeline: Timeline,
         ) {
@@ -1542,7 +1542,7 @@ mod imp {
 
             self.event_to_show.replace(Some((target.clone(), event_id)));
 
-            if target == timeline {
+            if target == *timeline {
                 self.show_pending_event();
             } else {
                 self.obj().set_timeline(Some(target));
