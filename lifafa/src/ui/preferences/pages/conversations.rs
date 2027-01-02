@@ -18,6 +18,7 @@ pub(in crate::ui::preferences) struct ConversationsPage {
     pub(in crate::ui::preferences) thread_row_newest_row: adw::SwitchRow,
     pub(in crate::ui::preferences) thread_sort_replies_row: adw::SwitchRow,
     pub(in crate::ui::preferences) thread_senders_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) thread_tree_row: adw::SwitchRow,
     pub(in crate::ui::preferences) reply_position_row: adw::ComboRow,
     pub(in crate::ui::preferences) card_attachments_row: adw::SwitchRow,
     pub(in crate::ui::preferences) attached_messages_row: adw::SwitchRow,
@@ -64,6 +65,19 @@ impl ConversationsPage {
             });
         }
         preferences_group_1.add(&threads_expanded_row);
+        let thread_tree_row = adw::SwitchRow::default();
+        thread_tree_row.set_sensitive(model.threading && model.thread_expansion);
+        thread_tree_row.set_title(&i18n("Show replies as a tree"));
+        thread_tree_row.set_subtitle(&i18n(
+            "In the one-line list, under the message each one answers.",
+        ));
+        {
+            let sender = sender.clone();
+            thread_tree_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetThreadTree(row.is_active()));
+            });
+        }
+        preferences_group_1.add(&thread_tree_row);
         let thread_row_newest_row = adw::SwitchRow::default();
         // Kept current by update_view.
         thread_row_newest_row.set_sensitive(model.threading);
@@ -197,6 +211,7 @@ impl ConversationsPage {
             thread_row_newest_row,
             thread_sort_replies_row,
             thread_senders_row,
+            thread_tree_row,
             reply_position_row,
             card_attachments_row,
             attached_messages_row,
@@ -210,6 +225,8 @@ impl ConversationsPage {
     pub(in crate::ui::preferences) fn update_view(&self, model: &Preferences) {
         self.thread_expansion_row.set_sensitive(model.threading);
         self.threads_expanded_row
+            .set_sensitive(model.threading && model.thread_expansion);
+        self.thread_tree_row
             .set_sensitive(model.threading && model.thread_expansion);
         self.thread_row_newest_row.set_sensitive(model.threading);
         self.thread_sort_replies_row

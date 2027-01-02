@@ -314,7 +314,9 @@ impl AppModel {
             | AppMsg::ZoomKey(..)
             | AppMsg::ComposerKey(..)
             | AppMsg::ZoomMessage(..)
-            | AppMsg::CopyReaderSelection) => self.on_shortcuts(msg, sender),
+            | AppMsg::CopyReaderSelection
+            | AppMsg::ToggleThreading) => self.on_shortcuts(msg, sender),
+            AppMsg::History(step) => self.on_history(step, sender),
             msg @ (AppMsg::SetZoomDefault(..)
             | AppMsg::SetReaderMode(..)
             | AppMsg::SetReaderSwitchShown(..)
@@ -582,6 +584,7 @@ impl AppModel {
             | PrefOutput::SetThreadExpansion(..)
             | PrefOutput::SetThreadRowNewest(..)
             | PrefOutput::SetThreadSenders(..)
+            | PrefOutput::SetThreadTree(..)
             | PrefOutput::SetConfirmThreadDelete(..)
             | PrefOutput::SetThreadsExpanded(..)
             | PrefOutput::SetThreadNewestFirst(..)
@@ -590,6 +593,7 @@ impl AppModel {
             | PrefOutput::SetFitWideMail(..)
             | PrefOutput::SetCardAttachments(..)
             | PrefOutput::SetAttachedMessages(..)
+            | PrefOutput::SetMessageTabs(..)
             | PrefOutput::SetAttachmentDrawer(..)
             | PrefOutput::SetPreviewerPictures(..)
             | PrefOutput::SetReaderDefault(..)
@@ -628,7 +632,7 @@ impl AppModel {
             | PrefOutput::SetCalendarsHidden(..)
             | PrefOutput::ResetColumnWidths
             | PrefOutput::SetSwipeEnabled(..)
-            | PrefOutput::SetHoverActions(..)
+            | PrefOutput::SetRowActions(..)
             | PrefOutput::SetSwipeReversed(..)
             | PrefOutput::SetSwipeSensitivity(..)) => self.on_prefs_list_pref(pref, sender),
             pref @ (PrefOutput::SetComposeInline(..)
