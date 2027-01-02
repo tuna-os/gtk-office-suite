@@ -439,10 +439,6 @@ trait MessageContentContainer: ChildPropertyExt {
             return;
         }
 
-        if let TimelineItemContent::FailedToParseMessageLike { event_type, error } = event.content()
-        {
-            warn!("Rendering fallback for failed-to-parse timeline event ({event_type}): {error}");
-        }
         let text = match event.raw().as_ref().and_then(fallback_body) {
             Some(body) => gettext_f(
                 // Translators: Do NOT translate the content between '{' and '}',

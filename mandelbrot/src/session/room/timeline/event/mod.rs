@@ -41,7 +41,8 @@ use crate::{
     utils::matrix::{
         MediaMessage,
         failed_message::{
-            failed_message_counts_as_unread, recover_failed_message, should_show_failed_message,
+            failed_message_counts_as_unread, recover_failed_message, redacted_failed_event_shape,
+            redacted_failed_event_type, should_show_failed_message,
         },
         raw_eq, timestamp_to_date,
     },
@@ -238,6 +239,11 @@ mod imp {
 
             let item = Arc::new(item);
             let prev_item = self.item.replace(Some(item.clone()));
+            let previous_content = prev_item.as_ref().map(|previous| previous.content());
+            let content = item.content();
+            if should_log_failed_event(previous_content, content) {
+                log_failed_event(item.original_json(), |message| warn!("{message}"));
+            }
 
             self.reactions.update(item.reactions());
             self.update_read_receipts(item.read_receipts());
@@ -632,7 +638,6 @@ impl Event {
             .build();
 
         obj.imp().set_item(item);
-
         obj
     }
 
@@ -1362,6 +1367,41 @@ impl Event {
     }
 }
 
+fn log_failed_event(raw: Option<&Raw<AnySyncTimelineEvent>>, emit: impl FnOnce(String)) {
+    let Some(raw) = raw else {
+        return;
+    };
+    if read_floe_content(raw).is_some() {
+        return;
+    }
+
+    let Ok(raw_json) = raw.deserialize_as_unchecked::<serde_json::Value>() else {
+        return;
+    };
+    emit(format!(
+        "Failed to deserialize timeline event ({}): {}",
+        redacted_failed_event_type(&raw_json),
+        redacted_failed_event_shape(&raw_json),
+    ));
+}
+
+fn should_log_failed_event(
+    previous_content: Option<&TimelineItemContent>,
+    new_content: &TimelineItemContent,
+) -> bool {
+    let previous_was_failed = previous_content.is_some_and(|content| {
+        matches!(
+            content,
+            TimelineItemContent::FailedToParseMessageLike { .. }
+        )
+    });
+    !previous_was_failed
+        && matches!(
+            new_content,
+            TimelineItemContent::FailedToParseMessageLike { .. }
+        )
+}
+
 /// Whether the change between the given send states is only that a media upload
 /// made some progress.
 fn is_upload_progress(previous: Option<&EventSendState>, new: Option<&EventSendState>) -> bool {
@@ -1393,11 +1433,73 @@ struct UnsignedRedactedDeHelper {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use matrix_sdk::send_queue::AbstractProgress;
-    use matrix_sdk_ui::timeline::MediaUploadProgress;
-    use ruma::owned_event_id;
+    use matrix_sdk_ui::timeline::{
+        EncryptedMessage, MediaUploadProgress, MsgLikeContent, TimelineItemContent,
+    };
+    use ruma::{events::MessageLikeEventType, owned_event_id};
+    use serde_json::{Value, json};
 
     use super::*;
+
+    fn raw_event(content: &Value) -> Raw<AnySyncTimelineEvent> {
+        Raw::from_json_string(
+            json!({
+                "type": "m.room.message",
+                "event_id": "$event:example.org",
+                "sender": "@user:example.org",
+                "origin_server_ts": 1_700_000_000_000_u64,
+                "content": content,
+            })
+            .to_string(),
+        )
+        .unwrap()
+    }
+
+    fn floe_message_raw() -> Raw<AnySyncTimelineEvent> {
+        let samples: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../../../bridges/tests/fixtures/floe.json"
+        ))
+        .unwrap();
+        let sample = &samples[0];
+        raw_event(&json!({
+            "msgtype": "m.image",
+            "body": "message-secret",
+            "file": {
+                "v": "com.beeper.floe.v1",
+                "url": "mxc://example.org/media",
+                "floe_key": sample["key"],
+                "floe_header": sample["header"],
+            },
+        }))
+    }
+
+    #[test]
+    fn logs_only_transitions_into_failed_to_parse_content() {
+        let failed = TimelineItemContent::FailedToParseMessageLike {
+            event_type: MessageLikeEventType::RoomMessage,
+            error: Arc::new(serde_json::from_str::<Value>("{").unwrap_err()),
+        };
+        let unable_to_decrypt = TimelineItemContent::MsgLike(MsgLikeContent::unable_to_decrypt(
+            EncryptedMessage::Unknown,
+        ));
+
+        assert!(should_log_failed_event(None, &failed));
+        assert!(should_log_failed_event(Some(&unable_to_decrypt), &failed));
+        assert!(!should_log_failed_event(Some(&failed), &failed));
+        assert!(!should_log_failed_event(None, &unable_to_decrypt));
+    }
+
+    #[test]
+    fn skips_successfully_read_floe_media_when_logging_failed_events() {
+        let raw = floe_message_raw();
+        assert!(read_floe_content(&raw).is_some());
+        let mut logs = Vec::new();
+        log_failed_event(Some(&raw), |message| logs.push(message));
+        assert_eq!(logs, Vec::<String>::new());
+    }
 
     #[test]
     fn upload_progress_is_not_a_new_content() {
