@@ -220,3 +220,6 @@ which is about 13 Chinese or Japanese characters, is not indexed at all.
 * Media (`calls-media` cargo feature / `-Dcalls-media` meson option) links
   LiveKit's Rust SDK with a statically-built libwebrtc; the default build
   stays lean without it. Flatpak builds enable it.
+
+* Public room directory search keeps its own request to preserve network and
+  room-type filters; see the [decision record](DECISION-room-directory-search.md).

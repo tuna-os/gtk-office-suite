@@ -1,7 +1,7 @@
 # RFC-0006: a local, read-only MCP document-context adapter (evaluation)
 
-Status: evaluated with a prototype (#1786). Letters and Tables serve the
-adapter while the user shares a saved document ("Share with Local Agent"). A
+Status: evaluated with a prototype (#1786). Letters, Tables and Decks serve
+the adapter while the user shares a saved document ("Share with Local Agent"). A
 GUI journey compares what a client reads with the window. The smoke lane also
 runs the official MCP Python SDK client pinned at `mcp==2.4.1`; its CI result
 is the evidence for that client path.
@@ -40,8 +40,8 @@ Three ideas carry over; one does not.
 - **Explicit grant:** the agent never supplies a path. The user's action
   ("share this document with my agent") builds a `Grant` from the path the
   app already holds. `Grant::new` refuses symlinks (including symlinked parent
-  directories) and non-files, apart from the two system links named under
-  "Sharing from Letters", which the app resolves first; every call re-validates it, so revoking,
+  directories) and non-files, apart from the system-created document-portal
+  and `/home` links, which the app resolves first; every call re-validates it, so revoking,
   replacing the file with a link, or closing/switching the document fails
   closed (`selection_revoked`, `selection_invalid`, `document_not_open`).
 - **Live model, not the file:** content comes from `ContextSource`, implemented
@@ -109,6 +109,21 @@ The socket is
 starts `tables --mcp-relay` (or its Flatpak equivalent), following the Letters
 examples above with `tables` and `org.tunaos.tables`.
 
+## Sharing from Decks
+
+Decks offers the same off-by-default "Share with Local Agent" switch for a
+saved presentation. It shares a bounded snapshot of the live presentation:
+slide titles, text-box text and speaker notes. The share ends when switched
+off, the window closes, a replacement presentation is loaded, or Save As
+changes the granted file. Untitled presentations are not offered.
+As with Letters and Tables, the document-portal and `/home` system links are
+resolved before the grant; other symbolic links are refused.
+
+The socket is
+`$XDG_RUNTIME_DIR/app/org.tunaos.decks/context-mcp/context.sock`. A client
+starts `decks --mcp-relay` (or its Flatpak equivalent), following the Letters
+examples above with `decks` and `org.tunaos.decks`.
+
 ## Agreement with the window
 
 `LettersLocalAgentShareSmoke` (`tests/gui/test_smoke.py`, in the smoke lane)
@@ -136,7 +151,6 @@ coverage, not an observed CI run.
 - The smoke lane checks the official MCP Python SDK pinned at `mcp==2.4.1`.
   The PR smoke result must confirm that configured SDK client step ran and
   passed.
-- Decks has no `ContextSource` and shares nothing; it is a separate follow-up.
 - Letters' source shares only the selected characters when there is a
   selection (no tables). Footnote texts, text boxes, headers and footers are
   not shared. Neither is text marked as a tracked deletion (tracked insertions

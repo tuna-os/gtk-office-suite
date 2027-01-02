@@ -1,0 +1,1 @@
+- Decks can share the open presentation's slide titles, text boxes and speaker notes, read-only, with a local MCP client using `decks --mcp-relay`. Sharing is off by default and uses no network (#3682).
