@@ -457,6 +457,20 @@ const AX_1: &str = "111111111";
 const AX_2: &str = "222222222";
 /// A series' own labels deleted while the chart shows the others'.
 const DELETED_LABELS: &str = "<c:dLbls><c:delete val=\"1\"/></c:dLbls>";
+const LABEL_SHOW_FLAGS: &str = "<c:showLegendKey val=\"0\"/><c:showVal val=\"1\"/><c:showCatName val=\"0\"/>\
+                                <c:showSerName val=\"0\"/><c:showPercent val=\"0\"/><c:showBubbleSize val=\"0\"/>";
+
+fn label_num_format(percent: bool) -> &'static str {
+    if percent {
+        "<c:numFmt formatCode=\"0%\" sourceLinked=\"0\"/>"
+    } else {
+        ""
+    }
+}
+
+fn label_defaults(percent: bool) -> String {
+    format!("{}{LABEL_SHOW_FLAGS}", label_num_format(percent))
+}
 
 fn cat_ax() -> String {
     format!(
@@ -524,17 +538,16 @@ pub fn chart_space_xml(chart: &ChartData) -> String {
             } else if label_color.is_empty() {
                 String::new()
             } else {
-                format!("<c:dLbls>{label_color}</c:dLbls>")
+                format!(
+                    "<c:dLbls>{}{label_color}{LABEL_SHOW_FLAGS}</c:dLbls>",
+                    label_num_format(chart.percent)
+                )
             };
             format!("<c:ser><c:idx val=\"{i}\"/><c:order val=\"{i}\"/><c:tx>{tx}</c:tx>{}{invert}{label_style}{cat}{val}{smooth}</c:ser>", ser_fill(k + 1), i = k + 1)
         })
         .collect();
     let dlbls = if chart.labels {
-        format!(
-            "<c:dLbls>{}<c:showLegendKey val=\"0\"/><c:showVal val=\"1\"/><c:showCatName val=\"0\"/>\
-             <c:showSerName val=\"0\"/><c:showPercent val=\"0\"/><c:showBubbleSize val=\"0\"/></c:dLbls>",
-            if chart.percent { "<c:numFmt formatCode=\"0%\" sourceLinked=\"0\"/>" } else { "" }
-        )
+        format!("<c:dLbls>{}</c:dLbls>", label_defaults(chart.percent))
     } else {
         String::new()
     };
@@ -543,8 +556,7 @@ pub fn chart_space_xml(chart: &ChartData) -> String {
     let own_dlbls = if chart.labels && chart.unlabelled.first().copied().unwrap_or(false) {
         DELETED_LABELS.to_string()
     } else if chart.labels && (chart.label_texts.iter().any(Option::is_some) || chart.label_offsets.iter().any(Option::is_some)) {
-        let shows = "<c:showLegendKey val=\"0\"/><c:showVal val=\"1\"/><c:showCatName val=\"0\"/>\
-                     <c:showSerName val=\"0\"/><c:showPercent val=\"0\"/><c:showBubbleSize val=\"0\"/>";
+        let shows = LABEL_SHOW_FLAGS;
         let points: String = (0..chart.label_texts.len().max(chart.label_offsets.len()))
             .filter_map(|i| {
                 let text = chart.label_texts.get(i).cloned().flatten();
@@ -565,9 +577,19 @@ pub fn chart_space_xml(chart: &ChartData) -> String {
             })
             .collect();
         let label_color = series_label_txpr(chart.series_label_colors.first().copied().flatten());
-        format!("<c:dLbls>{points}{}{label_color}{shows}</c:dLbls>", if chart.percent { "<c:numFmt formatCode=\"0%\" sourceLinked=\"0\"/>" } else { "" })
-    } else if chart.labels && chart.series_label_colors.first().is_some_and(Option::is_some) {
-        format!("<c:dLbls>{}<c:showVal val=\"1\"/><c:showCatName val=\"0\"/></c:dLbls>", series_label_txpr(chart.series_label_colors[0]))
+        format!("<c:dLbls>{points}{}{label_color}{shows}</c:dLbls>", label_num_format(chart.percent))
+    } else if chart.labels
+        && chart
+            .series_label_colors
+            .first()
+            .is_some_and(Option::is_some)
+    {
+        format!(
+            "<c:dLbls>{}{}{}</c:dLbls>",
+            label_num_format(chart.percent),
+            series_label_txpr(chart.series_label_colors[0]),
+            LABEL_SHOW_FLAGS
+        )
     } else {
         String::new()
     };
@@ -1776,6 +1798,49 @@ mod tests {
         assert_eq!(c.series_label_colors, vec![Some([255, 255, 255]), Some([0x83, 0x4F, 0x93])]);
         let back = parse_chart_space(&chart_space_xml(&c)).expect("its own part");
         assert_eq!(back.series_label_colors, c.series_label_colors, "saving keeps each series' label color");
+    }
+
+    #[test]
+    fn series_label_colors_keep_complete_percent_label_options() {
+        let mut c = stacked_pair();
+        c.percent = true;
+        c.series_label_colors = vec![Some([0x83, 0x4f, 0x93]), Some([0x22, 0x66, 0x99])];
+        let xml = chart_space_xml(&c);
+        let series: Vec<&str> = xml.split("<c:ser>").skip(1).take(2).collect();
+        let defaults = [
+            "<c:numFmt formatCode=\"0%\" sourceLinked=\"0\"/>",
+            "<c:showLegendKey val=\"0\"/>",
+            "<c:showVal val=\"1\"/>",
+            "<c:showCatName val=\"0\"/>",
+            "<c:showSerName val=\"0\"/>",
+            "<c:showPercent val=\"0\"/>",
+            "<c:showBubbleSize val=\"0\"/>",
+        ];
+        assert_eq!(series.len(), 2);
+        for (index, xml) in series.iter().enumerate() {
+            let labels = xml
+                .split("<c:dLbls>")
+                .nth(1)
+                .and_then(|part| part.split("</c:dLbls>").next())
+                .expect("series labels");
+            for default in defaults {
+                assert!(
+                    labels.contains(default),
+                    "series {index} omits {default}: {labels}"
+                );
+            }
+            let color = if index == 0 {
+                "834F93"
+            } else {
+                "226699"
+            };
+            let expected_color = format!("<a:srgbClr val=\"{color}\"/>");
+            assert!(
+                labels.contains(expected_color.as_str()),
+                "series {index} omits its label color: {labels}"
+            );
+        }
+        assert_eq!(parse_chart_space(&xml), Some(c), "{xml}");
     }
 
     /// 100% stacking is read apart from plain stacking and a save keeps

@@ -1243,19 +1243,26 @@ def decks(img):
     # decks/real-infographic-for-the-adults-people-and-nature-sur): its
     # doughnuts use holeSize 87, but LibreOffice 26.2 draws a 50% hole whatever
     # the file says, while Decks follows the file. This fixture uses 50% to
-    # compare ring size, arc and colours. The slices have no labels or legend,
-    # take theme colours (one with a lumMod, bg2 at 85%), and no chart background.
+    # compare ring size, arc and colours. Two percentage labels are purple;
+    # the slices take theme colours (one with a lumMod, bg2 at 85%).
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     data = CategoryChartData()
     data.categories = ["Yes", "No"]
-    data.add_series("Response", (65, 35))
+    data.add_series("Response", (0.65, 0.35))
     chart = s.shapes.add_chart(XL_CHART_TYPE.DOUGHNUT, Inches(4.2), Inches(1.2), Inches(5), Inches(5), data).chart
     chart.has_legend = False
     chart.has_title = False
     plot = chart.plots[0]
-    plot.has_data_labels = False
+    plot.has_data_labels = True
     plot.vary_by_categories = True
+    labels = plot.series[0].data_labels
+    labels.show_value = True
+    labels.show_category_name = False
+    labels.show_series_name = False
+    labels.number_format = "0%"
+    labels.number_format_is_linked = False
+    labels.font.color.rgb = RGBColor(0x83, 0x4F, 0x93)
     pts = plot.series[0].points
     pts[0].format.fill.solid()
     pts[0].format.fill.fore_color.theme_color = MSO_THEME_COLOR.ACCENT_1
@@ -1265,7 +1272,7 @@ def decks(img):
     hole = chart._chartSpace.xpath(".//c:holeSize")[0]
     hole.set("val", "50")
     save(p, "chart-doughnut-thin-theme-colours",
-         "A doughnut ring (hole 50%): a 65% accent-colour arc from 12 o'clock clockwise, the other 35% the theme's background-2 colour darkened 15%, no labels or legend")
+         "A doughnut ring (hole 50%): a 65% accent-colour arc and 35% darkened background-2 arc, labeled 65% and 35% in its series' purple label colour, no legend")
 
     # Deep shrink-to-fit (#1401): slide 12 of a real deck has two side by
     # side normAutofit boxes of long paragraphs stored at fontScale 47.5%,

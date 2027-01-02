@@ -1070,7 +1070,13 @@ fn draw_pie(cr: &Context, categories: &[String], series: &Series, w: f64, h: f64
             let rad = (r + inner) / 2.0 + if inner > 0.0 { 0.0 } else { r * 0.15 };
             let t = point_label(0, i, *val, opts);
             let (dx, dy) = label_offset(opts, 0, i).unwrap_or((0.0, 0.0));
-            show(cr, cx + rad * mid.cos() - text_w(cr, &t) / 2.0 + dx, cy + rad * mid.sin() + CHART_TEXT_PX * 0.35 + dy, &t);
+            let x = cx + rad * mid.cos() - text_w(cr, &t) / 2.0 + dx;
+            let y = cy + rad * mid.sin() + CHART_TEXT_PX * 0.35 + dy;
+            if let Some(color) = series_label_color(opts, 0) {
+                show_in(cr, color, x, y, &t);
+            } else {
+                show(cr, x, y, &t);
+            }
         }
         angle += sweep;
     }
@@ -1458,6 +1464,37 @@ mod tests {
         let styled = Options { series_label_colors: &label_colors, ..opts };
         let mut surface = draw_with(&categories, &two, ChartKind::Bar, &styled);
         assert!(count_in(&mut surface, (0x83, 0x4F, 0x93), (260, 65, 300, 195)) > 0, "a series-specific label color is preserved");
+    }
+
+    #[test]
+    fn a_pie_series_label_color_is_rendered() {
+        let categories = ["Survey".to_string()];
+        let values = [1.0];
+        let one = [Series {
+            name: None,
+            values: &values,
+        }];
+        let label_color = (
+            0x83 as f64 / 255.0,
+            0x4f as f64 / 255.0,
+            0x93 as f64 / 255.0,
+        );
+        let label_colors = [Some(label_color)];
+        for hole in [0.0, 0.55] {
+            let opts = Options {
+                labels: true,
+                no_legend: true,
+                transparent: true,
+                hole,
+                series_label_colors: &label_colors,
+                ..Options::default()
+            };
+            let mut surface = draw_with(&categories, &one, ChartKind::Pie, &opts);
+            assert!(
+                count(&mut surface, (0x83, 0x4f, 0x93)) > 0,
+                "hole={hole}: label uses its series color"
+            );
+        }
     }
 
     /// The nature survey's response bar: 100%-stacked shares that rounding
