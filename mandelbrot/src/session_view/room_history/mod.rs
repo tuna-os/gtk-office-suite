@@ -1,4 +1,4 @@
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
@@ -6,7 +6,7 @@ use gtk::{gdk, gio, glib, glib::clone, graphene};
 use matrix_sdk::ruma::EventId;
 use matrix_sdk_ui::timeline::TimelineEventItemId;
 use ruma::{
-    OwnedEventId,
+    MilliSecondsSinceUnixEpoch, OwnedEventId,
     api::client::receipt::create_receipt::v3::ReceiptType,
     events::room::{message::MessageType, power_levels::PowerLevelAction},
 };
@@ -63,7 +63,7 @@ use crate::{
     session::{
         CallManager, Event, LiveLocationManager, Member, MemberList, Membership,
         MembershipListKind, ReceiptPosition, Room, SearchHit, TargetRoomCategory, Timeline,
-        VirtualItem, VirtualItemKind, format_local_time,
+        TimestampToEventError, VirtualItem, VirtualItemKind, format_local_time,
     },
     session_view::CallState,
     spawn, toast,
@@ -105,6 +105,17 @@ fn update_live_location_banner(
     banner.set_revealed(end_time.is_some());
 }
 
+/// Convert a calendar date to its local start-of-day timestamp.
+fn date_to_timestamp(date: &glib::DateTime) -> Option<MilliSecondsSinceUnixEpoch> {
+    let midnight =
+        glib::DateTime::from_local(date.year(), date.month(), date.day_of_month(), 0, 0, 0.0)
+            .ok()?;
+    let seconds = u64::try_from(midnight.to_unix()).ok()?;
+    UNIX_EPOCH
+        .checked_add(Duration::from_secs(seconds))
+        .and_then(MilliSecondsSinceUnixEpoch::from_system_time)
+}
+
 mod imp {
     use std::{
         cell::{Cell, OnceCell, RefCell},
@@ -128,7 +139,7 @@ mod imp {
         #[template_child]
         room_title: TemplateChild<RoomHistoryTitle>,
         #[template_child]
-        room_menu: TemplateChild<gtk::MenuButton>,
+        pub(super) room_menu: TemplateChild<gtk::MenuButton>,
         #[template_child]
         live_location_banner: TemplateChild<adw::Banner>,
         #[template_child]
@@ -242,6 +253,10 @@ mod imp {
 
             klass.install_action("room-history.call", None, |obj, _, _| {
                 obj.imp().open_call();
+            });
+
+            klass.install_action("room-history.jump-to-date", None, |obj, _, _| {
+                obj.imp().show_date_picker();
             });
 
             klass.install_action("room-history.details", None, |obj, _, _| {
@@ -928,6 +943,74 @@ mod imp {
             present_call_dialog(&*self.obj(), &session, &room);
         }
 
+        /// Ask for a date and show the first event on or after it.
+        fn show_date_picker(&self) {
+            if self.obj().root().is_none() {
+                return;
+            }
+
+            let calendar = gtk::Calendar::new();
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Jump to Date"))
+                .body(gettext("Choose a date to open the room history."))
+                .default_response("jump")
+                .extra_child(&calendar)
+                .build();
+            dialog.add_responses(&[("cancel", &gettext("Cancel")), ("jump", &gettext("Jump"))]);
+
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    if dialog.choose_future(Some(&*imp.obj())).await != "jump" {
+                        return;
+                    }
+
+                    let Some(timestamp) = date_to_timestamp(&calendar.date()) else {
+                        toast!(imp.obj(), gettext("Could not use that date"));
+                        return;
+                    };
+
+                    imp.jump_to_timestamp(timestamp);
+                }
+            ));
+        }
+
+        /// Find the first event on or after `timestamp` and show it in history.
+        pub(super) fn jump_to_timestamp(&self, timestamp: MilliSecondsSinceUnixEpoch) {
+            let Some(room) = self.room() else {
+                return;
+            };
+
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    let result = room.timestamp_to_event(timestamp).await;
+                    if imp.room().as_ref() != Some(&room) {
+                        return;
+                    }
+
+                    match result {
+                        Ok(event_id) => imp.show_event(event_id),
+                        Err(TimestampToEventError::NotFound) => {
+                            toast!(imp.obj(), gettext("No message found on or after this date"));
+                        }
+                        Err(TimestampToEventError::Unsupported) => {
+                            toast!(
+                                imp.obj(),
+                                gettext("This server does not support jumping to a date")
+                            );
+                        }
+                        Err(TimestampToEventError::Request(error)) => {
+                            error!("Could not find room event by timestamp: {error}");
+                            toast!(imp.obj(), gettext("Could not jump to that date"));
+                        }
+                    }
+                }
+            ));
+        }
+
         /// Update the banner about the live location that we share in the
         /// current room.
         fn update_live_location(&self) {
@@ -1159,6 +1242,10 @@ mod imp {
             obj.action_set_enabled(
                 "room-history.schedule-meeting",
                 membership == Membership::Join && lifafa_installed == Some(true),
+            );
+            obj.action_set_enabled(
+                "room-history.jump-to-date",
+                matches!(membership, Membership::Join | Membership::Leave),
             );
             if lifafa_installed.is_none() {
                 spawn!(clone!(

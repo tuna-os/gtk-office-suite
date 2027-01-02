@@ -65,6 +65,9 @@ mod search;
 #[cfg(test)]
 mod search_index_tests;
 mod timeline;
+mod timestamp_to_event;
+#[cfg(test)]
+mod timestamp_to_event_tests;
 mod typing_list;
 mod widgets;
 
@@ -80,6 +83,7 @@ pub(crate) use self::{
     permissions::*,
     search::{MessageSearch, SearchHit, SearchStatus, SearchView, is_search_query},
     timeline::*,
+    timestamp_to_event::TimestampToEventError,
     typing_list::TypingList,
     widgets::{OpenedWidget, WIDGET_EVENT_TYPE, Widget, WidgetContext, WidgetWindowAction},
 };
