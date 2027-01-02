@@ -18,7 +18,7 @@ use ruma::{
     EventId, OwnedEventId, OwnedUserId, UserId, events::AnySyncTimelineEvent,
     room_version_rules::RoomVersionRules,
 };
-use tokio::task::AbortHandle;
+use tokio::{sync::watch, task::AbortHandle};
 use tracing::error;
 
 mod event;
@@ -93,6 +93,8 @@ mod imp {
         is_pinned_events: Cell<bool>,
         /// The underlying SDK timeline.
         matrix_timeline: OnceCell<Arc<SdkTimeline>>,
+        /// Whether the underlying SDK timeline has finished initializing.
+        matrix_timeline_ready: OnceCell<watch::Sender<Option<Result<(), ()>>>>,
         /// Items added at the start of the timeline.
         ///
         /// Currently this can only contain one item at a time.
@@ -174,16 +176,18 @@ mod imp {
                 #[upgrade_or]
                 true,
                 move |obj| {
-                    // Bridges mark events nobody needs to see, like the implicit
-                    // name of a new chat, and annotate others with events of
-                    // their own, like transcripts, shown on the annotated event.
+                    // Bridges mark events nobody needs to see, like the
+                    // implicit name of a new chat, and annotate others with
+                    // events of their own, like transcripts, shown on the
+                    // annotated event.
                     if obj
                         .downcast_ref::<Event>()
                         .is_some_and(Event::is_hidden_in_timeline)
                     {
                         return false;
                     }
-                    // Hide the timeline start item if we have the `m.room.create` event too.
+                    // Hide the timeline start item if we have the
+                    // `m.room.create` event too.
                     obj.downcast_ref::<VirtualItem>().is_none_or(|item| {
                         !(imp.has_room_create.get()
                             && item.kind() == VirtualItemKind::TimelineStart)
@@ -310,9 +314,11 @@ mod imp {
                 Ok(timeline) => timeline,
                 Err(error) => {
                     error!("Could not create timeline: {error}");
+                    self.notify_matrix_timeline_ready(Err(()));
 
                     if self.focus_event_id().is_some() {
-                        // The event might not exist or we might not have access to it.
+                        // The event might not exist or we might not have access
+                        // to it.
                         self.set_state(LoadingState::Error);
                     }
 
@@ -379,6 +385,17 @@ mod imp {
             }
 
             self.set_state(LoadingState::Ready);
+            if self.matrix_timeline_ready.get().is_some() {
+                self.obj().emit_read_change_trigger();
+            }
+            self.notify_matrix_timeline_ready(Ok(()));
+        }
+
+        /// Notify a lazy-timeline waiter if one exists.
+        fn notify_matrix_timeline_ready(&self, result: Result<(), ()>) {
+            if let Some(sender) = self.matrix_timeline_ready.get() {
+                sender.send_replace(Some(result));
+            }
         }
 
         /// The underlying SDK timeline.
@@ -539,7 +556,8 @@ mod imp {
             let Ok(_permit) = PRELOADS.acquire().await else {
                 return;
             };
-            // The timeline may have loaded while waiting, if the room was opened.
+            // The timeline may have loaded while waiting, if the room was
+            // opened.
             if self.filtered_sdk_items.n_items() < u32::from(MAX_BATCH_SIZE)
                 && self.can_paginate_backwards()
             {
@@ -687,8 +705,8 @@ mod imp {
 
             self.sdk_items().splice(pos, n_removals, additions);
 
-            // Update the header visibility of all the new additions, and the first item
-            // after this batch.
+            // Update the header visibility of all the new additions, and the
+            // first item after this batch.
             self.update_items_headers(pos, additions.len() as u32);
         }
 
@@ -707,7 +725,8 @@ mod imp {
                 .map(|event| (header_sender(&event), event.origin_server_ts()))
                 .unzip();
 
-            // Update the headers of changed events plus the first event after them.
+            // Update the headers of changed events plus the first event after
+            // them.
             for i in pos..=pos + nb {
                 let Some(current) = self.item_at(i) else {
                     break;
@@ -769,10 +788,11 @@ mod imp {
                     .chain(event.event_id().map(TimelineEventItemId::EventId));
 
                 for id in identifiers {
-                    // We check if we are removing the right event, in case we receive a diff that
-                    // adds an existing event to another place, making us create a new event, before
-                    // another diff that removes it from its old place, making us remove the old
-                    // event.
+                    // We check if we are removing the right event, in case we
+                    // receive a diff that adds an existing event to another
+                    // place, making us create a new event, before another diff
+                    // that removes it from its old place, making us remove the
+                    // old event.
                     let found = event_map.get(&id).is_some_and(|e| e == event);
 
                     if found {
@@ -790,9 +810,9 @@ mod imp {
         /// Whether we can load more events at the start of the timeline with
         /// the current state.
         pub(super) fn can_paginate_backwards(&self) -> bool {
-            // We do not want to load twice at the same time, and it's useless to try to
-            // load more history before the timeline is ready or if we have
-            // reached the start of the timeline.
+            // We do not want to load twice at the same time, and it's useless
+            // to try to load more history before the timeline is ready or if we
+            // have reached the start of the timeline.
             self.state.get() != LoadingState::Initial
                 && self.matrix_timeline.get().is_some()
                 && !self.is_loading_start.get()
@@ -951,8 +971,8 @@ mod imp {
             item.update_with(data);
 
             if let Some(event) = item.downcast_ref::<Event>() {
-                // Update the identifier in the event map, in case we switched from a
-                // transaction ID to an event ID.
+                // Update the identifier in the event map, in case we switched
+                // from a transaction ID to an event ID.
                 self.event_map
                     .borrow_mut()
                     .insert(event.identifier(), event.clone());
@@ -1081,13 +1101,16 @@ glib::wrapper! {
 }
 
 impl Timeline {
-    /// Construct a new `Timeline` for the given room.
-    pub(crate) fn new(room: &Room) -> Self {
-        let obj = glib::Object::builder::<Self>()
-            .property("room", room)
-            .build();
+    /// Start initializing this timeline's SDK timeline.
+    fn start_matrix_timeline(&self, wait_until_ready: bool) {
+        let imp = self.imp();
+        if wait_until_ready {
+            let (ready, _) = watch::channel(None);
+            imp.matrix_timeline_ready
+                .set(ready)
+                .expect("timeline readiness sender is uninitialized");
+        }
 
-        let imp = obj.imp();
         spawn!(clone!(
             #[weak]
             imp,
@@ -1095,6 +1118,15 @@ impl Timeline {
                 imp.init_matrix_timeline().await;
             }
         ));
+    }
+
+    /// Construct a new `Timeline` for the given room.
+    pub(crate) fn new(room: &Room, wait_until_ready: bool) -> Self {
+        let obj = glib::Object::builder::<Self>()
+            .property("room", room)
+            .build();
+
+        obj.start_matrix_timeline(wait_until_ready);
 
         obj
     }
@@ -1107,14 +1139,7 @@ impl Timeline {
             .property("focus-event-id-string", event_id.as_str())
             .build();
 
-        let imp = obj.imp();
-        spawn!(clone!(
-            #[weak]
-            imp,
-            async move {
-                imp.init_matrix_timeline().await;
-            }
-        ));
+        obj.start_matrix_timeline(false);
 
         obj
     }
@@ -1129,14 +1154,7 @@ impl Timeline {
             .property("is-pinned-events", true)
             .build();
 
-        let imp = obj.imp();
-        spawn!(clone!(
-            #[weak]
-            imp,
-            async move {
-                imp.init_matrix_timeline().await;
-            }
-        ));
+        obj.start_matrix_timeline(false);
 
         obj
     }
@@ -1177,14 +1195,7 @@ impl Timeline {
             .property("thread-root-id-string", thread_root_id.as_str())
             .build();
 
-        let imp = obj.imp();
-        spawn!(clone!(
-            #[weak]
-            imp,
-            async move {
-                imp.init_matrix_timeline().await;
-            }
-        ));
+        obj.start_matrix_timeline(false);
 
         obj
     }
@@ -1203,6 +1214,28 @@ impl Timeline {
     /// The underlying SDK timeline.
     pub(crate) fn matrix_timeline(&self) -> Arc<SdkTimeline> {
         self.imp().matrix_timeline().clone()
+    }
+
+    /// Wait until the SDK timeline has finished initializing.
+    pub(crate) async fn wait_until_matrix_timeline_ready(&self) -> Result<(), ()> {
+        let Some(sender) = self.imp().matrix_timeline_ready.get() else {
+            return Err(());
+        };
+        let mut ready = sender.subscribe();
+
+        loop {
+            if let Some(result) = *ready.borrow_and_update() {
+                return result;
+            }
+            if ready.changed().await.is_err() {
+                return Err(());
+            }
+        }
+    }
+
+    /// Whether this timeline has finished initializing its SDK timeline.
+    pub(crate) fn is_matrix_timeline_ready(&self) -> bool {
+        self.state() == LoadingState::Ready
     }
 
     /// Load more events at the start of the timeline until the given function
@@ -1283,8 +1316,8 @@ impl Timeline {
         }
 
         // This should only happen if we do not have a read receipt item in the
-        // timeline, and there are not enough events in the timeline to know if there
-        // are unread messages.
+        // timeline, and there are not enough events in the timeline to know if
+        // there are unread messages.
         None
     }
 

@@ -175,7 +175,11 @@ impl Room {
     /// Refresh what is shown of the event `event_id` in the live timeline.
     fn refresh_event(&self, event_id: &EventId) {
         let item_id = matrix_sdk_ui::timeline::TimelineEventItemId::EventId(event_id.to_owned());
-        if let Some(event) = self.live_timeline().event_by_identifier(&item_id) {
+        if let Some(event) = self
+            .live_timeline
+            .get()
+            .and_then(|timeline| timeline.event_by_identifier(&item_id))
+        {
             event.emit_bridge_content_changed();
         }
     }

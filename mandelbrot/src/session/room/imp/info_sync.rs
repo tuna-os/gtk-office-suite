@@ -22,7 +22,17 @@ impl Room {
                 ctx.spawn(async move {
                     spawn!(async move {
                         if let Some(obj) = obj_weak.upgrade() {
-                            obj.imp().update_with_room_info(room_info).await;
+                            let imp = obj.imp();
+                            imp.update_with_room_info(room_info).await;
+                            if crate::session::room::lazy_timelines_opt_in()
+                                && imp
+                                    .live_timeline
+                                    .get()
+                                    .is_none_or(|timeline| !timeline.is_matrix_timeline_ready())
+                            {
+                                imp.update_is_read_without_timeline();
+                                imp.update_highlight();
+                            }
                         }
                     });
                 });

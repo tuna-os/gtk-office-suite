@@ -17,6 +17,7 @@ use crate::spawn_tokio;
 
 /// The environment variable that turns the prototype on, when set to `1`.
 const OPT_IN_ENV: &str = "MANDELBROT_EXPERIMENTAL_MARK_UNREAD";
+const LAZY_TIMELINES_ENV: &str = "MANDELBROT_LAZY_TIMELINES";
 
 /// The unstable feature of a server that can move the fully-read marker
 /// backward.
@@ -68,6 +69,11 @@ fn is_opted_in(value: Option<&OsStr>) -> bool {
 /// The value of [`OPT_IN_ENV`], if it turns the prototype on.
 pub(crate) fn mark_unread_opt_in() -> Option<std::ffi::OsString> {
     std::env::var_os(OPT_IN_ENV).filter(|value| is_opted_in(Some(value)))
+}
+
+/// Whether live timelines should be created on first use.
+pub(crate) fn lazy_timelines_opt_in() -> bool {
+    std::env::var_os(LAZY_TIMELINES_ENV).is_some_and(|value| is_opted_in(Some(&value)))
 }
 
 /// Whether to offer "mark unread from here": the user turned it on, and

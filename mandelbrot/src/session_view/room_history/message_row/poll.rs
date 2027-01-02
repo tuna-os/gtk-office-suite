@@ -219,8 +219,8 @@ mod imp {
                 if show_results {
                     let count_label = gtk::Label::builder()
                         .label(ngettext_f(
-                            // Translators: Do NOT translate the content between '{' and '}',
-                            // this is a variable name.
+                            // Translators: Do NOT translate the content between
+                            // '{' and '}', this is a variable name.
                             "{n} vote",
                             "{n} votes",
                             count.try_into().unwrap_or(u32::MAX),
@@ -250,8 +250,8 @@ mod imp {
             let n = total_votes.try_into().unwrap_or(u32::MAX);
             let footer = if is_ended {
                 ngettext_f(
-                    // Translators: Do NOT translate the content between '{' and '}', this is a
-                    // variable name.
+                    // Translators: Do NOT translate the content between '{' and
+                    // '}', this is a variable name.
                     "Final result based on {n} vote",
                     "Final result based on {n} votes",
                     n,
@@ -259,8 +259,8 @@ mod imp {
                 )
             } else if show_results {
                 ngettext_f(
-                    // Translators: Do NOT translate the content between '{' and '}', this is a
-                    // variable name.
+                    // Translators: Do NOT translate the content between '{' and
+                    // '}', this is a variable name.
                     "{n} vote cast",
                     "{n} votes cast",
                     n,
@@ -320,10 +320,13 @@ mod imp {
             };
 
             let content = UnstablePollResponseEventContent::new(selections, event_id);
-            let matrix_timeline = room.live_timeline().matrix_timeline();
-
             let obj = self.obj().clone();
             spawn!(async move {
+                let Ok(timeline) = room.live_timeline_for_use().await else {
+                    toast!(obj, gettext("Could not send poll vote"));
+                    return;
+                };
+                let matrix_timeline = timeline.matrix_timeline();
                 let handle = spawn_tokio!(async move {
                     matrix_timeline
                         .send(AnyMessageLikeEventContent::UnstablePollResponse(content))

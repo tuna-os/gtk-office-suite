@@ -14,6 +14,7 @@ mod login;
 mod media;
 mod model;
 mod notify;
+mod read_state;
 mod settings;
 mod storage;
 mod timeline;
@@ -27,6 +28,7 @@ pub use model::{
     filter_rooms, sort_rooms,
 };
 pub use notify::Notice;
+pub use read_state::is_read_from_unread_count;
 pub use settings::Settings;
 pub use storage::{Paths, SecretStore, StorageError, check_homeserver_url};
 pub use trust::{Emoji, Recovery, Trust, VerificationStep};

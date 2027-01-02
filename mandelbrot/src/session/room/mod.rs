@@ -74,7 +74,7 @@ pub(crate) use self::{
     category::{RoomCategory, TargetRoomCategory},
     highlight_flags::HighlightFlags,
     join_rule::{JoinRule, JoinRuleValue},
-    mark_unread::{can_mark_unread_from_here, mark_unread_opt_in},
+    mark_unread::{can_mark_unread_from_here, lazy_timelines_opt_in, mark_unread_opt_in},
     member::{Member, Membership},
     member_list::*,
     permissions::*,
@@ -438,7 +438,9 @@ mod imp {
                 .set(gio::ListStore::new::<glib::BoxedAnyObject>())
                 .expect("widgets model is uninitialized");
 
-            self.init_live_timeline();
+            if !lazy_timelines_opt_in() {
+                self.init_live_timeline();
+            }
             self.aliases.init(&obj);
             self.load_predecessor();
             self.watch_members();
@@ -466,11 +468,12 @@ mod imp {
                         imp.is_room_info_initialized.set(true);
                         imp.obj().notify_is_room_info_initialized();
 
-                        // Only initialize the following after we have loaded the category of the
-                        // room since we only load them for some categories.
+                        // Only initialize the following after we have loaded
+                        // the category of the room since we only load them for
+                        // some categories.
 
-                        // Preload the timeline of rooms that the user is likely to visit and for
-                        // which we offer to show the timeline.
+                        // Preload the timeline of rooms that the user is likely
+                        // to visit and for which we offer to show the timeline.
                         let preload = matches!(
                             imp.category.get(),
                             RoomCategory::Favorite
@@ -478,7 +481,9 @@ mod imp {
                                 | RoomCategory::LowPriority
                                 | RoomCategory::Bridges
                         );
-                        imp.live_timeline().set_preload(preload);
+                        if !lazy_timelines_opt_in() {
+                            imp.live_timeline().set_preload(preload);
+                        }
 
                         imp.permissions.init(&imp.obj()).await;
                     }
@@ -548,7 +553,8 @@ mod imp {
                     }
                 };
 
-                // Changes of the room state do not always change the latest event.
+                // Changes of the room state do not always change the latest
+                // event.
                 let mut room_info = matrix_room.subscribe_info();
                 let mut latest_event = subscriber.next_now().await;
                 loop {
@@ -788,12 +794,13 @@ mod imp {
                     | RoomDisplayName::Calculated(s)
                     | RoomDisplayName::Aliased(s) => s,
                     RoomDisplayName::EmptyWas(s) => {
-                        // Translators: This is the name of a room that is empty but had another
-                        // user before. Do NOT translate the content between
-                        // '{' and '}', this is a variable name.
+                        // Translators: This is the name of a room that is empty
+                        // but had another user before. Do NOT translate the
+                        // content between '{' and '}', this is a variable name.
                         gettext_f("Empty Room (was {user})", &[("user", &s)])
                     }
-                    // Translators: This is the name of a room without other users.
+                    // Translators: This is the name of a room without other
+                    // users.
                     RoomDisplayName::Empty => gettext("Empty Room"),
                 }
             } else {
@@ -818,7 +825,8 @@ mod imp {
             display_name.clean_string();
 
             if display_name.is_empty() {
-                // Translators: This is displayed when the room name is unknown yet.
+                // Translators: This is displayed when the room name is unknown
+                // yet.
                 display_name = gettext("Unknown");
             }
 
@@ -956,8 +964,8 @@ mod imp {
                 match room_state {
                     RoomState::Joined => {
                         if let Some(members) = self.members.upgrade() {
-                            // If we where invited or left before, the list was likely not completed
-                            // or might have changed.
+                            // If we where invited or left before, the list was
+                            // likely not completed or might have changed.
                             members.reload();
                         }
 
@@ -1021,8 +1029,8 @@ mod imp {
                             .await
                             .is_ok()
                         {
-                            // Wait for the next change to move automatically from knocked to
-                            // joined.
+                            // Wait for the next change to move automatically
+                            // from knocked to joined.
                             return;
                         }
                     }
@@ -1143,8 +1151,8 @@ mod imp {
                 member.update();
             }
 
-            // It might change the direct member if the number of members changed,
-            // and the direct member's name is the room's.
+            // It might change the direct member if the number of members
+            // changed, and the direct member's name is the room's.
             spawn!(clone!(
                 #[weak(rename_to = imp)]
                 self,
@@ -1216,9 +1224,10 @@ mod imp {
         async fn was_membership(&self, membership: &MembershipState) -> bool {
             let matrix_room = self.matrix_room();
 
-            // To know if this was an invite we need to check in the member event of our own
-            // user if the current membership is `invite`, or if the current membership is
-            // `leave` or `ban`, and the previous membership was `invite`.
+            // To know if this was an invite we need to check in the member
+            // event of our own user if the current membership is `invite`, or
+            // if the current membership is `leave` or `ban`, and the previous
+            // membership was `invite`.
             let matrix_room_clone = matrix_room.clone();
             let handle = spawn_tokio!(async move {
                 matrix_room_clone
@@ -1254,14 +1263,14 @@ mod imp {
                 }
             };
 
-            // Check the current membership event, in case we did not get a state update
-            // with the latest change.
+            // Check the current membership event, in case we did not get a
+            // state update with the latest change.
             if member_event.content.membership == *membership {
                 return true;
             }
 
-            // Check the previous membership, in case we did get a state update with the
-            // latest change.
+            // Check the previous membership, in case we did get a state update
+            // with the latest change.
             if let Some(prev_content) = member_event
                 .unsigned
                 .as_ref()
@@ -1270,8 +1279,8 @@ mod imp {
                 return prev_content.membership == *membership;
             }
 
-            // If we do not have the `prev_content`, we need to fetch the previous state
-            // event.
+            // If we do not have the `prev_content`, we need to fetch the
+            // previous state event.
             let Some(replaces_state) = member_event
                 .unsigned
                 .and_then(|unsigned| unsigned.replaces_state)
@@ -1358,7 +1367,8 @@ mod imp {
                     self,
                     move |_| {
                         spawn!(async move {
-                            // When the user is ignored, this invite should be ignored too.
+                            // When the user is ignored, this invite should be
+                            // ignored too.
                             imp.update_category().await;
                         });
                     }
@@ -1538,9 +1548,14 @@ mod imp {
 
         /// Initialize the live timeline of this room.
         fn init_live_timeline(&self) {
-            let timeline = self
-                .live_timeline
-                .get_or_init(|| Timeline::new(&self.obj()));
+            if self.live_timeline.get().is_some() {
+                return;
+            }
+
+            let timeline = Timeline::new(&self.obj(), lazy_timelines_opt_in());
+            self.live_timeline
+                .set(timeline.clone())
+                .expect("live timeline is uninitialized");
 
             timeline.connect_read_change_trigger(clone!(
                 #[weak(rename_to = imp)]
@@ -1579,6 +1594,12 @@ mod imp {
             self.live_timeline
                 .get()
                 .expect("live timeline is initialized")
+        }
+
+        /// Initialize and return the live timeline.
+        fn get_or_init_live_timeline(&self) -> Timeline {
+            self.init_live_timeline();
+            self.live_timeline().clone()
         }
 
         /// Move the latest activity of the room forward to the given
@@ -1676,6 +1697,16 @@ mod imp {
             self.obj().notify_is_marked_unread();
         }
 
+        /// Update unread state from the SDK while no live timeline exists.
+        fn update_is_read_without_timeline(&self) {
+            let is_read = mandelbrot_core::is_read_from_unread_count(
+                self.is_read.get(),
+                self.is_marked_unread.get(),
+                Some(self.matrix_room().num_unread_messages()),
+            );
+            self.set_is_read(is_read);
+        }
+
         /// Set whether all messages of this room are read.
         fn set_is_read(&self, is_read: bool) {
             if self.is_read.get() == is_read {
@@ -1688,12 +1719,16 @@ mod imp {
 
         /// Handle the trigger emitted when a read change might have occurred.
         async fn handle_read_change_trigger(&self) {
-            let timeline = self.live_timeline();
-
             if self.is_marked_unread.get() {
                 self.set_is_read(false);
-            } else if let Some(has_unread) = timeline.has_unread_messages().await {
-                self.set_is_read(!has_unread);
+            } else if let Some(timeline) = self.live_timeline.get() {
+                if lazy_timelines_opt_in() && !timeline.is_matrix_timeline_ready() {
+                    self.update_is_read_without_timeline();
+                } else if let Some(has_unread) = timeline.has_unread_messages().await {
+                    self.set_is_read(!has_unread);
+                }
+            } else if lazy_timelines_opt_in() {
+                self.update_is_read_without_timeline();
             }
 
             self.update_highlight();
@@ -1792,8 +1827,9 @@ mod imp {
                     }
                 }
                 Err(error) => {
-                    // It can be expected to not be allowed to access the encryption state if the
-                    // user was never in the room, so do not add noise in the logs.
+                    // It can be expected to not be allowed to access the
+                    // encryption state if the user was never in the room, so do
+                    // not add noise in the logs.
                     if matches!(matrix_room.state(), RoomState::Invited | RoomState::Knocked)
                         && error
                             .as_client_api_error()
@@ -1893,8 +1929,8 @@ mod imp {
         /// Set an ongoing verification in this room.
         fn set_verification(&self, verification: Option<IdentityVerification>) {
             if self.verification.obj().is_some() && verification.is_some() {
-                // Just keep the same verification until it is dropped. Then we will look if
-                // there is an ongoing verification in the room.
+                // Just keep the same verification until it is dropped. Then we
+                // will look if there is an ongoing verification in the room.
                 return;
             }
 
@@ -1985,7 +2021,8 @@ mod imp {
                     if let Ok(update) = &update {
                         uploads.update(update);
                     } else if let Ok((echoes, _)) = send_queue.subscribe().await {
-                        // We missed some updates, start again from the content of the queue.
+                        // We missed some updates, start again from the content
+                        // of the queue.
                         uploads.sync(&echoes);
                     }
 
@@ -2024,8 +2061,8 @@ mod imp {
                             };
 
                             if session.is_offline() {
-                                // The queue will be restarted when the session is back
-                                // online.
+                                // The queue will be restarted when the session
+                                // is back online.
                                 return;
                             }
 
@@ -2047,7 +2084,8 @@ mod imp {
 
                             glib::timeout_add_seconds_local_once(retry_after, move || {
                                 let matrix_room = obj.matrix_room().clone();
-                                // Getting a room's send queue requires a tokio executor.
+                                // Getting a room's send queue requires a tokio
+                                // executor.
                                 spawn_tokio!(async move {
                                     matrix_room.send_queue().set_enabled(true);
                                 });
@@ -2150,6 +2188,32 @@ impl Room {
     /// The room API of the SDK.
     pub(crate) fn matrix_room(&self) -> &MatrixRoom {
         self.imp().matrix_room()
+    }
+
+    /// Get the live timeline, creating it on first use when lazy timelines
+    /// are enabled, and wait until its SDK timeline is ready.
+    pub(crate) async fn live_timeline_for_use(&self) -> Result<Timeline, ()> {
+        if !lazy_timelines_opt_in() {
+            return Ok(self.live_timeline());
+        }
+
+        let timeline = self.imp().get_or_init_live_timeline();
+        timeline
+            .wait_until_matrix_timeline_ready()
+            .await
+            .map_err(|()| {
+                error!(
+                    "Could not initialize the live timeline of room {}",
+                    self.human_readable_id()
+                );
+            })?;
+
+        Ok(timeline)
+    }
+
+    /// The live timeline, if it has already been created.
+    pub(crate) fn live_timeline_if_initialized(&self) -> Option<Timeline> {
+        self.imp().live_timeline.get().cloned()
     }
 
     /// Whether a call started here would reach anyone: nobody on a bridged
@@ -2324,7 +2388,10 @@ impl Room {
             t => t,
         };
 
-        let matrix_timeline = self.live_timeline().matrix_timeline();
+        let Ok(timeline) = self.live_timeline_for_use().await else {
+            return;
+        };
+        let matrix_timeline = timeline.matrix_timeline();
         let handle = spawn_tokio!(async move {
             match position {
                 ReceiptPosition::End => matrix_timeline.mark_as_read(receipt_type).await,

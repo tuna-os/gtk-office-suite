@@ -183,8 +183,8 @@ mod imp {
             if let UserPowerLevel::Int(power_level) = self.power_level.get() {
                 power_level.into()
             } else {
-                // Represent the infinite power level with a value out of range for a power
-                // level.
+                // Represent the infinite power level with a value out of range
+                // for a power level.
                 i64::MAX
             }
         }
@@ -302,10 +302,9 @@ impl Member {
     }
 
     /// The IDs of the events sent by this member that can be redacted.
-    pub(crate) fn redactable_events(&self) -> Vec<OwnedEventId> {
-        self.room()
-            .live_timeline()
-            .redactable_events_for(self.user_id())
+    pub(crate) async fn redactable_events(&self) -> Result<Vec<OwnedEventId>, ()> {
+        let timeline = self.room().live_timeline_for_use().await?;
+        Ok(timeline.redactable_events_for(self.user_id()))
     }
 
     /// Whether this room member can notify the whole room.

@@ -497,8 +497,8 @@ impl Notifications {
         };
 
         if !room.is_room_info_initialized() {
-            // Wait for the room to finish initializing, otherwise we will not have the
-            // display name or the avatar.
+            // Wait for the room to finish initializing, otherwise we will not
+            // have the display name or the avatar.
             let notifier = OneshotNotifier::<()>::new("Notifications::show_push");
             let receiver = notifier.listen();
 
@@ -694,8 +694,8 @@ impl Notifications {
 
         // Ask the policy last, it might change while the icon is loading.
         //
-        // Without push actions, this cannot be recognized as a mention, so it is not
-        // treated as one.
+        // Without push actions, this cannot be recognized as a mention, so it
+        // is not treated as one.
         let is_addressed = item.is_direct_message_room
             || room.as_ref().is_some_and(Room::is_direct)
             || item.has_mention.unwrap_or(false);
@@ -736,8 +736,8 @@ impl Notifications {
 
         let title = gettext("Verification Request");
         let body = gettext_f(
-            // Translators: Do NOT translate the content between '{' and '}', this is a
-            // variable name.
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name.
             "{user} sent a verification request",
             &[("user", &user.display_name())],
         );
@@ -799,8 +799,8 @@ impl Notifications {
 
         let title = gettext("Login Request From Another Session");
         let body = gettext_f(
-            // Translators: Do NOT translate the content between '{' and '}', this is a
-            // variable name.
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name.
             "Verify your new session “{name}”",
             &[("name", display_name)],
         );
@@ -881,7 +881,10 @@ impl Notifications {
             return;
         }
 
-        let read = room.live_timeline().read_event_ids().await;
+        let Ok(timeline) = room.live_timeline_for_use().await else {
+            return;
+        };
+        let read = timeline.read_event_ids().await;
         self.withdraw_matching(room.room_id(), Withdrawal::Read(&read));
     }
 
@@ -1301,8 +1304,8 @@ pub(crate) fn own_invite_notification_body(
     };
 
     if *membership == MembershipState::Invite && state_key == own_user_id {
-        // Translators: Do NOT translate the content between '{' and '}', this is a
-        // variable name.
+        // Translators: Do NOT translate the content between '{' and '}', this
+        // is a variable name.
         Some(gettext_f("{user} invited you", &[("user", sender_name)]))
     } else {
         None
@@ -1332,13 +1335,13 @@ pub(crate) fn incoming_call_notification_body(
             let body = match (content.call_intent, from_dm_room) {
                 (Some(CallIntent::Video), true) => gettext("Incoming video call"),
                 (Some(CallIntent::Video), false) => {
-                    // Translators: Do NOT translate the content between '{' and '}', this
-                    // is a variable name.
+                    // Translators: Do NOT translate the content between '{' and
+                    // '}', this is a variable name.
                     gettext_f("Incoming video call from {user}", &[("user", sender_name)])
                 }
                 (_, true) => gettext("Incoming call"),
-                // Translators: Do NOT translate the content between '{' and '}', this
-                // is a variable name.
+                // Translators: Do NOT translate the content between '{' and
+                // '}', this is a variable name.
                 (_, false) => gettext_f("Incoming call from {user}", &[("user", sender_name)]),
             };
             Some(body)
@@ -1375,8 +1378,8 @@ fn missed_call_body(
     match (call_intent, from_dm_room) {
         (Some(CallIntent::Video), true) => gettext("Missed video call"),
         (Some(CallIntent::Video), false) => {
-            // Translators: Do NOT translate the content between '{' and '}', this
-            // is a variable name.
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name.
             gettext_f("Missed video call from {user}", &[("user", sender_name)])
         }
         (_, true) => gettext("Missed call"),
