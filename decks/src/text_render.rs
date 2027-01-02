@@ -1531,10 +1531,6 @@ mod tests {
     /// baseline, where its bold face's own underline is.
     #[test]
     fn a_liberation_face_is_underlined_by_its_descent() {
-        if !font_installed("Liberation Sans") {
-            eprintln!("skipping: Liberation Sans not installed");
-            return;
-        }
         let (rows, family, metrics, baseline) = underlined_space("Liberation Sans Bold");
         assert_eq!(family, "Liberation Sans");
         let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
@@ -1551,10 +1547,6 @@ mod tests {
     /// Any other face is underlined where it says, as Pango would.
     #[test]
     fn another_face_is_underlined_where_it_says() {
-        if !font_installed("DejaVu Sans") {
-            eprintln!("skipping: DejaVu Sans not installed");
-            return;
-        }
         let (rows, family, metrics, baseline) = underlined_space("DejaVu Sans");
         assert_eq!(family, "DejaVu Sans");
         let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
@@ -1888,10 +1880,6 @@ mod tests {
     #[test]
     fn lines_are_spaced_by_the_type_size_not_the_font() {
         for family in ["DejaVu Sans", "DejaVu Serif", "Liberation Sans"] {
-            if !font_installed(family) {
-                eprintln!("skipping {family}: not installed");
-                continue;
-            }
             let mut d = pango::FontDescription::from_string(family);
             d.set_absolute_size(40.0 * pango::SCALE as f64);
             let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
@@ -1918,10 +1906,6 @@ mod tests {
     /// Arial (Liberation Sans) 1.12 sizes apart, not a slide's 1.2.
     #[test]
     fn a_table_cells_lines_are_spaced_by_the_font() {
-        if !font_installed("Liberation Sans") {
-            eprintln!("skipping: Liberation Sans not installed");
-            return;
-        }
         let mut d = pango::FontDescription::from_string("Liberation Sans");
         d.set_absolute_size(40.0 * pango::SCALE as f64);
         let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
@@ -2023,11 +2007,7 @@ mod tests {
     #[test]
     fn less_than_single_spacing_lifts_the_first_line_too() {
         use decks_core::engine::Spacing;
-        if !font_installed("DejaVu Sans") {
-            eprintln!("skipping: DejaVu Sans not installed");
-            return;
-        }
-        let mut d = pango::FontDescription::from_string("DejaVu Sans");
+        let mut d = desc();
         d.set_absolute_size(40.0 * pango::SCALE as f64);
         let para = ParaStyle { line_spacing: Some(Spacing::Lines(0.8)), ..Default::default() };
         let body = TextBody { paras: vec![para], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
@@ -2049,11 +2029,7 @@ mod tests {
     #[test]
     fn an_exact_pitch_under_single_spaces_each_paragraphs_first_line() {
         use decks_core::engine::Spacing;
-        if !font_installed("DejaVu Sans") {
-            eprintln!("skipping: DejaVu Sans not installed");
-            return;
-        }
-        let mut d = pango::FontDescription::from_string("DejaVu Sans");
+        let mut d = desc();
         d.set_absolute_size(40.0 * pango::SCALE as f64);
         let para = ParaStyle { line_spacing: Some(Spacing::Units(30.0)), ..Default::default() };
         let body = TextBody { paras: vec![para.clone(), para], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
@@ -2119,7 +2095,11 @@ mod tests {
         let baseline = |p: &Placed| p.y + f64::from(p.layout.baseline()) / f64::from(pango::SCALE);
         let shift = baseline(&plain[0]) - baseline(&with[0]);
         assert!(
-            (shift - (with_h - plain_h) / 2.0).abs() < 0.5,
+            (with_h - 2.0 * plain_h).abs() < 0.5,
+            "the empty line is as tall as the text line: {with_h} vs {plain_h}"
+        );
+        assert!(
+            (shift - plain_h / 2.0).abs() < 0.5,
             "half a line higher: {shift}"
         );
     }
@@ -2946,11 +2926,7 @@ mod tests {
     #[test]
     fn an_exact_pitch_keeps_a_single_lines_baseline_depth() {
         use decks_core::engine::Spacing;
-        if !font_installed("DejaVu Sans") {
-            eprintln!("skipping: DejaVu Sans not installed");
-            return;
-        }
-        let mut d = pango::FontDescription::from_string("DejaVu Sans");
+        let mut d = desc();
         d.set_absolute_size(40.0 * pango::SCALE as f64);
         let style = RunStyle { font_size_hp: Some(60), ..Default::default() };
         for exact in [30.0, 60.0] {
@@ -2973,10 +2949,6 @@ mod tests {
         use decks_core::engine::Spacing;
         let br = decks_core::engine::LINE_BREAK;
         for family in ["DejaVu Sans", "Liberation Sans"] {
-            if !font_installed(family) {
-                eprintln!("skipping {family}: not installed");
-                continue;
-            }
             let style = |hp: u16| RunStyle { font_size_hp: Some(hp), font_family: Some(family.into()), ..Default::default() };
             let rs = vec![Run { text: format!("Big{br}"), style: style(60) }, Run { text: format!("small{br}small"), style: style(30) }];
             let text: String = rs.iter().map(|r| r.text.as_str()).collect();
