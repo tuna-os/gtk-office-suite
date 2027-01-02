@@ -372,16 +372,23 @@ def app_argv(app, doc):
 # running past the page break is printed on the next page of columns by
 # LibreOffice 24.2 (26.2 leaves it off), and the grid drew nothing of a cell
 # left of the page. Fixed; fixture: tables/paginated-overflow.
-# hampshire stays on the single image: paged, its Tier A verdict fell from
-# green to amber in render-real run 52430465733. The print scale is not the
-# cause (the file is already at scale-to 100%), and the cause is not found.
-# It goes back once it is, and a render-real run shows it green paged.
-# Documents tried paged at 100% and left on the single image (#2922). Pages
-# are ours/LibreOffice's; then paged Tier A verdict, SSIM and scale. Each is
-# green on the single image locally unless noted. Local run without the
-# render-lab container, LibreOffice 26.2.7, no render-real run id, and no
-# tesseract: the words and lost-line checks were skipped for paged and single
-# image alike, so these verdicts do not compare with baseline-real.json.
+# Local rescore after #3641, outside the render-lab container: pages
+# (ours/LibreOffice), paged Tier A verdict, SSIM and scale:
+# - hampshire: 6/6, green .903 .977
+# - norfolk: 4/4, amber .176 1.202
+# - hmt: 2/2, amber .328 1.051
+# LibreOffice was 26.2.7, not 24.2; tesseract and the GTK icon-cache patch
+# were unavailable. This was A only: words and lost-line checks were skipped,
+# and B/C and render-real were not run (no render-real run id). These local
+# verdicts cannot be compared with baseline-real.json. Hampshire also fell
+# from green to amber in render-real run 52430465733; its cause is still
+# unknown, so all three stay on the single image. Any left off are tracked
+# on #2765.
+# Other documents tried paged at 100% and left on the single image (#2922).
+# Pages are ours/LibreOffice's; then paged Tier A verdict, SSIM and scale.
+# Each is green on the single image locally unless noted. The earlier local
+# run also used LibreOffice 26.2.7 without tesseract, so these verdicts do
+# not compare with baseline-real.json.
 # Page count matches, verdict worse:
 # - menb: 19/19, amber .728 1.049
 # - july-2026: 10/10, amber .216 1.369; single red
@@ -389,8 +396,6 @@ def app_argv(app, doc):
 # - record-of-non-lethal-actions: 11/11, red .283 1.391
 # - safeguarding: 10/10, amber .243 1.193
 # - air-safety: 20/20, amber .348 1.892
-# - norfolk: 4/4, amber .176 1.202
-# - hmt: 2/2, amber .330 1.050
 # - all-reservoir: 5/5, amber .639 1.052
 # - bics: 6/6, amber .842 1.276
 # - service-reservoir: 6/6, amber .580 1.245
