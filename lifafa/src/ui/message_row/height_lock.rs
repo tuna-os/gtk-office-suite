@@ -66,7 +66,8 @@ mod imp {
 
 glib::wrapper! {
     pub(crate) struct HeightLock(ObjectSubclass<imp::HeightLock>)
-        @extends gtk::Widget;
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
 impl HeightLock {
