@@ -15,7 +15,7 @@ impl ContextSource for Fake {
 fn dir(tag: &str) -> PathBuf {
     // A fresh 0700 directory per call; `tag` only names the scenario.
     let _ = tag;
-    tempfile::tempdir().unwrap().keep()
+    tempfile::tempdir_in("/tmp").unwrap().keep()
 }
 
 fn setup(tag: &str) -> (Config, Grant, Fake, PathBuf) {
