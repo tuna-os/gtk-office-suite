@@ -379,15 +379,172 @@ mod tests {
                 !socket.exists(),
                 "loading a replacement workbook ends the share"
             );
-            action.change_state(&false.to_variant());
-            assert!(!socket.exists());
+            action.change_state(&true.to_variant());
+            assert!(socket.exists());
+            chrome.window.present();
             chrome.window.destroy();
+            assert!(!socket.exists(), "closing a sharing window ends the share");
             drop(action);
             drop(chrome);
             assert!(
                 host.upgrade().is_none(),
                 "closing the window releases its workbook host"
             );
+        });
+    }
+
+    #[test]
+    fn sharing_from_another_window_replaces_the_active_workbook() {
+        gtk_test(|| {
+            let app = suite_common::gtk_test::registered_application();
+            let dir = tempfile::tempdir_in("/tmp").unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            let runtime_dir = tempfile::tempdir_in("/tmp").unwrap();
+            let runtime = runtime_dir.path().to_path_buf();
+            let socket = tables_core::context::socket_path(Some(runtime.clone().into())).unwrap();
+
+            let make_window = |name: &str, value: &str| {
+                let path = root.join(name);
+                std::fs::write(&path, b"grant target").unwrap();
+                let controller = Rc::new(RefCell::new(WorkbookController::new(2, 2).unwrap()));
+                controller.borrow_mut().edit_cell(0, 0, value);
+                let path_state = Rc::new(RefCell::new(Some(path)));
+                let chrome = suite_common::SuiteWindow::new(&app, "Tables", Vec::new(), Vec::new());
+                let toast = adw::ToastOverlay::new();
+                install_in(
+                    &app,
+                    &chrome.window,
+                    &controller,
+                    &path_state,
+                    &toast,
+                    &chrome.header_bar,
+                    Some(runtime.clone().into()),
+                );
+                let action = chrome
+                    .window
+                    .lookup_action(ACTION)
+                    .and_downcast::<gio::SimpleAction>()
+                    .unwrap();
+                (chrome, controller, action)
+            };
+            let (first, _first_controller, first_action) = make_window("first.xlsx", "first");
+            let (second, _second_controller, second_action) = make_window("second.xlsx", "second");
+
+            first_action.change_state(&true.to_variant());
+            assert!(socket.exists());
+            second_action.change_state(&true.to_variant());
+            assert!(!first_action.state().and_then(|s| s.get::<bool>()).unwrap());
+            assert!(second_action.state().and_then(|s| s.get::<bool>()).unwrap());
+            assert!(socket.exists());
+
+            let client_socket = socket.clone();
+            let request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"office_get_context\"}}\n";
+            let client = std::thread::spawn(move || {
+                let mut out = Vec::new();
+                suite_context_mcp::relay(&client_socket, std::io::Cursor::new(request), &mut out)
+                    .unwrap();
+                String::from_utf8(out).unwrap()
+            });
+            while !client.is_finished() {
+                glib::MainContext::default().iteration(false);
+            }
+            assert!(client.join().unwrap().contains("second"));
+
+            second.window.present();
+            second.window.destroy();
+            first.window.destroy();
+            assert!(!socket.exists());
+        });
+    }
+
+    #[test]
+    fn grant_refusal_and_socket_failures_are_reported() {
+        gtk_test(|| {
+            fn messages(widget: &gtk4::Widget, out: &mut Vec<String>) {
+                if let Some(label) = widget.downcast_ref::<gtk4::Label>() {
+                    if !label.text().is_empty() {
+                        out.push(label.text().to_string());
+                    }
+                }
+                let mut child = widget.first_child();
+                while let Some(current) = child {
+                    messages(&current, out);
+                    child = current.next_sibling();
+                }
+            }
+
+            let app = suite_common::gtk_test::registered_application();
+            let dir = tempfile::tempdir_in("/tmp").unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            let target = root.join("budget.xlsx");
+            std::fs::write(&target, b"grant target").unwrap();
+            let symlink = root.join("linked.xlsx");
+            std::os::unix::fs::symlink(&target, &symlink).unwrap();
+            let make_window = |path: PathBuf, runtime: PathBuf| {
+                let controller = Rc::new(RefCell::new(WorkbookController::new(2, 2).unwrap()));
+                let path_state = Rc::new(RefCell::new(Some(path)));
+                let chrome = suite_common::SuiteWindow::new(&app, "Tables", Vec::new(), Vec::new());
+                let toast = adw::ToastOverlay::new();
+                install_in(
+                    &app,
+                    &chrome.window,
+                    &controller,
+                    &path_state,
+                    &toast,
+                    &chrome.header_bar,
+                    Some(runtime.into()),
+                );
+                let action = chrome
+                    .window
+                    .lookup_action(ACTION)
+                    .and_downcast::<gio::SimpleAction>()
+                    .unwrap();
+                (chrome, toast, action)
+            };
+
+            let refusal_runtime = tempfile::tempdir_in("/tmp").unwrap();
+            let (refusal_window, refusal_toast, refusal_action) =
+                make_window(symlink, refusal_runtime.path().to_path_buf());
+            refusal_action.change_state(&true.to_variant());
+            let mut shown = Vec::new();
+            messages(refusal_toast.upcast_ref(), &mut shown);
+            assert!(shown.iter().any(|message| {
+                message == "Could not share with a local agent: the file is reached through a symbolic link"
+            }), "{shown:?}");
+
+            let conflict_runtime = tempfile::tempdir_in("/tmp").unwrap();
+            let (conflict_window, conflict_toast, conflict_action) =
+                make_window(target.clone(), conflict_runtime.path().to_path_buf());
+            let socket =
+                tables_core::context::socket_path(Some(conflict_runtime.path().into())).unwrap();
+            std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+            let occupied = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            conflict_action.change_state(&true.to_variant());
+            shown.clear();
+            messages(conflict_toast.upcast_ref(), &mut shown);
+            assert!(shown.iter().any(|message| {
+                message == "Could not share with a local agent: another document is already being shared"
+            }), "{shown:?}");
+
+            drop(occupied);
+            let failure_runtime = tempfile::tempdir_in("/tmp").unwrap();
+            let (failure_window, failure_toast, failure_action) =
+                make_window(target, failure_runtime.path().to_path_buf());
+            let socket =
+                tables_core::context::socket_path(Some(failure_runtime.path().into())).unwrap();
+            let socket_dir = socket.parent().unwrap();
+            std::fs::create_dir_all(socket_dir.parent().unwrap()).unwrap();
+            std::fs::write(socket_dir, b"blocks socket setup").unwrap();
+            failure_action.change_state(&true.to_variant());
+            shown.clear();
+            messages(failure_toast.upcast_ref(), &mut shown);
+            assert!(shown.iter().any(|message| {
+                message == "Could not share with a local agent: the connection for the agent could not be set up"
+            }), "{shown:?}");
+
+            refusal_window.window.destroy();
+            conflict_window.window.destroy();
+            failure_window.window.destroy();
         });
     }
 }

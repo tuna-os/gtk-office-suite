@@ -96,6 +96,24 @@ fn stale_revisions_and_revoked_grants_fail_closed() {
 }
 
 #[test]
+fn undo_redo_and_mark_dirty_advance_the_revision() {
+    let mut controller = WorkbookController::new(2, 2).unwrap();
+    controller.edit_cell(0, 0, "before");
+    let edited = controller.revision();
+
+    assert!(controller.undo());
+    let undone = controller.revision();
+    assert!(undone > edited);
+
+    assert!(controller.redo());
+    let redone = controller.revision();
+    assert!(redone > undone);
+
+    controller.mark_dirty();
+    assert!(controller.revision() > redone);
+}
+
+#[test]
 fn source_is_empty_after_the_workbook_closes() {
     let source = TablesContext(|| None::<OpenWorkbook>);
     assert_eq!(source.current(), None);
