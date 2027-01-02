@@ -320,6 +320,7 @@ spec:
                 phase "target setup"
                 set +e
                 failed_step=$(mktemp)
+                nextest_log=$(mktemp)
                 (
                   set -euxo pipefail
                   trap 'echo "$BASH_COMMAND" > "$failed_step"' ERR
@@ -328,7 +329,7 @@ spec:
                   # --tests: cargo would also link every example, which nothing
                   # here runs and clippy has compiled. The list and collab
                   # commands select the same targets (#3295).
-                  scripts/with-display.sh cargo nextest run --workspace --tests --profile ci
+                  scripts/with-display.sh cargo nextest run --workspace --tests --profile ci 2>&1 | tee "$nextest_log"
                   phase "nextest (workspace)"
                   scripts/with-display.sh cargo test --doc --workspace
                   phase "doctests"
@@ -405,5 +406,17 @@ spec:
                         for line in message.splitlines()[:20]:
                             print(line)
                 '
+                fi
+                if [ "$rc" -ne 0 ]; then
+                  if [ ! -f target/nextest/ci/junit.xml ]; then
+                    echo "NO JUNIT at target/nextest/ci/junit.xml"
+                    ls -la target/nextest target/nextest/ci 2>&1 | head || true
+                  fi
+                  if [ -s "$nextest_log" ]; then
+                    grep -aE '^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT|LEAK|ABORT)|panicked at|^error|Summary|Canceling|test run failed' "$nextest_log" |
+                      tail -n 60 | sed 's/\x1b\[[0-9;]*m//g' || true
+                  else
+                    echo "NO NEXTTEST OUTPUT in $nextest_log"
+                  fi
                 fi
                 [ "$rc" -eq 0 ] && [ "$skip_rc" -eq 0 ]
