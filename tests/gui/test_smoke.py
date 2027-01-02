@@ -12726,7 +12726,7 @@ class DecksSessionRestoreSmoke(SessionRestoreMixin, BaseGUITestCase):
 
 
 class _RelayClient:
-    """A small MCP client over `letters --mcp-relay`'s stdio (#1786). Every
+    """A small MCP client over an app's `--mcp-relay` stdio (#1786). Every
     read has a deadline, so a silent relay fails the journey instead of
     hanging the lane."""
 
@@ -12935,3 +12935,159 @@ class LettersLocalAgentShareSmoke(BaseGUITestCase):
         self.assertNotEqual(refused.returncode, 0)
         self.assertEqual(refused.stdout, b"")
         self.assertIsNone(self.process.poll(), "letters exited")
+
+
+class TablesLocalAgentShareSmoke(OpenPathsMixin, BaseGUITestCase):
+    """What a local MCP client reads through the Tables share switch is what
+    the spreadsheet grid shows, including an unsaved edit (RFC-0006)."""
+
+    app_name = "tables"
+    aid = "org.tunaos.tables"
+    # Seven visible file actions; Tables has no Print Preview item.
+    SHARE_ITEM = 7
+
+    def setUp(self):
+        directory = self.temp_dir(prefix="tables-agent-")
+        document = os.path.join(directory, "budget.xlsx")
+        self._other = os.path.join(directory, "next.xlsx")
+        with open(document, "wb") as f:
+            f.write(minimal_xlsx_bytes("42"))
+        with open(self._other, "wb") as f:
+            f.write(minimal_xlsx_bytes("7"))
+        runtime = self.temp_dir(prefix="tmcp-", dir="/tmp")
+        self.socket = os.path.join(runtime, "app/org.tunaos.tables/context-mcp/context.sock")
+        self._capture_excluded = [runtime]
+        self.launch_env = {"XDG_RUNTIME_DIR": runtime}
+        self.launch_args = [document]
+        super().setUp()
+
+    def _shown_cell(self):
+        return self.app.child(name="Spreadsheet grid").description
+
+    def _focused(self, label):
+        import pyatspi
+
+        return self.app.findChild(
+            lambda node: node.name == label
+            and node.getState().contains(pyatspi.STATE_FOCUSED),
+            retry=False, requireResult=False)
+
+    def _menu_items(self):
+        items = self.app.findChildren(
+            lambda n: n.roleName in ("menu item", "check menu item") and n.showing)
+        return sorted(items, key=lambda n: n.position[1])
+
+    def _toggle_sharing(self, shared):
+        import pyatspi
+        from dogtail import rawinput
+
+        self.app.child(name="Main Menu", roleName="toggle button").do_action(0)
+        item = self.wait_until(
+            self._menu_items,
+            lambda items: len(items) > self.SHARE_ITEM
+            and items[self.SHARE_ITEM].getState().contains(pyatspi.STATE_SENSITIVE),
+            description="the share item of the main menu")[self.SHARE_ITEM]
+        item.do_action(0)
+        self.wait_until(lambda: os.path.exists(self.socket), lambda there: there == shared,
+                        description=f"the socket to {'appear' if shared else 'go'}")
+        if self._menu_items():
+            rawinput.keyCombo("Escape")
+        self.wait_until(self._menu_items, lambda items: not items, description="the menu to close")
+
+    def test_an_mcp_client_reads_the_live_workbook_shown_in_the_grid(self):
+        from dogtail import rawinput
+
+        self.wait_until(self._shown_cell, lambda value: "42" in value,
+                        description="the workbook to open in the grid")
+        self._toggle_sharing(True)
+
+        env = {**os.environ, **self.launch_env}
+        client = _RelayClient(self.bin_path, env)
+        self.addCleanup(client.close)
+        hello = client.request("initialize", {
+            "protocolVersion": "2024-11-05", "capabilities": {},
+            "clientInfo": {"name": "tables-smoke", "version": "1"}})
+        self.assertEqual(hello["protocolVersion"], "2024-11-05")
+        client.send("notifications/initialized", notification=True)
+        tools = client.request("tools/list")["tools"]
+        self.assertEqual({tool["name"] for tool in tools},
+                         {"office_get_metadata", "office_get_context"})
+
+        before = client.context()
+        self.assertEqual(before["title"], "budget.xlsx")
+        self.assertEqual(before["tables"][0]["rows"][0][0], "42")
+        self.assertIn("42", self._shown_cell())
+        self.assertFalse(before["dirty"])
+
+        self._open_through_dialog(self._other)
+        self.wait_until(self._shown_cell, lambda value: "7" in value,
+                        description="the replacement workbook in the grid")
+        self.assertFalse(os.path.exists(self.socket), "opening another workbook revokes the share")
+        try:
+            client.send("tools/call", {"name": "office_get_context", "arguments": {}})
+        except OSError:
+            pass
+        self.assertEqual(client.read_line(), b"", "content after the workbook was replaced")
+        client.process.wait(timeout=client.TIMEOUT)
+
+        self._toggle_sharing(True)
+        client = _RelayClient(self.bin_path, env)
+        self.addCleanup(client.close)
+        before = client.context()
+        self.assertEqual(before["tables"][0]["rows"][0][0], "7")
+        self.assertFalse(before["dirty"])
+
+        rawinput.keyCombo("<Control>g")
+        self.wait_until(lambda: self._focused("Cell reference"), bool,
+                        description="the cell reference field")
+        rawinput.typeText("A1")
+        rawinput.keyCombo("Return")
+        self.wait_until(lambda: self._focused("Formula input"), bool,
+                        description="the formula input for A1")
+        rawinput.keyCombo("<Control>a")
+        rawinput.typeText("84")
+        rawinput.keyCombo("Return")
+        self.wait_until(self._shown_cell, lambda value: "84" in value,
+                        description="the unsaved edit in the grid")
+
+        after = client.context()
+        self.assertEqual(after["tables"][0]["rows"][0][0], "84")
+        self.assertIn("84", self._shown_cell())
+        self.assertGreater(after["revision"], before["revision"])
+        self.assertTrue(after["dirty"])
+        self.assertEqual(client.context(expected_revision=before["revision"]).get("error"),
+                         "stale_revision")
+
+        self.gapplication_action(self.aid, "save-file")
+        import zipfile
+
+        def saved_value():
+            try:
+                with zipfile.ZipFile(self._other) as book:
+                    return b"<v>84</v>" in book.read("xl/worksheets/sheet1.xml")
+            except (OSError, KeyError, zipfile.BadZipFile):
+                return False
+
+        self.wait_until(saved_value, bool, description="Save to write the live workbook")
+        self.assertTrue(os.path.exists(self.socket), "saving the granted path keeps the share")
+
+        save_as = os.path.join(self.temp_dir(prefix="tables-agent-save-as-"), "copy.xlsx")
+        self.gapplication_action(self.aid, "save-file-as")
+        name_entry = self.wait_until(
+            lambda: self.app.findChild(
+                lambda node: node.roleName == "text" and node.name == "Name:" and node.showing,
+                retry=False, requireResult=False),
+            bool, description="the Save As name field")
+        name_entry.text = save_as
+        self._button("Save").do_action(0)
+        self.wait_until(lambda: os.path.exists(save_as), bool,
+                        description="Save As to write the new workbook")
+        self.wait_until(lambda: os.path.exists(self.socket), lambda present: not present,
+                        description="Save As to revoke the previous grant")
+        try:
+            client.send("tools/call", {"name": "office_get_context", "arguments": {}})
+        except OSError:
+            pass
+        self.assertEqual(client.read_line(), b"", "content after Save As revoked the grant")
+        client.process.wait(timeout=client.TIMEOUT)
+        self.assertIsNone(self.process.poll(), "tables exited")

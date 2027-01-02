@@ -27,6 +27,7 @@ decks/src/main.rs
 decks/src/window.rs
 decks/src/call_ui.rs
 tables/src/chart_dialog.rs
+tables/src/context_share.rs
 tables/src/main.rs
 tables/src/mail_ui.rs
 tables/src/sheet_actions.rs

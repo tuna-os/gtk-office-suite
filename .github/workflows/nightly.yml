@@ -45,7 +45,7 @@ on:
       # letters-core's headless collaboration test (tests/two_instances.rs, feature
       # `collab`) speaks this crate's protocol, so it is a dev-dependency.
       - 'suite-collab/**'
-      # letters-core's ContextSource for the MCP adapter (context.rs).
+      # Letters and Tables core ContextSources for the MCP adapter.
       - 'suite-context-mcp/**'
       - 'suite-export/**'
       - 'interop/**'

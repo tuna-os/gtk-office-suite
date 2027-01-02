@@ -53,8 +53,8 @@ Crate map (arrows point at what a crate depends on):
 - `suite-export` (PDF export), `suite-collab` (collaboration protocol) and
   `suite-context-mcp` (read-only MCP context adapter, RFC-0006): GTK-free.
 - `letters-core`, `tables-core`, `decks-core` → `suite-common-core`: each
-  app's model, logic and file I/O. Letters and Tables also use
-  `suite-export`; Letters also uses `suite-collab` and `suite-context-mcp`. Sibling core crates never
+  app's model, logic and file I/O. Letters and Tables use `suite-export` and
+  `suite-context-mcp`; Letters uses `suite-collab`. Sibling core crates never
   depend on one another (ADR 0012).
 - `suite-common` → `suite-common-core`: GTK helpers (dialogs, toasts,
   SuiteApp/SuiteWindow).
