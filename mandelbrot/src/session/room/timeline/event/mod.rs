@@ -241,7 +241,7 @@ mod imp {
             let prev_item = self.item.replace(Some(item.clone()));
             let previous_content = prev_item.as_ref().map(|previous| previous.content());
             let content = item.content();
-            if should_log_failed_event(previous_content.as_ref(), &content) {
+            if should_log_failed_event(previous_content, content) {
                 log_failed_event(item.original_json(), |message| warn!("{message}"));
             }
 
@@ -1444,7 +1444,7 @@ mod tests {
 
     use super::*;
 
-    fn raw_event(content: Value) -> Raw<AnySyncTimelineEvent> {
+    fn raw_event(content: &Value) -> Raw<AnySyncTimelineEvent> {
         Raw::from_json_string(
             json!({
                 "type": "m.room.message",
@@ -1464,7 +1464,7 @@ mod tests {
         ))
         .unwrap();
         let sample = &samples[0];
-        raw_event(json!({
+        raw_event(&json!({
             "msgtype": "m.image",
             "body": "message-secret",
             "file": {
