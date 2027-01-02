@@ -25,6 +25,7 @@ pub(in crate::ui::preferences) struct ReadingPage {
     pub(in crate::ui::preferences) plain_font_row: adw::ActionRow,
     pub(in crate::ui::preferences) plain_font_button: gtk::FontDialogButton,
     pub(in crate::ui::preferences) single_message_card_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) message_tabs_row: adw::SwitchRow,
     pub(in crate::ui::preferences) always_show_recipients_row: adw::SwitchRow,
     pub(in crate::ui::preferences) pgp_labels_row: adw::SwitchRow,
     pub(in crate::ui::preferences) find_place_row: adw::ComboRow,
@@ -82,6 +83,18 @@ impl ReadingPage {
             });
         }
         preferences_group_1.add(&single_message_card_row);
+        let message_tabs_row = adw::SwitchRow::default();
+        message_tabs_row.set_title(&i18n("Open messages in one window"));
+        message_tabs_row.set_subtitle(&i18n(
+            "A sidebar switches between them. Off opens a window for each.",
+        ));
+        {
+            let sender = sender.clone();
+            message_tabs_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetMessageTabs(row.is_active()));
+            });
+        }
+        preferences_group_1.add(&message_tabs_row);
         let find_place_row = adw::ComboRow::default();
         find_place_row.set_title(&i18n("Find bar position"));
         {
@@ -318,6 +331,7 @@ impl ReadingPage {
             plain_font_row,
             plain_font_button,
             single_message_card_row,
+            message_tabs_row,
             always_show_recipients_row,
             pgp_labels_row,
             find_place_row,

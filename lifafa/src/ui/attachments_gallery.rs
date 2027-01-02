@@ -6,10 +6,10 @@
 //! (rendered from their first page) show as thumbnails; other files show a type
 //! icon. Clicking a cell opens a large overlay preview.
 
+use crate::relm::prelude::*;
 use adw::prelude::*;
 use gtk::gdk;
 use gtk::glib;
-use crate::relm::prelude::*;
 
 use std::collections::HashMap;
 
@@ -274,6 +274,8 @@ impl AttachmentsGalleryWidgets {
         self.status_spinner.set_spinning(busy);
         self.status_label
             .set_label(&scan_text(model.loading_more, model.scan_remaining));
+        self.status_label
+            .set_tooltip_text(Some(&scan_text(model.loading_more, model.scan_remaining)));
         self.size_scale
             .set_visible(!model.view_table && !model.phone);
 
@@ -650,6 +652,7 @@ fn build_widgets(
 
     let count_label = gtk::Label::new(None);
     count_label.add_css_class("dim-label");
+    count_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
     footer.pack_end(&count_label);
 
     // What the network is doing, in the one place the gallery keeps its
@@ -662,6 +665,8 @@ fn build_widgets(
     status_spinner.set_height_request(16);
     let status_label = gtk::Label::new(None);
     status_label.add_css_class("dim-label");
+    status_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    status_label.set_xalign(0.0);
     status_box.append(&status_spinner);
     status_box.append(&status_label);
     footer.pack_end(&status_box);

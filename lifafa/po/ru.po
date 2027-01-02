@@ -5368,8 +5368,8 @@ msgid ""
 "1. At dropbox.com/developers/apps, press Create app.\n"
 "2. Choose Scoped access, then App folder or Full Dropbox.\n"
 "3. Give it a name no one else has used and press Create app.\n"
-"4. On Permissions, tick account_info.read, files.content.write and sharing."
-"write, then press Submit.\n"
+"4. On Permissions, tick account_info.read, files.content.write and "
+"sharing.write, then press Submit.\n"
 "5. On Settings, under OAuth 2, add the redirect URI {uri} and press Add.\n"
 "6. Copy the App key into the field above.\n"
 "Development status is enough. Leave the field empty to use this build’s own "
@@ -5379,12 +5379,12 @@ msgstr ""
 "dropbox.com/developers/apps нажмите «Создать приложение». 2. Выберите "
 "«Ограниченный доступ», затем «Папка приложения» или «Полный Dropbox». 3. "
 "Дайте ему имя, которое никто больше не использовал, и нажмите «Создать "
-"приложение». 4. В разделе «Разрешения» отметьте «account_info.read», «files."
-"content.write» и «sharing.write», затем нажмите «Отправить». 5. В разделе "
-"«Настройки» в разделе «OAuth 2» добавьте URI перенаправления {uri} и нажмите "
-"«Добавить». 6. Скопируйте ключ приложения в поле выше. Статуса разработки "
-"достаточно. Оставьте поле пустым, чтобы использовать собственный ключ этой "
-"сборки, если он есть."
+"приложение». 4. В разделе «Разрешения» отметьте «account_info.read», "
+"«files.content.write» и «sharing.write», затем нажмите «Отправить». 5. В "
+"разделе «Настройки» в разделе «OAuth 2» добавьте URI перенаправления {uri} и "
+"нажмите «Добавить». 6. Скопируйте ключ приложения в поле выше. Статуса "
+"разработки достаточно. Оставьте поле пустым, чтобы использовать собственный "
+"ключ этой сборки, если он есть."
 
 msgid "Connected as {who}."
 msgstr "Подключено как {who}."
@@ -5857,8 +5857,8 @@ msgstr "Запланировать"
 
 msgid "The From has to be one address, such as Ann <ann@example.com>."
 msgstr ""
-"В поле «От кого» должен быть указан один адрес, например, Ann <ann@example."
-"com>."
+"В поле «От кого» должен быть указан один адрес, например, Ann "
+"<ann@example.com>."
 
 msgid "“{address}” is not an email address."
 msgstr "«{address}» не является адресом электронной почты."
@@ -12072,6 +12072,95 @@ msgstr "Общие входящие в светлом режиме"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+msgid "License (GNU AGPL v3)"
+msgstr "Лицензия (GNU AGPL v3)"
+
+msgid "Back to the message read before, or forward again"
+msgstr ""
+
+#, fuzzy
+msgid "Switch to the message read before, and back"
+msgstr ""
+"Отображать переключатель в заголовке сообщения рядом с именем учётной записи."
+
+msgid "Recently Read"
+msgstr ""
+
+#, fuzzy
+msgid "Turn conversation grouping on or off"
+msgstr "Включить или выключить режим концентрации"
+
+#, fuzzy
+msgid "Go Back"
+msgstr "Резервное копирование"
+
+#, fuzzy
+msgid "Go Forward"
+msgstr "Переслать"
+
+msgid "Turn Conversation Grouping Off"
+msgstr ""
+
+#, fuzzy
+msgid "Turn Conversation Grouping On"
+msgstr "Отметить переписку"
+
+#, fuzzy
+msgid "Open every conversation in the list"
+msgstr "Открыть или свернуть переписку в списке"
+
+#, fuzzy
+msgid "Fold every conversation in the list"
+msgstr "Открыть или свернуть переписку в списке"
+
+#, fuzzy
+msgid "Fold replies"
+msgstr "Папки"
+
+#, fuzzy
+msgid "Show replies"
+msgstr "Показать получателей"
+
+#, fuzzy
+msgid "Open Messages"
+msgstr "Открыть файл сообщения"
+
+msgid "Close Others"
+msgstr ""
+
+#, fuzzy
+msgid "Under the text"
+msgstr "Скрыть цитируемый текст"
+
+#, fuzzy
+msgid "Show replies as a tree"
+msgstr "Показывать списком"
+
+msgid "In the one-line list, under the message each one answers."
+msgstr ""
+
+#, fuzzy
+msgid "Show actions in the message list"
+msgstr "Палитра действий в списке сообщений"
+
+msgid "Only on hover"
+msgstr ""
+
+#, fuzzy
+msgid "Position"
+msgstr "Условия"
+
+#, fuzzy
+msgid "Remove Link"
+msgstr "Удалить действие"
+
+#, fuzzy
+msgid "Open messages in one window"
+msgstr "Откройте сообщения в режиме чтения."
+
+msgid "A sidebar switches between them. Off opens a window for each."
+msgstr ""
 
 #, fuzzy
 #~ msgid "Plain Emoji"

@@ -34,6 +34,9 @@
 # card's reply path rather than a copy. showcase/messages.rs: the showcase
 # builds a MailNotice literal that needs the new preview, has_attachment and
 # invite fields. One-line changes each; upstream could take both.
+# Recently Read (#824): the hand-built history button needs direct visibility
+# and sensitivity synchronization during the shared widget-apply pass.
+src/app/read_history/menu.rs
 # Upstream files changed by earlier merged PRs (#3148, #3154, #3138) that the
 # list had not caught up with.
 # Upstream files changed by merged quick-reply/voice PRs (#3139 and follow-ups):
@@ -335,6 +338,11 @@ src/ui/message_row/faces.rs
 src/ui/message_row/name_fit.rs
 src/ui/message_row/shared.rs
 src/ui/message_row/swipe.rs
+# Upstream's glib::wrapper! lists only @extends gtk::Widget, but gtk4 0.11
+# here also needs @implements gtk::Accessible, gtk::Buildable,
+# gtk::ConstraintTarget. Drop these once upstream is on gtk4 0.11.
+src/ui/message_row/height_lock.rs
+src/ui/message_row/strip_bin.rs
 src/ui/message_view/component.rs
 src/ui/message_view/faces.rs
 src/ui/message_view/menu.rs

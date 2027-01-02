@@ -2,6 +2,112 @@
 
 ## Unreleased
 
+- **New: compose windows keep their size** (#828, requested by c-s-1). A
+  compose window opens at the size the last one was given, maximized if
+  that one was, instead of the same size every time.
+- **New: go back to the message you were reading** (#824, requested by
+  3v1n0). <kbd>Alt+←</kbd> and <kbd>Alt+→</kbd>, and the mouse's back and
+  forward buttons, step back and forward through the messages read, each in
+  the list it was read in. <kbd>Ctrl+Tab</kbd> switches to the message read
+  before and back again, so a message opened from a notification is one key
+  away from the one it interrupted. <kbd>Ctrl+Shift+Tab</kbd> (<kbd>g</kbd>
+  <kbd>h</kbd> with Gmail keys) and the command palette open **Recently
+  Read**, the last twelve. A **Go Back** button, its right-click opening the
+  same list, can be added in **Settings → Appearance → Toolbar**.
+- **New: replies as a tree in the one-line list** (#820, requested by
+  glemco). An opened-out conversation puts each reply under the message it
+  answers, set in a step per level, so the replies to each patch of a
+  series sit under that patch. An arrow before a reply's subject folds its
+  replies away and opens them again; <kbd>→</kbd> and <kbd>←</kbd> do the
+  same with the list focused. Clicking a reply that has replies opens it in
+  the reader with them and no others. <kbd>*</kbd> opens out every
+  conversation in the list and <kbd>\</kbd> folds them all. **Settings →
+  Conversations → Show replies as a tree** is on by default; cards keep
+  time order.
+- **New: switch conversation grouping with a key** (PR #834 by Gabriele
+  Monaco). <kbd>Ctrl+T</kbd>, or the command palette, lists every message
+  separately and groups them by conversation again, as **Settings →
+  Conversations → Group messages by conversation** does. The list keeps the
+  open message in view instead of going back to the top: a reply's
+  conversation opens when the list is grouped, and the reply itself when it
+  is not.
+- **New: find in the message you are writing** (#825, requested by 3v1n0).
+  <kbd>Ctrl+F</kbd> in the composer, inline or in its own window, opens a
+  find bar above the text instead of the message list's search. Matches are
+  marked as in the reader, case ignored, starting from the cursor;
+  <kbd>Enter</kbd> goes to the next one. <kbd>Esc</kbd> closes the bar and
+  leaves the match selected. Markdown and HTML messages are searched too.
+- **New: typed web addresses become links.** An address starting with
+  `http://`, `https://` or `www.` typed in a rich text message or a
+  signature becomes a link at the next space or <kbd>Return</kbd>, or when
+  the message is sent. <kbd>Ctrl+Z</kbd> right after takes the link off and
+  keeps the address. Right-clicking a link has **Open Link**, **Copy Link
+  Address** and **Remove Link**, and <kbd>Ctrl</kbd> and a click opens it.
+- **New: open messages in one window** (#835, requested by doodoobug-dot).
+  With **Settings → Reading → Open messages in one window** on, messages
+  opened from the list share a window instead of having one each, and a
+  sidebar switches between them once there are two. <kbd>Ctrl+Tab</kbd> and
+  <kbd>Ctrl+Shift+Tab</kbd> go to the next and the one before,
+  <kbd>Alt+1</kbd> to <kbd>Alt+9</kbd> to one by its place,
+  <kbd>Ctrl+W</kbd> closes the message on show and <kbd>F9</kbd> hides the
+  sidebar. The window can go behind the main one. It is off by default.
+- **New: the message list's actions can stay on show, and sit beside the
+  text** (#838, requested by c-s-1). **Settings → Message List → Hover
+  Actions** is now **Actions**. With **Only on hover** off, every row shows
+  its buttons all the time. **Position** puts them under the text as before,
+  or at the left or right of the row, where they slide open beside the text
+  instead of making the row taller. A new install has them at the right; an
+  update keeps them under the text until the setting is changed.
+
+- **Changed: a new install has no New Message button in the sidebar.** The
+  **+** in the message list's header starts a new message. An install from
+  before keeps its button as it was; **Settings → Sidebar → Show New Message
+  button** switches it either way.
+
+- **Fix: All Inboxes opened with some accounts missing** (PR #833 by
+  inryoku). At launch the list could open on the first account to report and
+  fill in the others seconds later, moving the rows about. It now opens with
+  the cached mail of every account.
+- **Fix: the open folder was lost when the accounts reconnected** (#833).
+  After an account was saved, removed or switched on or off, or instant new
+  mail was switched, All Inboxes filled in one account at a time. With the
+  account rail, an account's own folder stayed empty for eight seconds and
+  then gave way to All Inboxes. The view now comes back as it was. When its
+  account is gone, All Inboxes opens at once.
+- **Fix: the cache was checked and cleaned each time it was opened** (PR #833
+  by inryoku). This read the whole message list once for every account at
+  launch and again while the app ran. It is now done once per launch.
+- **Fix: Reply All left out some mailing lists** (#836). A list that puts its own
+  address in From, with the author in Reply-To, was taken for the sender and
+  dropped, so the answer went to the author alone. The list is now in Cc.
+- **Fix: the message body flashed dark as the composer opened** (#831,
+  reported by samuel-edlmeier). The text area faded in before its first
+  frame was drawn and showed black for a moment, longer on slower machines.
+  It now fades in once the text has been drawn. The first preview of a
+  Markdown or HTML message flashed the same way and no longer does.
+- **Fix: Add CalDAV Account… opened Settings without a close button** (#830,
+  reported by samuel-edlmeier). Chosen in the calendar before **Settings →
+  Accounts** had been shown, it showed the list of accounts instead of the
+  form, and leaving the page asked to save an account that could not be seen.
+  The form now opens, with its back and close buttons. Settings closed on
+  such a form opens on the list again, not on the form under a second header.
+- **Fix: the list shook while its scrollbar was held** (#832, reported by
+  samuel-edlmeier). In a long list the rows jumped up and down for as long
+  as the scrollbar was held still. The month shown beside it could also be
+  one the list was not at.
+- **Fix: Reader View showed text the message hides** (#826, reported by
+  rsx-xp). Text a message sets at a zero font size, which it never shows,
+  appeared in Reader View: in one booking confirmation, stray `%%=` and
+  `=%%` between the details of the stay. Reader View now leaves it out, as
+  the message's own layout does.
+- **Fix: the sidebar changed width while Attachments loaded** (#840,
+  reported by johanneskoester). Beside the account rail, the sidebar grew
+  and shrank with the number in "Indexing N messages…" at its foot. That
+  status now has a line of its own above the count.
+
+- **Translations:** Italian (PR #837 by Gabriele Monaco), reviewed
+  throughout, 2814 of 3105 strings translated.
+
 ## 2.2.0 — 2026-12-17
 
 Everything from 2.2.0-beta.1 to 2.2.0-beta.8. A task panel with the task
