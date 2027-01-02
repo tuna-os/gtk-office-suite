@@ -719,7 +719,7 @@ def decks(img):
         (
             RGBColor(255, 255, 255),
             RGBColor(255, 255, 255),
-            RGBColor(0x83, 0x4F, 0x93),
+            RGBColor(0x4C, 0x2A, 0x5C),
             RGBColor(255, 255, 255),
             RGBColor(255, 255, 255),
         ),
@@ -759,18 +759,19 @@ def decks(img):
 
     from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN
 
-    for text, x, y, w, h, inset, color in (
-        ("STRONGLY DISAGREE", 444239, 4394575, 1341019, 276999, 144000, RGBColor(255, 255, 255)),
-        ("DISAGREE", 1818949, 4394575, 1245247, 276999, 144000, RGBColor(255, 255, 255)),
-        ("NEITHER AGREE\nNOR DISAGREE", 3070416, 4394575, 1177634, 276999, 0, RGBColor(0x83, 0x4F, 0x93)),
-        ("AGREE", 4254269, 4394575, 3914865, 276999, 0, RGBColor(255, 255, 255)),
-        ("STRONGLY AGREE", 8169133, 4394575, 3587265, 276999, 0, RGBColor(255, 255, 255)),
+    for text, x, y, w, inset, color in (
+        ("STRONGLY DISAGREE", 444239, 4394575, 1341019, 144000, RGBColor(255, 255, 255)),
+        ("DISAGREE", 1818949, 4394575, 1245247, 144000, RGBColor(255, 255, 255)),
+        ("NEITHER AGREE\nNOR DISAGREE", 3070416, 4394575, 1177634, 0, RGBColor(0x4C, 0x2A, 0x5C)),
+        ("AGREE", 4254269, 4394575, 3914865, 0, RGBColor(255, 255, 255)),
+        ("STRONGLY AGREE", 8169133, 4394575, 3587265, 0, RGBColor(255, 255, 255)),
     ):
-        tf = s.shapes.add_textbox(Emu(x), Emu(y), Emu(w), Emu(h)).text_frame
+        tf = s.shapes.add_textbox(Emu(x), Emu(y), Emu(w), Emu(360000)).text_frame
         tf.word_wrap = True
         tf.auto_size = MSO_AUTO_SIZE.SHAPE_TO_FIT_TEXT
         tf.margin_left = tf.margin_right = Emu(inset)
-        tf.margin_top = tf.margin_bottom = Emu(0)
+        tf.margin_top = Emu(18000)
+        tf.margin_bottom = Emu(0)
         paragraph = tf.paragraphs[0]
         paragraph.alignment = PP_ALIGN.CENTER
         for i, line in enumerate(text.split("\n")):
@@ -784,7 +785,7 @@ def decks(img):
     save(
         p,
         "chart-compact-survey-scale-labels",
-        "A 100%-stacked bar with five segments labeled 12%, 11%, 10%, 34%, 31%, and the centered response captions 'Strongly disagree', 'Disagree', 'Neither agree nor disagree', 'Agree', 'Strongly agree'",
+        "A 100%-stacked bar with five legible percentage labels, a high-contrast 10% label, and five fully visible centered response captions",
     )
 
     # DCK-004, reduced from the adults' nature survey: its illustration of
