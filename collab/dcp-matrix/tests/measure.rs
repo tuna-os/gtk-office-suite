@@ -66,6 +66,7 @@ fn is_default(syn: &Synapse) -> bool {
 
 /// A second device for the same account, through the password login.
 async fn second_device(syn: &Synapse, reg: &Registered, tweak: impl FnOnce(&mut MatrixConfig)) -> MatrixStore {
+    #[expect(clippy::disallowed_methods, reason = "the test's own Synapse")]
     let r: Value = dcp_matrix::matrix_sdk::reqwest::Client::new()
         .post(format!("{}/_matrix/client/v3/login", syn.url))
         .json(&json!({"type": "m.login.password", "identifier": {"type": "m.id.user", "user": reg.user_id}, "password": reg.password, "initial_device_display_name": "second device"}))
@@ -411,6 +412,7 @@ async fn m04_encrypted_media_round_trip() {
             .await
             .unwrap();
         let status = blob.status().as_u16();
+        #[expect(clippy::disallowed_methods, reason = "the test's own Synapse")]
         let stored = blob.bytes().await.map(|b| b.len()).ok();
         rows.push(json!({
             "plaintext_bytes": len, "publish_ms_including_upload_and_verify_download": publish_ms,
@@ -432,6 +434,7 @@ async fn initial_sync_bytes(syn: &Synapse, token: &str, timeline_limit: u32) -> 
     url.query_pairs_mut().append_pair("filter", &filter).append_pair("timeout", "0");
     let t = Instant::now();
     let r = dcp_matrix::matrix_sdk::reqwest::Client::new().get(url).bearer_auth(token).send().await.unwrap();
+    #[expect(clippy::disallowed_methods, reason = "the test's own Synapse")]
     let b = r.bytes().await.unwrap();
     (b.len(), ms(t.elapsed()))
 }
