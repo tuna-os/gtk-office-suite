@@ -93,6 +93,7 @@ fn snapshot(open: OpenDocument) -> DocumentContext {
         selection,
         text,
         tables,
+        source_truncated: false,
     }
 }
 

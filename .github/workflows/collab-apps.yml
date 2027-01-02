@@ -145,6 +145,12 @@ jobs:
       - name: cargo clippy -p collabd
         working-directory: collab
         run: cargo clippy -p collabd --all-targets --locked --no-deps -- -D warnings
+      # The gates in the repository's clippy.toml (disallowed-methods), on the crates the step
+      # above leaves out. Only that lint is an error here: the copied crates were never held
+      # to `-D warnings`, and this step is not the place to start.
+      - name: cargo clippy, the clippy.toml gates on the dcp crates
+        working-directory: collab
+        run: cargo clippy -p dcp-core -p dcp-conformance -p dcp-matrix -p dcp-streams --all-targets --locked --no-deps -- -A warnings -D clippy::disallowed_methods
       # dcp-conformance's tests/mutation.rs is part of this: each deliberately broken
       # store must be caught by the journey it breaks. collabd's tests run the daemon
       # against the in-memory store; what needs a server is the `headless` job.

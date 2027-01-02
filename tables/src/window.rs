@@ -296,6 +296,7 @@ impl TablesWindow {
             // state directly, bypassing execute()) — force it dirty so the
             // close guard still offers to save the recovered content.
             *self.current_path.borrow_mut() = meta.original_path.clone();
+            crate::context_share::path_changed(&self.controller);
             self.controller.borrow_mut().mark_dirty();
             let name = meta.original_path.as_ref()
                 .and_then(|p| p.file_name())
@@ -330,6 +331,7 @@ impl TablesWindow {
         // Format dispatch lives in tables_core::io::load_workbook so every
         // open route (CLI, dialog, drag-and-drop) supports the same formats.
         let (engine, sheets) = load_workbook(path)?;
+        crate::context_share::replaced(&self.controller);
         // The sheet the file was left on, never a hidden one; for the
         // render lab's dump, the first sheet Calc prints.
         let opening = if suite_common::render_dump::active() {
@@ -365,6 +367,7 @@ impl TablesWindow {
             .unwrap_or_default();
         self.window.set_title(Some(&format!("{name} — Tables")));
         *self.current_path.borrow_mut() = Some(std::path::PathBuf::from(path));
+        crate::context_share::path_changed(&self.controller);
         // The workbook on screen is the file just read. (Recovery marks it
         // dirty again afterwards: recovered work is unsaved.)
         self.controller.borrow_mut().mark_clean();
