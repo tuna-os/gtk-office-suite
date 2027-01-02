@@ -967,6 +967,7 @@ dependencies = [
  "pulldown-cmark",
  "quick-xml 0.42.0",
  "suite-common",
+ "suite-context-mcp",
  "tempfile",
  "zip",
 ]
@@ -984,6 +985,7 @@ dependencies = [
  "serde",
  "serde_json",
  "suite-common-core",
+ "suite-context-mcp",
  "tempfile",
  "unicode-segmentation",
  "zip",

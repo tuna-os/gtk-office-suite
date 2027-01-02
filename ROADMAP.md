@@ -72,7 +72,7 @@ gtk-office-suite is the org's flagship **end-user product bet** and a cornerston
   | file | lines | ceiling |
   |---|---|---|
   | `tables/src/window.rs` | 382 | 400 |
-  | `decks/src/window.rs` | 1614 | 1800 |
+  | `decks/src/window.rs` | 1633 | 1800 |
   | `letters/src/window.rs` | 1240 | 1300 |
 
   The ceilings are enforced by `scripts/release_gate.py`, and

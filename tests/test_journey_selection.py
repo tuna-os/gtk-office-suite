@@ -60,8 +60,8 @@ class SelectsTheChangedApps(unittest.TestCase):
         self.assertEqual(select("letters-core/src/save.rs")[0], "Letters")
 
     def test_the_context_adapter_selects_every_linked_app(self):
-        # Both Letters and Tables link the adapter through their core crates.
-        self.assertEqual(select("suite-context-mcp/src/lib.rs")[0], "Letters or Tables")
+        # All three apps link the adapter through their core crates.
+        self.assertEqual(select("suite-context-mcp/src/lib.rs")[0], "Letters or Tables or Decks")
 
     def test_an_apps_own_manifest_selects_only_that_app(self):
         # Anchored: `letters/Cargo.toml` is not the workspace lockfile.

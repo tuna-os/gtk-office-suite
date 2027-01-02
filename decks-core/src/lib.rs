@@ -7,6 +7,7 @@
 pub mod builds;
 #[cfg(feature = "collab")]
 pub mod collab;
+pub mod context;
 pub mod controller;
 pub mod engine;
 pub mod format;
