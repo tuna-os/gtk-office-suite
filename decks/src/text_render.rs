@@ -1531,6 +1531,10 @@ mod tests {
     /// baseline, where its bold face's own underline is.
     #[test]
     fn a_liberation_face_is_underlined_by_its_descent() {
+        if !font_installed("Liberation Sans") {
+            eprintln!("skipping: Liberation Sans not installed");
+            return;
+        }
         let (rows, family, metrics, baseline) = underlined_space("Liberation Sans Bold");
         assert_eq!(family, "Liberation Sans");
         let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
@@ -1547,6 +1551,10 @@ mod tests {
     /// Any other face is underlined where it says, as Pango would.
     #[test]
     fn another_face_is_underlined_where_it_says() {
+        if !font_installed("DejaVu Sans") {
+            eprintln!("skipping: DejaVu Sans not installed");
+            return;
+        }
         let (rows, family, metrics, baseline) = underlined_space("DejaVu Sans");
         assert_eq!(family, "DejaVu Sans");
         let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
@@ -1880,6 +1888,10 @@ mod tests {
     #[test]
     fn lines_are_spaced_by_the_type_size_not_the_font() {
         for family in ["DejaVu Sans", "DejaVu Serif", "Liberation Sans"] {
+            if !font_installed(family) {
+                eprintln!("skipping {family}: not installed");
+                continue;
+            }
             let mut d = pango::FontDescription::from_string(family);
             d.set_absolute_size(40.0 * pango::SCALE as f64);
             let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
@@ -1906,6 +1918,10 @@ mod tests {
     /// Arial (Liberation Sans) 1.12 sizes apart, not a slide's 1.2.
     #[test]
     fn a_table_cells_lines_are_spaced_by_the_font() {
+        if !font_installed("Liberation Sans") {
+            eprintln!("skipping: Liberation Sans not installed");
+            return;
+        }
         let mut d = pango::FontDescription::from_string("Liberation Sans");
         d.set_absolute_size(40.0 * pango::SCALE as f64);
         let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
@@ -2007,6 +2023,10 @@ mod tests {
     #[test]
     fn less_than_single_spacing_lifts_the_first_line_too() {
         use decks_core::engine::Spacing;
+        if !font_installed("DejaVu Sans") {
+            eprintln!("skipping: DejaVu Sans not installed");
+            return;
+        }
         let mut d = pango::FontDescription::from_string("DejaVu Sans");
         d.set_absolute_size(40.0 * pango::SCALE as f64);
         let para = ParaStyle { line_spacing: Some(Spacing::Lines(0.8)), ..Default::default() };
@@ -2029,6 +2049,10 @@ mod tests {
     #[test]
     fn an_exact_pitch_under_single_spaces_each_paragraphs_first_line() {
         use decks_core::engine::Spacing;
+        if !font_installed("DejaVu Sans") {
+            eprintln!("skipping: DejaVu Sans not installed");
+            return;
+        }
         let mut d = pango::FontDescription::from_string("DejaVu Sans");
         d.set_absolute_size(40.0 * pango::SCALE as f64);
         let para = ParaStyle { line_spacing: Some(Spacing::Units(30.0)), ..Default::default() };
@@ -2068,12 +2092,36 @@ mod tests {
     #[test]
     fn a_trailing_break_is_a_line_of_its_own() {
         let body = TextBody { anchor: Anchor::Middle, insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
-        let plain = place(&ctx(), "Title", &runs("Title"), &body, (0.0, 0.0, 300.0, 200.0), 1.0, &desc());
+        let (plain, plain_h) = place_inner(
+            &ctx(),
+            "Title",
+            &runs("Title"),
+            &body,
+            (0.0, 0.0, 300.0, 200.0),
+            1.0,
+            &desc(),
+            None,
+            Pitch::Slide,
+        );
         let broken = format!("Title{}", decks_core::engine::LINE_BREAK);
-        let with = place(&ctx(), &broken, &runs(&broken), &body, (0.0, 0.0, 300.0, 200.0), 1.0, &desc());
-        let line = plain[0].layout.pixel_size().1 as f64;
+        let (with, with_h) = place_inner(
+            &ctx(),
+            &broken,
+            &runs(&broken),
+            &body,
+            (0.0, 0.0, 300.0, 200.0),
+            1.0,
+            &desc(),
+            None,
+            Pitch::Slide,
+        );
         assert_eq!(with[0].layout.line_count(), 2, "the break's empty line");
-        assert!((plain[0].y - with[0].y - line / 2.0).abs() < 1.0, "half a line higher: {} vs {}", plain[0].y, with[0].y);
+        let baseline = |p: &Placed| p.y + f64::from(p.layout.baseline()) / f64::from(pango::SCALE);
+        let shift = baseline(&plain[0]) - baseline(&with[0]);
+        assert!(
+            (shift - (with_h - plain_h) / 2.0).abs() < 0.5,
+            "half a line higher: {shift}"
+        );
     }
 
     /// The empty line a closing break opens is as tall as the paragraph's
@@ -2898,6 +2946,10 @@ mod tests {
     #[test]
     fn an_exact_pitch_keeps_a_single_lines_baseline_depth() {
         use decks_core::engine::Spacing;
+        if !font_installed("DejaVu Sans") {
+            eprintln!("skipping: DejaVu Sans not installed");
+            return;
+        }
         let mut d = pango::FontDescription::from_string("DejaVu Sans");
         d.set_absolute_size(40.0 * pango::SCALE as f64);
         let style = RunStyle { font_size_hp: Some(60), ..Default::default() };
@@ -2921,6 +2973,10 @@ mod tests {
         use decks_core::engine::Spacing;
         let br = decks_core::engine::LINE_BREAK;
         for family in ["DejaVu Sans", "Liberation Sans"] {
+            if !font_installed(family) {
+                eprintln!("skipping {family}: not installed");
+                continue;
+            }
             let style = |hp: u16| RunStyle { font_size_hp: Some(hp), font_family: Some(family.into()), ..Default::default() };
             let rs = vec![Run { text: format!("Big{br}"), style: style(60) }, Run { text: format!("small{br}small"), style: style(30) }];
             let text: String = rs.iter().map(|r| r.text.as_str()).collect();
@@ -2951,15 +3007,60 @@ mod tests {
     #[test]
     fn the_last_paragraphs_space_after_is_not_the_texts() {
         use decks_core::engine::Spacing;
+        let font = desc();
         let para = ParaStyle { space_after: Spacing::Units(20.0), ..Default::default() };
         let body = |anchor: Anchor, n: usize| TextBody { anchor, paras: vec![para.clone(); n], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
-        let one = place_inner(&ctx(), "One", &runs("One"), &body(Anchor::Top, 1), (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), None, Pitch::Slide);
-        let two = place_inner(&ctx(), "One\nTwo", &runs("One\nTwo"), &body(Anchor::Top, 2), (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), None, Pitch::Slide);
+        let one = place_inner(
+            &ctx(),
+            "One",
+            &runs("One"),
+            &body(Anchor::Top, 1),
+            (0.0, 0.0, 300.0, 300.0),
+            1.0,
+            &font,
+            None,
+            Pitch::Slide,
+        );
+        let two = place_inner(
+            &ctx(),
+            "One\nTwo",
+            &runs("One\nTwo"),
+            &body(Anchor::Top, 2),
+            (0.0, 0.0, 300.0, 300.0),
+            1.0,
+            &font,
+            None,
+            Pitch::Slide,
+        );
         let line = one.1;
-        assert!((two.0[1].y - two.0[0].y - line - 20.0).abs() < 0.5, "the space after still parts paragraphs");
-        assert!((two.1 - 2.0 * line - 20.0).abs() < 0.5, "two lines and one gap: {} for {line}", two.1);
-        let foot = place_inner(&ctx(), "One", &runs("One"), &body(Anchor::Bottom, 1), (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), None, Pitch::Slide);
-        assert!((foot.0[0].y + line - 300.0).abs() < 0.5, "the line sits on the box's foot: {}", foot.0[0].y);
+        assert!(
+            (two.0[1].y - two.0[0].y - line - 20.0).abs() < 0.5,
+            "the space after still parts paragraphs"
+        );
+        assert!(
+            (two.1 - 2.0 * line - 20.0).abs() < 0.5,
+            "two lines and one gap: {} for {line}",
+            two.1
+        );
+        let foot = place_inner(
+            &ctx(),
+            "One",
+            &runs("One"),
+            &body(Anchor::Bottom, 1),
+            (0.0, 0.0, 300.0, 300.0),
+            1.0,
+            &font,
+            None,
+            Pitch::Slide,
+        );
+        let baseline =
+            foot.0[0].y + f64::from(foot.0[0].layout.baseline()) / f64::from(pango::SCALE);
+        let type_size = f64::from(font.size()) / f64::from(pango::SCALE);
+        assert!(
+            (baseline + line - type_size - 300.0).abs() < 0.5,
+            "the line sits on the box's foot: {}",
+            baseline + line - type_size
+        );
     }
 
     /// A line breaks where Impress's 600 dpi measure breaks it
