@@ -20,6 +20,7 @@ thread_expansion = false
 thread_row_newest = false
 thread_sort_replies = false
 thread_senders = true
+thread_tree = true
 thread_newest_first = false
 fold_messages = "never"
 always_show_recipients = false
@@ -38,6 +39,7 @@ reader_default = "remember"
 reader_zoom = 100
 card_attachments = true
 attached_messages = true
+message_tabs = false
 attachment_drawer = true
 previewer_pictures = false
 confirm_thread_delete = true
@@ -69,6 +71,8 @@ hover_action_buttons = [
     "archive",
     "delete",
 ]
+actions_on_hover = true
+actions_place = "under"
 swipe_sensitivity = 3.5
 compose_inline = true
 compose_window_above = true

@@ -11645,6 +11645,91 @@ msgid ""
 "password."
 msgstr ""
 
+msgid "Back to the message read before, or forward again"
+msgstr ""
+
+#, fuzzy
+msgid "Switch to the message read before, and back"
+msgstr "Se muestra en la cabecera del mensaje y en el editor."
+
+msgid "Recently Read"
+msgstr ""
+
+#, fuzzy
+msgid "Turn conversation grouping on or off"
+msgstr "Activar o desactivar el modo de concentración"
+
+#, fuzzy
+msgid "Go Back"
+msgstr "Atrás"
+
+#, fuzzy
+msgid "Go Forward"
+msgstr "Reenviar"
+
+msgid "Turn Conversation Grouping Off"
+msgstr ""
+
+#, fuzzy
+msgid "Turn Conversation Grouping On"
+msgstr "Destacar conversación"
+
+#, fuzzy
+msgid "Open every conversation in the list"
+msgstr "Expandir o contraer una conversación en la lista"
+
+#, fuzzy
+msgid "Fold every conversation in the list"
+msgstr "Expandir o contraer una conversación en la lista"
+
+#, fuzzy
+msgid "Fold replies"
+msgstr "Carpetas"
+
+#, fuzzy
+msgid "Show replies"
+msgstr "Mostrar destinatarios"
+
+#, fuzzy
+msgid "Open Messages"
+msgstr "Abrir archivo de mensaje"
+
+msgid "Close Others"
+msgstr ""
+
+#, fuzzy
+msgid "Under the text"
+msgstr "Ocultar texto citado"
+
+#, fuzzy
+msgid "Show replies as a tree"
+msgstr "Mostrar como lista"
+
+msgid "In the one-line list, under the message each one answers."
+msgstr ""
+
+#, fuzzy
+msgid "Show actions in the message list"
+msgstr "Paleta de acciones en la lista de mensajes"
+
+msgid "Only on hover"
+msgstr ""
+
+#, fuzzy
+msgid "Position"
+msgstr "destino"
+
+#, fuzzy
+msgid "Remove Link"
+msgstr "Quitar acción"
+
+#, fuzzy
+msgid "Open messages in one window"
+msgstr "Abrir mensajes en la vista de lectura."
+
+msgid "A sidebar switches between them. Off opens a window for each."
+msgstr ""
+
 #, fuzzy
 #~ msgid "Plain Emoji"
 #~ msgstr "Emoji"

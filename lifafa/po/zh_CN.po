@@ -10974,6 +10974,91 @@ msgid ""
 "password."
 msgstr ""
 
+msgid "Back to the message read before, or forward again"
+msgstr ""
+
+#, fuzzy
+msgid "Switch to the message read before, and back"
+msgstr "显示在邮件标头和撰写窗口中。"
+
+msgid "Recently Read"
+msgstr ""
+
+#, fuzzy
+msgid "Turn conversation grouping on or off"
+msgstr "开启或关闭专注模式"
+
+#, fuzzy
+msgid "Go Back"
+msgstr "返回"
+
+#, fuzzy
+msgid "Go Forward"
+msgstr "转发"
+
+msgid "Turn Conversation Grouping Off"
+msgstr ""
+
+#, fuzzy
+msgid "Turn Conversation Grouping On"
+msgstr "为会话加星标"
+
+#, fuzzy
+msgid "Open every conversation in the list"
+msgstr "在列表中打开或折叠会话"
+
+#, fuzzy
+msgid "Fold every conversation in the list"
+msgstr "在列表中打开或折叠会话"
+
+#, fuzzy
+msgid "Fold replies"
+msgstr "文件夹"
+
+#, fuzzy
+msgid "Show replies"
+msgstr "显示收件人"
+
+#, fuzzy
+msgid "Open Messages"
+msgstr "打开邮件文件"
+
+msgid "Close Others"
+msgstr ""
+
+#, fuzzy
+msgid "Under the text"
+msgstr "隐藏引用文本"
+
+#, fuzzy
+msgid "Show replies as a tree"
+msgstr "以列表显示"
+
+msgid "In the one-line list, under the message each one answers."
+msgstr ""
+
+#, fuzzy
+msgid "Show actions in the message list"
+msgstr "在邮件列表中显示你自己的回复"
+
+msgid "Only on hover"
+msgstr ""
+
+#, fuzzy
+msgid "Position"
+msgstr "目标位置"
+
+#, fuzzy
+msgid "Remove Link"
+msgstr "移除操作"
+
+#, fuzzy
+msgid "Open messages in one window"
+msgstr "在阅读器视图中打开邮件。"
+
+msgid "A sidebar switches between them. Off opens a window for each."
+msgstr ""
+
 #, fuzzy
 #~ msgid "Plain Emoji"
 #~ msgstr "表情符号"

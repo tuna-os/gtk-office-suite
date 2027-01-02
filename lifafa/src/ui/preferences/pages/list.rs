@@ -1,5 +1,5 @@
 //! Settings → Message List: layout, avatars and tags, search and the
-//! selection bar, swipes, hover actions and the single-line columns.
+//! selection bar, swipes, actions and the single-line columns.
 
 use adw::prelude::*;
 
@@ -25,8 +25,11 @@ pub(in crate::ui::preferences) struct ListPage {
     pub(in crate::ui::preferences) swipe_enabled_row: adw::SwitchRow,
     pub(in crate::ui::preferences) swipe_reversed_row: adw::SwitchRow,
     pub(in crate::ui::preferences) swipe_sensitivity_row: adw::SpinRow,
-    pub(in crate::ui::preferences) hover_actions_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) row_actions_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) actions_on_hover_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) actions_place_row: adw::ComboRow,
     pub(in crate::ui::preferences) hover_editor_box: gtk::Box,
+    pub(in crate::ui::preferences) actions_group: adw::PreferencesGroup,
     pub(in crate::ui::preferences) columns_group: adw::PreferencesGroup,
     pub(in crate::ui::preferences) list_headings_row: adw::SwitchRow,
     pub(in crate::ui::preferences) list_fit_row: adw::SwitchRow,
@@ -52,7 +55,8 @@ impl ListPage {
         // resizes (upstream #648).
         let list_follows_window_row = adw::SwitchRow::default();
         list_follows_window_row.set_title(&i18n("Resize the list with the window"));
-        list_follows_window_row.set_subtitle(&i18n("Off, it keeps its width and the reader resizes."));
+        list_follows_window_row
+            .set_subtitle(&i18n("Off, it keeps its width and the reader resizes."));
         {
             let sender = sender.clone();
             list_follows_window_row.connect_active_notify(move |row| {
@@ -206,26 +210,46 @@ impl ListPage {
         }
         preferences_group_4.add(&swipe_sensitivity_row);
         page.add(&preferences_group_4);
-        // The buttons a row shows on hover: a preview row to
-        // drop chips on and a pool, filled in init.
-        let preferences_group_5 = adw::PreferencesGroup::default();
-        preferences_group_5.set_title(&i18n("Hover Actions"));
-        let hover_actions_row = adw::SwitchRow::default();
-        hover_actions_row.set_title(&i18n("Show actions on hover"));
+        // The buttons a row shows: a preview row to drop chips on
+        // and a pool, filled in init.
+        let actions_group = adw::PreferencesGroup::default();
+        actions_group.set_title(&i18n("Actions"));
+        let row_actions_row = adw::SwitchRow::default();
+        row_actions_row.set_title(&i18n("Show actions in the message list"));
         {
             let sender = sender.clone();
-            hover_actions_row.connect_active_notify(move |row| {
-                sender.input(PrefInput::ToggleHoverActions(row.is_active()));
+            row_actions_row.connect_active_notify(move |row| {
+                sender.input(PrefInput::ToggleRowActions(row.is_active()));
             });
         }
-        preferences_group_5.add(&hover_actions_row);
+        actions_group.add(&row_actions_row);
+        let actions_on_hover_row = adw::SwitchRow::default();
+        actions_on_hover_row.set_sensitive(model.row_actions.on);
+        actions_on_hover_row.set_title(&i18n("Only on hover"));
+        {
+            let sender = sender.clone();
+            actions_on_hover_row.connect_active_notify(move |row| {
+                sender.input(PrefInput::ToggleActionsOnHover(row.is_active()));
+            });
+        }
+        actions_group.add(&actions_on_hover_row);
+        let actions_place_row = adw::ComboRow::default();
+        actions_place_row.set_sensitive(model.row_actions.on);
+        actions_place_row.set_title(&i18n("Position"));
+        {
+            let sender = sender.clone();
+            actions_place_row.connect_selected_notify(move |row| {
+                sender.input(PrefInput::ChangeActionsPlace(row.selected()));
+            });
+        }
+        actions_group.add(&actions_place_row);
         let hover_editor_box = gtk::Box::default();
         hover_editor_box.set_orientation(gtk::Orientation::Vertical);
         hover_editor_box.set_spacing(12);
         // Clear of the switch's card above.
         hover_editor_box.set_margin_top(12);
         // Kept current by update_view.
-        hover_editor_box.set_sensitive(model.hover_actions);
+        hover_editor_box.set_sensitive(model.row_actions.on);
         let button_hover_restore = gtk::Button::default();
         button_hover_restore.set_label(&i18n("Restore Defaults"));
         button_hover_restore.set_halign(gtk::Align::End);
@@ -235,8 +259,8 @@ impl ListPage {
             button_hover_restore.connect_clicked(move |_| sender.input(PrefInput::HoverRestore));
         }
         hover_editor_box.append(&button_hover_restore);
-        preferences_group_5.add(&hover_editor_box);
-        page.add(&preferences_group_5);
+        actions_group.add(&hover_editor_box);
+        page.add(&actions_group);
         // The single-line list's columns (#334): two
         // drop zones of draggable chips, filled in init.
         let columns_group = adw::PreferencesGroup::default();
@@ -298,8 +322,11 @@ impl ListPage {
             swipe_enabled_row,
             swipe_reversed_row,
             swipe_sensitivity_row,
-            hover_actions_row,
+            row_actions_row,
+            actions_on_hover_row,
+            actions_place_row,
             hover_editor_box,
+            actions_group,
             columns_group,
             list_headings_row,
             list_fit_row,
@@ -314,7 +341,10 @@ impl ListPage {
         self.swipe_reversed_row.set_sensitive(model.swipe_enabled);
         self.swipe_sensitivity_row
             .set_sensitive(model.swipe_enabled);
-        self.hover_editor_box.set_sensitive(model.hover_actions);
+        self.actions_on_hover_row
+            .set_sensitive(model.row_actions.on);
+        self.actions_place_row.set_sensitive(model.row_actions.on);
+        self.hover_editor_box.set_sensitive(model.row_actions.on);
         self.columns_group.set_sensitive(model.list_single_possible);
     }
 }
