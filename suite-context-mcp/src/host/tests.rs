@@ -20,7 +20,7 @@ struct Doc {
 }
 
 fn doc() -> Doc {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let path = dir.path().canonicalize().unwrap().join("a.odt");
     std::fs::write(&path, b"x").unwrap();
     let grant = Grant::new(&path).unwrap();
