@@ -207,8 +207,7 @@ mod imp {
                     }
                 }
 
-                // Restore the members activity according to the known live
-                // timeline events.
+                // Restore the members activity according to the known live timeline events.
                 if let Some(timeline) = room.live_timeline_if_initialized() {
                     for item in timeline.items().iter::<glib::Object>().rev() {
                         let Ok(item) = item else {

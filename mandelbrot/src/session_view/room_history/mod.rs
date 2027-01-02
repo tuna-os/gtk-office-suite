@@ -1504,8 +1504,9 @@ mod imp {
             if crate::session::lazy_timelines_opt_in() {
                 let obj_weak = self.obj().downgrade();
                 spawn!(async move {
-                    let Ok(live_timeline) = room.live_timeline_for_use().await else {
-                        return;
+                    let live_timeline = match room.live_timeline_for_use().await {
+                        Ok(timeline) => timeline,
+                        Err(()) => timeline.clone(),
                     };
                     let Some(obj) = obj_weak.upgrade() else {
                         return;
@@ -1606,6 +1607,12 @@ mod imp {
             let obj_weak = self.obj().downgrade();
             spawn!(async move {
                 let Ok(live_timeline) = room.live_timeline_for_use().await else {
+                    let Some(obj) = obj_weak.upgrade() else {
+                        return;
+                    };
+                    if obj.imp().timeline.obj().as_ref() == Some(&current) {
+                        toast!(obj, gettext("Could not return to the latest messages"));
+                    }
                     return;
                 };
                 let Some(obj) = obj_weak.upgrade() else {

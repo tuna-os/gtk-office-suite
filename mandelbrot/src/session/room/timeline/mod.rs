@@ -313,7 +313,7 @@ mod imp {
                 Ok(timeline) => timeline,
                 Err(error) => {
                     error!("Could not create timeline: {error}");
-                    self.notify_matrix_timeline_ready(Err(()));
+                    self.fail_matrix_timeline_initialization();
 
                     if self.focus_event_id().is_some() {
                         // The event might not exist or we might not have access to it.
@@ -394,6 +394,15 @@ mod imp {
             if let Some(sender) = self.matrix_timeline_ready.get() {
                 sender.send_replace(Some(result));
             }
+        }
+
+        pub(super) fn fail_matrix_timeline_initialization(&self) {
+            if self.matrix_timeline_ready.get().is_some() {
+                self.room()
+                    .imp()
+                    .clear_live_timeline_if_current(&self.obj());
+            }
+            self.notify_matrix_timeline_ready(Err(()));
         }
 
         /// The underlying SDK timeline.
@@ -1267,6 +1276,11 @@ impl Timeline {
     #[cfg(test)]
     pub(crate) fn set_state_for_tests(&self, state: LoadingState) {
         self.imp().set_state_for_tests(state);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_matrix_timeline_initialization_for_tests(&self) {
+        self.imp().fail_matrix_timeline_initialization();
     }
 
     /// Load more events at the start of the timeline until the given function

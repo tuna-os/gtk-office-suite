@@ -1608,6 +1608,13 @@ mod imp {
             self.live_timeline.borrow().clone()
         }
 
+        pub(super) fn clear_live_timeline_if_current(&self, timeline: &Timeline) {
+            let mut cached_timeline = self.live_timeline.borrow_mut();
+            if cached_timeline.as_ref() == Some(timeline) {
+                cached_timeline.take();
+            }
+        }
+
         #[cfg(test)]
         pub(super) fn remove_live_timeline_for_tests(&self) {
             self.live_timeline.replace(None);
@@ -2240,10 +2247,7 @@ impl Room {
                 "Could not initialize the live timeline of room {}",
                 self.human_readable_id()
             );
-            let mut cached_timeline = self.imp().live_timeline.borrow_mut();
-            if cached_timeline.as_ref() == Some(&timeline) {
-                cached_timeline.take();
-            }
+            self.imp().clear_live_timeline_if_current(&timeline);
             return Err(());
         }
 
@@ -3318,6 +3322,21 @@ mod lazy_timeline_tests {
         let retried_timeline = room.live_timeline_for_use_with_lazy(true).await.unwrap();
         assert_ne!(retried_timeline, failed_timeline);
         assert!(retried_timeline.is_matrix_timeline_ready());
+    }
+
+    #[gtk::test]
+    async fn failed_live_timeline_initialization_is_retried_on_open() {
+        let server = Server::default();
+        let (_session, room) = session_and_room(&server).await;
+        room.imp().remove_live_timeline_for_tests();
+        let failed_timeline = Timeline::new(&room, true);
+        room.imp()
+            .set_live_timeline_for_tests(failed_timeline.clone());
+        failed_timeline.fail_matrix_timeline_initialization_for_tests();
+
+        let retried_timeline = room.live_timeline_or_init();
+
+        assert_ne!(retried_timeline, failed_timeline);
     }
 
     #[gtk::test]
