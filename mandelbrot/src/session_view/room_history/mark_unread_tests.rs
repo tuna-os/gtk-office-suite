@@ -348,7 +348,14 @@ async fn the_action_appears_once_an_earlier_message_is_loaded() {
     rows.append(&row);
     let _window = show(&rows);
     settle().await;
-    assert!(!has_action(row.action_group()));
+    assert!(
+        event_ids(&timeline) == ["$first", "$second"],
+        "the live timeline contains only the initial messages before backfill"
+    );
+    assert!(
+        !has_action(row.action_group()),
+        "the mark-unread action is absent before backfill"
+    );
 
     timeline.paginate_backwards(|| ControlFlow::Break(())).await;
     wait_until("the earlier message is listed", || {
@@ -356,10 +363,13 @@ async fn the_action_appears_once_an_earlier_message_is_loaded() {
     })
     .await;
 
-    // Opening the menu looks again.
-    row.activate_action("context-menu.activate", None).unwrap();
-    wait_until("the row has the action", || has_action(row.action_group())).await;
-    row.activate_action("context-menu.close", None).unwrap();
+    wait_until("the row has the action", || {
+        row.activate_action("context-menu.activate", None).unwrap();
+        let action_is_present = has_action(row.action_group());
+        row.activate_action("context-menu.close", None).unwrap();
+        action_is_present
+    })
+    .await;
 
     // It is only for messages, also when the menu is opened.
     server.receive_join("$join");
@@ -373,8 +383,20 @@ async fn the_action_appears_once_an_earlier_message_is_loaded() {
     join_row
         .activate_action("context-menu.activate", None)
         .unwrap();
+    join_row
+        .activate_action("context-menu.close", None)
+        .unwrap();
+    join_row
+        .activate_action("context-menu.activate", None)
+        .unwrap();
+    join_row
+        .activate_action("context-menu.close", None)
+        .unwrap();
     settle().await;
-    assert!(!has_action(join_row.action_group()));
+    assert!(
+        !has_action(join_row.action_group()),
+        "the join event does not offer the mark-unread action"
+    );
 }
 
 #[gtk::test]
