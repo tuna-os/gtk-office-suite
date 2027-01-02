@@ -1498,7 +1498,7 @@ mod tests {
         assert!(read_floe_content(&raw).is_some());
         let mut logs = Vec::new();
         log_failed_event(Some(&raw), |message| logs.push(message));
-        assert!(logs.is_empty());
+        assert_eq!(logs, Vec::<String>::new());
     }
 
     #[test]
