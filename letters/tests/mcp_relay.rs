@@ -49,6 +49,7 @@ fn it_connects_a_client_to_the_shared_document() {
         selection: None,
         text: "shared words".into(),
         tables: Vec::new(),
+        source_truncated: false,
     };
     let cfg = Config { enabled: true, ..Config::default() };
     let _share = Share::start(&socket, cfg, Grant::new(&file).unwrap(), move || Source(shared.clone())).unwrap();

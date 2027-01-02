@@ -150,6 +150,8 @@ pub struct DocumentContext {
     pub selection: Option<String>,
     pub text: String,
     pub tables: Vec<TableSnapshot>,
+    /// The source omitted content before the adapter's own size bounds.
+    pub source_truncated: bool,
 }
 
 /// Implemented by the app shell over its live document model. Read-only by type.
@@ -218,7 +220,7 @@ fn call_tool(cfg: &Config, grant: &Grant, src: &dyn ContextSource, name: &str, a
         }
         out["scope"] = json!(if doc.selection.is_some() { "selection" } else { "document" });
         out["text"] = json!(text);
-        out["truncated"] = json!(cut || tables_cut);
+        out["truncated"] = json!(doc.source_truncated || cut || tables_cut);
         out["tables"] = json!(tables);
     }
     json!({"content":[{"type":"text","text":out.to_string()}],"structuredContent":out})

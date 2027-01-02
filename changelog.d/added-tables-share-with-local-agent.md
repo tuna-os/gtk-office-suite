@@ -1,0 +1,1 @@
+- Tables can share the open workbook, read-only, with a local MCP client: turn on "Share with Local Agent" in the main menu and start the client with `tables --mcp-relay`. It is off by default and uses no network (#3682).

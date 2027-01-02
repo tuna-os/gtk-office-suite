@@ -18,6 +18,7 @@ mod sheet_bar;
 mod mail_ui;
 mod print_ui;
 mod persistence;
+mod context_share;
 mod window_dialogs;
 mod sheet_actions;
 mod table_style_ui;
@@ -28,6 +29,9 @@ pub mod grid_render;
 pub mod grid_area;
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--mcp-relay") {
+        context_share::run_relay();
+    }
     let suite = suite_common::SuiteApp::new("org.tunaos.tables");
     // A workbook's column unit is its default font's "0" as the grid draws
     // it, fallback face and all (#1333).
