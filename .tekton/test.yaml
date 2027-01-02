@@ -386,7 +386,24 @@ spec:
                 du -sm --exclude=target . target/ target/debug/deps target/nextest 2>/dev/null || true
 
                 # Last, because the check on the pull request shows only the
-                # log's tail (#3216). The skip report above names the tests.
+                # log's tail (#3216).
                 [ "$rc" -eq 0 ] || echo "FAILED (exit $rc): $(cat "$failed_step")"
                 [ "$skip_rc" -eq 0 ] || echo "FAILED: the skip-reason report"
+                if [ "$rc" -ne 0 ] &&
+                  grep -Fq -- '--profile ci' "$failed_step" &&
+                  [ -f target/nextest/ci/junit.xml ]; then
+                  python3 -c 'import xml.etree.ElementTree as ET
+                root = ET.parse("target/nextest/ci/junit.xml").getroot()
+                for testcase in root.iter("testcase"):
+                    for failure in testcase:
+                        if failure.tag not in ("failure", "error"):
+                            continue
+                        classname = testcase.get("classname", "")
+                        name = testcase.get("name", "")
+                        print(f"FAILED TEST: {classname}::{name}")
+                        message = (failure.text or "").strip() or failure.get("message", "")
+                        for line in message.splitlines()[:20]:
+                            print(line)
+                '
+                fi
                 [ "$rc" -eq 0 ] && [ "$skip_rc" -eq 0 ]
