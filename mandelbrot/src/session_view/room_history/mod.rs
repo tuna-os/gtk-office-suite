@@ -945,9 +945,9 @@ mod imp {
 
         /// Ask for a date and show the first event on or after it.
         fn show_date_picker(&self) {
-            let Some(window) = self.parent_window() else {
+            if self.obj().root().is_none() {
                 return;
-            };
+            }
 
             let calendar = gtk::Calendar::new();
             let dialog = adw::AlertDialog::builder()
@@ -962,7 +962,7 @@ mod imp {
                 #[weak(rename_to = imp)]
                 self,
                 async move {
-                    if dialog.choose_future(Some(&window)).await != "jump" {
+                    if dialog.choose_future(Some(&*imp.obj())).await != "jump" {
                         return;
                     }
 
