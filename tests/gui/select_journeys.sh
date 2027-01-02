@@ -26,7 +26,7 @@ fi
 apps=""
 printf '%s\n' "$changed" | grep -qE '^(letters(-core)?|suite-context-mcp)/' && apps="$apps Letters"
 printf '%s\n' "$changed" | grep -qE '^(tables(-core)?|suite-context-mcp)/' && apps="$apps Tables"
-printf '%s\n' "$changed" | grep -qE '^decks(-core)?/' && apps="$apps Decks"
+printf '%s\n' "$changed" | grep -qE '^(decks(-core)?|suite-context-mcp)/' && apps="$apps Decks"
 
 # Nothing recognised is not "nothing to test": it is a path this script has
 # never been taught about, which is precisely when guessing is wrong.

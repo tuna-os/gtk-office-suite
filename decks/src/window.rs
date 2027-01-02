@@ -641,6 +641,13 @@ impl DecksWindow {
         let toast_overlay = adw::ToastOverlay::new();
         toast_overlay.set_child(Some(&main_box));
         suite_win.set_content(&toast_overlay);
+        let autosave_notices = suite_common::autosave_notice::AutosaveNotifier::new(&toast_overlay);
+
+        let toolbar = build_decks_toolbar();
+        suite_win.add_document_top_bar(&content_stack, &toolbar);
+        // Export as PDF, handouts and PNG, and their menu section (export_ui.rs).
+        crate::export_ui::register(app, &suite_win.window, &suite_win.header_bar, &controller);
+        crate::call_ui::register(app, &suite_win.window, &suite_win.header_bar);
         crate::context_share::install(
             app,
             &suite_win.window,
@@ -649,13 +656,6 @@ impl DecksWindow {
             &toast_overlay,
             &suite_win.header_bar,
         );
-        let autosave_notices = suite_common::autosave_notice::AutosaveNotifier::new(&toast_overlay);
-
-        let toolbar = build_decks_toolbar();
-        suite_win.add_document_top_bar(&content_stack, &toolbar);
-        // Export as PDF, handouts and PNG, and their menu section (export_ui.rs).
-        crate::export_ui::register(app, &suite_win.window, &suite_win.header_bar, &controller);
-        crate::call_ui::register(app, &suite_win.window, &suite_win.header_bar);
         let handles = crate::canvas_keys::EditorHandles {
             window: &suite_win.window,
             canvas: &canvas,
