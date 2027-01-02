@@ -80,20 +80,18 @@ Body:
 >
 > Verification: Before opening, run `cargo test --locked
 > a_body_overtakes_a_sweeps_tag_chunks` and `rustfmt --check --edition 2021
-> src/worker/preempt/reader_tests.rs`, then replace this instruction with the
-> results.
+> src/worker/preempt.rs src/worker/preempt/reader_tests.rs`, then replace this
+> instruction with the results.
 >
 > Not verified: behavior against a live mail server.
 
-To carry only these changes from the suite checkout to an upstream clone, use
-the diff command below to make a candidate patch. It includes other changes
-from the sync in these files, so trim it to only the `SetKeywordMany` match-arm
-hunk and the new test before applying it in the upstream checkout:
+**Suggested commit subject:** `fix(worker): let a clicked message pass a queued chunk of tags`
 
-```sh
-git diff --relative=lifafa 58225a35^ -- lifafa/src/worker/preempt.rs lifafa/src/worker/preempt/reader_tests.rs > /tmp/set-keyword-many.diff
-git apply /tmp/set-keyword-many.diff
-```
+**Opening:** The owner opens the upstream PR from a tuna-os fork branch.
+
+The ready-to-apply patch against upstream main at
+`9d4d781d47328a97aba9a57d7e2561a185f9a57c` contains only the match arm and
+regression test: [`set-keyword-many.patch`](upstream-patches/set-keyword-many.patch).
 
 ## Opened
 
