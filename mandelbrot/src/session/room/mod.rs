@@ -1,5 +1,4 @@
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, HashSet},
     sync::Arc,
 };
@@ -74,7 +73,7 @@ pub(crate) use self::{
     category::{RoomCategory, TargetRoomCategory},
     highlight_flags::HighlightFlags,
     join_rule::{JoinRule, JoinRuleValue},
-    mark_unread::{can_mark_unread_from_here, mark_unread_opt_in},
+    mark_unread::{can_mark_unread_from_here, lazy_timelines_opt_in, mark_unread_opt_in},
     member::{Member, Membership},
     member_list::*,
     permissions::*,
@@ -107,7 +106,7 @@ const MAX_DIRECT_MEMBERS: u64 = 5;
 
 mod imp {
     use std::{
-        cell::{Cell, OnceCell},
+        cell::{Cell, OnceCell, RefCell},
         marker::PhantomData,
         sync::LazyLock,
         time::SystemTime,
@@ -229,8 +228,8 @@ mod imp {
         /// Signal handler watching `is-bridge-bot` on `direct_member`.
         direct_member_bridge_bot_handler: RefCell<Option<glib::SignalHandlerId>>,
         /// The live timeline of this room.
-        #[property(get)]
-        live_timeline: OnceCell<Timeline>,
+        #[property(get = Self::live_timeline, type = Timeline)]
+        live_timeline: RefCell<Option<Timeline>>,
         /// The timestamp of the room's latest activity.
         ///
         /// This is the timestamp of the latest event that counts as possibly
@@ -438,7 +437,8 @@ mod imp {
                 .set(gio::ListStore::new::<glib::BoxedAnyObject>())
                 .expect("widgets model is uninitialized");
 
-            self.init_live_timeline();
+            let lazy_timelines = lazy_timelines_opt_in();
+            self.init_live_timeline_if_eager(lazy_timelines);
             self.aliases.init(&obj);
             self.load_predecessor();
             self.watch_members();
@@ -457,7 +457,7 @@ mod imp {
                     self,
                     async move {
                         imp.load_inbox_done().await;
-                        imp.update_with_room_info(imp.matrix_room().clone_info())
+                        imp.update_with_room_info(imp.matrix_room().clone_info(), lazy_timelines)
                             .await;
                         imp.load_bridge_info().await;
                         imp.load_network_mute().await;
@@ -478,7 +478,7 @@ mod imp {
                                 | RoomCategory::LowPriority
                                 | RoomCategory::Bridges
                         );
-                        imp.live_timeline().set_preload(preload);
+                        imp.set_preload_if_eager(lazy_timelines, preload);
 
                         imp.permissions.init(&imp.obj()).await;
                     }
@@ -1537,10 +1537,13 @@ mod imp {
         }
 
         /// Initialize the live timeline of this room.
-        fn init_live_timeline(&self) {
-            let timeline = self
-                .live_timeline
-                .get_or_init(|| Timeline::new(&self.obj()));
+        fn init_live_timeline(&self, wait_until_ready: bool) {
+            if self.live_timeline.borrow().is_some() {
+                return;
+            }
+
+            let timeline = Timeline::new(&self.obj(), wait_until_ready);
+            self.live_timeline.replace(Some(timeline.clone()));
 
             timeline.connect_read_change_trigger(clone!(
                 #[weak(rename_to = imp)]
@@ -1551,6 +1554,18 @@ mod imp {
                     });
                 }
             ));
+        }
+
+        pub(super) fn init_live_timeline_if_eager(&self, lazy_timelines: bool) {
+            if !lazy_timelines {
+                self.init_live_timeline(false);
+            }
+        }
+
+        pub(super) fn set_preload_if_eager(&self, lazy_timelines: bool, preload: bool) {
+            if !lazy_timelines {
+                self.live_timeline().set_preload(preload);
+            }
         }
 
         /// Whether this room has pinned events.
@@ -1575,10 +1590,45 @@ mod imp {
         }
 
         /// The live timeline of this room.
-        fn live_timeline(&self) -> &Timeline {
+        fn live_timeline(&self) -> Timeline {
             self.live_timeline
-                .get()
+                .borrow()
+                .as_ref()
                 .expect("live timeline is initialized")
+                .clone()
+        }
+
+        /// Initialize and return the live timeline.
+        pub(super) fn get_or_init_live_timeline(&self, wait_until_ready: bool) -> Timeline {
+            self.init_live_timeline(wait_until_ready);
+            self.live_timeline()
+        }
+
+        pub(super) fn live_timeline_if_initialized(&self) -> Option<Timeline> {
+            self.live_timeline.borrow().clone()
+        }
+
+        pub(super) fn clear_live_timeline_if_current(&self, timeline: &Timeline) {
+            let mut cached_timeline = self.live_timeline.borrow_mut();
+            if cached_timeline.as_ref() == Some(timeline) {
+                cached_timeline.take();
+            }
+        }
+
+        #[cfg(test)]
+        pub(super) fn remove_live_timeline_for_tests(&self) {
+            self.live_timeline.replace(None);
+        }
+
+        #[cfg(test)]
+        pub(super) fn set_live_timeline_for_tests(&self, timeline: Timeline) {
+            assert!(self.live_timeline.borrow().is_none());
+            self.live_timeline.replace(Some(timeline));
+        }
+
+        #[cfg(test)]
+        pub(super) fn set_is_read_for_tests(&self, is_read: bool) {
+            self.set_is_read(is_read);
         }
 
         /// Move the latest activity of the room forward to the given
@@ -1676,6 +1726,16 @@ mod imp {
             self.obj().notify_is_marked_unread();
         }
 
+        /// Update unread state from the SDK while no live timeline exists.
+        fn update_is_read_without_timeline(&self) {
+            let is_read = mandelbrot_core::is_read_from_unread_count(
+                self.is_read.get(),
+                self.is_marked_unread.get(),
+                Some(self.matrix_room().num_unread_messages()),
+            );
+            self.set_is_read(is_read);
+        }
+
         /// Set whether all messages of this room are read.
         fn set_is_read(&self, is_read: bool) {
             if self.is_read.get() == is_read {
@@ -1688,12 +1748,29 @@ mod imp {
 
         /// Handle the trigger emitted when a read change might have occurred.
         async fn handle_read_change_trigger(&self) {
-            let timeline = self.live_timeline();
+            self.handle_read_change_trigger_with_lazy(lazy_timelines_opt_in())
+                .await;
+        }
+
+        /// Handle a read change using the given lazy-timeline setting.
+        pub(super) async fn handle_read_change_trigger_with_lazy(&self, lazy_timelines: bool) {
+            let live_timeline = self.live_timeline.borrow().clone();
 
             if self.is_marked_unread.get() {
                 self.set_is_read(false);
-            } else if let Some(has_unread) = timeline.has_unread_messages().await {
-                self.set_is_read(!has_unread);
+            } else if let Some(timeline) = live_timeline {
+                if mandelbrot_core::use_timeline_read_state(
+                    lazy_timelines,
+                    timeline.is_matrix_timeline_ready(),
+                ) {
+                    if let Some(has_unread) = timeline.has_unread_messages().await {
+                        self.set_is_read(!has_unread);
+                    }
+                } else {
+                    self.update_is_read_without_timeline();
+                }
+            } else if lazy_timelines {
+                self.update_is_read_without_timeline();
             }
 
             self.update_highlight();
@@ -2152,6 +2229,43 @@ impl Room {
         self.imp().matrix_room()
     }
 
+    /// Get the live timeline, creating it on first use when lazy timelines
+    /// are enabled, and wait until its SDK timeline is ready.
+    pub(crate) async fn live_timeline_for_use(&self) -> Result<Timeline, ()> {
+        self.live_timeline_for_use_with_lazy(lazy_timelines_opt_in())
+            .await
+    }
+
+    async fn live_timeline_for_use_with_lazy(&self, lazy_timelines: bool) -> Result<Timeline, ()> {
+        if !lazy_timelines {
+            return Ok(self.live_timeline());
+        }
+
+        let timeline = self.imp().get_or_init_live_timeline(lazy_timelines);
+        if timeline.wait_until_matrix_timeline_ready().await.is_err() {
+            error!(
+                "Could not initialize the live timeline of room {}",
+                self.human_readable_id()
+            );
+            self.imp().clear_live_timeline_if_current(&timeline);
+            return Err(());
+        }
+
+        Ok(timeline)
+    }
+
+    /// The live timeline, if it has already been created.
+    pub(crate) fn live_timeline_if_initialized(&self) -> Option<Timeline> {
+        self.imp().live_timeline_if_initialized()
+    }
+
+    /// Get the live timeline, creating it if needed without waiting for it to
+    /// finish initializing.
+    pub(crate) fn live_timeline_or_init(&self) -> Timeline {
+        self.imp()
+            .get_or_init_live_timeline(lazy_timelines_opt_in())
+    }
+
     /// Whether a call started here would reach anyone: nobody on a bridged
     /// network hears one.
     pub(crate) fn call_reaches_anyone(&self) -> bool {
@@ -2324,7 +2438,10 @@ impl Room {
             t => t,
         };
 
-        let matrix_timeline = self.live_timeline().matrix_timeline();
+        let Ok(timeline) = self.live_timeline_for_use().await else {
+            return;
+        };
+        let matrix_timeline = timeline.matrix_timeline();
         let handle = spawn_tokio!(async move {
             match position {
                 ReceiptPosition::End => matrix_timeline.mark_as_read(receipt_type).await,
@@ -3120,5 +3237,134 @@ mod bridge_bot_tests {
     fn known_bridge_and_management_room_are_bot_chats() {
         assert!(is_bridge_bot_dm(false, Some(member(true, false, false))));
         assert!(is_bridge_bot_dm(true, None));
+    }
+}
+
+#[cfg(test)]
+mod lazy_timeline_tests {
+    use gtk::subclass::prelude::*;
+    use ruma::event_id;
+
+    use super::Timeline;
+    use crate::{
+        session::pinned_events_tests::{Server, session_and_room},
+        utils::LoadingState,
+    };
+
+    #[gtk::test]
+    async fn composer_timeline_initializes_an_uninitialized_live_timeline() {
+        let server = Server::default();
+        let (_session, room) = session_and_room(&server).await;
+        room.imp().remove_live_timeline_for_tests();
+
+        let focused = Timeline::focused_on(&room, event_id!("$focused"));
+        let composer = focused.composer_timeline();
+
+        assert_eq!(
+            room.live_timeline_if_initialized().as_ref(),
+            Some(&composer)
+        );
+    }
+
+    #[gtk::test]
+    async fn timeline_waiter_resolves_after_sdk_timeline_initialization() {
+        let server = Server::default();
+        let (_session, room) = session_and_room(&server).await;
+        room.imp().remove_live_timeline_for_tests();
+        let timeline = Timeline::new(&room, true);
+
+        assert_eq!(timeline.wait_until_ready_for_use().await, Ok(()));
+        assert!(timeline.is_matrix_timeline_ready());
+        timeline.set_state_for_tests(LoadingState::Loading);
+        assert!(timeline.is_matrix_timeline_ready());
+        assert!(mandelbrot_core::use_timeline_read_state(
+            true,
+            timeline.is_matrix_timeline_ready()
+        ));
+        timeline.set_state_for_tests(LoadingState::Error);
+        assert!(timeline.is_matrix_timeline_ready());
+        assert!(mandelbrot_core::use_timeline_read_state(
+            true,
+            timeline.is_matrix_timeline_ready()
+        ));
+    }
+
+    #[gtk::test]
+    async fn lazy_room_startup_defers_timeline_and_preload_until_use() {
+        let server = Server::default();
+        let (_session, room) = session_and_room(&server).await;
+        room.imp().remove_live_timeline_for_tests();
+
+        room.imp().init_live_timeline_if_eager(true);
+        room.imp().set_preload_if_eager(true, true);
+        assert!(room.live_timeline_if_initialized().is_none());
+
+        let timeline = room.live_timeline_for_use_with_lazy(true).await.unwrap();
+        assert!(timeline.is_matrix_timeline_ready());
+        assert_eq!(
+            room.live_timeline_if_initialized().as_ref(),
+            Some(&timeline)
+        );
+    }
+
+    #[gtk::test]
+    async fn failed_lazy_timeline_is_retried_on_next_use() {
+        let server = Server::default();
+        let (_session, room) = session_and_room(&server).await;
+        room.imp().remove_live_timeline_for_tests();
+        let failed_timeline = Timeline::new(&room, false);
+        room.imp()
+            .set_live_timeline_for_tests(failed_timeline.clone());
+
+        assert!(room.live_timeline_for_use_with_lazy(true).await.is_err());
+        assert!(room.live_timeline_if_initialized().is_none());
+
+        let retried_timeline = room.live_timeline_for_use_with_lazy(true).await.unwrap();
+        assert_ne!(retried_timeline, failed_timeline);
+        assert!(retried_timeline.is_matrix_timeline_ready());
+    }
+
+    #[gtk::test]
+    async fn failed_live_timeline_initialization_is_retried_on_open() {
+        let server = Server::default();
+        let (_session, room) = session_and_room(&server).await;
+        room.imp().remove_live_timeline_for_tests();
+        let failed_timeline = Timeline::new(&room, true);
+        room.imp()
+            .set_live_timeline_for_tests(failed_timeline.clone());
+        failed_timeline.fail_matrix_timeline_initialization_for_tests();
+
+        let retried_timeline = room.live_timeline_or_init();
+
+        assert_ne!(retried_timeline, failed_timeline);
+    }
+
+    #[gtk::test]
+    async fn read_trigger_uses_room_info_until_lazy_timeline_is_ready() {
+        let server = Server::default();
+        let (_session, room) = session_and_room(&server).await;
+        room.imp().remove_live_timeline_for_tests();
+
+        let timeline = Timeline::new(&room, true);
+        assert!(!timeline.is_matrix_timeline_ready());
+        room.imp().set_live_timeline_for_tests(timeline);
+        room.imp().set_is_read_for_tests(false);
+
+        room.imp().handle_read_change_trigger_with_lazy(true).await;
+
+        assert!(room.is_read());
+    }
+
+    #[gtk::test]
+    async fn eager_room_startup_keeps_timeline_and_preload() {
+        let server = Server::default();
+        let (_session, room) = session_and_room(&server).await;
+        room.imp().remove_live_timeline_for_tests();
+
+        room.imp().init_live_timeline_if_eager(false);
+        room.imp().set_preload_if_eager(false, true);
+
+        let timeline = room.live_timeline_if_initialized().unwrap();
+        assert!(timeline.preload());
     }
 }

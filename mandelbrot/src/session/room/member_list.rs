@@ -208,21 +208,23 @@ mod imp {
                 }
 
                 // Restore the members activity according to the known live timeline events.
-                for item in room.live_timeline().items().iter::<glib::Object>().rev() {
-                    let Ok(item) = item else {
-                        // The iterator is broken, stop.
-                        break;
-                    };
-                    let Ok(event) = item.downcast::<Event>() else {
-                        continue;
-                    };
-                    if !event.counts_as_unread() {
-                        continue;
-                    }
+                if let Some(timeline) = room.live_timeline_if_initialized() {
+                    for item in timeline.items().iter::<glib::Object>().rev() {
+                        let Ok(item) = item else {
+                            // The iterator is broken, stop.
+                            break;
+                        };
+                        let Ok(event) = item.downcast::<Event>() else {
+                            continue;
+                        };
+                        if !event.counts_as_unread() {
+                            continue;
+                        }
 
-                    let member = self.members.borrow().get(&event.sender_id()).cloned();
-                    if let Some(member) = member {
-                        member.set_latest_activity(u64::from(event.origin_server_ts().get()));
+                        let member = self.members.borrow().get(&event.sender_id()).cloned();
+                        if let Some(member) = member {
+                            member.set_latest_activity(u64::from(event.origin_server_ts().get()));
+                        }
                     }
                 }
             }

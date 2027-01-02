@@ -1533,6 +1533,7 @@ dependencies = [
  "libshumate",
  "linkify",
  "mandelbrot-bridges",
+ "mandelbrot-core",
  "mandelbrot-matrixrtc",
  "matrix-sdk",
  "matrix-sdk-base",

@@ -193,6 +193,9 @@ enough for callers that use the SDK timeline at once.
 Behind `MANDELBROT_LAZY_TIMELINES`, **off by default**: do not create the live
 timeline when a room is set up.
 
+**Status:** Implemented behind the flag. The 2400-room memory profile and the
+unread-parity checks below still need to run.
+
 * Create it on first use, with a way to wait until it is ready, and a second
   getter that returns it only if it exists.
 * Without a timeline, set `is_read` from the SDK's count and the marked-unread

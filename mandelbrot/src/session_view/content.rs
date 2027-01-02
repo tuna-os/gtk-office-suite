@@ -271,8 +271,9 @@ mod imp {
                         self.set_visible_page(ContentPage::SpaceOverview);
                     }
                     _ => {
-                        self.room_history.set_timeline(Some(room.live_timeline()));
                         self.set_visible_page(ContentPage::RoomHistory);
+                        let timeline = room.live_timeline_or_init();
+                        self.room_history.set_timeline(Some(timeline));
                     }
                 }
             } else if item

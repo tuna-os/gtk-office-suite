@@ -320,10 +320,13 @@ mod imp {
             };
 
             let content = UnstablePollResponseEventContent::new(selections, event_id);
-            let matrix_timeline = room.live_timeline().matrix_timeline();
-
             let obj = self.obj().clone();
             spawn!(async move {
+                let Ok(timeline) = room.live_timeline_for_use().await else {
+                    toast!(obj, gettext("Could not send poll vote"));
+                    return;
+                };
+                let matrix_timeline = timeline.matrix_timeline();
                 let handle = spawn_tokio!(async move {
                     matrix_timeline
                         .send(AnyMessageLikeEventContent::UnstablePollResponse(content))

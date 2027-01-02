@@ -881,7 +881,10 @@ impl Notifications {
             return;
         }
 
-        let read = room.live_timeline().read_event_ids().await;
+        let Ok(timeline) = room.live_timeline_for_use().await else {
+            return;
+        };
+        let read = timeline.read_event_ids().await;
         self.withdraw_matching(room.room_id(), Withdrawal::Read(&read));
     }
 

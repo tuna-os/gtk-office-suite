@@ -302,10 +302,9 @@ impl Member {
     }
 
     /// The IDs of the events sent by this member that can be redacted.
-    pub(crate) fn redactable_events(&self) -> Vec<OwnedEventId> {
-        self.room()
-            .live_timeline()
-            .redactable_events_for(self.user_id())
+    pub(crate) async fn redactable_events(&self) -> Result<Vec<OwnedEventId>, ()> {
+        let timeline = self.room().live_timeline_for_use().await?;
+        Ok(timeline.redactable_events_for(self.user_id()))
     }
 
     /// Whether this room member can notify the whole room.

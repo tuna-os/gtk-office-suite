@@ -18,7 +18,7 @@ use ruma::{
     EventId, OwnedEventId, OwnedUserId, UserId, events::AnySyncTimelineEvent,
     room_version_rules::RoomVersionRules,
 };
-use tokio::task::AbortHandle;
+use tokio::{sync::watch, task::AbortHandle};
 use tracing::error;
 
 mod event;
@@ -37,6 +37,7 @@ pub(crate) use self::{
 use super::Room;
 use crate::{
     prelude::*,
+    session::room::lazy_timelines_opt_in,
     spawn, spawn_tokio,
     utils::{LoadingState, SingleItemListModel},
 };
@@ -93,6 +94,8 @@ mod imp {
         is_pinned_events: Cell<bool>,
         /// The underlying SDK timeline.
         matrix_timeline: OnceCell<Arc<SdkTimeline>>,
+        /// Whether the underlying SDK timeline has finished initializing.
+        matrix_timeline_ready: OnceCell<watch::Sender<Option<Result<(), ()>>>>,
         /// Items added at the start of the timeline.
         ///
         /// Currently this can only contain one item at a time.
@@ -310,6 +313,7 @@ mod imp {
                 Ok(timeline) => timeline,
                 Err(error) => {
                     error!("Could not create timeline: {error}");
+                    self.fail_matrix_timeline_initialization();
 
                     if self.focus_event_id().is_some() {
                         // The event might not exist or we might not have access to it.
@@ -379,6 +383,26 @@ mod imp {
             }
 
             self.set_state(LoadingState::Ready);
+            if self.matrix_timeline_ready.get().is_some() {
+                self.obj().emit_read_change_trigger();
+            }
+            self.notify_matrix_timeline_ready(Ok(()));
+        }
+
+        /// Notify a lazy-timeline waiter if one exists.
+        fn notify_matrix_timeline_ready(&self, result: Result<(), ()>) {
+            if let Some(sender) = self.matrix_timeline_ready.get() {
+                sender.send_replace(Some(result));
+            }
+        }
+
+        pub(super) fn fail_matrix_timeline_initialization(&self) {
+            if self.matrix_timeline_ready.get().is_some() {
+                self.room()
+                    .imp()
+                    .clear_live_timeline_if_current(&self.obj());
+            }
+            self.notify_matrix_timeline_ready(Err(()));
         }
 
         /// The underlying SDK timeline.
@@ -442,6 +466,30 @@ mod imp {
             self.state.set(state);
 
             self.obj().notify_state();
+        }
+
+        pub(super) fn is_matrix_timeline_initialized(&self) -> bool {
+            self.matrix_timeline.get().is_some()
+        }
+
+        pub(super) fn set_matrix_timeline_ready(
+            &self,
+            ready: watch::Sender<Option<Result<(), ()>>>,
+        ) {
+            self.matrix_timeline_ready
+                .set(ready)
+                .expect("timeline readiness sender is uninitialized");
+        }
+
+        pub(super) fn matrix_timeline_ready(
+            &self,
+        ) -> Option<&watch::Sender<Option<Result<(), ()>>>> {
+            self.matrix_timeline_ready.get()
+        }
+
+        #[cfg(test)]
+        pub(super) fn set_state_for_tests(&self, state: LoadingState) {
+            self.set_state(state);
         }
 
         /// Update the loading state of the timeline.
@@ -1081,13 +1129,14 @@ glib::wrapper! {
 }
 
 impl Timeline {
-    /// Construct a new `Timeline` for the given room.
-    pub(crate) fn new(room: &Room) -> Self {
-        let obj = glib::Object::builder::<Self>()
-            .property("room", room)
-            .build();
+    /// Start initializing this timeline's SDK timeline.
+    fn start_matrix_timeline(&self, wait_until_ready: bool) {
+        let imp = self.imp();
+        if wait_until_ready {
+            let (ready, _) = watch::channel(None);
+            imp.set_matrix_timeline_ready(ready);
+        }
 
-        let imp = obj.imp();
         spawn!(clone!(
             #[weak]
             imp,
@@ -1095,6 +1144,15 @@ impl Timeline {
                 imp.init_matrix_timeline().await;
             }
         ));
+    }
+
+    /// Construct a new `Timeline` for the given room.
+    pub(crate) fn new(room: &Room, wait_until_ready: bool) -> Self {
+        let obj = glib::Object::builder::<Self>()
+            .property("room", room)
+            .build();
+
+        obj.start_matrix_timeline(wait_until_ready);
 
         obj
     }
@@ -1107,14 +1165,7 @@ impl Timeline {
             .property("focus-event-id-string", event_id.as_str())
             .build();
 
-        let imp = obj.imp();
-        spawn!(clone!(
-            #[weak]
-            imp,
-            async move {
-                imp.init_matrix_timeline().await;
-            }
-        ));
+        obj.start_matrix_timeline(lazy_timelines_opt_in());
 
         obj
     }
@@ -1129,14 +1180,7 @@ impl Timeline {
             .property("is-pinned-events", true)
             .build();
 
-        let imp = obj.imp();
-        spawn!(clone!(
-            #[weak]
-            imp,
-            async move {
-                imp.init_matrix_timeline().await;
-            }
-        ));
+        obj.start_matrix_timeline(lazy_timelines_opt_in());
 
         obj
     }
@@ -1155,7 +1199,7 @@ impl Timeline {
     /// thread if the event is in one. So it uses the live timeline instead.
     pub(crate) fn composer_timeline(&self) -> Self {
         if self.is_focused() {
-            self.room().live_timeline()
+            self.room().live_timeline_or_init()
         } else {
             self.clone()
         }
@@ -1177,14 +1221,7 @@ impl Timeline {
             .property("thread-root-id-string", thread_root_id.as_str())
             .build();
 
-        let imp = obj.imp();
-        spawn!(clone!(
-            #[weak]
-            imp,
-            async move {
-                imp.init_matrix_timeline().await;
-            }
-        ));
+        obj.start_matrix_timeline(lazy_timelines_opt_in());
 
         obj
     }
@@ -1203,6 +1240,47 @@ impl Timeline {
     /// The underlying SDK timeline.
     pub(crate) fn matrix_timeline(&self) -> Arc<SdkTimeline> {
         self.imp().matrix_timeline().clone()
+    }
+
+    /// Wait until the SDK timeline has finished initializing.
+    pub(crate) async fn wait_until_matrix_timeline_ready(&self) -> Result<(), ()> {
+        let Some(sender) = self.imp().matrix_timeline_ready() else {
+            return Err(());
+        };
+        let mut ready = sender.subscribe();
+
+        loop {
+            if let Some(result) = *ready.borrow_and_update() {
+                return result;
+            }
+            if ready.changed().await.is_err() {
+                return Err(());
+            }
+        }
+    }
+
+    /// Wait for this timeline to be usable when lazy timelines are enabled.
+    pub(crate) async fn wait_until_ready_for_use(&self) -> Result<(), ()> {
+        if self.imp().matrix_timeline_ready().is_some() {
+            self.wait_until_matrix_timeline_ready().await
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether this timeline has finished initializing its SDK timeline.
+    pub(crate) fn is_matrix_timeline_ready(&self) -> bool {
+        self.imp().is_matrix_timeline_initialized()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_state_for_tests(&self, state: LoadingState) {
+        self.imp().set_state_for_tests(state);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_matrix_timeline_initialization_for_tests(&self) {
+        self.imp().fail_matrix_timeline_initialization();
     }
 
     /// Load more events at the start of the timeline until the given function

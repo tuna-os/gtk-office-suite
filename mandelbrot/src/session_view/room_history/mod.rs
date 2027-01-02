@@ -1380,8 +1380,7 @@ mod imp {
                 return;
             };
             if timeline.is_focused() {
-                self.obj()
-                    .set_timeline(Some(timeline.room().live_timeline()));
+                self.show_live_timeline_if_current(&timeline);
             } else {
                 self.load_network_history();
             }
@@ -1496,7 +1495,42 @@ mod imp {
             }
 
             let room = timeline.room();
-            let live_timeline = room.live_timeline();
+            let key = TimelineEventItemId::EventId(event_id.clone());
+            if timeline.find_event_position(&key).is_some() {
+                self.show_event_with_live_timeline(&timeline, event_id, timeline.clone());
+                return;
+            }
+
+            if crate::session::lazy_timelines_opt_in() {
+                let obj_weak = self.obj().downgrade();
+                spawn!(async move {
+                    let live_timeline = match room.live_timeline_for_use().await {
+                        Ok(timeline) => timeline,
+                        Err(()) => timeline.clone(),
+                    };
+                    let Some(obj) = obj_weak.upgrade() else {
+                        return;
+                    };
+                    let imp = obj.imp();
+                    if imp.timeline.obj().as_ref() != Some(&timeline) {
+                        return;
+                    }
+                    imp.show_event_with_live_timeline(&timeline, event_id, live_timeline);
+                });
+            } else {
+                let live_timeline = room.live_timeline();
+                self.show_event_with_live_timeline(&timeline, event_id, live_timeline);
+            }
+        }
+
+        /// Show an event after the room's live timeline is available.
+        fn show_event_with_live_timeline(
+            &self,
+            timeline: &Timeline,
+            event_id: OwnedEventId,
+            live_timeline: Timeline,
+        ) {
+            let room = timeline.room();
             let key = TimelineEventItemId::EventId(event_id.clone());
 
             let target = if timeline.find_event_position(&key).is_some() {
@@ -1509,7 +1543,7 @@ mod imp {
 
             self.event_to_show.replace(Some((target.clone(), event_id)));
 
-            if target == timeline {
+            if target == *timeline {
                 self.show_pending_event();
             } else {
                 self.obj().set_timeline(Some(target));
@@ -1555,11 +1589,39 @@ mod imp {
                 self.event_to_show.take();
 
                 if timeline.is_focused() {
-                    self.obj()
-                        .set_timeline(Some(timeline.room().live_timeline()));
+                    self.show_live_timeline_if_current(&timeline);
                 }
                 toast!(self.obj(), gettext("Could not find message"));
             }
+        }
+
+        /// Return to the live timeline, creating it lazily if needed.
+        fn show_live_timeline_if_current(&self, current: &Timeline) {
+            let room = current.room();
+            if !crate::session::lazy_timelines_opt_in() {
+                self.obj().set_timeline(Some(room.live_timeline()));
+                return;
+            }
+
+            let current = current.clone();
+            let obj_weak = self.obj().downgrade();
+            spawn!(async move {
+                let Ok(live_timeline) = room.live_timeline_for_use().await else {
+                    let Some(obj) = obj_weak.upgrade() else {
+                        return;
+                    };
+                    if obj.imp().timeline.obj().as_ref() == Some(&current) {
+                        toast!(obj, gettext("Could not return to the latest messages"));
+                    }
+                    return;
+                };
+                let Some(obj) = obj_weak.upgrade() else {
+                    return;
+                };
+                if obj.imp().timeline.obj().as_ref() == Some(&current) {
+                    obj.set_timeline(Some(live_timeline));
+                }
+            });
         }
 
         /// The ancestor window of the room history.

@@ -2,7 +2,7 @@
 
 use std::{ffi::OsStr, time::Duration};
 
-use gtk::glib;
+use gtk::{glib, subclass::prelude::*};
 use ruma::{api::client::receipt::create_receipt::v3::ReceiptType, event_id};
 use serde_json::{Value as JsonValue, json};
 
@@ -83,6 +83,16 @@ async fn there_is_nothing_to_mark_before_the_first_loaded_message() {
     );
     assert_eq!(room.mark_unread_from(event_id!("$first")).await, Err(()));
     assert_eq!(server.read_requests().len(), 0);
+}
+
+#[gtk::test]
+async fn previous_event_is_none_when_lazy_timeline_is_uninitialized() {
+    let server = Server::default();
+    let (_session, room) = room_with_messages(&server).await;
+
+    room.imp().remove_live_timeline_for_tests();
+
+    assert_eq!(room.previous_event_id(event_id!("$second")), None);
 }
 
 #[gtk::test]

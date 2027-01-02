@@ -584,7 +584,7 @@ mod imp {
 
             let permissions = member.room().permissions();
             let redactable_events = if permissions.can_redact_other() {
-                member.redactable_events()
+                member.redactable_events().await.unwrap_or_default()
             } else {
                 vec![]
             };
@@ -653,7 +653,11 @@ mod imp {
 
             self.remove_messages_button.set_is_loading(true);
 
-            let redactable_events = member.redactable_events();
+            let Ok(redactable_events) = member.redactable_events().await else {
+                toast!(self.obj(), gettext("Could not load the user's messages"));
+                self.reset_room();
+                return;
+            };
 
             let Some(response) = confirm_room_member_destructive_action_dialog(
                 &member,

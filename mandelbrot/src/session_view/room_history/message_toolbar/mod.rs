@@ -1542,6 +1542,11 @@ mod imp {
             // even if they are empty.
             .add_mentions(Mentions::default());
 
+            if timeline.wait_until_ready_for_use().await.is_err() {
+                error!("Could not initialize the timeline before sending a location");
+                toast!(self.obj(), gettext("Could not send location"));
+                return;
+            }
             let matrix_timeline = timeline.matrix_timeline();
             let handle = spawn_tokio!(async move { matrix_timeline.send(content.into()).await });
 
@@ -1616,6 +1621,11 @@ mod imp {
                 return;
             };
 
+            if timeline.wait_until_ready_for_use().await.is_err() {
+                error!("Could not initialize the timeline before sending a poll");
+                toast!(self.obj(), gettext("Could not send poll"));
+                return;
+            }
             let matrix_timeline = timeline.matrix_timeline();
             let handle = spawn_tokio!(async move {
                 matrix_timeline
@@ -1972,6 +1982,12 @@ mod imp {
             let Some(_send_guard) = self.send_guard.try_lock() else {
                 return false;
             };
+
+            if timeline.wait_until_ready_for_use().await.is_err() {
+                error!("Could not initialize the timeline before sending a file");
+                toast!(self.obj(), gettext("Could not send file"));
+                return false;
+            }
 
             self.send_file_inner(timeline, file).await;
             true
