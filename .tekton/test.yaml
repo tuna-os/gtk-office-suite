@@ -410,7 +410,7 @@ spec:
                 if [ "$rc" -ne 0 ]; then
                   if [ ! -f target/nextest/ci/junit.xml ]; then
                     echo "NO JUNIT at target/nextest/ci/junit.xml"
-                    ls -la target/nextest target/nextest/ci 2>&1 | head || true
+                    ls -la target/nextest target/nextest/ci 2>&1 | head
                   fi
                   if [ -s "$nextest_log" ]; then
                     grep -aE '^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT|LEAK|ABORT)|panicked at|^error|Summary|Canceling|test run failed' "$nextest_log" |
